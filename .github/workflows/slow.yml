@@ -1,0 +1,42 @@
+name: Slow tests
+# The test that runs the real measure.py (marker slow, KLIPP_SLOW=1). ci.yml skips it: it takes minutes and
+# downloads the OCR models. It runs here when the measuring or what it measures changes, and once a week.
+on:
+  push:
+    paths:
+      - campaign/formatprov.py
+      - campaign/taste.py
+      - campaign/finish.py
+      - campaign/formatmall.py
+      - campaign/vendor/reverse_video/**
+      - requirements-campaign.txt
+      - .github/workflows/slow.yml
+  pull_request:
+    paths:  # the same list as for push
+      - campaign/formatprov.py
+      - campaign/taste.py
+      - campaign/finish.py
+      - campaign/formatmall.py
+      - campaign/vendor/reverse_video/**
+      - requirements-campaign.txt
+      - .github/workflows/slow.yml
+  schedule:
+    - cron: "0 5 * * 1"  # Mondays 05:00 UTC, on the default branch
+  workflow_dispatch:
+
+jobs:
+  slow:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      # The same install as the tests job in ci.yml. measure.py needs ffmpeg 7 or newer (it passes -/filter:v),
+      # and rapidocr comes with requirements-campaign.txt.
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: pip install -e ".[dev,server,vision]" -r requirements-campaign.txt
+      - run: python -m pytest tests_campaign/test_formatprov.py -m slow -q
+        env:
+          KLIPP_SLOW: "1"
