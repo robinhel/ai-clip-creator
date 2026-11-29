@@ -24,9 +24,9 @@ from .conftest import set_helper, set_profile
 
 KEYS = ("cid_test.apps.googleusercontent.com", "GOCSPX-test_secret")
 ACCOUNTS = "youtube_accounts.json"
-RELOGIN = "Logga in på YouTube igen under Inställningar."
-UNREACHABLE = "YouTube svarade inte. Försök igen om en stund."
-MESSAGE = "YouTube behandlar videon. Det kan ta några minuter innan den syns."
+RELOGIN = "Sign in to YouTube again under Settings."
+UNREACHABLE = "YouTube did not answer. Try again in a while."
+MESSAGE = "YouTube is processing the video. It can take a few minutes before it shows."
 SCOPES = "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"
 SESSION = "https://www.googleapis.com/upload/youtube/v3/videos?uploadType=resumable&upload_id=sess1"
 
@@ -125,7 +125,7 @@ def client(settings, fake) -> TestClient:
     app.include_router(api.router)
     app.include_router(youtube_api.router)
     app.dependency_overrides[api.get_settings] = lambda: settings
-    return TestClient(app, follow_redirects=False, client=("127.0.0.1", 50000))
+    return TestClient(app, base_url="http://127.0.0.1:8000", follow_redirects=False, client=("127.0.0.1", 50000))
 
 
 def _connect(settings, channel_id: str = "UC1", title: str = "Clip Vault", access: str = "ya29.old",
@@ -226,7 +226,7 @@ def test_connect_and_callback_only_from_this_computer(settings, fake) -> None:
     other = TestClient(app, follow_redirects=False, client=("192.168.1.20", 50000))
     response = other.get("/campaign/youtube/connect")
     assert (response.status_code, response.json()["detail"]) == (
-        403, "Kontot kan bara kopplas från datorn där servern körs.")
+        403, "This can only be done from the computer where the server runs.")
     assert other.get("/campaign/youtube/callback/", params={"code": "c", "state": "s"}).status_code == 403
     assert fake.requests == []
 
@@ -280,7 +280,7 @@ def test_callback_for_an_account_without_a_channel_is_refused(client, settings, 
     fake.channel = None
     response = client.get("/campaign/youtube/callback/", params={"code": "c", "state": state})
     query = parse_qs(urlparse(response.headers["location"]).query)
-    assert query["youtube"] == ["fel"] and "kanal" in query["orsak"][0]
+    assert query["youtube"] == ["fel"] and "channel" in query["orsak"][0]
     assert not (settings.data_dir / ACCOUNTS).exists()
 
 
@@ -378,7 +378,7 @@ def test_missing_file_is_refused(client, settings, fake) -> None:
 
 def test_upload_needs_a_connection(client, settings, fake) -> None:
     response = _send(client, _clip(settings))
-    assert response.status_code == 400 and "Inställningar" in response.json()["detail"]
+    assert response.status_code == 400 and "Settings" in response.json()["detail"]
     assert fake.requests == []
 
 
@@ -450,7 +450,7 @@ def test_with_two_channels_the_upload_must_say_which(client, settings, fake) -> 
     _connect(settings, channel_id="UC2", title="Andra", access="ya29.other")
     clip_id = _clip(settings)
     response = _send(client, clip_id)
-    assert (response.status_code, response.json()["detail"]) == (400, "Välj vilken YouTube-kanal klippet ska till.")
+    assert (response.status_code, response.json()["detail"]) == (400, "Choose which YouTube channel the clip goes to.")
     assert _send(client, clip_id, channel_id="okänd").status_code == 400
     response = _send(client, clip_id, channel_id="UC2")
     assert (response.status_code, response.json()["channel_id"]) == (202, "UC2")
@@ -647,7 +647,7 @@ def test_an_upload_that_stopped_halfway_is_failed_after_ten_minutes(client, sett
     _uploading_row(settings, old, 11)  # servern dog mitt i
     assert client.get(f"/campaign/clips/{fresh}/youtube").json()["status"] == "uploading"
     latest = client.get(f"/campaign/clips/{old}/youtube").json()
-    assert (latest["status"], latest["error"]) == ("failed", "Uppladdningen avbröts. Försök igen.")
+    assert (latest["status"], latest["error"]) == ("failed", "The upload was aborted. Try again.")
     with youtube.YouTube(settings)._db() as db:
         assert db.execute("SELECT status FROM youtube_uploads WHERE clip_id = ?", (old,)).fetchone()[0] == "failed"
     assert fake.requests == []
@@ -699,7 +699,7 @@ def test_another_upload_in_progress_gives_409_at_once(client, settings, fake) ->
     response = _send(client, clip_id)
     timer.join()
     assert (response.status_code, response.json()["detail"]) == (
-        409, "En annan uppladdning till YouTube pågår. Vänta tills den är klar.")
+        409, "Another upload to YouTube is running. Wait until it is done.")
     assert fake.requests == []
     assert _send(client, clip_id).status_code == 202
 
@@ -741,7 +741,7 @@ def test_a_campaign_without_youtube_refuses_the_upload(client, settings, fake) -
     set_profile(settings, platforms=["tiktok"])
     _connect(settings)
     response = _send(client, _clip(settings))
-    assert (response.status_code, response.json()["detail"]) == (400, "Kampanjen postar inte på YouTube.")
+    assert (response.status_code, response.json()["detail"]) == (400, "The campaign does not post on YouTube.")
     assert fake.calls("upload") == []
 
 
@@ -753,7 +753,7 @@ def test_a_clip_posted_on_tiktok_can_go_to_youtube_but_not_twice(client, setting
     assert log.get(clip_id)["status"] == "postad"
     assert _send(client, clip_id).status_code == 202
     again = _send(client, clip_id)
-    assert (again.status_code, again.json()["detail"]) == (400, "Klippet har redan ett inlägg på YouTube.")
+    assert (again.status_code, again.json()["detail"]) == (400, "The clip already has a post on YouTube.")
     assert len(fake.calls("upload")) == 1
 
 
@@ -789,3 +789,12 @@ def test_status_has_the_redirect_address_from_the_server(settings) -> None:
     client = TestClient(app)
     assert client.get("/campaign/youtube/status").json()["redirect_uri"] == settings.youtube_redirect_uri
     assert client.get("/campaign/tiktok/status").json()["redirect_uri"] == settings.tiktok_redirect_uri
+
+
+@pytest.mark.parametrize("host", ["evil.example", "evil.example:8000", "localhost.evil.example"])
+def test_connect_and_callback_refuse_another_host_name(client, fake, host) -> None:
+    """DNS rebinding: a web page whose name resolves to 127.0.0.1 reaches the server from this computer."""
+    assert client.get("/campaign/youtube/connect", headers={"host": host}).status_code == 403
+    response = client.get("/campaign/youtube/callback/", params={"code": "c", "state": "s"}, headers={"host": host})
+    assert response.status_code == 403
+    assert fake.requests == []

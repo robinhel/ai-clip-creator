@@ -329,6 +329,18 @@ export interface VersionCreate {
   saturation: number;
 }
 
+export type TranscribeEngine = "berget" | "local";
+export type LocalWhisperModel = "small" | "medium" | "large-v3";
+
+/** GET och PUT /campaign/transcription: vem som transkriberar. Inget av det är hemligt. */
+export interface TranscriptionSetting {
+  engine: TranscribeEngine;
+  model: LocalWhisperModel;
+  berget_key: boolean;
+  /** Modellerna som går att välja; downloaded: ligger modellen redan i Hugging Face-cachen? */
+  models: { id: LocalWhisperModel; size_gb: number; downloaded: boolean }[];
+}
+
 /** GET och PUT /campaign/preferences. */
 export interface Preferences {
   /** Hjälpen att skicka in i Content Rewards. */
@@ -642,7 +654,7 @@ export interface ScoutStatus {
   calls_today: number;
   call_limit: number;
   median_views: number;
-  median_source: "dina inlägg" | "standard";
+  median_source: "your posts" | "standard";
   campaigns: ScoutCampaign[];
   excluded: ScoutCampaign[];
 }
@@ -703,6 +715,67 @@ export interface CampaignExamples {
     title: string;
   }[];
   earners: { rank: number; name: string; earned_usd: number; views: number; approved: number }[];
+}
+
+/** Ett viralt klipp från någon annan (campaign/viral.py). */
+export interface ViralClip {
+  id: string;
+  source: "twitch" | "content_rewards" | "link";
+  url: string;
+  video_url: string | null;
+  title: string | null;
+  creator: string | null;
+  views: number | null;
+  posted_at: string | null;
+  views_per_day: number | null;
+  /** Hur många gånger fler visningar än kanalens vanliga klipp. */
+  outlier: number | null;
+  duration: number | null;
+  /** Var i originalströmmen klippet kommer ifrån, eller null när det inte hittades. */
+  location: { vod_id: string; start_s: number; end_s: number; method: string; confidence: number } | null;
+  /** true när klippet är mätt med measure.py. */
+  measured: boolean;
+  /** Mätningen (campaign/taste.py pick), eller saknas när klippet inte är mätt. */
+  taste?: {
+    length_s: number | null;
+    first_cut_s: number | null;
+    cuts_per_min: number | null;
+    caption_words: number | null;
+    caption_position: string | null;
+    hook_text: boolean;
+    has_face: boolean | null;
+    words_per_min: number | null;
+  } | null;
+}
+
+/** Smaken från de virala klippen (campaign/taste.py). */
+export interface Taste {
+  updated: string;
+  profile: string;
+  clip_ids: string[];
+  numbers: {
+    length_s: number | null;
+    first_cut_s: number | null;
+    cuts_per_min: number | null;
+    caption_words: number | null;
+    hook_text_share: number | null;
+    payoff_s: number | null;
+  };
+  rules: string[];
+  summary_en: string;
+}
+
+/** GET /campaign/profiles/{id}/taste, och svaret från smakens POST-vägar. Länk och analys svarar 202 med bara
+ * taste, clips och running: true; GET visar sedan running och error tills jobbet är klart. */
+export interface CampaignTaste {
+  taste: Taste | null;
+  clips: ViralClip[];
+  /** Hela texten Claude får när den väljer klipp (taste_text). Saknas i 202-svaren. */
+  text?: string;
+  /** true medan en länk eller en analys körs i bakgrunden. */
+  running?: boolean;
+  /** Felet från det senaste bakgrundsjobbet, eller null. */
+  error?: string | null;
 }
 
 /** [x, y, bredd, höjd] i källbildens pixlar (1920x1080). */
@@ -865,9 +938,9 @@ export interface CampaignProfile {
   allowed_min_s?: number;
   allowed_max_s?: number;
   /** Nycklar som saknas. De står också i problems, men visas en gång överst. */
-  key_problems?: string[];
+  key_problems: string[];
   /** Kampanjens läge i ord, utan nycklarna. Samma text som Kontroll under Inställningar. */
-  state?: string;
+  state: string;
   facecam?: { required: boolean; camera: boolean; rects_set: boolean };
   /** Kampanjen i Bevakning som den lades in från. */
   scout_ref?: string | null;
