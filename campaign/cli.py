@@ -411,6 +411,18 @@ def cmd_viral(args, settings: Settings) -> int:
     return viral.run(args.vod_id, args.sources, settings.work_dir, transcribe)
 
 
+def cmd_efterlikna(args, settings: Settings) -> int:
+    from . import efterlikna
+
+    profile = _profile(settings, args.profile)
+    if args.dry_run:  # inget anrop till Claude och inget skrivs i klipploggen
+        db = settings.data_dir / "klipp.db"
+        return efterlikna.run(args.vod_id, profile, settings, log=ClipLog(db) if db.exists() else None,
+                              max_n=args.max, dry_run=True)
+    return efterlikna.run(args.vod_id, profile, settings, log=_log(settings),
+                          brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max)
+
+
 def cmd_repliker(args, settings: Settings) -> int:
     """Bara Haikus repliker på work/<VOD>/transcript.json: inget Claude-val, repliker.json skrivs bara med --save."""
     from clipsmith.models.transcript import Transcript
@@ -543,6 +555,14 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("sources", nargs="+",
                    help="mp4-fil, mapp med mp4-filer, Content Rewards-kampanjlänk eller länk till TikTok, Instagram, YouTube")
     p.set_defaults(func=cmd_viral)
+
+    p = sub.add_parser("efterlikna", help="Gör egna versioner av de virala momenten ur streamerns VOD")
+    p.add_argument("vod_id", help="VOD-id; work/<VOD>/viral/facit.yaml från viral behövs")
+    p.add_argument("--profile")
+    p.add_argument("--game", help="Spelets namn, blir en hashtag")
+    p.add_argument("--max", type=int, default=5, help="högst så många klipp, flest visningar först (förval 5)")
+    p.add_argument("--dry-run", action="store_true", help="Visa bara listan: ingen klippning och ingen Claude")
+    p.set_defaults(func=cmd_efterlikna)
 
     p = sub.add_parser("repliker", help="Prova bara Haikus roliga repliker på en VOD:s transkript")
     p.add_argument("vod_id", help="VOD-id, samma som mappnamnet i work/")
