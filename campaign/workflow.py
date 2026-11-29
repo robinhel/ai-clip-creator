@@ -124,6 +124,7 @@ def finish_vod(
     review: bool = True,
     subdir: str | None = None,
     stop: Callable[[], None] = lambda: None,  # kastar RunCancelled när Robin har avbrutit
+    viral_format: str = "",  # namnet på formatmallen klippen görs i, tomt för vanliga klipp
 ) -> list[dict]:
     """Gå igenom out/<vod_id>/clip_*.mp4 och gör varje klipp kampanjklart."""
     clip_dir, files, picks = _raw_clips(vod_id, settings, subdir)
@@ -162,7 +163,7 @@ def finish_vod(
 
         common = dict(
             vod_id=vod_id, profile=profile.name, title=title, headline=headline, start_s=start, end_s=end,
-            clip_format=pick.get("format"), signals=pick.get("signals"),
+            clip_format=pick.get("format"), signals=pick.get("signals"), viral_format=viral_format,
             score=pick.get("score"), reason=pick.get("reason", ""), subscores=pick.get("subscores"),
         )
 

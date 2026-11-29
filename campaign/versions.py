@@ -384,4 +384,4 @@ def make(settings: Settings, log: ClipLog, clip: dict, platform: str, account: s
         end_s=root["end_s"], clip_format=root["format"], signals=root["signals"], problems=problems,
         warnings=[*warnings, *_own_warnings(log, ready, shown, new_start)],
         review=root["review"], score=root["score"], reason=root["reason"] or "", subscores=root["subscores"],
-        version_of=root["id"])
+        version_of=root["id"], viral_format=root["viral_format"])
