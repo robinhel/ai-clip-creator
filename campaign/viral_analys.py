@@ -376,6 +376,21 @@ def _report(vod_id: str, rows: list[dict]) -> str:
     return "\n".join(out) + "\n"
 
 
+def _same_url(url) -> str:
+    """Länken utan mellanslag, ?query och avslutande /, så att samma video känns igen. Tom utan länk."""
+    return str(url or "").strip().split("?")[0].rstrip("/")
+
+
+def _without_duplicates(rows: list[dict]) -> list[dict]:
+    """En rad per video: samma video kan finnas både från Content Rewards och från TikTok. Raden med bild
+    behålls, annars den första. Rader utan länk är aldrig dubbletter."""
+    keep: dict[str, dict] = {}
+    for row in rows:
+        if row["url"] and (row["url"] not in keep or (row["bild"] and not keep[row["url"]]["bild"])):
+            keep[row["url"]] = row
+    return [r for r in rows if not r["url"] or keep[r["url"]] is r]
+
+
 def analyse(vod_id: str, work_dir: Path, brain) -> Path:
     """Analysera alla transkriberade virala klipp för VOD:en och skriv viral/monster.md. Ger sökvägen till filen.
 
@@ -404,9 +419,11 @@ def analyse(vod_id: str, work_dir: Path, brain) -> Path:
                 "name": folder.name,
                 "title": viral._clean(meta.get("title")).strip(),
                 "views": v if isinstance(v := meta.get("views"), int) and v > 0 else None,  # 0 är okänt
+                "url": _same_url(meta.get("url")),
                 **result,
             }
         )
+    rows = _without_duplicates(rows)
     out = viral_dir / "monster.md"
     viral_dir.mkdir(parents=True, exist_ok=True)
     out.write_text(_report(vod_id, rows), encoding="utf-8")
