@@ -24,6 +24,8 @@ HOOK_S = 3.0  # text på bilden före så här många sekunder räknas som hook-
 HOOK_KINDS = ("title", "caption", "text")
 OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan vara en hook
 HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
+# Hookens rader: minst så stor del av den största radens höjd, och högst så många radhöjder från nästa rad
+HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
 SIZE_SLACK, SIZE_WRONG = 0.1, 0.5  # undertextens storlek: 10 procent ifrån är rätt, 50 procent helt fel
 POSITIONS = ("top", "middle", "bottom")
 
@@ -84,15 +86,42 @@ def _row_words(row: list[dict]) -> int:
     return max(len(e["text"].split()) for e in row)
 
 
+def _height(row: list[dict]) -> float:
+    return row[0]["box"]["y1"] - row[0]["box"]["y0"]
+
+
+def _belongs(row: list[dict], block: list[list[dict]], largest: float) -> bool:
+    """Raden är ungefär lika stor som den största och står intill en rad som redan är med."""
+    near = min(abs(_centre(row[0]) - _centre(other[0])) for other in block)
+    return _height(row) >= HOOK_ROW_HEIGHT * largest and near <= HOOK_ROW_GAP * largest
+
+
+def _largest_block(rows: list[list[dict]]) -> list[list[dict]]:
+    """Raden med störst text och raderna intill den som är ungefär lika stora. Streamens egen text
+    (chatt, HUD, skyltar) är mindre eller står på ett annat ställe, och hör inte till hooken."""
+    top = max(range(len(rows)), key=lambda i: _height(rows[i]))
+    largest, block = _height(rows[top]), [rows[top]]
+    for row in rows[top + 1:]:  # raderna under, uppifrån
+        if not _belongs(row, block, largest):
+            break
+        block.append(row)
+    for row in reversed(rows[:top]):  # raderna över, nerifrån
+        if not _belongs(row, block, largest):
+            break
+        block.append(row)
+    return block
+
+
 def _own_hook(events: list[dict]) -> dict:
-    """Hooken som egen text: det som inte är undertext och börjar före 3 s. Raderna räknas ihop.
-    En hook som ligger i undertextens band går inte att skilja från undertexten och syns inte här."""
+    """Hooken som egen text: den största texten som inte är undertext och börjar före 3 s, med sina
+    rader. En hook som ligger i undertextens band går inte att skilja från undertexten och syns inte här."""
     own = _hook_events(events)
     if not own:
         return {"hook_seconds": None, "hook_position": None, "hook_words": None}
-    rows = _rows(own)
+    rows = _largest_block(_rows(own))
+    shown = [event for row in rows for event in row]
     return {
-        "hook_seconds": round(max(e["end"] for e in own) - min(e["start"] for e in own), 2),
+        "hook_seconds": round(max(e["end"] for e in shown) - min(e["start"] for e in shown), 2),
         "hook_position": _position(statistics.mean(_centre(row[0]) for row in rows) * 100),
         "hook_words": sum(_row_words(row) for row in rows),
     }
