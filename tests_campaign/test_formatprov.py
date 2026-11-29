@@ -40,7 +40,8 @@ RAW = {
     "format": {"duration": 24.0},
     "shots": {"first_cut_at": 3.0, "cuts_per_min": 17.5},
     "text": {"captions": {"words_per_caption_median": 2.0, "y_centre_pct": 78.0,
-                          "all_caps_pct": 100.0, "approx_cap_height_px_at_1080w": 45}},
+                          "all_caps_pct": 100.0, "approx_cap_height_px_at_1080w": 45,
+                          "hold_median_s": 0.83}},
     "text_events": [
         {"kind": "title", "start": 0.0, "end": 3.0, "text": "WAIT FOR IT",
          "box": {"y0": 0.13, "y1": 0.17}},
@@ -68,9 +69,10 @@ GOOD = {
     "hook_words": 3,
     "caption_caps": True,
     "caption_size_px": 45,
+    "caption_hold_s": 0.83,
 }
 NO_CAPTIONS = {"caption_words": None, "caption_position": None, "caption_caps": None,
-               "caption_size_px": None}
+               "caption_size_px": None, "caption_hold_s": None}
 NO_HOOK = {"hook_seconds": None, "hook_position": None, "hook_words": None}
 
 
@@ -118,7 +120,7 @@ def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monke
         "length_s": 9.0, "first_cut_s": None, "cuts_per_min": 0.0, "caption_words": None,
         "caption_position": None, "hook_text": False, "has_face": None, "words_per_min": None,
         "hook_seconds": None, "hook_position": None, "hook_words": None, "caption_caps": None,
-        "caption_size_px": None,
+        "caption_size_px": None, "caption_hold_s": None,
     }
 
 
