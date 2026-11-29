@@ -155,6 +155,23 @@ def test_from_measures_cold_open_follows_the_typical_first_cut() -> None:
     assert formatmall.from_measures("a", [_measure(first_cut_s=1.0), _measure(), _measure()], []).cold_open is False
 
 
+def test_from_measures_cold_open_seen_in_the_frames_goes_before_the_first_cut() -> None:
+    """measure.py ger ibland ett klipp i första bildrutan som ingen har klippt (0,07 s och 0,13 s i de mätta
+    klippen). cold_open i mätningen är det som syns i bildrutorna."""
+    seen = [_measure(first_cut_s=0.07, cold_open=False), _measure(first_cut_s=0.13, cold_open=False),
+            _measure(first_cut_s=1.7)]
+    assert formatmall.from_measures("a", seen, []).cold_open is False
+    assert formatmall.from_measures("a", [_measure(cold_open=True), _measure()], []).cold_open is False
+    assert formatmall.from_measures("a", [_measure(cold_open=True), _measure(first_cut_s=2.0)], []).cold_open is True
+
+
+def test_from_measures_a_hook_that_leaves_before_the_clip_ends_keeps_its_own_time() -> None:
+    measures = [_measure(length_s=30.0, hook_text=True, hook_seconds=30.0, hook_words=5, hook_position="top"),
+                _measure(length_s=20.0, hook_text=True, hook_seconds=4.0, hook_words=5, hook_position="top"),
+                _measure(length_s=40.0, hook_text=True, hook_seconds=6.0, hook_words=5, hook_position="top")]
+    assert formatmall.from_measures("a", measures, []).hook["seconds"] == 6.0
+
+
 def test_from_measures_layout_is_stacked_when_most_clips_show_a_face() -> None:
     faces = [_measure(has_face=True), _measure(has_face=True), _measure(has_face=False)]
     assert formatmall.from_measures("a", faces, []).layout == "stacked"
@@ -207,7 +224,9 @@ def test_from_measures_a_title_that_stays_on_screen_is_the_hook_and_not_captions
     ]
     mall = formatmall.from_measures("a", measures, [])
     assert mall.captions["words_per_chunk"] == 0
-    assert mall.hook == {"seconds": 22.4, "position": "top", "max_words": 16, "style": "sans"}
+    # två av tre rubriker står kvar hela klippet: då är seconds den längsta längden, alltså hela klippet
+    assert mall.hook == {"seconds": 44, "position": "top", "max_words": 16, "style": "sans"}
+    assert mall.hook["seconds"] == mall.length_s[1]
 
 
 def test_from_measures_a_title_goes_before_other_text_in_the_first_seconds() -> None:
