@@ -252,12 +252,13 @@ def test_a_campaign_that_says_no_to_the_hook_gets_none_whatever_the_format_says(
     assert formatrender.hook_seconds(_mall(), profile) == 0.0
 
 
-def test_a_format_built_on_a_hook_is_blocked_for_a_campaign_without_hook(settings: Settings) -> None:
+def test_a_format_with_only_a_hook_as_text_is_blocked_for_a_campaign_without_hook(settings: Settings) -> None:
     timmy = _timmy(settings)  # kampanjen kräver sin egen text, så rubriken är av
     for name in ("rubrik-over-bilden", "text-pa-bilden"):
         reason = formatrender.blocked(load(name), timmy)
         assert load(name).title in reason and "rubrik" in reason
     assert formatrender.blocked(load("ett-ord-i-taget"), timmy) is None  # formatet har ingen rubrik
+    assert formatrender.blocked(load("rubrik-och-ordtext"), timmy) is None  # utan rubrik, men ordtexten är kvar
     assert formatrender.blocked(load("rubrik-over-bilden"), _profile()) is None  # kampanjen tillåter rubrik
     assert formatrender.blocked(_mall(hook={"seconds": 0}), _profile(hook_text=False)) is None
 
