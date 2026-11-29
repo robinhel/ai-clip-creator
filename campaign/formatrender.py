@@ -528,10 +528,9 @@ def render(raw: Path, out: Path, mall: Mall, **clip) -> Path:
 
 
 @dataclass(frozen=True)
-class _Run:
-    """Det som är samma för alla klipp i en körning."""
+class Run:
+    """Körningen som klippen hör till: samma vod_id, profile, settings, log och game som efterlikna.run får."""
 
-    mall: Mall
     vod_id: str
     profile: Profile
     settings: Settings
@@ -539,7 +538,7 @@ class _Run:
     game: str | None = None  # spelets namn, till captionens hashtag
 
 
-def _title(src: Path, pick: dict, job: _Run) -> str:
+def _title(src: Path, pick: dict, job: Run) -> str:
     """Klippets titel, som i workflow.finish_vod: platshållaren "Moment h:mm:ss" byts mot repliken ur
     transkriptet, utom för en egen version av ett viralt moment (källan viral). Där satte efterlikna
     platshållaren för att repliken var förebildens titel, och den ska inte tillbaka."""
@@ -551,7 +550,7 @@ def _title(src: Path, pick: dict, job: _Run) -> str:
     return title
 
 
-def _skipped(src: Path, out: Path, pick: dict, job: _Run) -> str | None:
+def _skipped(src: Path, out: Path, pick: dict, job: Run) -> str | None:
     """Varför klippet inte görs: det finns redan i klipploggen, eller samma del av VOD:en är redan klippt."""
     if {str(src), str(out)} & {clip["file"] for clip in job.log.list()}:
         return "finns redan i klipploggen"
@@ -561,7 +560,7 @@ def _skipped(src: Path, out: Path, pick: dict, job: _Run) -> str | None:
     return None
 
 
-def _log_fields(pick: dict, title: str, job: _Run) -> dict:
+def _log_fields(pick: dict, title: str, mall: Mall, job: Run) -> dict:
     """Klippets rad i klipploggen, som i workflow.finish_vod. Formatets namn sparas när klipploggen har
     kolumnen viral_format (del I)."""
     fields = dict(
@@ -571,18 +570,18 @@ def _log_fields(pick: dict, title: str, job: _Run) -> dict:
         reason=pick.get("reason", ""), subscores=pick.get("subscores"),
     )
     if "viral_format" in inspect.signature(job.log.add).parameters:
-        fields["viral_format"] = job.mall.name
+        fields["viral_format"] = mall.name
     return fields
 
 
-def _finish_one(src: Path, pick: dict, job: _Run) -> dict:
+def _finish_one(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
     """Ett råklipp till ett färdigt klipp i klara/, med caption, regelkontroll och en rad i klipploggen."""
     out = src.parent / "klara" / src.name
     skipped = _skipped(src, out, pick, job)
     if skipped:
         return {"file": src.name, "skipped": skipped}
     title = _title(src, pick, job)
-    fields = _log_fields(pick, title, job)
+    fields = _log_fields(pick, title, mall, job)
     problems = check_source(probe(src))
     if problems:
         clip_id = job.log.add(**fields, file=str(src), caption="", status="underkand", problems=problems,
@@ -592,7 +591,7 @@ def _finish_one(src: Path, pick: dict, job: _Run) -> dict:
     # Ordfilen finns när appen skar råklippet utan undertext. hook är payoffen ur Claudes val, om den finns.
     data = load_words(src, src) or {}
     payoff = data.get("hook")
-    manifest = render_clip(src, out, job.mall, Clip(
+    manifest = render_clip(src, out, mall, Clip(
         words=data.get("words", []), payoff_s=payoff[0] if payoff else None, headline=headline_text(pick),
         profile=job.profile, root=job.settings.root, reframe=ReframeConfig(**data["reframe"]) if data else None,
         encoder=job.settings.encoder))
@@ -606,24 +605,21 @@ def _finish_one(src: Path, pick: dict, job: _Run) -> dict:
             "warnings": warnings}
 
 
-def make_finish(mall: Mall, vod_id: str, profile: Profile, settings: Settings, **run) -> Callable[[str], list[dict]]:
+def make_finish(mall: Mall, run: Run) -> Callable[[str], list[dict]]:
     """Funktionen som skickas som finish= till campaign.efterlikna.run (efterlikna.Finish): den tar körningens
     mapp under out/<VOD>/ och ger ett resultat per råklipp, som workflow.finish_vod.
-    make_finish(mall, vod_id, profile, settings, *, log=None, game=None): skicka samma log och game som till
-    efterlikna.run.
 
     Varje clip_NN_*.mp4 renderas i mallens format till klara/, får sin caption, går igenom regelkontrollen och
     läggs i klipploggen, där det väntar i Att granska. Ingen bildgranskning körs, och ett klipp som redan finns
     i klipploggen görs inte om."""
-    base = _Run(mall, vod_id, profile, settings, **run)
 
     def finish_in_format(subdir: str) -> list[dict]:
-        job = replace(base, log=base.log or ClipLog(settings.data_dir / "klipp.db"))
-        _, files, picks = _raw_clips(vod_id, settings, subdir)
+        job = replace(run, log=run.log or ClipLog(run.settings.data_dir / "klipp.db"))
+        _, files, picks = _raw_clips(job.vod_id, job.settings, subdir)
         results = []
         for src in files:
             index = int(re.match(r"clip_(\d+)", src.name).group(1))  # clip_03_*.mp4 är rad 3 i picks.json
-            results.append(_finish_one(src, picks[index - 1] if 0 < index <= len(picks) else {}, job))
+            results.append(_finish_one(src, picks[index - 1] if 0 < index <= len(picks) else {}, mall, job))
         return results
 
     return finish_in_format

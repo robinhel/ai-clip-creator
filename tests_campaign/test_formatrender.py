@@ -409,7 +409,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
     log = FormatLog(settings.data_dir / "klipp.db")
     mall = _mall(name="payoff-forst", layout="stacked", captions={"position": "middle"})
 
-    finish = formatrender.make_finish(mall, "123", profile, settings, log=log)
+    finish = formatrender.make_finish(mall, formatrender.Run("123", profile, settings, log))
     result, = finish(SUBDIR)
 
     assert re.match(r"clip_(\d+)", result["file"]).group(1) == "01"  # så hittar efterlikna.run förebilden
@@ -438,7 +438,7 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     log = ClipLog(settings.data_dir / "klipp.db")  # klipploggen utan viral_format
 
-    finish = formatrender.make_finish(_mall(layout="zoom"), "123", profile, settings, log=log)
+    finish = formatrender.make_finish(_mall(layout="zoom"), formatrender.Run("123", profile, settings, log))
     result, = finish(SUBDIR)
 
     # repliken var förebildens titel, så efterlikna satte platshållaren: den byts inte mot repliken igen
