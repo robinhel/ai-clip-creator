@@ -1,30 +1,78 @@
 # Getting Started
 
-## Prerequisites
+There are two ways to run ai-clip-creator: with Docker (one command) or with a start script.
+Both start the API on `127.0.0.1:8000` and the dashboard on <http://localhost:3000>.
+
+## With Docker
+
+You need Docker Desktop, or Docker Engine with Compose v2.24 or newer.
+
+```sh
+git clone https://github.com/robinhel/ai-clip-creator
+cd ai-clip-creator
+docker compose up
+```
+
+Open <http://localhost:3000> and paste your keys on the **Settings** page. They are saved in `data/.env`.
+Your files are in `work/`, `out/`, `klippdata/` and `data/` next to the code.
+
+To use the published images instead of building:
+
+```sh
+docker compose -f docker-compose.release.yml up
+```
+
+This needs the packages `ai-clip-creator-api` and `ai-clip-creator-web` to be public. GitHub makes new
+packages private, so the repository owner changes that once after the first release.
+
+!!! note "TikTok and YouTube in Docker"
+    Connecting a TikTok or YouTube account only works without Docker. Connect once with the start
+    script below; the login is saved in `klippdata/`, which Docker uses too. See `SECURITY.md`.
+
+## Without Docker
 
 | Tool | Install |
 |------|---------|
 | Python 3.11+ | [python.org](https://python.org) or `winget install Python.Python.3` |
-| ffmpeg | `winget install Gyan.FFmpeg` — must be on `PATH` |
-| twitch-dl | bundled via `pip install -e .` |
-| chat-downloader | bundled via `pip install -e .` |
-| faster-whisper | bundled via `pip install -e .` |
-
-Optional — webcam auto-detection:
+| ffmpeg | `brew install ffmpeg`, `sudo apt install ffmpeg` or `winget install Gyan.FFmpeg` — must be on `PATH` |
+| Node.js 20+ | [nodejs.org](https://nodejs.org) |
+| pnpm | `corepack enable pnpm` |
 
 ```sh
-pip install -e ".[vision]"   # installs opencv-python-headless
+git clone https://github.com/robinhel/ai-clip-creator
+cd ai-clip-creator
+./scripts/start.sh                                            # macOS and Linux
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1    # Windows
 ```
 
-## Installation
+The script checks the tools, creates `.venv`, installs the Python and dashboard packages, starts both
+servers and opens the browser. Ctrl+C stops them. Keys you save on the **Settings** page go to `.env`.
 
-```sh
-git clone https://github.com/ricardogr07/clipsmith
-cd clipsmith
-pip install -e .
-```
+## Keys
 
-## First-time setup
+| Key | Where to get it |
+|-----|-----------------|
+| Twitch Client ID and secret | <https://dev.twitch.tv/console> → Register Your Application, redirect `http://localhost` |
+| Claude API key | <https://console.anthropic.com> |
+| Berget API key (optional: transcription in the cloud) | <https://berget.ai> |
+| TikTok Client key and secret (optional) | <https://developers.tiktok.com> |
+| YouTube Client ID and secret (optional) | <https://console.cloud.google.com> |
+
+## Transcription: Berget or Local
+
+Choose under **Settings > Transcription**. **Berget** is fast (about 8 minutes for a 4 h VOD) but needs a
+key and costs a little. **Local** is free and needs no key: faster-whisper runs on your computer. Pick the
+model there: small (about 0.5 GB), medium (1.5 GB) or large-v3 (3 GB). It is downloaded the first time,
+to `~/.cache/huggingface` (in Docker: `data/models`). With small, a 4 h VOD takes about 30–90 minutes on
+an ordinary CPU. Without a choice the app uses Berget when the key is saved, otherwise Local.
+
+## Command line
+
+You do not need these to use the dashboard. They come from clipsmith, which this app is built on; run them
+inside `.venv` (`. .venv/bin/activate`). The campaign layer's commands (`python -m campaign ...`) are in
+the README.
+
+## First-time setup (command line)
 
 Run the setup wizard once to configure your LLM provider and verify ffmpeg:
 

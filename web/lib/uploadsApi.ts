@@ -1,5 +1,6 @@
 // Anropen för utkast på Egna videor. Allt går via proxyn /api, som lägger på API-nyckeln på servern.
 import type { CampaignClip, MusicFile, UploadOptions } from "./types";
+import { DEMO, DEMO_OFF, demoFetch } from "./demo";
 
 const PROXY = "/api";
 const BASE = "/campaign/uploads";
@@ -30,7 +31,7 @@ export interface DraftRender {
   choices_key: string;
 }
 
-const DOWN = "Appens server svarar inte. Starta den och försök igen.";
+const DOWN = "The app server is not responding. Start it and try again.";
 
 /** Felet för Robin ur serverns svar: detail på svenska när den finns. */
 function errorFor(status: number, body: string): Error {
@@ -42,11 +43,12 @@ function errorFor(status: number, body: string): Error {
   }
   if (status === 503 && detail === "Backend unavailable") return new Error(DOWN);
   if (typeof detail === "string") return new Error(detail);
-  if (status === 422) return new Error("Servern godtog inte valen. Kontrollera fälten och försök igen.");
-  return new Error(`Servern svarade med fel ${status}. Försök igen.`);
+  if (status === 422) return new Error("The server did not accept the choices. Check the fields and try again.");
+  return new Error(`The server answered with error ${status}. Try again.`);
 }
 
 async function send<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (DEMO) return demoFetch<T>(path, init);
   let res: Response;
   try {
     res = await fetch(`${PROXY}${path}`, init);
@@ -62,12 +64,13 @@ const draftPath = (id: string) => `${BASE}/drafts/${encodeURIComponent(id)}`;
 
 export class UploadAborted extends Error {
   constructor() {
-    super("Uppladdningen avbröts.");
+    super("The upload was cancelled.");
   }
 }
 
 /** Laddar upp ett formulär till drafts eller music, med förloppet i procent. abort avbryter och ger UploadAborted. */
 function uploadForm<T>(to: "drafts" | "music", form: FormData, onProgress: (percent: number) => void): { done: Promise<T>; abort: () => void } {
+  if (DEMO) return { done: Promise.reject(new Error(DEMO_OFF)), abort: () => {} };
   const xhr = new XMLHttpRequest();
   const done = new Promise<T>((resolve, reject) => {
     xhr.open("POST", `${PROXY}${BASE}/${to}`);
@@ -102,6 +105,7 @@ export const uploadsApi = {
   frameUrl: (id: string, query: string) => `${PROXY}${draftPath(id)}/frame?${query}`,
   /** Samma bild som en Blob, så att serverns fel går att visa. */
   frame: async (url: string, signal: AbortSignal): Promise<Blob> => {
+    if (DEMO) throw new Error(DEMO_OFF);
     const res = await fetch(url, { signal });
     if (!res.ok) throw errorFor(res.status, await res.text().catch(() => ""));
     return res.blob();

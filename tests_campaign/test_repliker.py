@@ -346,7 +346,7 @@ def test_a_broken_haiku_does_not_stop_the_run(settings, vod, monkeypatch) -> Non
     monkeypatch.setattr(pipeline, "Brain", lambda *a, **k: brain)
     vod.picker = Picker()
     _, message = _make(settings, vod)
-    assert len(brain.calls) == 1 and message == "Claude valde inga av 2 kandidater."
+    assert len(brain.calls) == 1 and message == "Claude chose none of 2 candidates."
 
 
 # ---------- clip.max_candidates ----------

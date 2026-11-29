@@ -109,7 +109,7 @@ def _raw_clips(vod_id: str, settings: Settings, subdir: str | None) -> tuple[Pat
     clip_dir = settings.out_dir / vod_id / subdir if subdir else settings.out_dir / vod_id
     files = sorted(clip_dir.glob("clip_*.mp4"))
     if not files:
-        raise SystemExit(f"Hittar inga klipp i {clip_dir}. Kör clipsmith först.")
+        raise SystemExit(f"No clips found in {clip_dir}. Run clipsmith first.")
     own = clip_dir / "picks.json"  # en körning i out/<vod>/run_<id>/ har sina egna val
     return clip_dir, files, load_picks(own if own.exists() else settings.work_dir / vod_id / "picks.json")
 
@@ -138,14 +138,16 @@ def finish_vod(
         headline = hook_clean(pick.get("headline") or "")  # "" utan headline
         hook = headline_text(pick)  # captionen byggs av title nedan, aldrig av headline
         start, end = pick.get("start"), pick.get("end")
-        if PLACEHOLDER.search(title):  # rubrik och caption utan platshållaren, men ingen hook-text av talet
+        # rubrik och caption utan platshållaren, men ingen hook-text av talet. efterlikna (källan viral) satte
+        # platshållaren för att repliken var förebildens titel: den ska inte tillbaka.
+        if PLACEHOLDER.search(title) and "viral" not in (pick.get("signals") or []):
             title = spoken_title(settings.work_dir / vod_id / "transcript.json", start, end) or title
         out = clip_dir / "klara" / src.name
 
         before = existing.get(str(out)) or existing.get(str(src))
         redo = before if before and before["status"] == "underkand" else None
         if before and not redo:
-            reason = "du har nekat klippet" if before["status"] == "nekad" else "finns redan i klipploggen"
+            reason = "you rejected the clip" if before["status"] == "nekad" else "already in the clip log"
             results.append({"file": src.name, "skipped": reason})
             continue
         if redo and edit_meta(src):
@@ -155,7 +157,7 @@ def finish_vod(
             # Filnamnsreserven blir ingen text i bilden, men en headline blir det.
             hook = headline_text({"headline": headline, "title": "" if title == title_from_name(src) else title})
         if not redo and start is not None and end is not None and log.overlaps(vod_id, start, end):
-            results.append({"file": src.name, "skipped": "samma del av VOD:en är redan klippt"})
+            results.append({"file": src.name, "skipped": "the same part of the VOD is already clipped"})
             continue
 
         common = dict(
@@ -169,7 +171,7 @@ def finish_vod(
             clip_id = _save(log, redo, common, file=str(src), caption="", status="underkand",
                            problems=source_problems, warnings=[], review=None)
             if clip_id is None:
-                results.append({"file": src.name, "skipped": "klippet ändrades under tiden"})
+                results.append({"file": src.name, "skipped": "the clip changed in the meantime"})
                 continue
             results.append({"id": clip_id, "file": src.name, "problems": source_problems})
             continue
@@ -202,9 +204,9 @@ def finish_vod(
                     split_ratio=stacked_split(profile, settings.root),
                 )
             except BudgetExceeded as error:
-                notes.append(f"Bildgranskningen hoppades över: {error}")
+                notes.append(f"The image review was skipped: {error}")
             except Exception as error:  # nätverksfel m.m. ska inte stoppa hela körningen
-                notes.append(f"Bildgranskningen misslyckades: {error}")
+                notes.append(f"The image review failed: {error}")
 
         problems, warnings = check_clip(
             probe(out), manifest, profile, caption, pick.get("format"), review_result
@@ -215,7 +217,7 @@ def finish_vod(
             problems=problems, warnings=warnings, review=review_result,
         )
         if clip_id is None:
-            results.append({"file": src.name, "skipped": "klippet ändrades under tiden"})
+            results.append({"file": src.name, "skipped": "the clip changed in the meantime"})
             continue
         results.append(
             {"id": clip_id, "file": out.name, "title": title, "caption": caption,

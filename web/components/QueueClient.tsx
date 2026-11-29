@@ -6,12 +6,13 @@ import { usePathname, useRouter } from "next/navigation";
 import { CheckCircle2, Clock, RefreshCw, Upload, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { ClipResultRow, ignoreKey } from "@/components/ClipResultRow";
-import { freePlatforms, type Posting, type PublishRequest } from "@/components/PublishDialog";
+import { freePlatforms, type Posting, PublishFor, type PublishRequest } from "@/components/PublishDialog";
 import { RemoveFromQueue } from "@/components/RemoveFromQueue";
 import { ScheduledList } from "@/components/ScheduledList";
 import { api } from "@/lib/api";
 import { hasCampaign } from "@/lib/campaignName";
 import { pollWhileVisible } from "@/lib/poll";
+import { nextActive } from "@/lib/review";
 import { bySubmitTime, countByStatus, defaultStep, isStep, STEP_STATUSES, stepCount, stepOrder, submitDeadline, type ClipStep } from "@/lib/steps";
 import { cn, SUMMARY_CHANGED } from "@/lib/utils";
 import type {
@@ -27,23 +28,35 @@ import type {
 
 const TABS: Record<ClipStep, { label: string; description: string }> = {
   granska: {
-    label: "Att granska",
-    description: "Alla klipp som väntar på ditt ja eller nej, från alla projekt och egna videor. J och K byter klipp, Y är ja och N är nej.",
+    label: "To review",
+    description: "All clips waiting for your yes or no, from all projects and uploads. J and K switch clips, Y is yes and N is no.",
   },
   posta: {
-    label: "Att posta",
-    description: "Godkända klipp. Tryck Publicera och välj konto, nu eller senare, utkast, direkt eller posta själv.",
+    label: "Ready to post",
+    description: "Approved clips. Press Publish and choose an account, now or later, draft, direct or post yourself.",
   },
   "skicka-in": {
-    label: "Skicka in",
-    description: "Postade klipp. Skicka in länken i Content Rewards inom 30 minuter från att du sparade den.",
+    label: "Submit",
+    description: "Posted clips. Submit the link in Content Rewards within 30 minutes of saving it.",
   },
 };
+
+// Tangenterna i Att granska, på en rad under flikarna.
+const SHORTCUTS: [string, string][] = [
+  ["J/K", "next/previous"],
+  ["Y", "yes"],
+  ["Shift+Y", "yes and publish"],
+  ["N", "no"],
+  ["Space", "play/pause"],
+  ["1–n", "format"],
+  ["E", "edit"],
+  ["C", "copy caption"],
+];
 
 const POLL_MS = 15_000;
 const UPLOAD = "upload";
 const PENDING = ["waiting", "running"];
-const timeText = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit" });
+const timeText = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 /** Besked efter ett steg, fast längst ner, med länk till nästa steg och Ångra. */
 interface Notice {
@@ -51,6 +64,8 @@ interface Notice {
   href?: string;
   linkText?: string;
   undo?: () => Promise<CampaignClip>;
+  /** Publish now: öppna Publicera för klippet direkt efter Ja. */
+  publish?: number;
 }
 
 const back = (clip: CampaignClip, status: CampaignClip["status"]) => () => api.campaign.clips.patch(clip.id, { status });
@@ -58,19 +73,20 @@ const back = (clip: CampaignClip, status: CampaignClip["status"]) => () => api.c
 // Beskedet per stegbyte, som "från>till". Att granska är både renderad och underkand.
 const NOTICES: Record<string, (clip: CampaignClip, name: string) => Notice> = {
   "granska>godkand": (clip, name) => ({
-    text: `Godkänt. ${name} ligger i Att posta.`,
+    text: `Approved. ${name} is in Ready to post.`,
     href: `/queue?tab=posta#klipp-${clip.id}`,
-    linkText: "Öppna Att posta",
+    linkText: "Open Ready to post",
     undo: back(clip, "renderad"),
+    publish: clip.id,
   }),
-  "granska>nekad": (clip, name) => ({ text: `Nekat. ${name} finns under Nekade.`, undo: back(clip, "renderad") }),
+  "granska>nekad": (clip, name) => ({ text: `Rejected. ${name} is under Rejected.`, undo: back(clip, "renderad") }),
   "godkand>postad": (clip) => ({
-    text: "Postat. Skicka in länken i Content Rewards inom 30 minuter.",
+    text: "Posted. Submit the link in Content Rewards within 30 minutes.",
     href: `/queue?tab=skicka-in#klipp-${clip.id}`,
-    linkText: "Öppna Skicka in",
+    linkText: "Open Submit",
   }),
-  "postad>inskickad": () => ({ text: "Inskickat. Fyll i visningarna på Statistik när de kommer.", href: "/log", linkText: "Öppna Statistik" }),
-  "nekad>renderad": (clip, name) => ({ text: `${name} ligger i Att granska igen.`, href: `/queue?tab=granska#klipp-${clip.id}`, linkText: "Visa" }),
+  "postad>inskickad": () => ({ text: "Submitted. Fill in the views on Stats when they come.", href: "/log", linkText: "Open Stats" }),
+  "nekad>renderad": (clip, name) => ({ text: `${name} is in To review again.`, href: `/queue?tab=granska#klipp-${clip.id}`, linkText: "Show" }),
 };
 
 function transition(prev: CampaignClip, next: CampaignClip): string {
@@ -81,7 +97,7 @@ function transition(prev: CampaignClip, next: CampaignClip): string {
 }
 
 const noticeFor = (prev: CampaignClip, next: CampaignClip): Notice | null =>
-  NOTICES[transition(prev, next)]?.(next, next.title || "Klippet") ?? null;
+  NOTICES[transition(prev, next)]?.(next, next.title || "The clip") ?? null;
 
 /** Reglerna för kampanjerna som har klipp att granska, posta eller skicka in. En kampanj som inte går att läsa hoppas över. */
 async function profileDetails(clips: CampaignClip[]): Promise<CampaignProfileDetail[]> {
@@ -111,6 +127,15 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   const [scheduleDone, setScheduleDone] = useState(false);
   const [youtube, setYoutube] = useState<YouTubeStatus | null>(null);
   const [tiktok, setTiktok] = useState<TikTokStatus | null>(null);
+  // Statusanropet misslyckades. Då är läget okänt, inte att inget konto är kopplat.
+  const [tiktokFailed, setTiktokFailed] = useState(false);
+  const tiktokRef = useRef(tiktok);
+  tiktokRef.current = tiktok;
+  // När listan senast lästes, och om senaste läsningen misslyckades.
+  const [lastUpdated, setLastUpdated] = useState<number | null>(null);
+  const [offline, setOffline] = useState(false);
+  // Klippet som har Publicera öppet utan knappen i raden: Publish now och Shift+Y.
+  const [publishId, setPublishId] = useState<number | null>(null);
   const [showRejected, setShowRejected] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [undoing, setUndoing] = useState(false);
@@ -127,6 +152,19 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       .finally(() => setScheduleDone(true));
   }, []);
 
+  const loadTiktok = useCallback(() => {
+    return api.campaign.tiktok
+      .status()
+      .then((status) => {
+        setTiktok(status);
+        setTiktokFailed(false);
+      })
+      .catch(() => {
+        setTiktok(null);
+        setTiktokFailed(true);
+      });
+  }, []);
+
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
@@ -140,17 +178,20 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       setProfiles(profileData);
       setRuns(runData);
       setError(null);
+      setLastUpdated(Date.now());
+      setOffline(false);
       profileDetails(clipData).then(setDetails).catch(() => {});
       loadSchedule();
       // Kontonas namn i schemat och valen i Publicera.
       api.campaign.youtube.status().then(setYoutube).catch(() => setYoutube(null));
-      api.campaign.tiktok.status().then(setTiktok).catch(() => setTiktok(null));
+      loadTiktok();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Kunde inte hämta klippen");
+      setError(err instanceof Error ? err.message : "Could not load the clips");
+      setOffline(true);
     } finally {
       setRefreshing(false);
     }
-  }, [loadSchedule]);
+  }, [loadSchedule, loadTiktok]);
 
   useEffect(() => {
     load();
@@ -162,9 +203,18 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     const same = <T,>(next: T) => (prev: T) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     return pollWhileVisible(() => {
       api.campaign.schedule.list().then((next) => setSchedule(same<ScheduledPost[] | null>(next))).catch(() => {});
-      api.campaign.clips.list().then((next) => setClips(same<CampaignClip[] | null>(next))).catch(() => {});
+      api.campaign.clips
+        .list()
+        .then((next) => {
+          setClips(same<CampaignClip[] | null>(next));
+          setLastUpdated(Date.now());
+          setOffline(false);
+          // Första läsningen av TikTok-kontot misslyckades: fråga igen nu när servern svarar.
+          if (!tiktokRef.current) loadTiktok();
+        })
+        .catch(() => setOffline(true));
     }, POLL_MS);
-  }, []);
+  }, [loadTiktok]);
 
   const counts = useMemo(() => countByStatus(clips ?? []), [clips]);
   const order = stepOrder(counts);
@@ -197,6 +247,12 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     const prev = clips?.find((c) => c.id === updated.id);
     setClips((list) => list?.map((c) => (c.id === updated.id ? updated : c)) ?? null);
     if (prev && prev.status !== updated.status) {
+      // Ja eller Nej i Att granska: nästa klipp blir aktivt, så att nästa tangent gäller det.
+      if (ids.current.includes(updated.id) && !STEP_STATUSES.granska.includes(updated.status)) {
+        const next = nextActive(ids.current, updated.id);
+        setActiveId(next);
+        if (next != null) setTimeout(() => document.getElementById(`klipp-${next}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50);
+      }
       setUndoError(null);
       setNotice(noticeFor(prev, updated));
       window.dispatchEvent(new Event(SUMMARY_CHANGED)); // siffrorna i menyn
@@ -209,9 +265,9 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     setClips((list) => list?.map((c) => (c.id === clip.id ? clip : c)) ?? null);
     window.dispatchEvent(new Event(SUMMARY_CHANGED));
     setUndoError(null);
-    const done = clip.status === "postad_utan_lank" ? "markerat som postat" : "borttaget från Att posta";
+    const done = clip.status === "postad_utan_lank" ? "marked as posted" : "removed from Ready to post";
     setNotice({
-      text: `${clip.title || "Klippet"} är ${done}.${cancelled > 0 ? " Den schemalagda uppladdningen är avbruten och startar inte igen vid Ångra." : ""}`,
+      text: `${clip.title || "The clip"} is ${done}.${cancelled > 0 ? " The scheduled upload is cancelled and does not start again on Undo." : ""}`,
       undo: () => api.campaign.clips.patch(clip.id, { status: "godkand" }),
     });
     if (cancelled > 0) loadSchedule();
@@ -223,11 +279,16 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     try {
       const restored = await notice.undo();
       setClips((list) => list?.map((c) => (c.id === restored.id ? restored : c)) ?? null);
+      // Tillbaka i Att granska: klippet blir aktivt igen, så att nästa tangent gäller det.
+      if (tab === "granska" && STEP_STATUSES.granska.includes(restored.status)) {
+        setActiveId(restored.id);
+        setTimeout(() => document.getElementById(`klipp-${restored.id}`)?.scrollIntoView({ block: "start", behavior: "smooth" }), 50);
+      }
       window.dispatchEvent(new Event(SUMMARY_CHANGED));
       setNotice(null);
       setUndoError(null);
     } catch (err) {
-      setUndoError(err instanceof Error ? err.message : "Det gick inte att ångra");
+      setUndoError(err instanceof Error ? err.message : "Could not undo");
     } finally {
       setUndoing(false);
     }
@@ -238,7 +299,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     return runs.filter((r) => r.vod_id === clip.vod_id && r.profile === clip.profile).sort((a, b) => b.run_id - a.run_id)[0];
   }
   function sourceFor(clip: CampaignClip) {
-    if (clip.vod_id === UPLOAD) return { label: "Egen video", href: "/uploads" };
+    if (clip.vod_id === UPLOAD) return { label: "Own video", href: "/uploads" };
     const run = runFor(clip);
     return run ? { label: run.title || `VOD ${clip.vod_id}`, href: `/runs/${run.run_id}` } : undefined;
   }
@@ -249,10 +310,13 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     window.dispatchEvent(new Event(SUMMARY_CHANGED));
   }, [loadSchedule]);
   const onRequestDone = useCallback(() => setRequest(null), []);
-  const postingFor = (clip: CampaignClip): Posting => ({
-    pending: (schedule ?? []).filter((p) => p.clip_id === clip.id && PENDING.includes(p.status)),
+  const pendingFor = (clip: CampaignClip) => (schedule ?? []).filter((p) => p.clip_id === clip.id && PENDING.includes(p.status));
+  const postingFor = (clip: CampaignClip, pending = pendingFor(clip)): Posting => ({
+    pending,
     youtube,
     tiktok,
+    tiktokFailed,
+    onRetryTikTok: loadTiktok,
     campaign: details.find((d) => d.name === clip.profile) ?? null,
     request,
     onRequestDone,
@@ -303,30 +367,54 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  // Att granska: första klippet är aktivt när listan har kommit, så att Y fungerar direkt.
+  const firstId = ids.current[0];
+  const activeShown = activeId != null && ids.current.includes(activeId);
+  useEffect(() => {
+    if (!activeShown && firstId != null) setActiveId(firstId);
+  }, [activeShown, firstId]);
+
+  const publishClip = publishId != null ? clips?.find((c) => c.id === publishId && c.status === "godkand") : undefined;
+
   const minutesLeft = deadline != null ? Math.ceil((deadline - now) / 60_000) : null;
-  const row = (clip: CampaignClip) => (
-    <ClipResultRow
-      // Ny nyckel när servern har sparat, så att fälten visar det sparade.
-      key={`${clip.id}-${clip.updated}`}
-      clip={clip}
-      formats={profiles.find((p) => p.name === clip.profile)?.formats ?? []}
-      runId={runFor(clip)?.run_id}
-      source={sourceFor(clip)}
-      active={tab === "granska" && clip.id === activeId}
-      onUpdate={handleUpdate}
-      onReload={load}
-      posting={postingFor(clip)}
-      approvedAction={
-        clip.status === "godkand" ? (
-          <RemoveFromQueue
-            clip={clip}
-            pending={(schedule ?? []).filter((p) => p.clip_id === clip.id && PENDING.includes(p.status))}
-            onRemoved={handleRemoved}
-          />
-        ) : undefined
-      }
-    />
-  );
+  const row = (clip: CampaignClip) => {
+    const pending = pendingFor(clip);
+    return (
+      <ClipResultRow
+        // Samma rad när servern har sparat, så att videon och öppna fönster står kvar. Raden följer det sparade själv.
+        key={clip.id}
+        clip={clip}
+        formats={profiles.find((p) => p.name === clip.profile)?.formats ?? []}
+        runId={runFor(clip)?.run_id}
+        source={sourceFor(clip)}
+        active={tab === "granska" && clip.id === activeId}
+        onUpdate={handleUpdate}
+        onReload={load}
+        onPublish={(c) => setPublishId(c.id)}
+        posting={postingFor(clip, pending)}
+        approvedAction={
+          clip.status === "godkand" ? (
+            <RemoveFromQueue
+              clip={clip}
+              action="remove"
+              pending={pending}
+              onRemoved={handleRemoved}
+            />
+          ) : undefined
+        }
+        moreAction={
+          clip.status === "godkand" ? (
+            <RemoveFromQueue
+              clip={clip}
+              action="posted"
+              pending={pending}
+              onRemoved={handleRemoved}
+            />
+          ) : undefined
+        }
+      />
+    );
+  };
 
   const empty = (text: ReactNode) => (
     <div className="mt-4 rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted-foreground">{text}</div>
@@ -337,23 +425,28 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     <main className="w-full max-w-[1180px] px-4 py-6 pb-28 sm:px-6 md:px-11 md:py-9">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight">Klippen</h1>
-          <p className="mt-1.5 text-muted-foreground">Granska, posta och skicka in klippen från alla projekt och egna videor.</p>
+          <h1 className="text-3xl font-bold tracking-tight">Clips</h1>
+          <p className="mt-1.5 text-muted-foreground">Review, post and submit the clips from all projects and uploads.</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {offline && lastUpdated != null && (
+            <span role="status" className="text-xs text-warn tabular-nums">
+              Last updated {timeText.format(lastUpdated)} · offline
+            </span>
+          )}
           {/* Egna videor finns inte i menyn. Härifrån når Robin sidan där han lägger in ett eget klipp. */}
           <Link href="/uploads" className={buttonVariants({ variant: "outline" })}>
             <Upload aria-hidden />
-            Lägg in eget klipp
+            Add own clip
           </Link>
           <Button variant="outline" onClick={load} disabled={refreshing}>
             <RefreshCw className={refreshing ? "animate-spin" : undefined} aria-hidden />
-            Uppdatera
+            Refresh
           </Button>
         </div>
       </div>
 
-      <div role="tablist" aria-label="Steg" className="mt-6 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
+      <div role="tablist" aria-label="Steps" className="mt-6 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
         {order.map((step) => {
           const n = stepCount(counts, step);
           return (
@@ -385,6 +478,15 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
         })}
       </div>
       <p className="mt-3 text-sm text-muted-foreground">{TABS[tab].description}</p>
+      {tab === "granska" && !showRejected && (
+        <p aria-label="Keyboard shortcuts" className="mt-1.5 hidden flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground sm:flex">
+          {SHORTCUTS.map(([keys, what]) => (
+            <span key={keys}>
+              <kbd className="rounded border border-line bg-panel px-1 font-sans text-foreground">{keys}</kbd> {what}
+            </span>
+          ))}
+        </p>
+      )}
 
       {error && (
         <div
@@ -393,15 +495,15 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
         >
           <span>{error}</span>
           <Button size="sm" variant="outline" onClick={load}>
-            Försök igen
+            Try again
           </Button>
         </div>
       )}
 
-      {clips === null && !error && <p className="mt-6 text-sm text-muted-foreground">Hämtar klipp…</p>}
+      {clips === null && !error && <p className="mt-6 text-sm text-muted-foreground">Loading clips…</p>}
 
       {clips && tab === "granska" && (
-        <div role="group" aria-label="Visa" className="mt-4 inline-flex overflow-hidden rounded-lg border border-line text-sm">
+        <div role="group" aria-label="Show" className="mt-4 inline-flex overflow-hidden rounded-lg border border-line text-sm">
           {[false, true].map((rej) => (
             <button
               key={String(rej)}
@@ -410,7 +512,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
               onClick={() => setShowRejected(rej)}
               className="px-3 py-1.5 text-muted-foreground hover:text-foreground aria-pressed:bg-panel aria-pressed:text-foreground"
             >
-              {rej ? `Nekade (${rejected.length})` : `Att granska (${list("granska").length})`}
+              {rej ? `Rejected (${rejected.length})` : `To review (${list("granska").length})`}
             </button>
           ))}
         </div>
@@ -419,7 +521,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       {clips && tab === "skicka-in" && deadline != null && (
         <p className="mt-4 flex items-center gap-2 rounded-lg border border-violet-500/30 bg-violet-500/10 px-3 py-2 text-sm text-violet-100">
           <Clock className="size-4 shrink-0" aria-hidden />
-          Första länken ska vara inskickad före kl. {timeText.format(deadline)} ({minutesLeft} min kvar).
+          The first link must be submitted before {timeText.format(deadline)} ({minutesLeft} min left).
         </p>
       )}
 
@@ -435,22 +537,22 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
 
       {clips &&
         (visible.length > 0 ? (
-          <section aria-label={showRejected ? "Nekade" : TABS[tab].label} className="mt-2">
+          <section aria-label={showRejected ? "Rejected" : TABS[tab].label} className="mt-2">
             {visible.map(row)}
           </section>
         ) : tab === "granska" ? (
           empty(
             showRejected ? (
-              "Inga nekade klipp."
+              "No rejected clips."
             ) : (
               <>
-                Inga klipp att granska. Hämta klipp från en stream på{" "}
+                No clips to review. Get clips from a stream on{" "}
                 <Link href="/" className={linkClass}>
-                  Hem
+                  Home
                 </Link>{" "}
-                eller ladda upp en{" "}
+                or upload your{" "}
                 <Link href="/uploads" className={linkClass}>
-                  egen video
+                  own video
                 </Link>
                 .
               </>
@@ -459,19 +561,19 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
         ) : tab === "posta" ? (
           empty(
             <>
-              Inget att posta just nu. Klipp du säger ja till under{" "}
+              Nothing to post right now. Clips you say yes to under{" "}
               <button type="button" className={linkClass} onClick={() => openTab("granska")}>
-                Att granska
+                To review
               </button>{" "}
-              hamnar här.
+              end up here.
             </>
           )
         ) : (
           empty(
             <>
-              Inget att skicka in. Inskickade klipp följer du på{" "}
+              Nothing to submit. You follow submitted clips on{" "}
               <Link href="/log" className={linkClass}>
-                Statistik
+                Stats
               </Link>
               .
             </>
@@ -481,16 +583,21 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       {clips && tab === "posta" && morePlatforms.length > 0 && (
         <details className="mt-8 rounded-2xl border border-line px-4 py-3">
           <summary className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
-            Inskickade klipp som kan postas på fler plattformar ({morePlatforms.length})
+            Submitted clips that can be posted on more platforms ({morePlatforms.length})
           </summary>
           {morePlatforms.map(row)}
         </details>
       )}
 
+      {publishClip && (
+        <PublishFor clip={publishClip} posting={postingFor(publishClip)} onUpdate={handleUpdate} onClose={() => setPublishId(null)} />
+      )}
+
       {notice && (
         <div
           role="status"
-          className="fixed inset-x-3 bottom-3 z-40 mx-auto flex max-w-xl flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[#174a2a] bg-[#0d1a12] px-4 py-3 text-sm shadow-lg md:left-[calc(220px+1.5rem)]"
+          // Nere till höger och smal på stor skärm. På mobil överst, så att den inte täcker videons tidslinje.
+          className="fixed inset-x-3 bottom-3 z-40 max-sm:top-16 max-sm:bottom-auto flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-[#174a2a] bg-[#0d1a12] px-4 py-3 text-sm shadow-lg sm:left-auto sm:w-[26rem]"
         >
           <CheckCircle2 className="size-4 shrink-0 text-good" aria-hidden />
           {/* basis-48: på smal skärm hamnar knapparna på en egen rad, i stället för att texten blir en smal spalt. */}
@@ -501,12 +608,23 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
                 {notice.linkText}
               </Link>
             )}
-            {notice.undo && (
-              <Button size="sm" variant="outline" disabled={undoing} onClick={undo}>
-                Ångra
+            {notice.publish != null && clips?.some((c) => c.id === notice.publish && c.status === "godkand") && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setPublishId(notice.publish!);
+                  setNotice(null);
+                }}
+              >
+                Publish now
               </Button>
             )}
-            <Button size="icon-sm" variant="ghost" aria-label="Stäng" onClick={() => setNotice(null)}>
+            {notice.undo && (
+              <Button size="sm" variant="outline" disabled={undoing} onClick={undo}>
+                Undo
+              </Button>
+            )}
+            <Button size="icon-sm" variant="ghost" aria-label="Close" onClick={() => setNotice(null)}>
               <X aria-hidden />
             </Button>
           </span>

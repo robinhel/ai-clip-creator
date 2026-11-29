@@ -1,20 +1,35 @@
-"""Virala klipp: hitta var i streamerns VOD ett viralt klipp kommer ifrån och jämför med appens egna klipp.
+"""Virala klipp: andras klipp som gick bättre än vanligt, så att appen lär sig vad som fungerar, och var i
+streamerns VOD ett viralt klipp kommer ifrån jämfört med appens egna klipp.
 
 Andras klipp analyseras bara. Inget här postar eller renderar något från dem.
 
-Källor: en mp4-fil, en mapp med mp4-filer, en Content Rewards-kampanjlänk (kampanjens toppklipp) eller en annan
-länk (TikTok, Instagram, YouTube via yt-dlp). Varje klipp sparas i work/<VOD>/viral/<id>/ med video, meta.json
-(källa, länk, visningar, datum) och transcript.json, så att en ny körning inte hämtar eller transkriberar igen.
+Smaken (collect, add_link): två källor hämtas av collect(profil): kanalens Twitch-klipp (Helix) och kampanjens
+bästa klipp på Content Rewards (via examples.fetch). Robin kan också lägga till en egen länk med add_link; bara då
+hämtas något från TikTok eller Instagram, med yt-dlp, och videon raderas direkt efter mätningen.
+Avvikare: visningar per dag delat med medianen av visningar per dag i samma källa. Bara klipp med datum räknas,
+och bara klipp med minst MIN_VIEWS visningar får ett avvikartal.
+Listan sparas i klippdata/viral/<profil>.json.
+
+Platsen i VOD:en (run, `viral vod`): källor är en mp4-fil, en mapp med mp4-filer, en .txt-lista, en Content
+Rewards-kampanjlänk (kampanjens toppklipp) eller en annan länk (TikTok, Instagram, YouTube via yt-dlp). Varje klipp
+sparas i work/<VOD>/viral/<id>/ med video, meta.json (källa, länk, visningar, datum) och transcript.json, så att en
+ny körning inte hämtar eller transkriberar igen.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import re
 import shutil
+import statistics
+import tempfile
+import threading
 from collections.abc import Callable
-from datetime import UTC, datetime
+from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 from difflib import SequenceMatcher
 from pathlib import Path
 from urllib.parse import urlparse
@@ -22,18 +37,287 @@ from urllib.parse import urlparse
 import httpx
 import yaml
 
+from clipsmith.config.loaders import load_secrets
 from clipsmith.models.transcript import Transcript, Word
+from clipsmith.twitch.client import TwitchClient
 
-from . import examples
+from . import examples, locate
+from .config import load_settings
 from .facit import compare
 from .media import probe
+from .profile import Profile, load_profile
 from .workflow import load_picks
+
+log = logging.getLogger(__name__)
+
+TIKTOK_ID = re.compile(r"tiktok\.com/.*/video/(\d+)")
+DAY_S = 86400
+TWITCH_DAYS = 60  # VOD:er försvinner efter 7–60 dagar; äldre klipp går inte att hitta i strömmen
+MIN_VIEWS = 1000  # färre visningar än så räknas inte som avvikare (Robins val), men ingår i medianen
+# fält som en ny hämtning inte vet något om och som ska följa med från den sparade listan
+KEEP = ("measured", "taste")
+# fält som följer med från den sparade listan när den nya hämtningen saknar värde (CR-klippens plats)
+KEEP_IF_MISSING = ("location",)
+LINK_HOSTS = ("tiktok.com", "instagram.com", "youtube.com", "youtu.be")
+MAX_BYTES = 200 * 1024 * 1024  # yt-dlp hämtar inte större filer
+# en läs-ändra-skriv av listan i taget (collect, add_link och taste.analyse). Låset gäller bara inom
+# serverns process; CLI:t i en annan process skyddas inte av det.
+LOCK = threading.Lock()
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _profile(profile: Profile | str) -> Profile:
+    if isinstance(profile, Profile):
+        return profile
+    return load_profile(profile, load_settings().profiles_dir)
+
+
+def _path(profile: Profile | str) -> Path:
+    name = profile.name if isinstance(profile, Profile) else str(profile)
+    return load_settings().data_dir / "viral" / f"{name}.json"
+
+
+def load(profile: Profile | str) -> list[dict]:
+    path = _path(profile)
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def save(profile: Profile | str, clips: list[dict]) -> None:
+    path = _path(profile)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")  # ingen läser en halvskriven lista
+    tmp.write_text(json.dumps(clips, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _clip(url: str, views: int, posted: datetime | None, **fields) -> dict:
+    """Ett klipp i listans form. fields har source och det källan vet utöver url, visningar och datum."""
+    age_days = max((_now() - posted).total_seconds() / DAY_S, 1.0) if posted else None
+    return {
+        "id": url,
+        "url": url,
+        "video_url": None,
+        "title": "",
+        "creator": None,
+        "views": views,
+        "posted_at": posted.isoformat() if posted else None,
+        "views_per_day": views / age_days if age_days else None,
+        "outlier": None,
+        "duration": None,
+        "location": None,
+        "measured": False,
+        **fields,
+    }
+
+
+def _twitch(profile: Profile) -> list[dict]:
+    """Kanalens klipp ur Helix. Tom lista utan nycklar och vid fel."""
+    secrets = load_secrets()
+    if not (secrets.twitch_client_id and secrets.twitch_client_secret):
+        log.warning(
+            "TWITCH_CLIENT_ID or TWITCH_CLIENT_SECRET is missing: no Twitch clips for %s",
+            profile.name,
+        )
+        return []
+    try:
+        with TwitchClient(secrets.twitch_client_id, secrets.twitch_client_secret) as client:
+            raw = client.get_clips(
+                client.get_user_id(profile.streamer.lower()),
+                started_at=_now() - timedelta(days=TWITCH_DAYS),
+                ended_at=_now(),  # utan ended_at ger Helix bara en vecka
+            )
+    except (
+        Exception
+    ) as error:  # nätverk, nycklar, kanalen finns inte: insamlingen går vidare utan Twitch
+        log.warning(
+            "Twitch Helix did not answer (%s): no Twitch clips for %s",
+            type(error).__name__,
+            profile.name,
+        )
+        return []
+    return [
+        _clip(
+            c.url,
+            c.view_count,
+            datetime.fromisoformat(c.created_at.replace("Z", "+00:00")),
+            source="twitch",
+            id=c.id,
+            title=c.title,
+            creator=c.creator_name,
+            duration=c.duration,
+            location=locate.from_twitch(asdict(c)),
+        )
+        for c in raw
+    ]
+
+
+def _tiktok_posted(url: str | None) -> datetime | None:
+    """Postdatumet ur ett TikTok-id: de övre bitarna är unix-sekunder."""
+    match = TIKTOK_ID.search(url or "")
+    return datetime.fromtimestamp(int(match[1]) >> 32, UTC) if match else None
+
+
+def _content_rewards(profile: Profile) -> list[dict]:
+    """Kampanjens bästa klipp på Content Rewards. Tom lista utan länk och när sidan inte går att läsa."""
+    url = profile.content_rewards_url
+    if not url:
+        return []
+    try:
+        data = examples.fetch(url)
+    except RuntimeError as error:
+        log.warning("Content Rewards: no clips for %s: %s", profile.name, error)
+        return []
+    return [
+        _clip(
+            c["post_url"] or c["video_url"],
+            c["views"],
+            _tiktok_posted(c["post_url"]),
+            source="content_rewards",
+            video_url=c["video_url"],
+            title=c["title"],
+            creator=c["name"],
+        )
+        for c in data["clips"]
+        if c.get("post_url") or c.get("video_url")
+    ]
+
+
+def _set_outliers(clips: list[dict], compared: list[dict]) -> None:
+    """Avvikartalet: visningar per dag delat med medianen i compared. None utan datum och under MIN_VIEWS
+    visningar; de klippen räknas ändå in i medianen, som ska visa det vanliga."""
+    rates = [c["views_per_day"] for c in compared if c.get("views_per_day") is not None]
+    median = statistics.median(rates) if rates else 0
+    for c in clips:
+        rate = c.get("views_per_day")
+        counts = median and (c.get("views") or 0) >= MIN_VIEWS
+        c["outlier"] = rate / median if rate is not None and counts else None
+
+
+def _with_outliers(clips: list[dict]) -> list[dict]:
+    """Räkna avvikare och sortera med de största först, klipp utan avvikartal sist.
+
+    Twitch och Content Rewards jämförs inom sin källa, egna länkar med alla klipp i listan."""
+    for source in {c["source"] for c in clips}:
+        group = [c for c in clips if c["source"] == source]
+        _set_outliers(group, clips if source == "link" else group)
+    return sorted(
+        clips, key=lambda c: c["outlier"] if c["outlier"] is not None else -1, reverse=True
+    )
+
+
+def collect(profile: Profile | str, viral_dir: Path | None = None) -> list[dict]:
+    """Hämta Twitch- och Content Rewards-klippen, räkna avvikare och spara. Länkar och mätningar behålls.
+
+    Med viral_dir är första argumentet en källa till viral vod (fil, mapp, .txt-lista eller länk), och klippen
+    hämtas dit i stället (_collect_source)."""
+    if viral_dir is not None:
+        return _collect_source(str(profile), viral_dir)
+    profile = _profile(profile)
+    fresh = _twitch(profile) + _content_rewards(profile)
+    with LOCK:
+        old = {c["id"]: c for c in load(profile)}
+        for clip in fresh:
+            _keep(clip, old.get(clip["id"], {}))
+        links = [c for c in old.values() if c.get("source") == "link"]
+        clips = _with_outliers(fresh + links)
+        save(profile, clips)
+    return clips
+
+
+def _keep(clip: dict, saved: dict) -> None:
+    """Ta med det som bara den sparade listan vet: mätningen, och platsen när den nya saknar plats."""
+    clip.update({key: saved[key] for key in KEEP if key in saved})
+    clip.update({key: saved[key] for key in KEEP_IF_MISSING if clip.get(key) is None and saved.get(key)})
+
+
+def _posted(info: dict) -> datetime | None:
+    if info.get("timestamp"):
+        return datetime.fromtimestamp(info["timestamp"], UTC)
+    if info.get("upload_date"):
+        return datetime.strptime(info["upload_date"], "%Y%m%d").replace(tzinfo=UTC)
+    return None
+
+
+def add_link(profile: Profile | str, url: str, views: int | None = None) -> dict:
+    """Lägg till ett klipp från en länk som Robin ger: hämta fakta och video med yt-dlp, mät klippet, leta
+    stället i strömmen och radera videon. views ersätter visningarna från sidan."""
+    check_link(url)
+    from .taste import measure
+
+    with (
+        tempfile.TemporaryDirectory() as tmp
+    ):  # videon raderas med mappen, även när mätningen misslyckas
+        info, video = _download(url, tmp)
+        taste = measure(video)
+        place = locate.try_locate({"id": url, "path": video, "duration": info.get("duration")})
+    count = views if views is not None else int(info.get("view_count") or 0)
+    clip = _clip(
+        url,
+        count,
+        _posted(info),
+        source="link",
+        title=info.get("title") or "",
+        creator=info.get("uploader"),
+        duration=info.get("duration"),
+        location=place,
+        measured=True,
+        taste=taste,
+    )
+    with LOCK:
+        clips = _with_outliers([c for c in load(profile) if c["id"] != url] + [clip])
+        save(profile, clips)
+    return clip
+
+
+def check_link(url: str) -> None:
+    """Bara https-länkar till TikTok, Instagram och YouTube, med underdomäner. Annars ValueError."""
+    if not _allowed_link(urlparse(url)):
+        raise ValueError("The link must be an https link to TikTok, Instagram or YouTube.")
+
+
+def _allowed_link(parts) -> bool:
+    if parts.scheme != "https":
+        return False
+    host = (parts.hostname or "").lower()
+    return host in LINK_HOSTS or host.endswith(tuple(f".{allowed}" for allowed in LINK_HOSTS))
+
+
+def _download(url: str, folder: str) -> tuple[dict, str]:
+    """Fakta och video med yt-dlp: fakta först, så att en spellista nekas innan något hämtas."""
+    import yt_dlp
+    from yt_dlp.utils import DownloadError
+
+    opts = {
+        "outtmpl": f"{folder}/%(id)s.%(ext)s",
+        "quiet": True,
+        "noplaylist": True,
+        "extract_flat": "in_playlist",  # kanaler och spellistor nekas utan att varje video hämtas
+        "max_filesize": MAX_BYTES,
+    }
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+            if info.get("_type") in ("playlist", "multi_video"):
+                raise ValueError("The link is a playlist. Add one video at a time.")
+            info = ydl.process_ie_result(info, download=True)
+            video = ydl.prepare_filename(info)
+    except DownloadError as error:
+        raise RuntimeError(f"Could not download the video from the link: {error}") from error
+    if not Path(video).exists():
+        raise RuntimeError("The video was not downloaded. It may be larger than 200 MB.")
+    return info, video
+
+
+# Platsen i VOD:en: `python -m campaign viral vod <VOD> <källor>` (run)
 
 MIN_WORDS = 6  # så många ord i rad krävs för en bit; fyra-fem ord i rad finns i varje lång stream
 GAP = 2  # så många felhörda eller extra ord i rad hoppas över utan att biten delas
 MIN_SHARE = 0.4  # minst så stor del av klippets ord ska stämma; annars är det en annan stream med en vanlig fras
 MAX_S = 600  # längre klipp än 10 minuter är inga korta klipp och transkriberas inte
-MAX_BYTES = 300_000_000  # största fil som hämtas
+VOD_MAX_BYTES = 300_000_000  # största fil som viral vod hämtar
 Transcribe = Callable[[Path, Path], Transcript]
 
 
@@ -248,8 +532,8 @@ def _local(path: Path, viral_dir: Path) -> list[dict]:
     return clips
 
 
-def _download(url: str, file: Path) -> None:
-    """Hämta en mp4 från Content Rewards CDN. Avbryter över MAX_BYTES."""
+def _download_cdn(url: str, file: Path) -> None:
+    """Hämta en mp4 från Content Rewards CDN. Avbryter över VOD_MAX_BYTES."""
     size = 0
     try:
         with examples.http_client() as http, http.stream("GET", url) as response:
@@ -258,7 +542,7 @@ def _download(url: str, file: Path) -> None:
             with file.open("wb") as out:
                 for chunk in response.iter_bytes():
                     size += len(chunk)
-                    if size > MAX_BYTES:
+                    if size > VOD_MAX_BYTES:
                         raise DownloadFailed("filen är större än 300 MB.")
                     out.write(chunk)
     except (httpx.HTTPError, DownloadFailed) as error:
@@ -268,7 +552,7 @@ def _download(url: str, file: Path) -> None:
         raise DownloadFailed(f"nätverksfel ({type(error).__name__}).") from error
 
 
-def _content_rewards(url: str, viral_dir: Path) -> list[dict]:
+def _content_rewards_vod(url: str, viral_dir: Path) -> list[dict]:
     try:
         found = examples.fetch(url)["clips"]
     except RuntimeError as error:
@@ -294,7 +578,7 @@ def _content_rewards(url: str, viral_dir: Path) -> list[dict]:
             folder.mkdir(parents=True, exist_ok=True)
             print(f"  hämtar {_clean(clip['post_url'] or clip['video_url'])}", flush=True)
             try:
-                _download(clip["video_url"], folder / "video.mp4")
+                _download_cdn(clip["video_url"], folder / "video.mp4")
             except DownloadFailed as error:
                 print(f"  Kunde inte hämta klippet, hoppar över det: {error}", flush=True)
                 continue
@@ -333,7 +617,7 @@ def _ytdlp(url: str, viral_dir: Path) -> list[dict]:
         "noprogress": True,
         "noplaylist": True,
         "logger": _Silent(),  # felet blir en kort rad från oss i stället
-        "max_filesize": MAX_BYTES,
+        "max_filesize": VOD_MAX_BYTES,
         "match_filter": yt_dlp.utils.match_filter_func(f"duration <? {MAX_S}"),
     }
     print(f"  hämtar {_clean(url)}", flush=True)
@@ -373,11 +657,11 @@ def _ytdlp(url: str, viral_dir: Path) -> list[dict]:
     ]
 
 
-def collect(source: str, viral_dir: Path) -> list[dict]:
+def _collect_source(source: str, viral_dir: Path) -> list[dict]:
     """Klippen från en källa, hämtade till viral_dir. Redan hämtade klipp hämtas inte igen."""
     if source.startswith(("http://", "https://")):
         if urlparse(source).hostname in examples.HOSTS:
-            return _content_rewards(source, viral_dir)
+            return _content_rewards_vod(source, viral_dir)
         return _ytdlp(source, viral_dir)
     path = Path(source)
     if not path.exists():
@@ -391,7 +675,7 @@ def collect(source: str, viral_dir: Path) -> list[dict]:
                 print(f"  Hoppar över {_clean(line)}: en .txt-lista i en .txt-lista läses inte.", flush=True)
                 continue
             try:
-                clips += collect(line, viral_dir)
+                clips += _collect_source(line, viral_dir)
             except (DownloadFailed, SystemExit) as error:  # SystemExit: sökvägen finns inte
                 print(f"  Kunde inte hämta {_clean(line)}, hoppar över den: {error}", flush=True)
         return clips
@@ -416,7 +700,7 @@ def run(vod_id: str, sources: list[str], work_dir: Path, transcribe: Transcribe)
 
     for source in sources:
         try:
-            clips = collect(source, viral_dir)
+            clips = _collect_source(source, viral_dir)
         except DownloadFailed as error:
             print(f"  Kunde inte hämta {_clean(source)}, hoppar över den: {error}", flush=True)
             continue
@@ -428,7 +712,7 @@ def run(vod_id: str, sources: list[str], work_dir: Path, transcribe: Transcribe)
             try:
                 seconds = probe(mp4)["duration"]
             except RuntimeError as error:  # TikTok-bildspel kommer som mp3 eller m4a
-                if "ingen videoström" not in str(error):
+                if "no video stream" not in str(error):  # campaign/media.py:s text
                     raise
                 print(
                     f"  {clip['dir'].name}: hoppar över, filen har ingen video (bildspel eller bara ljud).",
