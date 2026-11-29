@@ -73,6 +73,7 @@ CAPTION_MEASURED = {True: 0.70, False: 0.97}
 # captions.highlight: bitens längsta ord får färgen. Ordet behöver så många bokstäver, och fler när det står
 # ensamt i biten: med ett ord i taget skulle annars nästan varje ord få färg.
 HIGHLIGHT_MIN_CHARS, HIGHLIGHT_ALONE_CHARS = 3, 6
+HIGHLIGHT_COLOUR = "0xFFE600"  # gult
 CAPTION_FONT = finish.HOOK_FONTS["sans"]
 
 Piece = tuple[float, float]
@@ -279,9 +280,34 @@ def _caption_top(position: str, height: int, start: float, room: _Room) -> int:
     return top
 
 
+def _key_row(lines: list[str], chunk: dict) -> tuple[int, int] | None:
+    """Raden med bitens nyckelord och ordets plats på raden. None: biten har inget nyckelord, eller ett ord
+    är delat över två rader, så att orden inte går att räkna."""
+    at = chunk["highlight"]
+    if at is None or sum(len(line.split()) for line in lines) != len(chunk["text"].split()):
+        return None
+    for row, line in enumerate(lines):
+        if at < len(line.split()):
+            return row, at
+        at -= len(line.split())
+    return None
+
+
+def _runs(line: str, key: int | None, px: Callable[[str], float]) -> list[tuple[str, str, str]]:
+    """Radens delar att rita: (text, x, färg). Utan nyckelord ritas raden hel och centrerad. Med nyckelord ritas
+    den ord för ord från radens vänsterkant enligt breddtabellen, så att orden står som i den hela raden, och
+    ordet på plats key får färgen."""
+    if key is None:
+        return [(line, "(w-text_w)/2", "white")]
+    words = line.split()
+    left = (WIDTH - px(line)) / 2
+    return [(word, f"{left + (px(' '.join(words[:i]) + ' ') if i else 0):.1f}",
+             HIGHLIGHT_COLOUR if i == key else "white") for i, word in enumerate(words)]
+
+
 def _caption_draws(chunks: list[dict], mall: Mall, room: _Room) -> list[str]:
-    """Ett drawtext per rad och bit. Raden ställs på sin baslinje (y_align), så att texten inte hoppar i höjd
-    mellan bitar med och utan höga tecken."""
+    """Ett drawtext per rad och bit (per ord på raden med nyckelordet). Raden ställs på sin baslinje (y_align),
+    så att texten inte hoppar i höjd mellan bitar med och utan höga tecken."""
     captions = _part(mall, "captions")
     draws = []
     for chunk in chunks:
@@ -289,13 +315,18 @@ def _caption_draws(chunks: list[dict], mall: Mall, room: _Room) -> list[str]:
         line_h = int(size * CAPTION_LINE)
         height = int(size * (CAPTION_ASCENT + CAPTION_DESCENT)) + (len(lines) - 1) * line_h
         top = _caption_top(captions["position"], height, chunk["start"], room)
-        shown = f"enable='gte(t,{chunk['start']:.3f})*lt(t,{chunk['end']:.3f})'"
-        draws += [
-            f"drawtext=fontfile='{finish._esc(str(CAPTION_FONT))}':expansion=none:text={finish._hook_esc(line)}:"
-            f"x=(w-text_w)/2:y={top + int(size * CAPTION_ASCENT) + i * line_h}:y_align=baseline:fontsize={size}:"
-            f"fontcolor=white:borderw={max(4, size // 12)}:bordercolor=black:{shown}"
-            for i, line in enumerate(lines)
-        ]
+        key = _key_row(lines, chunk)
+        look = (f"fontfile='{finish._esc(str(CAPTION_FONT))}':expansion=none:y_align=baseline:fontsize={size}:"
+                f"borderw={max(4, size // 12)}:bordercolor=black:"
+                f"enable='gte(t,{chunk['start']:.3f})*lt(t,{chunk['end']:.3f})'")
+
+        def px(text: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
+            return finish._line_px(text, [CAPTION_FONT.name]) * scale
+
+        for row, line in enumerate(lines):
+            y = top + int(size * CAPTION_ASCENT) + row * line_h
+            draws += [f"drawtext=text={finish._hook_esc(text)}:x={x}:y={y}:fontcolor={colour}:{look}"
+                      for text, x, colour in _runs(line, key[1] if key and key[0] == row else None, px)]
     return draws
 
 
