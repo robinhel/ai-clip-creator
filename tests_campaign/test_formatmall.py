@@ -1,5 +1,5 @@
 """Formatmallar: namngivna recept i format/<namn>.yaml, byggda ur mätningar av virala klipp.
-Inga riktiga nedladdningar och ingen measure.py körs här."""
+Inga riktiga nedladdningar görs här."""
 
 from __future__ import annotations
 
@@ -209,13 +209,15 @@ def test_from_measures_zoom_needs_a_punch_in_in_most_clips() -> None:
     assert formatmall.from_measures("a", seldom, []).zoom == {"on_payoff": False, "scale": 1.0}
 
 
-def test_from_measures_keeps_only_the_four_source_fields() -> None:
-    sources = [{"url": f"{CDN}/tiktok_1.mp4", "views": 17800, "title": "The cinematic trailers", "rank": 1},
-               {"url": f"{CDN}/tiktok_2.mp4", "views": 5946, "views_per_day": 310.5, "outlier": 4.2}]
+def test_from_measures_keeps_only_the_source_fields_of_the_contract_and_the_campaign() -> None:
+    post = "https://www.tiktok.com/@ch1psu/video/1"
+    sources = [{"url": post, "views": 17800, "title": "The cinematic trailers", "rank": 1, "campaign": "c21c887c"},
+               {"url": "https://www.youtube.com/watch?v=abc", "views": 5946, "views_per_day": 310.5, "outlier": 4.2}]
     mall = formatmall.from_measures("a", [_measure(), _measure()], sources)
     assert mall.source_clips == [
-        {"url": f"{CDN}/tiktok_1.mp4", "views": 17800, "views_per_day": None, "outlier": None},
-        {"url": f"{CDN}/tiktok_2.mp4", "views": 5946, "views_per_day": 310.5, "outlier": 4.2},
+        {"url": post, "views": 17800, "views_per_day": None, "outlier": None, "campaign": "c21c887c"},
+        {"url": "https://www.youtube.com/watch?v=abc", "views": 5946, "views_per_day": 310.5, "outlier": 4.2,
+         "campaign": None},
     ]
 
 
@@ -232,52 +234,16 @@ def test_from_measures_result_can_be_saved_and_loaded(tmp_path: Path) -> None:
     assert formatmall.load("a", tmp_path) == mall
 
 
-MEASURES_JSON = {
-    "format": {"duration": 23.4, "width": 1080, "height": 1920},
-    "shots": {"first_cut_at": 2.1, "cuts_per_min": 17.9, "punch_zooms": [1.1, 1.3, 1.2]},
-    "faces": {"on_screen_pct": 4.0},
-    "speech": {"wpm_overall": 141},
-    "text": {"captions": {"words_per_caption_median": 3.0, "y_centre_pct": 71.5, "all_caps_pct": 92.0,
-                          "approx_cap_height_px_at_1080w": 57}},
-    "text_events": [
-        {"kind": "title", "start": 0.0, "end": 23.4, "text": "This trailer still gives me chills",
-         "box": {"x0": 0.1, "y0": 0.14, "x1": 0.9, "y1": 0.2, "h": 0.03, "lines": 1}},
-        {"kind": "caption", "start": 0.4, "end": 1.1, "text": "FOR THE", "box": {"y0": 0.7, "y1": 0.73, "h": 0.03}},
-        {"kind": "ui/small", "start": 0.0, "end": 5.0, "text": "@clipper", "box": {"y0": 0.9, "y1": 0.92, "h": 0.01}},
-        {"kind": "text", "start": 12.0, "end": 14.0, "text": "wait for it", "box": {"y0": 0.5, "y1": 0.55, "h": 0.05}},
-    ],
-}
+def test_from_measures_text_in_the_first_seconds_without_a_hook_of_its_own_gives_no_hook() -> None:
+    """hook_text är sann också när bara undertexten börjar tidigt. hook_seconds None säger att egen hook saknas."""
+    measures = [_measure(hook_text=True, hook_seconds=None, hook_words=None, hook_position=None)]
+    assert formatmall.from_measures("a", measures, []).hook["seconds"] == 0
 
 
-def test_pick_keeps_the_contract_fields_and_the_extra_numbers() -> None:
-    assert formatmall.pick(MEASURES_JSON) == {
-        "length_s": 23.4, "first_cut_s": 2.1, "cuts_per_min": 17.9, "caption_words": 3.0,
-        "caption_position": "bottom", "hook_text": True, "has_face": False, "words_per_min": 141,
-        "hook_seconds": 23.4, "hook_words": 6, "hook_position": "top",
-        "caption_caps": True, "caption_size_px": 79, "punch_zoom": 1.2,  # 57 px versalhöjd / 0,72
-    }
-
-
-def test_pick_of_a_clip_without_text_and_cuts() -> None:
-    picked = formatmall.pick({"format": {"duration": 12.0}, "shots": {"first_cut_at": None, "cuts_per_min": 0.0,
-                                                                      "punch_zooms": []},
-                              "faces": None, "speech": {"words": 0}, "text": None, "text_events": []})
-    assert picked == {
-        "length_s": 12.0, "first_cut_s": None, "cuts_per_min": 0.0, "caption_words": None,
-        "caption_position": None, "hook_text": False, "has_face": None, "words_per_min": None,
-        "hook_seconds": None, "hook_words": None, "hook_position": None,
-        "caption_caps": None, "caption_size_px": None, "punch_zoom": None,
-    }
-
-
-def test_pick_a_caption_in_the_first_seconds_is_hook_text_but_gives_no_hook_of_its_own() -> None:
-    """Som i campaign/taste.py räknas undertext i början som text i hooken. En egen hook kräver en rubrik eller text."""
-    data = MEASURES_JSON | {"text_events": [MEASURES_JSON["text_events"][1]]}
-    picked = formatmall.pick(data)
-    assert picked["hook_text"] is True
-    assert picked["hook_seconds"] is None
-    mall = formatmall.from_measures("a", [picked], [])
-    assert mall.hook["seconds"] == 0
+def test_from_measures_caption_size_defaults_to_the_cap_height_of_the_apps_font() -> None:
+    """size_px är versalhöjd vid 1080 px bredd, inte typsnittets storlek: appens 64 px mäts till cirka 45."""
+    captions = formatmall.from_measures("a", [_measure(caption_words=3.0)], []).captions
+    assert captions["size_px"] == 45
 
 
 @pytest.mark.parametrize("url", [
@@ -292,9 +258,8 @@ def test_measure_url_only_downloads_from_the_content_rewards_cdn(monkeypatch, ur
         raise AssertionError("ingen nedladdning får ske")
 
     monkeypatch.setattr(formatmall.httpx, "stream", no_download)
-    monkeypatch.setattr(formatmall, "measure", no_download)
     with pytest.raises(ValueError, match="cdn.contentrewards.com"):
-        formatmall.measure_url(url)
+        formatmall.measure_url(url, no_download)
 
 
 def test_measure_url_deletes_the_video_after_measuring(monkeypatch) -> None:
@@ -313,14 +278,13 @@ def test_measure_url_deletes_the_video_after_measuring(monkeypatch) -> None:
         def iter_bytes(self):
             yield b"inte en riktig video"
 
-    def fake_measure(video: Path, model: str = "base") -> dict:
+    def fake_measure(video: Path) -> dict:
         seen.append(Path(video))
         assert Path(video).read_bytes() == b"inte en riktig video"
         return _measure()
 
     monkeypatch.setattr(formatmall.httpx, "stream", lambda method, url, **kwargs: Response())
-    monkeypatch.setattr(formatmall, "measure", fake_measure)
-    assert formatmall.measure_url(f"{CDN}/tiktok_1.mp4") == _measure()
+    assert formatmall.measure_url(f"{CDN}/tiktok_1.mp4", fake_measure) == _measure()
     assert len(seen) == 1
     assert not seen[0].exists()
     assert not seen[0].parent.exists()

@@ -1,28 +1,25 @@
 """Formatmallar: namngivna recept för hur virala klipp är gjorda, sparade i format/<namn>.yaml.
 
 En mall säger längd, cold open, bildläge, hook, undertext och zoom. from_measures bygger en mall ur
-mätningar av de klipp som formatet kommer från. title och why skrivs av en människa efteråt.
+mätningar av de klipp som formatet kommer från. Mätningarna är dicts från campaign.formatprov.measure.
+title och why skrivs av en människa efteråt.
 
-measure kör reverse-videos measure.py (campaign/vendor/reverse_video) på en lokal video och behåller
-bara siffror (pick). measure_url laddar ner en video från Content Rewards CDN, mäter den och raderar
-den. Ingen annan värd laddas ner.
+measure_url laddar ner en video från Content Rewards CDN, mäter den och raderar den. Ingen annan värd
+laddas ner, och bara siffrorna blir kvar.
 
 Tal som betyder att delen saknas: hook.seconds 0 är ingen hook-text, och captions.words_per_chunk 0
-är ingen undertext.
+är ingen undertext. captions.size_px är versalhöjden vid 1080 px bredd, som measure.py mäter den
+(approx_cap_height_px_at_1080w). Det är inte typsnittets storlek: ett typsnitt på 64 px mäts till cirka 45.
 """
 
 from __future__ import annotations
 
-import json
 import math
-import os
 import re
-import shutil
 import statistics
-import subprocess
-import sys
 import tempfile
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from urllib.parse import urlparse
@@ -32,21 +29,16 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[1]
 FOLDER = "format"
-MEASURE = Path(__file__).resolve().parent / "vendor" / "reverse_video" / "measure.py"
 CDN_HOST = "cdn.contentrewards.com"  # den enda värden som measure_url laddar ner från
 NAME = re.compile(r"[a-z0-9_-]+")
 
-HOOK_S = 3.0  # text som börjar före så här många sekunder hör till hooken
 COLD_OPEN_S = 3.0  # ett typiskt första klipp före detta är en cold open
-OWN_HOOK_KINDS = ("title", "text")  # en egen hook, till skillnad från undertext som råkar börja tidigt
-HOOK_KINDS = (*OWN_HOOK_KINDS, "caption")
-CAP_HEIGHT = 0.72  # measure.py räknar versalhöjden som 72 % av textens höjd
 APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
-APP_CAPTION_PX = 64
+APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
 NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans"}
 NO_CAPTIONS = {"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0}
 NO_ZOOM = {"on_payoff": False, "scale": 1.0}
-SOURCE_KEYS = ("url", "views", "views_per_day", "outlier")
+SOURCE_KEYS = ("url", "views", "views_per_day", "outlier", "campaign")
 
 PARTS = {
     "hook": ("seconds", "position", "max_words", "style"),
@@ -66,12 +58,12 @@ class Mall:
     name: str
     title: str
     why: str  # en mening om varför formatet fungerar
-    source_clips: list[dict]  # url, views, views_per_day och outlier per klipp som mallen kommer från
+    source_clips: list[dict]  # per klipp som mallen kommer från: url, views, views_per_day, outlier, campaign
     length_s: list[float]  # [kortast, längst]
     cold_open: bool  # klippet börjar med en kort bit ur det starkaste ögonblicket
     layout: str  # stacked, zoom eller center
     hook: dict  # seconds, position (top|middle), max_words, style (sans|serif)
-    captions: dict  # words_per_chunk, position (top|middle|bottom), caps, size_px
+    captions: dict  # words_per_chunk, position (top|middle|bottom), caps, size_px (versalhöjd vid 1080 px bredd)
     zoom: dict  # on_payoff, scale
 
 
@@ -222,8 +214,9 @@ def _zoom(measures: list[dict]) -> dict:
 
 
 def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
-    """En mall ur mätningarna av klippen i ett format. measures har fälten från pick; de extra fälten
-    (hook_seconds, hook_words, hook_position, caption_caps, caption_size_px, punch_zoom, layout) får saknas.
+    """En mall ur mätningarna av klippen i ett format. measures har fälten från campaign.formatprov.pick.
+    Fälten efter de åtta första (hook_seconds, hook_words, hook_position, caption_caps, caption_size_px) får
+    saknas, liksom punch_zoom (zoomens skala i klipp som zoomar in) och layout (bildläget, sett i bildrutorna).
     En del finns i mallen när fler än hälften av klippen har den. sources är klippen mallen kommer från."""
     _path(name, REPO)  # samma krav på namnet som när mallen sparas
     if not measures:
@@ -243,85 +236,7 @@ def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     )
 
 
-# ---------------------------------------------------------------- mäta
-def _position(y_pct: float | None) -> str | None:
-    if y_pct is None:
-        return None
-    return "top" if y_pct < 40 else "middle" if y_pct < 60 else "bottom"
-
-
-def _early(events: list[dict], kinds: tuple[str, ...]) -> list[dict]:
-    return [e for e in events if e.get("kind") in kinds and e.get("start", HOOK_S) < HOOK_S]
-
-
-def _hook_numbers(events: list[dict]) -> dict:
-    """Klippets egen hook: den största rubriken eller texten som börjar i de första sekunderna."""
-    own = _early(events, OWN_HOOK_KINDS)
-    if not own:
-        return {"hook_seconds": None, "hook_words": None, "hook_position": None}
-    hook = max(own, key=lambda e: e["box"]["h"])
-    return {
-        "hook_seconds": round(hook["end"] - hook["start"], 1),
-        "hook_words": len(hook["text"].split()),
-        "hook_position": _position((hook["box"]["y0"] + hook["box"]["y1"]) / 2 * 100),
-    }
-
-
-def _caption_numbers(captions: dict) -> dict:
-    caps, cap_px = captions.get("all_caps_pct"), captions.get("approx_cap_height_px_at_1080w")
-    return {
-        "caption_words": captions.get("words_per_caption_median"),
-        "caption_position": _position(captions.get("y_centre_pct")),
-        "caption_caps": None if caps is None else caps >= 50,
-        "caption_size_px": None if cap_px is None else round(cap_px / CAP_HEIGHT),  # textens höjd vid 1080 px bredd
-    }
-
-
-def pick(m: dict) -> dict:
-    """Siffrorna som sparas per klipp ur measures.json: kontraktets åtta fält och de extra som mallen behöver."""
-    shots = m.get("shots") or {}
-    faces = m.get("faces")
-    events = m.get("text_events") or []
-    punches = shots.get("punch_zooms") or []
-    captions = _caption_numbers((m.get("text") or {}).get("captions") or {})
-    return {
-        "length_s": (m.get("format") or {}).get("duration"),
-        "first_cut_s": shots.get("first_cut_at"),
-        "cuts_per_min": shots.get("cuts_per_min"),
-        "caption_words": captions["caption_words"],
-        "caption_position": captions["caption_position"],
-        "hook_text": bool(_early(events, HOOK_KINDS)),
-        "has_face": None if faces is None else faces.get("on_screen_pct", 0) >= 10,
-        "words_per_min": (m.get("speech") or {}).get("wpm_overall"),
-        **_hook_numbers(events),
-        "caption_caps": captions["caption_caps"],
-        "caption_size_px": captions["caption_size_px"],
-        "punch_zoom": round(statistics.median(punches), 2) if punches else None,
-    }
-
-
-def measure(video_path: Path | str, model: str = "base") -> dict:
-    """Kör measure.py på en lokal video och ge siffrorna från pick. Arbetsmappen raderas efteråt."""
-    video = Path(video_path).resolve()
-    with tempfile.TemporaryDirectory(prefix="formatmall-") as tmp:
-        wd = Path(tmp)
-        try:
-            os.link(video, wd / "video.mp4")
-        except OSError:
-            shutil.copy2(video, wd / "video.mp4")
-        meta = {"source": str(video), "platform": "file", "title": video.stem}
-        (wd / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-        cmd = [sys.executable, "-I", str(MEASURE), str(wd), "--stems", "off", "--model", model]
-        try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-        except subprocess.TimeoutExpired as error:
-            raise RuntimeError("measure.py tog mer än en timme och stoppades.") from error
-        raw = wd / "measures.json"
-        if result.returncode or not raw.exists():
-            raise RuntimeError(f"measure.py misslyckades: {(result.stderr or result.stdout)[-600:]}")
-        return pick(json.loads(raw.read_text(encoding="utf-8")))
-
-
+# ---------------------------------------------------------------- mäta ett klipp från Content Rewards
 def _cdn_url(url: str) -> str:
     parts = urlparse(url or "")
     if parts.scheme != "https" or parts.hostname != CDN_HOST:
@@ -329,8 +244,9 @@ def _cdn_url(url: str) -> str:
     return url
 
 
-def measure_url(url: str, model: str = "base") -> dict:
-    """Ladda ner en video från Content Rewards CDN, mät den och radera den. Bara siffrorna blir kvar."""
+def measure_url(url: str, measure: Callable[[Path], dict]) -> dict:
+    """Ladda ner en video från Content Rewards CDN, mät den med measure (campaign.formatprov.measure) och
+    radera den. Bara siffrorna blir kvar. ValueError för en annan värd."""
     url = _cdn_url(url)
     with tempfile.TemporaryDirectory(prefix="formatmall-cdn-") as tmp:  # videon raderas med mappen
         video = Path(tmp) / "video.mp4"
@@ -339,4 +255,4 @@ def measure_url(url: str, model: str = "base") -> dict:
             with video.open("wb") as file:
                 for chunk in response.iter_bytes():
                     file.write(chunk)
-        return measure(video, model)
+        return measure(video)
