@@ -22,7 +22,7 @@ import logging
 import os
 import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, is_dataclass, replace
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -104,14 +104,6 @@ class Raw:
     fps: float
     silences: tuple[Piece, ...] | list[Piece]
     profile: Profile
-
-
-def _part(mall: Mall, name: str) -> dict:
-    """Mallens del hook, captions eller zoom som dict, också när den är ett objekt."""
-    part = getattr(mall, name)
-    if isinstance(part, dict):
-        return part
-    return asdict(part) if is_dataclass(part) else vars(part)
 
 
 # ---------- tidslinjen ----------
@@ -219,7 +211,7 @@ def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
     captions.caps. En paus börjar en ny bit och ingen text visas under den (som clipsmiths undertext). Tecken
     som fonten saknar tas bort. words_per_chunk 0: ingen undertext. highlight: platsen i biten för ordet som
     får färg, eller None (alltid None utan captions.highlight)."""
-    captions = _part(mall, "captions")
+    captions = mall.captions
     if int(captions["words_per_chunk"]) <= 0:
         return []
     spoken = [Word(float(w["start"]), float(w["end"]), text, 1.0) for w in words
@@ -330,7 +322,7 @@ def _runs(line: str, key: int | None, px: Callable[[str], float]) -> list[tuple[
 def _caption_draws(chunks: list[dict], mall: Mall, room: _Room) -> list[str]:
     """Ett drawtext per rad och bit (per ord på raden med nyckelordet). Raden ställs på sin baslinje (y_align),
     så att texten inte hoppar i höjd mellan bitar med och utan höga tecken."""
-    captions = _part(mall, "captions")
+    captions = mall.captions
     draws = []
     for chunk in chunks:
         lines, size = _fit(chunk["text"], round(captions["size_px"] / CAPTION_MEASURED[bool(captions["caps"])]))
@@ -362,7 +354,7 @@ def hook_seconds(mall: Mall, profile: Profile) -> float:
     bestämmer mallen."""
     if not profile.hook_text:
         return 0.0
-    seconds = float(_part(mall, "hook")["seconds"])
+    seconds = float(mall.hook["seconds"])
     required = (profile.raw.get("on_screen_text") or {}).get("hook_text") is True
     return float(finish.HOOK_SECONDS) if required and seconds <= 0 else max(seconds, 0.0)
 
@@ -371,7 +363,7 @@ def hook_text(mall: Mall, profile: Profile, headline: str) -> str:
     """Rubriken som den står i bilden: rensad som i finish och högst hook.max_words ord. En avkortad rubrik
     slutar med "…". Stilen serif skrivs i versaler, som i finish. Tom: ingen rubrik, eller den visas inte
     (hook_seconds 0)."""
-    hook = _part(mall, "hook")
+    hook = mall.hook
     most = int(hook["max_words"]) if hook_seconds(mall, profile) > 0 else 0
     words = finish.hook_clean(headline).split()
     if not words[: max(0, most)]:
@@ -563,7 +555,7 @@ def _picture(src: str, panels: list[tuple[Box, int, int]], zoom: tuple[float, fl
 
 def _zoom(mall: Mall, plan: dict) -> tuple[float, float, float] | None:
     """Inzoomningen (från, till, skala) i det färdiga klippets tid, när mallen har den och payoffen är med."""
-    zoom = _part(mall, "zoom")
+    zoom = mall.zoom
     at = plan["payoff_s"]
     scale = float(zoom["scale"]) if zoom["on_payoff"] else 1.0
     if at is None or scale <= 1.0:
