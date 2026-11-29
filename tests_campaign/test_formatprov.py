@@ -265,9 +265,9 @@ def test_captions_distance_follows_words_per_chunk() -> None:
     assert captions(None) == 1.0  # mallen har undertext, klippet har ingen
 
 
-def test_captions_in_the_wrong_case_cost_a_fifth() -> None:
+def test_captions_in_the_wrong_case_cost_a_quarter_of_words_and_case() -> None:
     lower = {**GOOD, "caption_caps": False}
-    assert formatprov.distance(lower, Mall())["parts"]["captions"] == 0.2
+    assert formatprov.distance(lower, Mall())["parts"]["captions"] == 0.25
     unknown = {**GOOD, "caption_caps": None}
     assert formatprov.distance(unknown, Mall())["parts"]["captions"] == 0.0
     no_rule = Mall(captions={"words_per_chunk": 2, "position": "bottom"})
@@ -286,9 +286,20 @@ def test_caption_size_may_differ_a_little_and_costs_at_most_a_fifth() -> None:
     assert result["notes"] == ["Undertextens versalhöjd är 68 px, mallen vill ha 45 px."]
 
 
+def test_caption_size_is_not_judged_when_the_case_differs_from_the_mall() -> None:
+    """Prov 2026-11-29: samma typsnitt på 64 px mättes till 45 px i versaler och 62 px i gemener.
+    measure.py mäter versalhöjden på två sätt, så talen går bara att jämföra i samma stil."""
+    lower = {**GOOD, "caption_caps": False, "caption_size_px": 62}
+    result = formatprov.distance(lower, Mall())
+    assert result["parts"]["captions"] == 0.25  # bara versalerna är fel, av det som går att bedöma
+    assert result["notes"] == ["Undertexten ska vara i versaler."]
+
+
 def test_captions_with_everything_wrong_are_fully_wrong() -> None:
-    wrong = {**GOOD, "caption_words": 7.0, "caption_caps": False, "caption_size_px": 90}
-    result = formatprov.distance(wrong, Mall())
+    wrong = {**GOOD, "caption_words": 7.0, "caption_size_px": 90}
+    assert formatprov.distance(wrong, Mall())["parts"]["captions"] == 0.8
+    wrong_case = {**GOOD, "caption_words": 7.0, "caption_caps": False}
+    result = formatprov.distance(wrong_case, Mall())
     assert result["parts"]["captions"] == 1.0
     assert result["score"] == 100 - formatprov.WEIGHTS["captions"]
 
@@ -316,7 +327,7 @@ def test_a_clip_that_differs_in_every_part_gets_score_0() -> None:
     result = formatprov.distance(bad, Mall())
     assert result["parts"] == {"length": 1.0, "hook": 1.0, "captions": 1.0, "position": 1.0}
     assert result["score"] == 0
-    assert len(result["notes"]) == 6  # längd, hook, ord per bit, versaler, storlek, plats
+    assert len(result["notes"]) == 5  # längd, hook, ord per bit, versaler, plats
 
 
 def test_one_wrong_part_costs_its_weight() -> None:
