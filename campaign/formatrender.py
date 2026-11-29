@@ -89,13 +89,13 @@ Box = tuple[int, int, int, int]  # x, y, bredd, höjd
 
 @dataclass(frozen=True)
 class Raw:
-    """Råklippet på tidslinjen: längd, bildrutor per sekund, tystnaderna (timemap.silences) och om
-    utfyllnadsord tas bort (kampanjens val)."""
+    """Råklippet på tidslinjen: längd, bildrutor per sekund och tystnaderna (timemap.silences), och kampanjen
+    det klipps för: den bestämmer om utfyllnadsord tas bort och hur kort och långt klippet får vara."""
 
     duration: float
     fps: float
-    silences: tuple[Piece, ...] | list[Piece] = ()
-    cut_fillers: bool = True
+    silences: tuple[Piece, ...] | list[Piece]
+    profile: Profile
 
 
 def _part(mall: Mall, name: str) -> dict:
@@ -164,16 +164,23 @@ def _teaser(raw: Raw, words: list[dict], payoff_s: float | None) -> Piece | None
     return timemap._frame(start, raw.fps), timemap._frame(end, raw.fps)
 
 
+def length_s(mall: Mall, profile: Profile) -> Piece:
+    """Klippets kortaste och längsta längd: mallens, inom kampanjens gränser, eftersom regelkontrollen
+    underkänner ett klipp utanför dem. Går de inte ihop gäller kampanjens."""
+    low, high = max(float(mall.length_s[0]), profile.min_seconds), min(float(mall.length_s[1]), profile.max_seconds)
+    return (low, high) if low <= high else (profile.min_seconds, profile.max_seconds)
+
+
 def timeline(raw: Raw, words: list[dict], payoff_s: float | None, mall: Mall) -> dict:
     """Bitarna av råklippet som blir det färdiga klippet, som en plan i timemap (pieces, cold_open) plus
     payoff_s: payoffens tid i det färdiga klippet (None när den inte är med).
 
-    Tystnad och utfyllnadsord tas bort som i timemap.plan. Ett klipp över mallens längsta längd kortas. Med
-    cold_open visas payoffen först, och resten kortas så att allt ryms. Ett klipp under den kortaste längden
+    Tystnad och utfyllnadsord tas bort som i timemap.plan. Ett klipp över den längsta längden (length_s) kortas.
+    Med cold_open visas payoffen först, och resten kortas så att allt ryms. Ett klipp under den kortaste längden
     blir inte längre: det renderas som det är."""
-    low, high = (float(x) for x in mall.length_s)
+    low, high = length_s(mall, raw.profile)
     cut = timemap.plan(raw.duration, raw.fps, words, list(raw.silences), None, low, high,
-                       cut_fillers=raw.cut_fillers)
+                       cut_fillers=raw.profile.cut_fillers)
     main = cut["pieces"] if cut else [(0.0, timemap._frame(raw.duration, raw.fps))]
     teaser = _teaser(raw, words, payoff_s) if mall.cold_open else None
     lead = teaser[1] - teaser[0] if teaser else 0.0
@@ -641,7 +648,7 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
     overlay = finish._overlay_used(profile, Path(clip.root or os.environ.get("KLIPP_ROOT") or Path.cwd()), None)
     shot = _Shot(mall, profile, info, clip.reframe or ReframeConfig(), overlay)
     found = timemap.silences(raw) if profile.cut_silence and info["has_audio"] else []
-    plan = timeline(Raw(info["duration"], info["fps"], found, profile.cut_fillers), words, clip.payoff_s, mall)
+    plan = timeline(Raw(info["duration"], info["fps"], found, profile), words, clip.payoff_s, mall)
     head = _headline(shot, headline)
     out.parent.mkdir(parents=True, exist_ok=True)
     run([need("ffmpeg"), "-y", "-v", "error", *_inputs(raw, plan, overlay),
