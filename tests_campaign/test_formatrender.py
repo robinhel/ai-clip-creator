@@ -1,0 +1,324 @@
+"""Rendera i ett viralt format: tidslinjen, undertextens bitar och det färdiga klippet mätt i bildrutor."""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from campaign import formatrender
+from campaign.media import probe
+from campaign.profile import Profile
+
+from .conftest import make_overlay, needs_ffmpeg
+
+W, H = 1080, 1920
+SAFE_TOP, SAFE_BOTTOM = int(H * 0.07), int(H * 0.80)  # profilens säkra zon: 7 % uppe, 20 % nere
+SIDE = 60  # så mycket luft ska texten minst ha till bildens kanter
+
+
+@dataclass(frozen=True)
+class Mall:
+    """Samma fält som campaign.formatmall.Mall (del F), som inte finns än."""
+
+    name: str = "prov"
+    title: str = "Prov"
+    why: str = ""
+    source_clips: tuple[str, ...] = ()
+    length_s: tuple[float, float] = (5.0, 60.0)
+    cold_open: bool = False
+    layout: str = "center"
+    hook: dict = field(default_factory=lambda: {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"})
+    captions: dict = field(
+        default_factory=lambda: {"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 80})
+    zoom: dict = field(default_factory=lambda: {"on_payoff": False, "scale": 1.15})
+
+
+def _mall(**changes) -> Mall:
+    """En mall där hook, captions och zoom ändras fält för fält: _mall(captions={"position": "top"})."""
+    base = Mall()
+    parts = {key: {**getattr(base, key), **changes.pop(key)} for key in ("hook", "captions", "zoom") if key in changes}
+    return replace(base, **parts, **changes)
+
+
+def _w(start: float, end: float, word: str) -> dict:
+    return {"start": start, "end": end, "word": word}
+
+
+def _profile(**changes) -> Profile:
+    return Profile(name="prov", streamer="Prov", **changes)
+
+
+def _length(pieces: list[tuple[float, float]]) -> float:
+    return sum(end - start for start, end in pieces)
+
+
+# ---------- tidslinjen: längd, tystnad och payoffen först ----------
+
+
+def test_a_clip_inside_the_length_is_left_whole() -> None:
+    plan = formatrender.timeline(10.0, 30.0, [], [], 6.0, _mall(length_s=(5.0, 60.0)))
+    assert plan["pieces"] == [(0.0, 10.0)]
+    assert plan["cold_open"] is False
+    assert plan["payoff_s"] == pytest.approx(6.0)
+
+
+def test_a_too_long_clip_without_payoff_keeps_its_start() -> None:
+    plan = formatrender.timeline(40.0, 30.0, [], [], None, _mall(length_s=(5.0, 20.0)))
+    assert plan["pieces"] == [(0.0, 20.0)]
+    assert plan["payoff_s"] is None
+
+
+def test_a_too_long_clip_keeps_the_payoff_and_the_reaction_after_it() -> None:
+    plan = formatrender.timeline(40.0, 30.0, [], [], 35.0, _mall(length_s=(5.0, 20.0)))
+    (start, end), = plan["pieces"]
+    assert end - start == pytest.approx(20.0)
+    assert plan["payoff_s"] == pytest.approx(35.0 - start)
+    assert 35.0 + 2.0 <= end  # minst två sekunder reaktion efter payoffen
+
+
+def test_cold_open_puts_the_payoff_first_and_stays_inside_the_length() -> None:
+    plan = formatrender.timeline(40.0, 30.0, [], [], 30.0, _mall(length_s=(5.0, 20.0), cold_open=True))
+    first, *main = plan["pieces"]
+    assert plan["cold_open"] is True
+    assert first[0] == pytest.approx(30.0)
+    assert 1.0 <= first[1] - first[0] <= 3.0
+    assert plan["cold_open_s"] == pytest.approx(first[1] - first[0])
+    assert _length(plan["pieces"]) == pytest.approx(20.0)
+    assert main[0][0] <= 30.0 <= main[-1][1]  # payoffen finns också kvar på sin plats
+    assert plan["payoff_s"] == pytest.approx(plan["cold_open_s"] + 30.0 - main[0][0])
+
+
+def test_the_teaser_ends_with_a_whole_word() -> None:
+    words = [_w(30.0, 30.4, "no"), _w(30.5, 31.2, "way"), _w(31.3, 32.6, "dude"), _w(32.8, 33.5, "what")]
+    plan = formatrender.timeline(40.0, 100.0, words, [], 30.0, _mall(cold_open=True))
+    assert plan["pieces"][0] == (30.0, 32.6)  # "what" slutar efter tre sekunder och klipps inte mitt i
+
+
+def test_the_teaser_starts_with_the_word_that_is_being_said() -> None:
+    words = [_w(29.8, 30.4, "no"), _w(30.5, 31.2, "way")]
+    plan = formatrender.timeline(40.0, 100.0, words, [], 30.0, _mall(cold_open=True))
+    assert plan["pieces"][0][0] == pytest.approx(29.8)
+
+
+@pytest.mark.parametrize("payoff", [None, 1.0])
+def test_no_teaser_without_a_payoff_or_when_the_payoff_already_is_the_start(payoff: float | None) -> None:
+    plan = formatrender.timeline(10.0, 30.0, [], [], payoff, _mall(cold_open=True))
+    assert plan["cold_open"] is False
+    assert plan["pieces"] == [(0.0, 10.0)]
+
+
+def test_no_teaser_when_the_rest_would_be_shorter_than_the_format_allows() -> None:
+    plan = formatrender.timeline(40.0, 30.0, [], [], 30.0, _mall(length_s=(6.0, 8.0), cold_open=True))
+    assert plan["cold_open"] is False
+    assert _length(plan["pieces"]) == pytest.approx(8.0)
+
+
+def test_silence_is_removed_and_the_payoff_moves_with_it() -> None:
+    plan = formatrender.timeline(10.0, 100.0, [], [(4.0, 6.0)], 7.0, _mall())
+    assert plan["pieces"] == [(0.0, 4.15), (5.85, 10.0)]
+    assert plan["payoff_s"] == pytest.approx(5.3)
+
+
+def test_filler_words_stay_when_the_campaign_turns_it_off() -> None:
+    words = [_w(2.0, 2.4, "uh")]
+    assert formatrender.timeline(10.0, 100.0, words, [], None, _mall())["pieces"] == [(0.0, 2.0), (2.4, 10.0)]
+    kept = formatrender.timeline(10.0, 100.0, words, [], None, _mall(), cut_fillers=False)
+    assert kept["pieces"] == [(0.0, 10.0)]
+
+
+# ---------- undertextens bitar ----------
+
+FIVE = [_w(0.0, 0.3, "one"), _w(0.3, 0.6, "two"), _w(0.6, 0.9, "three"), _w(0.9, 1.2, "four"), _w(1.2, 1.5, "five")]
+
+
+def test_the_chunks_hold_as_many_words_as_the_format_says() -> None:
+    chunks = formatrender.caption_chunks(FIVE, _mall(captions={"words_per_chunk": 2, "caps": True}))
+    assert [c["text"] for c in chunks] == ["ONE TWO", "THREE FOUR", "FIVE"]
+    assert [c["start"] for c in chunks] == [0.0, 0.6, 1.2]
+    assert chunks[0]["end"] <= chunks[1]["start"] and chunks[1]["end"] <= chunks[2]["start"]
+    assert chunks[2]["end"] >= 1.5
+
+
+def test_one_word_at_a_time_and_lower_case() -> None:
+    chunks = formatrender.caption_chunks(FIVE, _mall(captions={"words_per_chunk": 1, "caps": False}))
+    assert [c["text"] for c in chunks] == ["one", "two", "three", "four", "five"]
+
+
+def test_a_pause_starts_a_new_chunk_and_no_text_shows_during_it() -> None:
+    words = [_w(0.0, 0.3, "wait"), _w(2.0, 2.3, "what")]
+    chunks = formatrender.caption_chunks(words, _mall(captions={"words_per_chunk": 3}))
+    assert [c["text"] for c in chunks] == ["WAIT", "WHAT"]
+    assert chunks[0]["end"] < 1.0
+
+
+def test_emoji_leave_the_chunks_because_the_font_cannot_draw_them() -> None:
+    words = [_w(0.0, 0.3, "nice🔥"), _w(0.3, 0.6, "🔥"), _w(0.6, 0.9, "shot")]
+    chunks = formatrender.caption_chunks(words, _mall(captions={"words_per_chunk": 2}))
+    assert [c["text"] for c in chunks] == ["NICE SHOT"]
+
+
+def test_the_parts_of_a_format_may_be_objects_instead_of_dicts() -> None:
+    mall = replace(Mall(), captions=SimpleNamespace(words_per_chunk=3, position="top", caps=False, size_px=70))
+    assert [c["text"] for c in formatrender.caption_chunks(FIVE, mall)] == ["one two three", "four five"]
+
+
+# ---------- det färdiga klippet, mätt i bildrutor ----------
+
+
+def _ffmpeg(*args: str) -> bytes:
+    return subprocess.run(["ffmpeg", "-v", "error", *args], capture_output=True, check=True).stdout
+
+
+def _raw(path: Path, picture: str, seconds: int = 8) -> Path:
+    """Ett liggande råklipp (1280x720) med ton. picture: ett lavfi-filter för bilden."""
+    _ffmpeg("-y", "-f", "lavfi", "-i", picture, "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+            "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac",
+            str(path))
+    return path
+
+
+@pytest.fixture(scope="module")
+def black(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _raw(tmp_path_factory.mktemp("raw") / "black.mp4", "color=c=black:s=1280x720:r=30")
+
+
+@pytest.fixture(scope="module")
+def pattern(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _raw(tmp_path_factory.mktemp("raw") / "pattern.mp4", "testsrc=size=1280x720:rate=30")
+
+
+@pytest.fixture(scope="module")
+def brighter(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Bilden blir ljusare med tiden, så att en bildrutas ljushet säger vilken sekund i råklippet den är."""
+    return _raw(tmp_path_factory.mktemp("raw") / "brighter.mp4",
+                "color=c=black:s=1280x720:r=30,format=gray,geq=lum='16+18*T'", seconds=12)
+
+
+def _gray(video: Path, t: float, w: int = W, h: int = H) -> bytes:
+    """Bildrutan vid t som gråskala, en byte per pixel."""
+    return _ffmpeg("-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-vf", f"scale={w}:{h},format=gray",
+                   "-f", "rawvideo", "-")
+
+
+def _luma(video: Path, t: float) -> float:
+    frame = _gray(video, t, 54, 96)
+    return sum(frame) / len(frame)
+
+
+def _apart(a: Path, b: Path, t: float) -> float:
+    """Hur olika två klipp är vid t: medelskillnaden per pixel (0 = samma bild)."""
+    one, two = _gray(a, t, 108, 192), _gray(b, t, 108, 192)
+    return sum(abs(x - y) for x, y in zip(one, two, strict=True)) / len(one)
+
+
+_LIGHT = bytes(1 if value > 128 else 0 for value in range(256))
+
+
+def _bands(video: Path, t: float) -> list[tuple[int, int, int, int]]:
+    """Den ljusa textens rader i bildrutan vid t: (x1, y1, x2, y2) per sammanhängande band av rader."""
+    frame = _gray(video, t).translate(_LIGHT)
+    bands: list[list[int]] = []
+    for y in range(H):
+        row = frame[y * W:(y + 1) * W]
+        if 1 not in row:
+            continue
+        left, right = row.find(1), row.rfind(1)
+        if bands and y - bands[-1][3] <= 2:
+            bands[-1] = [min(bands[-1][0], left), bands[-1][1], max(bands[-1][2], right), y]
+        else:
+            bands.append([left, y, right, y])
+    return [(x1, y1, x2, y2) for x1, y1, x2, y2 in bands]
+
+
+def _box(video: Path, t: float) -> tuple[int, int, int, int] | None:
+    bands = _bands(video, t)
+    if not bands:
+        return None
+    return min(b[0] for b in bands), bands[0][1], max(b[2] for b in bands), bands[-1][3]
+
+
+# Två långa ord i versaler och stor text: de ryms inte på en rad i den storleken
+LONG = [_w(0.5, 1.0, "unbelievable"), _w(1.0, 1.5, "extraordinary"), _w(4.0, 4.4, "no"), _w(4.4, 4.9, "way")]
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("position", "layout"), [("top", "center"), ("middle", "stacked"), ("bottom", "zoom")])
+def test_the_captions_stay_inside_the_picture_and_the_safe_zone(
+    black: Path, tmp_path: Path, position: str, layout: str,
+) -> None:
+    mall = _mall(layout=layout, captions={"position": position, "size_px": 110})
+    out = formatrender.render(black, tmp_path / "out.mp4", mall, words=LONG, payoff_s=None, headline="",
+                              profile=_profile())
+    info = probe(out)
+    assert (info["width"], info["height"], info["has_audio"]) == (W, H, True)
+    for t in (0.75, 4.5):  # de långa orden och de korta
+        x1, y1, x2, y2 = _box(out, t)
+        assert SIDE <= x1 and x2 <= W - SIDE
+        assert SAFE_TOP <= y1 and y2 <= SAFE_BOTTOM
+    assert _box(out, 3.0) is None  # ingen text i pausen
+    y1, y2 = _box(out, 4.5)[1::2]
+    assert {"top": y2 < H * 0.33, "middle": H * 0.33 < (y1 + y2) / 2 < H * 0.66, "bottom": y1 > H * 0.66}[position]
+
+
+@needs_ffmpeg
+def test_the_hook_shows_only_during_its_seconds_and_the_captions_stand_below_it(black: Path, tmp_path: Path) -> None:
+    mall = _mall(hook={"seconds": 2.0, "position": "top", "max_words": 3}, captions={"position": "top"})
+    headline = "ONE TWO THREE four five six seven eight nine ten eleven twelve"
+    out = formatrender.render(black, tmp_path / "out.mp4", mall, words=[_w(0.5, 1.0, "no"), _w(1.0, 1.5, "way")],
+                              payoff_s=None, headline=headline, profile=_profile())
+    hook, caption = _bands(out, 1.0)  # två rader text som inte rör varandra: rubriken och undertexten
+    assert SAFE_TOP <= hook[1] and hook[3] - hook[1] < 100  # tre ord ryms på en rad; tolv ord hade gett tre rader
+    assert SIDE <= hook[0] and hook[2] <= W - SIDE
+    assert caption[1] > hook[3]
+    assert _box(out, 2.5) is None  # rubriken är borta och orden är slut
+
+
+@needs_ffmpeg
+def test_a_hook_in_the_middle_stands_in_the_middle(black: Path, tmp_path: Path) -> None:
+    mall = _mall(hook={"seconds": 2.0, "position": "middle", "style": "serif"})
+    out = formatrender.render(black, tmp_path / "out.mp4", mall, words=[], payoff_s=None,
+                              headline="He did not see that coming at all", profile=_profile())
+    x1, y1, x2, y2 = _box(out, 1.0)
+    assert H * 0.3 < (y1 + y2) / 2 < H * 0.6
+    assert SIDE <= x1 and x2 <= W - SIDE
+
+
+@needs_ffmpeg
+def test_the_picture_zooms_in_at_the_payoff_and_back_again(pattern: Path, tmp_path: Path) -> None:
+    def render(name: str, on: bool) -> Path:
+        mall = _mall(layout="stacked", zoom={"on_payoff": on, "scale": 1.3})
+        return formatrender.render(pattern, tmp_path / name, mall, words=[], payoff_s=3.0, headline="",
+                                   profile=_profile())
+
+    plain, zoomed = render("plain.mp4", False), render("zoomed.mp4", True)
+    assert _apart(plain, zoomed, 2.0) < 1.0  # före payoffen: samma bild
+    assert _apart(plain, zoomed, 3.5) > 8.0  # i payoffen: inzoomad
+    assert _apart(plain, zoomed, 7.5) < 1.0  # efteråt: tillbaka
+
+
+@needs_ffmpeg
+def test_make_finish_renders_the_format_shortened_with_the_payoff_first(brighter: Path, tmp_path: Path) -> None:
+    finish = formatrender.make_finish(_mall(length_s=(5.0, 8.0), cold_open=True))
+    out = finish(brighter, tmp_path / "out.mp4", words=[], payoff_s=9.0, headline="", profile=_profile())
+    assert out == tmp_path / "out.mp4"
+    info = probe(out)
+    assert (info["width"], info["height"], info["has_audio"]) == (W, H, True)
+    assert info["duration"] == pytest.approx(8.0, abs=0.15)  # råklippet är 12 s, formatet högst 8
+    assert _luma(out, 0.2) == pytest.approx(_luma(brighter, 9.2), abs=4)  # klippet börjar med payoffen
+    assert _luma(out, 3.3) < _luma(brighter, 9.0) - 10  # sedan hoppar det tillbaka till tiden före den
+
+
+@needs_ffmpeg
+def test_the_campaign_overlay_is_applied_and_the_manifest_says_so(black: Path, tmp_path: Path) -> None:
+    make_overlay(tmp_path / "overlays" / "prov.png")
+    profile = _profile(overlay_file="overlays/prov.png", text="twitch.tv/prov", text_required=True)
+    manifest = formatrender.render_clip(black, tmp_path / "out.mp4", _mall(), words=[], payoff_s=None, headline="",
+                                        profile=profile, root=tmp_path)
+    assert manifest["file"] == str(tmp_path / "out.mp4")
+    assert manifest["format"] == "prov"
+    assert manifest["overlay_applied"] is True and manifest["text_applied"] is True
+    assert _luma(tmp_path / "out.mp4", 1.0) > 10  # den lila bilden ligger över den svarta
