@@ -7,6 +7,8 @@ from pathlib import Path
 
 import yaml
 
+from .smak import check_style
+
 PLATFORMS = ("tiktok", "youtube_shorts", "instagram_reels")
 HOOK_STYLES = ("sans", "serif")
 
@@ -59,6 +61,9 @@ class Profile:
     # start_cut_s. Saknas kontot: standardvärden.
     accounts_style: dict[str, dict] = field(default_factory=dict)
     search_default_scope: str = "latest"  # chatten letar i: latest = senaste materialet, all = allt
+    style: str = ""  # smakfilen smak/<style>.md som går in i Claudes val; tom = ingen
+    max_candidates: int = 20  # så många kandidater som Claude får se (clip.max_candidates, 10-60; under 10 får replikerna inga platser)
+    window_before_s: float = 60  # sekunder transkript före kandidatens mitt till Claude (clip.window_before_s, 30-120)
     raw: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -122,6 +127,8 @@ class Profile:
             found.append("clip.min_seconds must be less than clip.max_seconds.")
         if self.max_posts_per_day < 1 or self.min_gap_minutes < 0:
             found.append("posting.max_per_day must be at least 1, and posting.min_gap_minutes cannot be negative.")
+        if self.style and not (Path(root) / "smak" / f"{self.style}.md").is_file():
+            found.append(f"Smakfilen saknas: smak/{self.style}.md. Skapa filen eller ändra style i kampanjen.")
         return found
 
 
@@ -133,6 +140,20 @@ def _number(section: dict, key: str, default: float, label: str, kind: type = fl
     except (TypeError, ValueError):
         what = "a whole number" if kind is int else "a number"
         raise SystemExit(f"{label} must be {what}, not {value!r}.") from None
+
+
+def _max_candidates(clip: dict) -> int:
+    value = _number(clip, "max_candidates", 20, "clip.max_candidates", int)
+    if not 10 <= value <= 60:
+        raise SystemExit(f"clip.max_candidates måste vara mellan 10 och 60, inte {value}.")
+    return value
+
+
+def _window_before_s(clip: dict) -> float:
+    value = _number(clip, "window_before_s", 60, "clip.window_before_s")
+    if not 30 <= value <= 120:
+        raise SystemExit(f"clip.window_before_s måste vara mellan 30 och 120, inte {value:g}.")
+    return value
 
 
 def _accounts(data: dict) -> dict[str, list[str]]:
@@ -178,6 +199,13 @@ def _search_scope(data: dict) -> str:
     return scope
 
 
+def _style(data: dict) -> str:
+    try:
+        return check_style(str(data.get("style") or "").strip().lower())
+    except ValueError as error:
+        raise SystemExit(str(error)) from None
+
+
 def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
     """Läs en profil. Ange namnet (skiimasktimmy) eller en sökväg till YAML-filen."""
     path = Path(name_or_path)
@@ -200,6 +228,8 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         language=data.get("language", "en"),
         min_seconds=_number(clip, "min_seconds", 7, "clip.min_seconds"),
         max_seconds=_number(clip, "max_seconds", 60, "clip.max_seconds"),
+        max_candidates=_max_candidates(clip),
+        window_before_s=_window_before_s(clip),
         formats=list(data.get("formats") or []),
         text=str(text.get("text") or ""),
         text_required=bool(text.get("required", False)),
@@ -234,5 +264,6 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         **_edit(data),
         accounts_style=_accounts_style(data),
         search_default_scope=_search_scope(data),
+        style=_style(data),
         raw=data,
     )

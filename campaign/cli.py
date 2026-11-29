@@ -7,6 +7,7 @@ import math
 import os
 import re
 import shutil
+import sys
 from pathlib import Path
 
 from clipsmith.models.transcript import Transcript
@@ -423,6 +424,92 @@ def cmd_facit(args, settings: Settings) -> int:
     return 0
 
 
+def _viral_vod(args, settings: Settings) -> int:
+    """viral vod <VOD> <källor>: var i VOD:en virala klipp kommer ifrån, jämfört med appens klipp (campaign/viral.py)."""
+    from . import viral
+    from .budget import BudgetExceeded
+
+    vod_transcript = settings.work_dir / args.vod_id / "transcript.json"
+
+    def transcribe(mp4: Path, out: Path):
+        if not settings.berget_api_key:
+            raise SystemExit("Fyll i BERGET_API_KEY i .env först.")
+        budget = _budget(settings)
+        try:
+            budget.check()
+        except BudgetExceeded as error:
+            raise SystemExit(str(error)) from None
+        language = viral.Transcript.from_json(vod_transcript.read_text(encoding="utf-8")).language  # som VOD:en
+        return transcribe_vod(mp4, out.parent.name, out, post=berget_post(settings.berget_api_key),
+                              model=settings.transcribe_model, language=language, budget=budget)
+
+    return viral.run(args.vod_id, args.sources, settings.work_dir, transcribe)
+
+
+def cmd_efterlikna(args, settings: Settings) -> int:
+    from . import efterlikna
+
+    profile = _profile(settings, args.profile)
+    if args.dry_run:  # inget anrop till Claude och inget skrivs i klipploggen
+        db = settings.data_dir / "klipp.db"
+        return efterlikna.run(args.vod_id, profile, settings, log=ClipLog(db) if db.exists() else None,
+                              max_n=args.max, dry_run=True)
+    return efterlikna.run(args.vod_id, profile, settings, log=_log(settings),
+                          brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max)
+
+
+def cmd_repliker(args, settings: Settings) -> int:
+    """Bara Haikus repliker på work/<VOD>/transcript.json: inget Claude-val, repliker.json skrivs bara med --save."""
+    from clipsmith.models.transcript import Transcript
+
+    from . import repliker
+
+    path = settings.work_dir / args.vod_id / "transcript.json"
+    if not path.exists():
+        raise SystemExit(f"Transkriptet saknas: {path}")
+    if not settings.anthropic_api_key:
+        raise SystemExit("Fyll i ANTHROPIC_API_KEY i .env först.")
+    segments = [s for s in Transcript.from_json(path.read_text(encoding="utf-8")).segments
+                if s.start >= args.from_s and (args.to_s is None or s.start <= args.to_s)]
+    if not segments:
+        raise SystemExit("Inget tal i den delen av transkriptet.")
+    budget = _budget(settings)
+    before = budget.spent_month()
+    problems: list[str] = []
+    lines = repliker.find_lines(segments, Brain(settings, budget), problems=problems)
+    usd = budget.spent_month() - before
+    for line in lines:
+        minutes, seconds = divmod(int(line["t"]), 60)
+        print(f"{minutes // 60}:{minutes % 60:02d}:{seconds:02d}  {line['funny']:>2}/10  "
+              f"\"{line['quote']}\"  ({line['why']})")
+    for problem in problems:
+        print(f"FEL {problem}")
+    print(f"\n{len(lines)} repliker. Kostnad: {usd:.4f} dollar.")
+    if args.save and not problems:
+        repliker.save(path.parent / "repliker.json", repliker.span_of(segments), lines)
+        print(f"Sparat i {path.parent / 'repliker.json'}")
+    elif args.save:
+        print("Inte sparat, eftersom någon bit gav fel.")
+    return 1 if problems else 0
+
+
+def cmd_samla(args, settings: Settings) -> int:
+    from datetime import UTC, datetime
+
+    from . import samling
+
+    con = samling.connect(settings.data_dir / "samling.db")
+    now = datetime.now(UTC)
+    if args.samla == "lagg-till":
+        lines = samling.add_links(con, args.links, now)
+    elif args.samla == "mat":
+        lines = samling.measure(con, samling.load_config(settings.root), settings.apify_token, now)
+    else:
+        lines = samling.lista(con, settings.data_dir / "samling" / "utvalda.txt", now, args.min)
+    print("\n".join(lines))
+    return 0
+
+
 def _print_viral(clips: list[dict]) -> None:
     for clip in clips:
         place = clip.get("location")
@@ -437,6 +524,8 @@ def cmd_viral(args, settings: Settings) -> int:
     """Smaken från virala klipp: hämta, lägg till en länk, analysera och skriv skills (campaign/viral.py, taste.py)."""
     from . import taste, viral
 
+    if args.viral_command == "vod":
+        return _viral_vod(args, settings)
     profile = _profile(settings, args.profile)
     try:
         if args.viral_command == "collect":
@@ -483,6 +572,10 @@ def _add_viral(sub) -> None:
     v.add_argument("--top", type=_count, default=5, help="How many outliers to analyse (default 5)")
     v = viral.add_parser("skills", help="Write the taste as skills files")
     v.add_argument("profile")
+    v = viral.add_parser("vod", help="Find where in the VOD viral clips come from and compare with the app's clips")
+    v.add_argument("vod_id", help="VOD-id, samma som mappnamnet i work/")
+    v.add_argument("sources", nargs="+",
+                   help="mp4-fil, mapp med mp4-filer, Content Rewards-kampanjlänk eller länk till TikTok, Instagram, YouTube")
     p.set_defaults(func=cmd_viral)
 
 
@@ -562,9 +655,43 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_facit)
 
     _add_viral(sub)
+
+    p = sub.add_parser("efterlikna", help="Gör egna versioner av de virala momenten ur streamerns VOD")
+    p.add_argument("vod_id", help="VOD-id; work/<VOD>/viral/facit.yaml från viral behövs")
+    p.add_argument("--profile")
+    p.add_argument("--game", help="Spelets namn, blir en hashtag")
+    p.add_argument("--max", type=int, default=5, help="högst så många klipp, flest visningar först (förval 5)")
+    p.add_argument("--dry-run", action="store_true", help="Visa bara listan: ingen klippning och ingen Claude")
+    p.set_defaults(func=cmd_efterlikna)
+
+    p = sub.add_parser("repliker", help="Prova bara Haikus roliga repliker på en VOD:s transkript")
+    p.add_argument("vod_id", help="VOD-id, samma som mappnamnet i work/")
+    p.add_argument("--from", dest="from_s", type=_decimal, default=0.0, help="från sekund")
+    p.add_argument("--to", dest="to_s", type=_decimal, help="till sekund")
+    p.add_argument("--save", action="store_true", help="Spara svaret i repliker.json för nästa körning")
+    p.set_defaults(func=cmd_repliker)
+
+    p = sub.add_parser("samla", help="Samla virala klipp, mät dem två gånger och välj ut de som växer snabbast")
+    samla = p.add_subparsers(dest="samla", required=True)
+    q = samla.add_parser("lagg-till", help="Lägg dina egna länkar i samlingen")
+    q.add_argument("links", nargs="+", help="länk till ett inlägg på TikTok, Instagram eller YouTube")
+    samla.add_parser("mat", help="Mät alla källor i samling.yaml och dina länkar en gång")
+    q = samla.add_parser("lista", help="Rangordna efter fart jämfört med liknande inlägg och spara utvalda.txt")
+    q.add_argument("--min", type=float, default=3.0, help="lägsta kvot för utvalda.txt (förval 3)")
+    p.set_defaults(func=cmd_samla)
     return parser
 
 
+VIRAL_COMMANDS = ("collect", "link", "analyse", "skills", "vod")
+
+
+def _old_viral(argv: list[str]) -> list[str]:
+    """Den äldre formen `viral <VOD> <källor>` blir `viral vod <VOD> <källor>`."""
+    if argv[:1] == ["viral"] and len(argv) > 1 and argv[1] not in VIRAL_COMMANDS and not argv[1].startswith("-"):
+        return ["viral", "vod", *argv[1:]]
+    return argv
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    args = build_parser().parse_args(_old_viral(sys.argv[1:] if argv is None else argv))
     return args.func(args, load_settings())
