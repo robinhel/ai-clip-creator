@@ -35,7 +35,7 @@ def make_mall(length_s=(20, 30), hook: dict | None = None, captions: dict | None
 
 # measures.json som measure.py skriver den, bara de delar som formatprov läser
 RAW = {
-    "format": {"duration": 24.0},
+    "format": {"duration": 24.0, "width": 1080, "height": 1920},
     "shots": {"first_cut_at": 3.0, "cuts_per_min": 17.5},
     "text": {"captions": {"words_per_caption_median": 2.0, "y_centre_pct": 78.0,
                           "all_caps_pct": 100.0, "approx_cap_height_px_at_1080w": 45,
@@ -68,6 +68,8 @@ GOOD = {
     "caption_caps": True,
     "caption_size_px": 45,
     "caption_hold_s": 0.83,
+    "width": 1080,
+    "height": 1920,
 }
 NO_CAPTIONS = {"caption_words": None, "caption_position": None, "caption_caps": None,
                "caption_size_px": None, "caption_hold_s": None}
@@ -118,7 +120,8 @@ def test_pick_gives_the_fields_of_taste_and_adds_its_own() -> None:
     picked = formatprov.pick(RAW)
     assert {key: picked[key] for key in taste.pick(RAW)} == taste.pick(RAW)
     assert sorted(set(picked) - set(taste.pick(RAW))) == [
-        "caption_caps", "caption_hold_s", "caption_size_px", "hook_position", "hook_seconds", "hook_words"]
+        "caption_caps", "caption_hold_s", "caption_size_px", "height", "hook_position", "hook_seconds",
+        "hook_words", "width"]
 
 
 def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monkeypatch) -> None:
@@ -129,7 +132,7 @@ def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monke
         "length_s": 9.0, "first_cut_s": None, "cuts_per_min": 0.0, "caption_words": None,
         "caption_position": None, "hook_text": False, "has_face": None, "words_per_min": None,
         "hook_seconds": None, "hook_position": None, "hook_words": None, "caption_caps": None,
-        "caption_size_px": None, "caption_hold_s": None,
+        "caption_size_px": None, "caption_hold_s": None, "width": None, "height": None,
     }
 
 
@@ -445,6 +448,21 @@ def test_check_passes_the_profile_on_to_distance(video, monkeypatch) -> None:
     assert result["score"] == 100
 
 
+def test_a_landscape_clip_scores_0_and_a_portrait_clip_is_judged_as_usual() -> None:
+    """Mallarna är stående klipp. Ett liggande klipp fick 90 mot rubrik-over-bilden (klipp 1 i
+    matningar.json), eftersom delarna inte ser bildens form. Vikterna och delarna ändras inte."""
+    landscape = formatprov.distance({**GOOD, "width": 1920, "height": 1080}, make_mall())
+    assert landscape["score"] == 0
+    assert landscape["parts"] == {"length": 0.0, "hook": 0.0, "captions": 0.0, "position": 0.0}
+    assert landscape["notes"] == ["Klippet är liggande (1920x1080). Mallarna gäller stående klipp."]
+    portrait = formatprov.distance({**GOOD, "width": 1080, "height": 1920}, make_mall())
+    assert (portrait["score"], portrait["notes"]) == (100, [])
+    square = formatprov.distance({**GOOD, "width": 1080, "height": 1080}, make_mall())
+    assert square["score"] == 100  # bara bredare än högt spärras
+    unknown = formatprov.distance({**GOOD, "width": None, "height": None}, make_mall())
+    assert unknown["score"] == 100  # äldre mätningar saknar bildens storlek
+
+
 def test_a_mall_that_says_nothing_about_position_skips_the_part_and_shares_its_weight() -> None:
     mall = make_mall(hook={"seconds": 0}, captions={"words_per_chunk": 0})
     clean = {**GOOD, **NO_HOOK, **NO_CAPTIONS}
@@ -640,11 +658,8 @@ def test_a_clip_with_the_campaigns_fixed_text_follows_the_mall_when_measured_for
 
 # ---------------------------------------------------------------- källklippen mot de riktiga mallarna
 FORMAT = Path(__file__).resolve().parent.parent / "format"
-SOURCE_CLIPS = [
-    clip
-    for clip in json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))["clips"]
-    if clip["format"]
-]
+ALL_CLIPS = json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))["clips"]
+SOURCE_CLIPS = [clip for clip in ALL_CLIPS if clip["format"]]
 OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
 MARGIN = 10  # och minst så mycket lägre mot varje annan mall
 # Ett källklipp som skiljer sig från sin egen mall i tre saker. Betyget säger det, och det är inte ett fel
@@ -705,3 +720,16 @@ def test_a_source_clip_scores_clearly_lower_against_the_other_malls(clip, video,
     scores = _scores(clip, video, monkeypatch)
     own = scores.pop(clip["format"])
     assert max(scores.values()) <= own - MARGIN
+
+
+LANDSCAPE = [clip for clip in ALL_CLIPS if clip["platform"] == "x"]
+
+
+def test_the_fixture_has_the_two_landscape_clips_from_x() -> None:
+    assert len(LANDSCAPE) == 2
+    assert all(clip["format"] is None for clip in LANDSCAPE)
+
+
+@pytest.mark.parametrize("clip", LANDSCAPE, ids=lambda clip: clip["url"].rsplit("/", 1)[-1])
+def test_a_landscape_clip_from_x_scores_0_against_every_mall(clip, video, monkeypatch) -> None:
+    assert set(_scores(clip, video, monkeypatch).values()) == {0}
