@@ -179,8 +179,8 @@ def _mark(c: CandidateMoment, line: dict) -> None:
     if SOURCE not in c.sources:
         c.sources.append(SOURCE)
     c.reasons.append(
-        f'Hint (Haiku): possible funny line at {line["t"]:.0f}s. The viewers\' signals may '
-        "point at a different moment; clip that moment if it is stronger."
+        f'Hint (Haiku): possible funny line at {line["t"]:.0f}s ({round(line["t"] - c.t_center):+d}s from the '
+        "center). The viewers' signals may point at a different moment; clip that moment if it is stronger."
     )
 
 
