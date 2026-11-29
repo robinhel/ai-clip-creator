@@ -18,11 +18,12 @@ GTA = "# GTA clips that spread\n\n- One moment per clip.\n"
 
 
 class FakeBrain:
-    """Räknar anrop och svarar per titel. Titlar i `fail` ger BudgetExceeded."""
+    """Räknar anrop och svarar per titel. Titlar i `fail` ger BudgetExceeded, titlar i `nej` börjar på poängen."""
 
-    def __init__(self, fail: tuple[str, ...] = ()):
+    def __init__(self, fail: tuple[str, ...] = (), nej: tuple[str, ...] = ()):
         self.calls: list[dict] = []
         self.fail = fail
+        self.nej = nej
 
     def ask(self, **kwargs) -> dict:
         self.calls.append(kwargs)
@@ -37,7 +38,7 @@ class FakeBrain:
             "facecam_lage": "topp",
             "undertext": True,
             "effekter": ["zoom"],
-            "fore_poangen": "ja",
+            "fore_poangen": "nej" if any(f"Title: {title}." in text for title in self.nej) else "ja",
             "varfor": "Han erkänner något pinsamt.",
         }
 
@@ -80,7 +81,7 @@ def add_clip(viral_dir: Path, name: str, source: str, title: str, views: int | N
 
 
 def run(setup, brain) -> Path:
-    return viral_analys.analyse("900", setup["work"], brain, setup["root"])
+    return viral_analys.analyse("900", setup["work"], brain)
 
 
 def read(folder: Path) -> dict:
@@ -106,6 +107,8 @@ def test_only_content_rewards_clips_are_sent_to_haiku(setup) -> None:
     assert len(brain.calls) == 1 and brain.calls[0]["model"] == viral_analys.MODEL
     images = [b for b in brain.calls[0]["content"] if b["type"] == "image"]
     assert len(images) == 6
+    prompt = next(b["text"] for b in brain.calls[0]["content"] if b["type"] == "text")
+    assert "main piece" not in prompt and " after " not in prompt  # före/efter huvudbiten mäter inte uppbyggnad
     assert setup["grabbed"] == [cr / "video.mp4"]
     assert read(cr)["bild"]["layout"] == "stacked"
     assert read(tiktok)["bild"] is None and read(tiktok)["tider"]["bitar"] == 1
@@ -133,16 +136,57 @@ def test_budget_exceeded_on_one_clip_does_not_stop_the_others(setup) -> None:
     assert read(first)["bild"] is not None
 
 
+def proposal(text: str) -> list[str]:
+    return [line for line in text.split("## Förslag till smakfilen")[1].splitlines() if line.startswith("- ")]
+
+
 def test_monster_md_has_the_summary_and_a_proposal_and_gta_md_is_unchanged(setup) -> None:
-    add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
-    add_clip(setup["viral"], "cr-b", "contentrewards", "B", 3000, VOD[50:58] + VOD[12:22])
-    add_clip(setup["viral"], "tiktok-c", "TikTok", "C", None, VOD[40:52])
-    out = run(setup, FakeBrain())
+    for n, letter in enumerate("ABCDE"):
+        add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, 1000 * (n + 1), VOD[10 * n : 10 * n + 8])
+    add_clip(setup["viral"], "tiktok-f", "TikTok", "F", None, VOD[50:58] + VOD[12:22])
+    out = run(setup, FakeBrain(nej=("E",)))  # E har flest visningar, 5 000 av 15 000
     assert out == setup["viral"] / "monster.md"
     text = out.read_text(encoding="utf-8")
-    assert "Klipp: 3" in text and "Medianlängd: 12 s" in text
-    assert "Rubrik: 2 av 2" in text and "Cold open: 1 av 3" in text
-    proposal = text.split("## Förslag till smakfilen")[1]
-    lines = [line for line in proposal.splitlines() if line.startswith("- ")]
-    assert 1 <= len(lines) <= 3
+    assert "Klipp: 6" in text and "Medianlängd: 12 s" in text
+    assert "Rubrik: 5 av 5" in text and "Cold open: 1 av 6" in text
+    assert "Börjar före poängen: 4 av 5 (vägt med visningar 67 %)" in text
+    assert "huvudbiten" not in text
+    lines = proposal(text)
+    assert lines == [
+        "- Aim for about 12 s; the viral clips we studied run 12–12 s.",
+        "- Start with some build-up before the payoff: 4 of 5 viral clips do (67 % of their views).",
+        "- Put the headline at the top of the frame; 5 of 5 viral clips have one.",
+    ]
+    assert not any("0 s before" in line for line in lines)
     assert (setup["root"] / "smak" / "gta.md").read_text(encoding="utf-8") == GTA
+
+
+def test_two_clips_give_no_proposal(setup) -> None:
+    add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    add_clip(setup["viral"], "cr-b", "contentrewards", "B", 3000, VOD[40:52])
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert proposal(text) == []
+    assert "(för lite data" in text.split("## Förslag till smakfilen")[1]
+
+
+def test_a_content_rewards_clip_that_cannot_be_read_is_tried_again(setup, monkeypatch) -> None:
+    folder = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+
+    def broken(path):
+        raise RuntimeError("ffprobe kunde inte läsa filen")
+
+    monkeypatch.setattr(viral_analys, "probe", broken)
+    brain = FakeBrain()
+    run(setup, brain)
+    assert brain.calls == [] and not (folder / "analys.json").exists()
+    monkeypatch.setattr(viral_analys, "probe", lambda path: {"duration": 12.0})
+    run(setup, brain)
+    assert len(brain.calls) == 1 and read(folder)["bild"] is not None
+
+
+def test_a_broken_analys_json_is_made_again(setup) -> None:
+    folder = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    (folder / "analys.json").write_text("{trasig", encoding="utf-8")
+    brain = FakeBrain()
+    run(setup, brain)
+    assert len(brain.calls) == 1 and read(folder)["bild"]["layout"] == "stacked"
