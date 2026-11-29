@@ -1,0 +1,38 @@
+name: text-pa-bilden
+title: Text på bilden
+why: En mening som står kvar på bilden ger ögonblicket ett sammanhang som tittaren
+  känner igen, och resten av klippet är orört.
+source_clips:
+- url: https://www.tiktok.com/@kvrtezz/video/7708515634568613140
+  views: 4900000
+  views_per_day: null
+  outlier: null
+  campaign: 0b178e3c-fbd3-4294-8ded-394e3da9c62f
+- url: https://www.tiktok.com/@weoutsi6e/video/7711465694864444694
+  views: 866800
+  views_per_day: null
+  outlier: null
+  campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
+- url: https://www.tiktok.com/@cwememes/video/7708445824287526150
+  views: 116300
+  views_per_day: null
+  outlier: null
+  campaign: 5f6b6ac5-9878-4ad6-b90f-c2f2a3392e91
+length_s:
+- 18
+- 28
+cold_open: false
+layout: zoom
+hook:
+  seconds: 28
+  position: middle
+  max_words: 20
+  style: sans
+captions:
+  words_per_chunk: 0
+  position: bottom
+  caps: false
+  size_px: 0
+zoom:
+  on_payoff: false
+  scale: 1.0

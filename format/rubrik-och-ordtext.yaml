@@ -1,0 +1,48 @@
+name: rubrik-och-ordtext
+title: Rubrik och ordtext
+why: Rubriken lovar vad som kommer de första sekunderna, och stora ord med ett färgat
+  nyckelord gör att talet går att följa utan ljud.
+source_clips:
+- url: https://www.tiktok.com/@bichouutvv/video/7710864486105664801
+  views: 653400
+  views_per_day: null
+  outlier: null
+  campaign: f0b0fbac-c754-45e5-96f6-aef8796dac91
+- url: https://www.tiktok.com/@3liteclip/video/7711892779886071060
+  views: 328600
+  views_per_day: null
+  outlier: null
+  campaign: f0b0fbac-c754-45e5-96f6-aef8796dac91
+- url: https://www.tiktok.com/@gta6_clipzzz6/video/7711359793579003144
+  views: 33500
+  views_per_day: null
+  outlier: null
+  campaign: 051002dd-5c46-43d0-a446-43f2957ba3a9
+- url: https://www.youtube.com/watch?v=eFDqyeWubuQ
+  views: 31245
+  views_per_day: null
+  outlier: null
+  campaign: 051002dd-5c46-43d0-a446-43f2957ba3a9
+- url: https://www.youtube.com/watch?v=WK-MUv00wlU
+  views: 8757
+  views_per_day: null
+  outlier: null
+  campaign: 6d896f33-152f-42a9-92f4-662199228349
+length_s:
+- 13
+- 62
+cold_open: false
+layout: stacked
+hook:
+  seconds: 4.3
+  position: top
+  max_words: 11
+  style: sans
+captions:
+  words_per_chunk: 2
+  position: bottom
+  caps: true
+  size_px: 45
+zoom:
+  on_payoff: false
+  scale: 1.0

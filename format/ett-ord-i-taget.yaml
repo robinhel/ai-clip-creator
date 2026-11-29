@@ -1,0 +1,33 @@
+name: ett-ord-i-taget
+title: Ett ord i taget
+why: 'Ett stort ord i taget mitt i bilden håller blicken kvar och ger klippet tempo.
+  (underlag: 2 klipp)'
+source_clips:
+- url: https://www.youtube.com/watch?v=YQolpqsnDJM
+  views: 1004371
+  views_per_day: null
+  outlier: null
+  campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
+- url: https://www.youtube.com/watch?v=sB30hmQ9iuE
+  views: 9955
+  views_per_day: null
+  outlier: null
+  campaign: c21c887c-5a8a-4891-a5b9-c094f7f1a689
+length_s:
+- 26
+- 28
+cold_open: false
+layout: center
+hook:
+  seconds: 0
+  position: top
+  max_words: 0
+  style: sans
+captions:
+  words_per_chunk: 1
+  position: middle
+  caps: true
+  size_px: 78
+zoom:
+  on_payoff: false
+  scale: 1.0

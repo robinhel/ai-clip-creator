@@ -1,0 +1,38 @@
+name: rubrik-over-bilden
+title: Rubrik över bilden
+why: En hel mening i en vit ruta ovanför bilden säger vad som händer, så att tittaren
+  stannar och väntar på det utan att klippet behöver undertext.
+source_clips:
+- url: https://www.tiktok.com/@everythingkc3/video/7703718326911896862
+  views: 5700000
+  views_per_day: null
+  outlier: null
+  campaign: 0b178e3c-fbd3-4294-8ded-394e3da9c62f
+- url: https://www.tiktok.com/@0fre3z/video/7711898285321260308
+  views: 1200000
+  views_per_day: null
+  outlier: null
+  campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
+- url: https://www.tiktok.com/@qctrlclips/video/7711921812451478815
+  views: 956700
+  views_per_day: null
+  outlier: null
+  campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
+length_s:
+- 22
+- 44
+cold_open: false
+layout: zoom
+hook:
+  seconds: 44
+  position: top
+  max_words: 16
+  style: sans
+captions:
+  words_per_chunk: 0
+  position: bottom
+  caps: false
+  size_px: 0
+zoom:
+  on_payoff: false
+  scale: 1.0
