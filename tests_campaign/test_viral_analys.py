@@ -503,3 +503,20 @@ def test_the_length_counts_only_clips_found_in_the_vod(setup, monkeypatch) -> No
     assert "Hittade i VOD:en: 5 av 11" in text
     assert "Medianlängd (klipp i VOD:en): 12 s" in text
     assert "- Aim for about 12 s; most viral clips we studied run about 12 s." in proposal(text)
+
+
+def test_the_picture_analysis_is_reused_from_another_vod_and_the_times_are_its_own(setup) -> None:
+    add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    other_vod = setup["work"] / "901"
+    other_vod.mkdir()
+    words = clip_words("helt andra ord som ingen sa i streamen alls någon gång".split())
+    transcript = Transcript("901", "sv", [Segment(words[0].start, words[-1].end, "x", words)])
+    (other_vod / "transcript.json").write_text(transcript.to_json(), encoding="utf-8")
+    folder = add_clip(other_vod / "viral", "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    brain = FakeBrain()
+    run(setup, brain)
+    assert len(brain.calls) == 1
+    viral_analys.analyse("901", setup["work"], brain)
+    assert len(brain.calls) == 1  # samma video: ingen ny bildanalys
+    assert read(folder)["bild"] == read(setup["viral"] / "cr-a")["bild"]
+    assert read(folder)["tider"]["bitar"] == 0  # tiderna räknas mot 901:s transkript
