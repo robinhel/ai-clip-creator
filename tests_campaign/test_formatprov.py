@@ -89,24 +89,35 @@ def video(tmp_path: Path) -> Path:
     return path
 
 
-def test_measure_runs_measure_py_without_stems_and_picks_the_fields(video, monkeypatch) -> None:
+def test_measure_runs_measure_py_as_taste_does_and_picks_the_fields(video, monkeypatch) -> None:
+    """Mätningen körs av campaign.taste.measure: utan stems, med Whisper-modellen ur inställningarna
+    (LOCAL_WHISPER_MODEL), i en arbetsmapp som raderas. formatprov väljer fälten."""
     calls: list = []
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(calls=calls))
+    monkeypatch.setenv("KLIPP_ROOT", str(video.parent))
+    monkeypatch.setenv("LOCAL_WHISPER_MODEL", "medium")
+    monkeypatch.setattr(subprocess, "run", fake_measure(calls=calls))
     assert formatprov.measure(video) == GOOD
     (call,) = calls
     cmd = call["cmd"]
-    assert cmd[1] == "-I"
-    assert Path(cmd[2]) == formatprov.MEASURE and formatprov.MEASURE.is_file()
     assert cmd[cmd.index("--stems") + 1] == "off"
+    assert cmd[cmd.index("--model") + 1] == "medium"
     assert call["files"] == ["meta.json", "video.mp4"]
-    assert call["kwargs"]["timeout"] == formatprov.TIMEOUT_S
-    assert not call["workdir"].exists()  # arbetsmappen raderas efter mätningen
+    assert not call["workdir"].exists()
+
+
+def test_pick_gives_the_fields_of_taste_and_adds_its_own() -> None:
+    from campaign import taste
+
+    picked = formatprov.pick(RAW)
+    assert {key: picked[key] for key in taste.pick(RAW)} == taste.pick(RAW)
+    assert sorted(set(picked) - set(taste.pick(RAW))) == [
+        "caption_caps", "caption_hold_s", "caption_size_px", "hook_position", "hook_seconds", "hook_words"]
 
 
 def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monkeypatch) -> None:
     raw = {"format": {"duration": 9.0}, "shots": {"first_cut_at": None, "cuts_per_min": 0.0},
            "text": None, "text_events": [], "faces": None, "speech": {"words": 0}}
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(raw))
+    monkeypatch.setattr(subprocess, "run", fake_measure(raw))
     assert formatprov.measure(video) == {
         "length_s": 9.0, "first_cut_s": None, "cuts_per_min": 0.0, "caption_words": None,
         "caption_position": None, "hook_text": False, "has_face": None, "words_per_min": None,
@@ -123,12 +134,12 @@ def test_the_hook_is_the_text_outside_the_captions_that_starts_before_3_s(video,
          "box": {"y0": 0.50, "y1": 0.54}},
         {"kind": "caption", "start": 0.0, "end": 0.8, "text": "OKAY SO", "box": {"y0": 0.76, "y1": 0.80}},
     ]
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure({**RAW, "text_events": two_lines}))
+    monkeypatch.setattr(subprocess, "run", fake_measure({**RAW, "text_events": two_lines}))
     measures = formatprov.measure(video)
     assert (measures["hook_seconds"], measures["hook_position"], measures["hook_words"]) == (
         4.25, "middle", 6)
     only_captions = [two_lines[2]]
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure({**RAW, "text_events": only_captions}))
+    monkeypatch.setattr(subprocess, "run", fake_measure({**RAW, "text_events": only_captions}))
     measures = formatprov.measure(video)
     assert measures["hook_text"] is True  # undertexten börjar före 3 s
     assert (measures["hook_seconds"], measures["hook_position"], measures["hook_words"]) == (
@@ -201,21 +212,21 @@ def test_measure_raises_runtime_error_on_timeout(video, monkeypatch) -> None:
     def run(cmd, **kwargs):
         raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
 
-    monkeypatch.setattr(formatprov.subprocess, "run", run)
-    with pytest.raises(RuntimeError, match="tidsgräns"):
+    monkeypatch.setattr(subprocess, "run", run)
+    with pytest.raises(RuntimeError):
         formatprov.measure(video)
 
 
 def test_measure_raises_runtime_error_with_the_error_text_when_measure_py_fails(
     video, monkeypatch
 ) -> None:
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(returncode=1))
+    monkeypatch.setattr(subprocess, "run", fake_measure(returncode=1))
     with pytest.raises(RuntimeError, match="boom in measure"):
         formatprov.measure(video)
 
 
 def test_measure_raises_runtime_error_without_measures_json(video, monkeypatch) -> None:
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(raw=None))
+    monkeypatch.setattr(subprocess, "run", fake_measure(raw=None))
     with pytest.raises(RuntimeError):
         formatprov.measure(video)
 
@@ -225,7 +236,7 @@ def test_measure_raises_runtime_error_when_measures_json_is_broken(video, monkey
         (Path(cmd[3]) / "measures.json").write_text("{halv", encoding="utf-8")
         return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
 
-    monkeypatch.setattr(formatprov.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     with pytest.raises(RuntimeError):
         formatprov.measure(video)
 
@@ -234,14 +245,14 @@ def test_measure_raises_runtime_error_when_the_program_cannot_start(video, monke
     def run(cmd, **kwargs):
         raise OSError("ingen python")
 
-    monkeypatch.setattr(formatprov.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
     with pytest.raises(RuntimeError, match="ingen python"):
         formatprov.measure(video)
 
 
 def test_measure_raises_runtime_error_when_the_video_is_missing(tmp_path, monkeypatch) -> None:
     calls: list = []
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(calls=calls))
+    monkeypatch.setattr(subprocess, "run", fake_measure(calls=calls))
     with pytest.raises(RuntimeError, match="finns inte"):
         formatprov.measure(tmp_path / "saknas.mp4")
     assert calls == []
@@ -414,7 +425,7 @@ def test_a_mall_that_says_nothing_about_position_skips_the_part_and_shares_its_w
 
 
 def test_check_measures_the_video_and_gives_the_distance(video, monkeypatch) -> None:
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure())
+    monkeypatch.setattr(subprocess, "run", fake_measure())
     result = formatprov.check(video, make_mall())
     assert result["measures"] == GOOD
     assert result["score"] == 100
@@ -429,7 +440,7 @@ def test_check_counts_a_title_that_stands_still_as_the_hook(video, monkeypatch) 
     raw = {**RAW, "text": {"captions": still}, "text_events": []}
     mall = make_mall(hook={"seconds": 24, "position": "top", "max_words": 16, "style": "sans"},
                 captions={"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0})
-    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(raw))
+    monkeypatch.setattr(subprocess, "run", fake_measure(raw))
     result = formatprov.check(video, mall)
     assert result["parts"] == {"length": 0.0, "hook": 0.0, "captions": 0.0, "position": 0.0}
     assert result["score"] == 100
