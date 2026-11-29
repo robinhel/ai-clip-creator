@@ -37,6 +37,8 @@ NAME = re.compile(r"[a-z0-9_-]+")
 MISSING = object()
 
 COLD_OPEN_S = 3.0  # ett typiskt första klipp före detta är en cold open
+NARROW_S = 10  # ett längdspann smalare än så breddas kring medianen
+WIDEN = (0.75, 1.25)  # till så stor del av medianen, nedåt och uppåt
 WHOLE_CLIP = 0.9  # en hook som syns minst så stor del av klippet står kvar hela klippet
 TITLE_HOLD_S = 5.0  # text som hålls så här länge är en rubrik som står still, inte undertext som följer talet
 APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
@@ -236,10 +238,22 @@ def _whole_clip(measure: dict) -> bool:
     return bool(length) and _hook_seconds(measure) >= WHOLE_CLIP * length
 
 
+def _length(measures: list[dict]) -> list[int]:
+    """[kortast, längst] i hela sekunder: nedåt för det kortaste klippet och uppåt för det längsta. Ett spann
+    smalare än NARROW_S (ett eller ett par klipp) breddas till WIDEN gånger medianen, så att våra klipp inte
+    förlängs in i tystnad för att nå mallens kortaste längd. Ett mätt klipp hamnar aldrig utanför spannet."""
+    lengths = _values(measures, "length_s")
+    low, high = math.floor(min(lengths)), math.ceil(max(lengths))
+    if high - low >= NARROW_S:
+        return [low, high]
+    median = statistics.median(lengths)
+    return [min(low, math.floor(WIDEN[0] * median)), max(high, math.ceil(WIDEN[1] * median))]
+
+
 def _hook_time(own: list[dict], measures: list[dict]) -> float:
     """Så länge hooken syns: den längsta längden när den står kvar hela klippet i de flesta klippen."""
     if _most([m for m in own if _whole_clip(m)], own):
-        return math.ceil(max(_values(measures, "length_s")))  # samma tal som length_s[1]: hela klippet
+        return _length(measures)[1]  # samma tal som length_s[1]: hela klippet
     return round(statistics.median(_hook_seconds(m) for m in own), 1)
 
 
@@ -289,19 +303,19 @@ def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     saknas. Det får också fyra fält som pick inte ger än: caption_hold_s (hold_median_s i measures.json),
     punch_zoom (zoomens skala i klipp som zoomar in), och det som bara syns i bildrutorna: layout, cold_open,
     hook_box, hook_style (sans eller serif) och caption_highlight.
+    Längden är klippens spann, breddat kring medianen när det är smalare än NARROW_S sekunder.
     En del finns i mallen när fler än hälften av klippen har den. Undertext som hålls minst TITLE_HOLD_S
     sekunder räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från."""
     _path(name, REPO)  # samma krav på namnet som när mallen sparas
     if not measures:
         raise ValueError("En mall behöver minst ett mätt klipp.")
     measures = [title_as_hook(m) for m in measures]
-    lengths = _values(measures, "length_s")
     return Mall(
         name=name,
         title=name.replace("-", " ").replace("_", " ").capitalize(),
         why="",
         source_clips=[{key: source.get(key) for key in SOURCE_KEYS} for source in sources],
-        length_s=[math.floor(min(lengths)), math.ceil(max(lengths))],
+        length_s=_length(measures),
         cold_open=_cold_open(measures),
         layout=_layout(measures),
         hook=_hook(measures),
