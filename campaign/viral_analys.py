@@ -247,7 +247,8 @@ def _proposals(rows: list[dict]) -> list[str]:
     """Högst tre rader till smak/gta.md, räknade ur datan. Engelska, som smakfilen. Varje rad kräver minst
     MIN_CLIPS klipp i sin egen grupp, och att antal klipp och andel av visningarna pekar åt samma håll."""
     lines: list[str] = []
-    timed = sorted((r for r in rows if r["tider"]["langd"]), key=lambda r: r["tider"]["langd"])
+    # bara klipp som hittades i VOD:en: andras klipp från andra streams säger inget om den här streamerns längd
+    timed = sorted((r for r in rows if r["tider"]["langd"] and r["tider"]["bitar"]), key=lambda r: r["tider"]["langd"])
     if len(timed) >= MIN_CLIPS:
         lengths = [r["tider"]["langd"] for r in timed]
         k = len(lengths) // 2 + 1  # det kortaste spannet som rymmer över hälften av klippen
@@ -298,7 +299,7 @@ def _proposals(rows: list[dict]) -> list[str]:
 
 def _report(vod_id: str, rows: list[dict]) -> str:
     found = [r for r in rows if r["tider"]["bitar"]]
-    lengths = [r["tider"]["langd"] for r in rows if r["tider"]["langd"]]
+    lengths = [r["tider"]["langd"] for r in found if r["tider"]["langd"]]
     seen = [r for r in rows if r["bild"]]
     out = [
         f"# Mönster i virala klipp, VOD {vod_id}",
@@ -306,7 +307,7 @@ def _report(vod_id: str, rows: list[dict]) -> str:
         f"Klipp: {len(rows)} ({len(seen)} med bilder analyserade, bara Content Rewards)",
     ]
     if lengths:
-        out.append(f"Medianlängd: {_seconds(median(lengths))}")
+        out.append(f"Medianlängd (klipp i VOD:en): {_seconds(median(lengths))}")
     out.append(f"Hittade i VOD:en: {_share(rows, lambda r: r['tider']['bitar'])}")
     if found:
         out += [
