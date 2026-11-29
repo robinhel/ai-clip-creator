@@ -21,13 +21,19 @@ class FakeBrain:
     """Räknar anrop och svarar per titel. Titlar i `fail` ger BudgetExceeded, titlar i `nej` börjar på poängen."""
 
     def __init__(
-        self, fail: tuple[str, ...] = (), nej: tuple[str, ...] = (), lage: str = "topp", lagen: dict | None = None
+        self,
+        fail: tuple[str, ...] = (),
+        nej: tuple[str, ...] = (),
+        lage: str = "topp",
+        lagen: dict | None = None,
+        extra: dict | None = None,
     ):
         self.calls: list[dict] = []
         self.fail = fail
         self.nej = nej
         self.lage = lage
         self.lagen = lagen or {}  # rubrikens läge per titel
+        self.extra = extra or {}  # fält som skrivs över i alla svar
 
     def ask(self, **kwargs) -> dict:
         self.calls.append(kwargs)
@@ -35,6 +41,7 @@ class FakeBrain:
         if any(title in text for title in self.fail):
             raise BudgetExceeded("taket är nått")
         return {
+            **{
             "rubrik": "\"I can't even shoot\"",
             "rubrik_lage": next(
                 (lage for title, lage in self.lagen.items() if f"Title: {title}." in text), self.lage
@@ -46,6 +53,8 @@ class FakeBrain:
             "effekter": ["zoom"],
             "fore_poangen": "nej" if any(f"Title: {title}." in text for title in self.nej) else "ja",
             "varfor": "Han erkänner något pinsamt.",
+            },
+            **self.extra,
         }
 
 
@@ -208,8 +217,8 @@ def test_missing_views_give_counts_and_the_count_decides(setup) -> None:
     assert "vägt med visningar" not in text and "% of their views" not in text
     assert "Börjar före poängen: 4 av 5 (oklart: 0)" in text
     lines = proposal(text)
-    assert "- Start with some build-up before the payoff: 4 of 5 viral clips do (counted by clips)." in lines
-    assert not any("payoff fast" in line or "only" in line for line in lines)
+    # bara E har visningar och E svarar nej: antal och kända visningar pekar olika, så ingen rad om uppbyggnad
+    assert not any("payoff" in line or "only" in line for line in lines)
     assert "- Put the headline at the top of the frame; 5 of 5 viral clips have one (counted by clips)." in lines
 
 
@@ -222,11 +231,11 @@ def test_each_proposal_needs_five_clips_in_its_own_group(setup) -> None:
     assert lines == ["- Aim for about 12 s; most viral clips we studied run about 12 s."]
 
 
-def test_an_unknown_headline_place_does_not_break_the_proposal(setup) -> None:
+def test_an_unknown_headline_place_is_not_named(setup) -> None:
     for n, letter in enumerate("ABCDE"):
         add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, 1000, VOD[10 * n : 10 * n + 8])
-    lines = proposal(run(setup, FakeBrain(lage="top")).read_text(encoding="utf-8"))
-    assert any(line.startswith("- Put the headline at the top of the frame;") for line in lines)
+    lines = proposal(run(setup, FakeBrain(lage="hörn")).read_text(encoding="utf-8"))
+    assert "- Put the headline on screen; 5 of 5 viral clips have one (100 % of their views)." in lines
 
 
 def test_a_broken_meta_or_transcript_is_skipped_and_the_others_are_read(setup) -> None:
@@ -254,10 +263,20 @@ def add_five(setup, views: dict[str, int | None]) -> None:
         add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, views[letter], VOD[10 * n : 10 * n + 8])
 
 
-def test_the_headline_line_needs_half_of_the_views_too(setup) -> None:
-    add_five(setup, {"A": 100, "B": 100, "C": 100, "D": 5000, "E": 5000})
+@pytest.mark.parametrize(
+    ("views", "expected"),
+    [
+        ({"A": 100, "B": 100, "C": 100, "D": 5000, "E": 5000}, None),  # 3 av 5 men 3 % av visningarna
+        (
+            {"A": 5000, "B": 5000, "C": 100, "D": 100, "E": 100},
+            "- Put the headline at the top of the frame; 3 of 5 viral clips have one (98 % of their views).",
+        ),
+    ],
+)
+def test_the_headline_line_needs_half_of_the_views_too(setup, views, expected) -> None:
+    add_five(setup, views)
     lines = proposal(run(setup, FakeBrain(lagen={"D": "ingen", "E": "ingen"})).read_text(encoding="utf-8"))
-    assert not any("headline" in line for line in lines)  # 3 av 5 men 3 % av visningarna
+    assert [line for line in lines if "headline" in line] == ([expected] if expected else [])
 
 
 def test_zero_views_are_unknown_and_the_clips_are_counted(setup) -> None:
@@ -265,8 +284,8 @@ def test_zero_views_are_unknown_and_the_clips_are_counted(setup) -> None:
     text = run(setup, FakeBrain(nej=("A", "B", "C", "D"))).read_text(encoding="utf-8")
     assert "Börjar före poängen: 1 av 5 (oklart: 0)" in text
     lines = proposal(text)
-    assert not any("build-up" in line for line in lines)
-    assert "- Get to the payoff fast: only 1 of 5 viral clips start before it (counted by clips)." in lines
+    # 1 av 5 i antal men E har alla kända visningar: ingen rad åt något håll
+    assert not any("build-up" in line or "payoff" in line for line in lines)
 
 
 def test_a_transcript_of_the_wrong_type_is_skipped(setup) -> None:
@@ -283,7 +302,7 @@ def test_a_tie_between_headline_places_names_no_place(setup) -> None:
     add_five(setup, {letter: 1000 for letter in "ABCDE"})
     brain = FakeBrain(lagen={"A": "topp", "B": "topp", "C": "botten", "D": "botten", "E": "ingen"})
     lines = proposal(run(setup, brain).read_text(encoding="utf-8"))
-    assert not any("top of" in line or "bottom of" in line for line in lines)
+    assert "- Put the headline on screen; 4 of 5 viral clips have one (80 % of their views)." in lines
 
 
 def test_no_line_when_the_count_and_the_views_disagree(setup) -> None:
@@ -308,3 +327,60 @@ def test_analys_json_without_tider_is_made_again(setup) -> None:
     brain = FakeBrain()
     run(setup, brain)
     assert len(brain.calls) == 1 and read(folder)["tider"]["bitar"] == 1
+
+
+def test_a_headline_place_needs_a_majority_of_the_views_too(setup) -> None:
+    add_five(setup, {"A": 10, "B": 10, "C": 10, "D": 10, "E": 100_000})
+    lines = proposal(run(setup, FakeBrain(lagen={"E": "botten"})).read_text(encoding="utf-8"))
+    assert [line for line in lines if "headline" in line] == [
+        "- Put the headline on screen; 5 of 5 viral clips have one (100 % of their views)."
+    ]  # topp i 4 av 5 klipp, botten i nästan alla visningar
+
+
+@pytest.mark.parametrize(
+    "views",
+    [
+        {"A": 1000, "B": 1000, "C": 1000, "D": 1000, "E": 1000, "F": 1000},  # 3 av 6
+        {"A": 1000, "B": 1000, "C": 1000, "D": 1500, "E": 1500},  # 3 av 5 men exakt hälften av visningarna
+    ],
+)
+def test_exactly_half_gives_no_line(setup, views) -> None:
+    for n, letter in enumerate(views):
+        add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, views[letter], VOD[10 * n : 10 * n + 8])
+    nej = ("D", "E", "F") if len(views) == 6 else ("D", "E")
+    lines = proposal(run(setup, FakeBrain(nej=nej)).read_text(encoding="utf-8"))
+    assert not any("payoff" in line for line in lines)
+
+
+def test_the_share_of_known_views_must_agree_with_the_count(setup) -> None:
+    add_five(setup, {"A": None, "B": 1, "C": 1, "D": 1_000_000, "E": 1_000_000})
+    lines = proposal(run(setup, FakeBrain(nej=("D", "E"))).read_text(encoding="utf-8"))
+    assert not any("payoff" in line for line in lines)  # 3 av 5 ja, men nej har nästan alla kända visningar
+
+
+def test_the_summary_and_the_proposal_count_headlines_the_same_way(setup) -> None:
+    add_five(setup, {letter: 1000 for letter in "ABCDE"})
+    text = run(setup, FakeBrain(lagen={"E": None})).read_text(encoding="utf-8")
+    assert "Rubrik: 4 av 5 (vägt med visningar 80 %)" in text
+    assert "Rubrikens läge: topp 4, ingen 1" in text
+    assert "- Put the headline at the top of the frame; 4 of 5 viral clips have one (80 % of their views)." in text
+
+
+def test_odd_types_in_the_answer_do_not_break_the_summary(setup) -> None:
+    add_five(setup, {letter: 1000 for letter in "ABCDE"})
+    text = run(setup, FakeBrain(extra={"layout": ["stacked"], "rubrik": 5})).read_text(encoding="utf-8")
+    assert "Rubrik: 0 av 5 (vägt med visningar 0 %)" in text
+    assert "Layout: ['stacked'] 5" in text
+    assert not any("headline" in line for line in proposal(text))
+
+
+def test_a_cold_open_line_is_written_when_most_clips_use_one(setup) -> None:
+    clips = [VOD[50:58] + VOD[12:22], VOD[40:48] + VOD[0:8], VOD[30:38] + VOD[20:28], VOD[10:18], VOD[44:52]]
+    for n, tokens in enumerate(clips):
+        add_clip(setup["viral"], f"tiktok-{n}", "TikTok", f"T{n}", 1000, tokens)
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Cold open: 3 av 5" in text
+    assert proposal(text) == [
+        "- Aim for about 12 s; most viral clips we studied run about 12 s.",
+        "- A cold open (payoff first, then the build-up) works: 3 of 5 viral clips use one (60 % of their views).",
+    ]
