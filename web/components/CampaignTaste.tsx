@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { ExternalLink, Loader2, RotateCw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
-import type { CampaignTaste as TasteData, Taste, ViralClip } from "@/lib/types";
+import type { CampaignTaste as TasteData, EfterliknaJob, FormatChoice, Taste, ViralClip } from "@/lib/types";
 
 const num = new Intl.NumberFormat("en-US");
 const SOURCES: Record<ViralClip["source"], string> = {
@@ -13,7 +15,9 @@ const SOURCES: Record<ViralClip["source"], string> = {
   content_rewards: "Content Rewards",
   link: "Own link",
 };
-type Busy = "collect" | "link" | "analyse" | null;
+type Busy = "collect" | "link" | "analyse" | "efterlikna" | null;
+const VOD_ID = /^[A-Za-z0-9_-]{1,80}$/; // mappens namn i work/, som servern kräver
+const MOST_CLIPS = 20;
 
 const clock = (s: number) => `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
 /** Visningarna i fältet: undefined när fältet är tomt, null när det inte är ett heltal 0 eller mer. */
@@ -22,6 +26,12 @@ function parseViews(text: string): number | null | undefined {
   const n = Number(text);
   return Number.isInteger(n) && n >= 0 ? n : null;
 }
+/** Antalet klipp i fältet: ett heltal från 1 till 20, annars null. */
+function parseMax(text: string): number | null {
+  const n = Number(text);
+  return text.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= MOST_CLIPS ? n : null;
+}
+const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 /** Källa, skapare och platsen i originalströmmen. */
 function whereText(c: ViralClip): string {
   const place = c.location ? `${c.location.vod_id} at ${clock(c.location.start_s)}` : "not found in the stream";
@@ -75,7 +85,7 @@ function useTaste(id: string) {
 /** Smaken: andras virala klipp, var de kommer ifrån i strömmen och reglerna Claude får när den väljer klipp. */
 export function CampaignTaste({ id }: { id: string }) {
   const { data, setData, loadError, retry } = useTaste(id);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ kind: Busy; text: string } | null>(null); // felet och knappen det hör till
   const [busy, setBusy] = useState<Busy>(null);
 
   /** Ett anrop i taget. true när det gick. */
@@ -87,7 +97,7 @@ export function CampaignTaste({ id }: { id: string }) {
       setData((prev) => ({ ...prev, ...next })); // 202-svaren saknar text och error
       return true;
     } catch (err) {
-      setError(message(err));
+      setError({ kind, text: message(err) });
       return false;
     } finally {
       setBusy(null);
@@ -99,6 +109,9 @@ export function CampaignTaste({ id }: { id: string }) {
   const spin = (kind: Busy) => busy === kind && <Loader2 className="animate-spin" aria-hidden />;
   const { taste, clips, text, running = false } = data;
   const blocked = busy !== null || running;
+  const job = data.efterlikna ?? null;
+  const making = job?.state === "running"; // efterlikna har sin egen rad under sin knapp
+  const tasteError = error && error.kind !== "efterlikna" ? error.text : null;
 
   return (
     <div className="space-y-8">
@@ -126,7 +139,22 @@ export function CampaignTaste({ id }: { id: string }) {
           Analyse
         </Button>
       </section>
-      <JobStatus running={running} error={error ?? data.error ?? null} />
+      <JobStatus running={running && !making} error={tasteError ?? data.error ?? null} />
+
+      <section className="max-w-[760px] space-y-3">
+        <h2 className="text-[13px] text-muted-foreground">Recreate viral moments</h2>
+        <p className="text-sm text-muted-foreground">
+          Makes your own clips of the most viewed viral moments in a VOD, in a viral format. The VOD must be downloaded
+          and transcribed, and its viral clips found. Nothing is posted: the clips wait in To review.
+        </p>
+        <EfterliknaForm
+          id={id}
+          busy={busy}
+          blocked={blocked}
+          onStart={(body) => act("efterlikna", () => api.campaign.profile.efterlikna(id, body))}
+        />
+        <EfterliknaStatus job={job} error={error?.kind === "efterlikna" ? error.text : null} />
+      </section>
 
       <Outliers clips={clips} />
       <TasteRules taste={taste} text={text} />
@@ -215,6 +243,127 @@ function LinkForm({
         Add
       </Button>
     </form>
+  );
+}
+
+/** Formaten att välja bland. Tom lista tills de är hämtade, och felet när de inte gick att hämta. */
+function useFormats(id: string) {
+  const [formats, setFormats] = useState<FormatChoice[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    api.campaign.profile
+      .formats(id)
+      .then((list) => alive && setFormats(list))
+      .catch((err) => alive && setError(message(err)));
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+
+  return { formats, error };
+}
+
+/** VOD, format och högst antal klipp. Förvalt är det första formatet som kampanjen tillåter, och 5 klipp. */
+function EfterliknaForm({
+  id,
+  busy,
+  blocked,
+  onStart,
+}: {
+  id: string;
+  busy: Busy;
+  blocked: boolean;
+  onStart: (body: { vod_id: string; format: string; max: number }) => Promise<boolean>;
+}) {
+  const { formats, error } = useFormats(id);
+  const [vod, setVod] = useState("");
+  const [picked, setPicked] = useState("");
+  const [max, setMax] = useState("5");
+  const vodId = vod.trim();
+  const format = picked || (formats.find((f) => !f.blocked)?.name ?? "");
+  const most = parseMax(max);
+  const badVod = vodId !== "" && !VOD_ID.test(vodId);
+  const ready = VOD_ID.test(vodId) && format !== "" && most !== null;
+
+  if (error) {
+    return (
+      <p role="alert" className="text-sm text-bad">
+        The formats could not be loaded. {error}
+      </p>
+    );
+  }
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready && !blocked) void onStart({ vod_id: vodId, format, max: most });
+      }}
+    >
+      <label className="block space-y-1">
+        <span className="block text-[13px] text-muted-foreground">VOD ID</span>
+        <Input value={vod} onChange={(e) => setVod(e.target.value)} placeholder="2925991945" className="w-44" aria-invalid={badVod} />
+      </label>
+      <label className="block space-y-1">
+        <span className="block text-[13px] text-muted-foreground">Format</span>
+        <NativeSelect value={format} onChange={(e) => setPicked(e.target.value)} className="w-64">
+          {formats.map((f) => (
+            <option key={f.name} value={f.name} disabled={f.blocked}>
+              {f.blocked ? `${f.title} (needs a headline)` : f.title}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
+      <label className="block space-y-1">
+        <span className="block text-[13px] text-muted-foreground">Max clips</span>
+        <Input value={max} onChange={(e) => setMax(e.target.value)} inputMode="numeric" className="w-24" aria-invalid={most === null} />
+      </label>
+      <Button type="submit" disabled={blocked || !ready}>
+        {busy === "efterlikna" && <Loader2 className="animate-spin" aria-hidden />}
+        Make clips
+      </Button>
+    </form>
+  );
+}
+
+/** Det senaste efterlikna-jobbet: arbetar, klart med antal klipp, eller felet. error är felet från starten. */
+function EfterliknaStatus({ job, error }: { job: EfterliknaJob | null; error: string | null }) {
+  if (error) {
+    return (
+      <p role="alert" className="text-sm text-bad">
+        {error}
+      </p>
+    );
+  }
+  if (!job) return null;
+  const from = `VOD ${job.vod_id} in the format ${job.format}`;
+  if (job.state === "running") {
+    return (
+      <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+        <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden /> Making clips from {from}… Cutting and rendering
+        can take several minutes.
+      </p>
+    );
+  }
+  const numbers = `${count(job.made, "clip")} made, ${count(job.uncut, "moment")} could not be cut.`;
+  if (job.state === "error") {
+    return (
+      <p role="alert" className="text-sm text-bad">
+        The job for {from} stopped: {job.error} {numbers}
+      </p>
+    );
+  }
+  return (
+    <p role="status" className="text-sm">
+      Done with {from}: {numbers}{" "}
+      {job.made > 0 && (
+        <Link href="/queue?tab=granska" className="underline underline-offset-4">
+          Show them in To review
+        </Link>
+      )}
+    </p>
   );
 }
 

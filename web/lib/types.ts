@@ -794,6 +794,30 @@ export interface CampaignTaste {
   running?: boolean;
   /** Felet från det senaste bakgrundsjobbet, eller null. */
   error?: string | null;
+  /** Det senaste efterlikna-jobbet i kampanjen, eller null. Saknas i 202-svaren från länk och analys. */
+  efterlikna?: EfterliknaJob | null;
+}
+
+/** Ett efterlikna-jobb: de mest visade virala momenten i en VOD görs om till egna klipp i ett viralt format. */
+export interface EfterliknaJob {
+  vod_id: string;
+  /** Formatets namn, som filen i format/ utan .yaml. */
+  format: string;
+  state: "running" | "done" | "error";
+  /** Klipp som blev klara och väntar i Att granska. */
+  made: number;
+  /** Moment som inte gick att skära ur VOD:en. */
+  uncut: number;
+  /** Varför jobbet stannade, när state är error. Annars null. */
+  error: string | null;
+}
+
+/** Ett viralt format att välja, från GET /campaign/profiles/{id}/formats. */
+export interface FormatChoice {
+  name: string;
+  title: string;
+  /** true när formatet kräver en rubrik som kampanjen inte tillåter. */
+  blocked: boolean;
 }
 
 /** [x, y, bredd, höjd] i källbildens pixlar (1920x1080). */
