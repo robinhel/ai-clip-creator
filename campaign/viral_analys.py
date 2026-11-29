@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import json
 import logging
+from collections import Counter
 from pathlib import Path
 from statistics import median
 
@@ -134,7 +135,12 @@ def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
             saved = json.loads(cache.read_text(encoding="utf-8"))
         except ValueError:  # trasig fil: analysen görs om
             saved = None
-        if isinstance(saved, dict) and saved.get("version") == VERSION:
+        if (
+            isinstance(saved, dict)
+            and saved.get("version") == VERSION
+            and isinstance(saved.get("tider"), dict)
+            and (saved.get("bild") is None or isinstance(saved.get("bild"), dict))
+        ):
             return saved
     clip = Transcript.from_json((folder / "transcript.json").read_text(encoding="utf-8"))
     pieces = viral.find(viral._all_words(clip), vod)
@@ -195,9 +201,19 @@ def _weighted(rows: list[dict], hits: list[dict]) -> str:
     return " (counted by clips)" if share is None else f" ({100 * share:.0f} % of their views)"
 
 
+def _verdict(rows: list[dict], hits: list[dict]) -> bool | None:
+    """True när minst hälften av klippen träffar, False när färre gör det. När alla har visningar måste den vägda
+    andelen peka åt samma håll; annars None, och då föreslås ingen rad."""
+    by_count = 2 * len(hits) >= len(rows)
+    share = _by_views(rows, hits)
+    if share is not None and (share >= 0.5) != by_count:
+        return None
+    return by_count
+
+
 def _proposals(rows: list[dict]) -> list[str]:
     """Högst tre rader till smak/gta.md, räknade ur datan. Engelska, som smakfilen. Varje rad kräver minst
-    MIN_CLIPS klipp i sin egen grupp."""
+    MIN_CLIPS klipp i sin egen grupp, och att antal klipp och andel av visningarna pekar åt samma håll."""
     lines: list[str] = []
     lengths = sorted(r["tider"]["langd"] for r in rows if r["tider"]["langd"])
     if len(lengths) >= MIN_CLIPS:
@@ -210,27 +226,36 @@ def _proposals(rows: list[dict]) -> list[str]:
     judged = [r for r in seen if r["bild"].get("fore_poangen") in ("ja", "nej")]
     if len(judged) >= MIN_CLIPS:
         yes = [r for r in judged if r["bild"]["fore_poangen"] == "ja"]
-        share = _by_views(judged, yes)
-        if share is None:  # visningar saknas: antalet avgör
-            share = len(yes) / len(judged)
-        only = "only " if 2 * len(yes) < len(judged) else ""
-        lines.append(
-            f"- Start with some build-up before the payoff: {len(yes)} of {len(judged)} viral clips do"
-            if share >= 0.5
-            else f"- Get to the payoff fast: {only}{len(yes)} of {len(judged)} viral clips start with build-up"
-        )
-        lines[-1] += _weighted(judged, yes) + "."
+        verdict = _verdict(judged, yes)
+        if verdict is True:
+            lines.append(
+                f"- Start with some build-up before the payoff: {len(yes)} of {len(judged)} viral clips do"
+                f"{_weighted(judged, yes)}."
+            )
+        elif verdict is False:
+            lines.append(
+                f"- Get to the payoff fast: only {len(yes)} of {len(judged)} viral clips start before it"
+                f"{_weighted(judged, yes)}."
+            )
     with_headline = [r for r in seen if r["bild"].get("rubrik_lage") not in (None, "ingen") and r["bild"].get("rubrik")]
+    if len(seen) >= MIN_CLIPS and _verdict(seen, with_headline):
+        weighted = _by_views(seen, with_headline) is not None
+        places: Counter[str] = Counter()
+        for r in with_headline:  # samma vikt som andelen: visningar när alla har det, annars ett per klipp
+            places[str(r["bild"]["rubrik_lage"])] += r["views"] if weighted else 1
+        place, weight = places.most_common(1)[0]
+        where = (
+            f"at the {dict(topp='top', mitt='middle', botten='bottom').get(place, place)} of the frame"
+            if 2 * weight > sum(places.values())
+            else "on screen"  # inget läge har majoritet
+        )
+        lines.append(
+            f"- Put the headline {where}; {len(with_headline)} of {len(seen)} viral clips have one"
+            f"{_weighted(seen, with_headline)}."
+        )
     found = [r for r in rows if r["tider"]["bitar"]]
     cold = [r for r in found if r["tider"]["cold_open"]]
-    if len(seen) >= MIN_CLIPS and with_headline and 2 * len(with_headline) >= len(seen):
-        places = [str(r["bild"]["rubrik_lage"]) for r in with_headline]
-        place = max(set(places), key=places.count)
-        lines.append(
-            f"- Put the headline at the {dict(topp='top', mitt='middle', botten='bottom').get(place, place)} of the "
-            f"frame; {len(with_headline)} of {len(seen)} viral clips have one{_weighted(seen, with_headline)}."
-        )
-    elif len(found) >= MIN_CLIPS and 10 * len(cold) >= 3 * len(found):
+    if len(found) >= MIN_CLIPS and _verdict(found, cold):
         lines.append(
             f"- A cold open (payoff first, then the build-up) works: {len(cold)} of {len(found)} viral clips "
             f"use one{_weighted(found, cold)}."
@@ -320,14 +345,14 @@ def analyse(vod_id: str, work_dir: Path, brain) -> Path:
             if not isinstance(meta, dict):
                 raise ValueError("meta.json är inget objekt")
             result = _analyse_clip(folder, meta, vod, brain)
-        except (ValueError, KeyError) as error:  # trasig meta.json eller transcript.json
+        except (ValueError, KeyError, TypeError) as error:  # trasig meta.json eller transcript.json
             log.warning("Viral analys: hoppar över %s: %s: %s", folder.name, type(error).__name__, error)
             continue
         rows.append(
             {
                 "name": folder.name,
                 "title": viral._clean(meta.get("title")).strip(),
-                "views": meta.get("views") if isinstance(meta.get("views"), int) else None,
+                "views": v if isinstance(v := meta.get("views"), int) and v > 0 else None,  # 0 är okänt
                 **result,
             }
         )
