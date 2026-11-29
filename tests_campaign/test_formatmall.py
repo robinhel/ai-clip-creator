@@ -161,6 +161,34 @@ def test_from_measures_takes_length_from_the_shortest_and_longest_clip() -> None
     assert mall.name == "ren-film"
 
 
+def test_from_measures_widens_a_narrow_length_span_around_the_median() -> None:
+    """Ett eller två klipp ger ett spann på någon sekund, och då förlängs våra klipp in i tystnad för att nå
+    mallens kortaste längd. Ett spann smalare än 10 s breddas till 0,75 och 1,25 gånger medianen."""
+    one = formatmall.from_measures("a", [_measure(length_s=27.131)], [])
+    assert one.length_s == [20, 34]  # 20,3 nedåt och 33,9 uppåt
+    two = formatmall.from_measures("a", [_measure(length_s=26.388), _measure(length_s=27.131)], [])
+    assert two.length_s == [20, 34]  # medianen 26,76: 20,07 nedåt och 33,4 uppåt
+
+
+def test_from_measures_leaves_a_length_span_of_ten_seconds_or_more() -> None:
+    measures = [_measure(length_s=20.4), _measure(length_s=27.167), _measure(length_s=18.133)]
+    assert formatmall.from_measures("a", measures, []).length_s == [18, 28]
+
+
+def test_from_measures_widening_never_cuts_off_a_measured_clip() -> None:
+    """Medianen 10 ger 7 till 13, men ett klipp är 19 s: det längsta mätta klippet ryms alltid."""
+    measures = [_measure(length_s=10.0), _measure(length_s=10.0), _measure(length_s=19.0)]
+    assert formatmall.from_measures("a", measures, []).length_s == [7, 19]
+
+
+def test_from_measures_a_hook_that_stays_the_whole_clip_follows_the_widened_span() -> None:
+    """hook.seconds lika med length_s[1] betyder hela klippet, också när spannet är breddat."""
+    measures = [_measure(length_s=20.0, hook_text=True, hook_seconds=20.0, hook_words=5, hook_position="top")]
+    mall = formatmall.from_measures("a", measures, [])
+    assert mall.length_s == [15, 25]
+    assert mall.hook["seconds"] == 25
+
+
 def test_from_measures_without_text_cuts_and_faces_gives_a_plain_mall() -> None:
     mall = formatmall.from_measures("ren-film", [_measure(), _measure()], [])
     assert mall.cold_open is False
