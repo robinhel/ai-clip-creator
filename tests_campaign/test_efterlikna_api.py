@@ -81,6 +81,8 @@ def test_the_formats_are_listed_for_the_campaign(client, steps) -> None:  # noqa
 def test_start_runs_efterlikna_in_the_format_as_a_background_job(client, steps) -> None:  # noqa: F811
     response = start(client)
     assert response.status_code == 202 and response.json()["running"] is True
+    # appen visar det nya jobbet direkt, inte det förra tills nästa GET
+    assert response.json()["efterlikna"] == {"vod_id": VOD, "format": FORMAT, "state": "running", "made": 0, "uncut": 0}
 
     run = steps.run
     assert (run["vod_id"], run["profile"], run["max_n"], run["cut"]) == (VOD, "skiimasktimmy", 5, "cut")

@@ -228,4 +228,4 @@ def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
 
     started = _start(profile, tasks, lambda: _efterlikna(status, job, run, finish))
     EFTERLIKNA[profile.name] = status  # efter _start: ett nekat jobb (409) skriver inte över det som körs
-    return started
+    return {**started, "efterlikna": dict(status)}
