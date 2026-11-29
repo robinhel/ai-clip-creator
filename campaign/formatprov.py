@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -21,6 +22,8 @@ TIMEOUT_S = 3600
 WHISPER_MODEL = "small"  # samma standard som local_whisper_model i dev
 HOOK_S = 3.0  # text på bilden före så här många sekunder räknas som hook-text
 HOOK_KINDS = ("title", "caption", "text")
+OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan vara en hook
+HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
 POSITIONS = ("top", "middle", "bottom")
 
 # Så mycket varje del väger i betyget. Summan är 100, så en del som är helt fel kostar sin vikt.
@@ -29,6 +32,10 @@ POSITIONS = ("top", "middle", "bottom")
 # rätta och measure.py ger den bara som top, middle eller bottom. En del som mallen inte säger något
 # om blir None, och dess vikt delas på de andra delarna.
 WEIGHTS = {"length": 25, "hook": 25, "captions": 30, "position": 20}
+# Inom en del: en hook som finns kostar högst hälften (en fjärdedel för fel tid, en för för många ord),
+# en hook som saknas kostar allt. I undertexten är ord per bit tre fjärdedelar och versaler en.
+HOOK_SECONDS_SHARE = HOOK_WORDS_SHARE = 0.25
+CAPTION_WORDS_SHARE, CAPTION_CAPS_SHARE = 0.75, 0.25
 
 
 def _position(y_pct: float | None) -> str | None:
@@ -45,19 +52,41 @@ def _has_face(faces: dict | None) -> bool | None:
     return None if faces is None else faces.get("on_screen_pct", 0) >= 10
 
 
+def _own_hook(events: list[dict]) -> dict:
+    """Hooken som egen text: det som inte är undertext och börjar före 3 s. Flera rader räknas ihop.
+    En hook som ligger i undertextens band går inte att skilja från undertexten och syns inte här."""
+    own = [e for e in events if e.get("kind") in OWN_KINDS and e.get("start", HOOK_S) < HOOK_S]
+    if not own:
+        return {"hook_seconds": None, "hook_position": None, "hook_words": None}
+    centres = [(e["box"]["y0"] + e["box"]["y1"]) / 2 * 100 for e in own if e.get("box")]
+    return {
+        "hook_seconds": round(max(e["end"] for e in own) - min(e["start"] for e in own), 2),
+        "hook_position": _position(statistics.mean(centres)) if centres else None,
+        "hook_words": sum(len(str(e.get("text", "")).split()) for e in own),
+    }
+
+
+def _caps(all_caps_pct: float | None) -> bool | None:
+    return None if all_caps_pct is None else all_caps_pct >= 50
+
+
 def _pick(raw: dict) -> dict:
-    """Urvalet ur measures.json, med samma fält som campaign/taste.py sparar per klipp."""
+    """Urvalet ur measures.json: samma fält som campaign/taste.py sparar per klipp, och efter dem hooken
+    som egen text (hook_seconds, hook_position, hook_words) och om undertexten är i versaler."""
     shots = raw.get("shots") or {}
     captions = (raw.get("text") or {}).get("captions") or {}
+    events = raw.get("text_events") or []
     return {
         "length_s": (raw.get("format") or {}).get("duration"),
         "first_cut_s": shots.get("first_cut_at"),
         "cuts_per_min": shots.get("cuts_per_min"),
         "caption_words": captions.get("words_per_caption_median"),
         "caption_position": _position(captions.get("y_centre_pct")),
-        "hook_text": _hook_text(raw.get("text_events") or []),
+        "hook_text": _hook_text(events),
         "has_face": _has_face(raw.get("faces")),
         "words_per_min": (raw.get("speech") or {}).get("wpm_overall"),
+        **_own_hook(events),
+        "caption_caps": _caps(captions.get("all_caps_pct")),
     }
 
 
@@ -108,62 +137,90 @@ def _get(obj, key: str):
     return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
 
 
-def _wants_hook(mall) -> bool:
+def _mall_hook(mall):
+    """Mallens hook, eller None när mallen inte har någon (ingen hook eller 0 sekunder)."""
     hook = _get(mall, "hook")
-    if not hook:
-        return False
     seconds = _get(hook, "seconds")
-    return seconds is None or seconds > 0
+    return hook if hook and (seconds is None or seconds > 0) else None
 
 
-def _length(measures: dict, mall) -> tuple[float | None, str]:
+def _share(over: float, base: float | None) -> float:
+    """Hur stor del av base som over är, mellan 0 och 1."""
+    return min(1.0, max(0.0, over) / base) if base else 0.0
+
+
+def _steps(where: str, wanted: str) -> float:
+    """Samma tredjedel av bilden är 0, ett steg bort 0,5 och andra sidan 1."""
+    return abs(POSITIONS.index(where) - POSITIONS.index(wanted)) / 2
+
+
+def _length(measures: dict, mall) -> tuple[float | None, list[str]]:
     """0 inom mallens spann. Utanför växer avståndet med gapet, och halva närmaste gränsen bort är 1."""
     span, seconds = _get(mall, "length_s"), measures.get("length_s")
     if not span or seconds is None:
-        return None, ""
+        return None, []
     low, high = float(span[0]), float(span[-1])
     if low <= seconds <= high:
-        return 0.0, ""
+        return 0.0, []
     bound = low if seconds < low else high
-    value = min(1.0, abs(seconds - bound) / (bound / 2))
-    return value, f"Längden är {seconds:g} s, mallen vill ha {low:g}–{high:g} s."
+    value = _share(abs(seconds - bound), bound / 2)
+    return value, [f"Längden är {seconds:g} s, mallen vill ha {low:g}–{high:g} s."]
 
 
-def _hook(measures: dict, mall) -> tuple[float | None, str]:
-    """Mallen har en hook: klippet ska ha text på bilden före 3 s. Mallen har ingen: klippet ska inte ha
-    det. Då går det bara att avgöra när mallen också saknar undertext, för undertext räknas som text."""
-    has_text = bool(measures.get("hook_text"))
-    if _wants_hook(mall):
-        return (0.0, "") if has_text else (1.0, "Hooken saknas: ingen text på bilden före 3 s.")
-    if _get(mall, "captions"):
-        return None, ""
-    return (1.0, "Klippet har text på bilden före 3 s, mallen har ingen hook.") if has_text else (0.0, "")
+def _hook(measures: dict, mall) -> tuple[float | None, list[str]]:
+    """Mallen har en hook: klippet ska ha egen text före 3 s, lika länge som mallen säger och med högst
+    max_words ord. Mallen har ingen hook: klippet ska inte ha någon."""
+    hook, shown = _mall_hook(mall), measures.get("hook_seconds")
+    if hook is None:
+        return (0.0, []) if shown is None else (1.0, ["Klippet har en hook, mallen har ingen."])
+    if shown is None:
+        return 1.0, ["Hooken saknas: ingen egen text på bilden före 3 s."]
+    seconds, most = _get(hook, "seconds"), _get(hook, "max_words")
+    words = measures.get("hook_words") or 0
+    late = _share(abs(shown - seconds) - HOOK_SLACK_S, seconds) if seconds else 0.0
+    wordy = _share(words - most, most) if most else 0.0
+    notes = []
+    if late:
+        notes.append(f"Hooken visas {shown:g} s, mallen vill ha {seconds:g} s.")
+    if wordy:
+        notes.append(f"Hooken har {words} ord, mallen vill ha högst {most}.")
+    return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy, notes
 
 
-def _captions(measures: dict, mall) -> tuple[float | None, str]:
-    """Skillnaden i ord per bit, delad med mallens antal. Dubbelt så många ord som mallen är 1."""
+def _captions(measures: dict, mall) -> tuple[float | None, list[str]]:
+    """Skillnaden i ord per bit, delad med mallens antal (dubbelt så många ord är helt fel), och om
+    versalerna följer mallen."""
     captions, words = _get(mall, "captions"), measures.get("caption_words")
     if not captions:
-        return (0.0, "") if words is None else (1.0, "Klippet har undertext, mallen har ingen.")
+        return (0.0, []) if words is None else (1.0, ["Klippet har undertext, mallen har ingen."])
     if words is None:
-        return 1.0, "Undertexten saknas."
-    wanted = _get(captions, "words_per_chunk")
-    if not wanted:
-        return 0.0, ""
-    value = min(1.0, abs(words - wanted) / wanted)
-    return value, f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}."
+        return 1.0, ["Undertexten saknas."]
+    wanted, caps = _get(captions, "words_per_chunk"), _get(captions, "caps")
+    off = _share(abs(words - wanted), wanted) if wanted else 0.0
+    wrong_case = None not in (caps, measures.get("caption_caps")) and caps != measures["caption_caps"]
+    notes = []
+    if off:
+        notes.append(f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}.")
+    if wrong_case:
+        notes.append(f"Undertexten ska {'vara i versaler' if caps else 'inte vara i versaler'}.")
+    return CAPTION_WORDS_SHARE * off + CAPTION_CAPS_SHARE * wrong_case, notes
 
 
-def _place(measures: dict, mall) -> tuple[float | None, str]:
-    """Undertextens plats: samma tredjedel är 0, ett steg bort 0,5 och andra sidan av bilden 1."""
-    wanted = _get(_get(mall, "captions"), "position")
-    if wanted not in POSITIONS:
-        return None, ""
-    where = measures.get("caption_position")
-    if where not in POSITIONS:
-        return 1.0, f"Undertextens plats är okänd, mallen vill ha {wanted}."
-    value = abs(POSITIONS.index(where) - POSITIONS.index(wanted)) / 2
-    return value, f"Undertexten ligger {where}, mallen vill ha {wanted}."
+def _place(measures: dict, mall) -> tuple[float | None, list[str]]:
+    """Medelvärdet av hur långt undertexten och hooken ligger från mallens plats. En text som saknas i
+    klippet har ingen plats och räknas inte här: den kostar redan i sin egen del."""
+    pairs = {
+        "Undertexten": (_get(_get(mall, "captions"), "position"), measures.get("caption_position")),
+        "Hooken": (_get(_mall_hook(mall), "position"), measures.get("hook_position")),
+    }
+    steps, notes = [], []
+    for what, (wanted, where) in pairs.items():
+        if wanted not in POSITIONS or where not in POSITIONS:
+            continue
+        steps.append(_steps(where, wanted))
+        if steps[-1]:
+            notes.append(f"{what} ligger {where}, mallen vill ha {wanted}.")
+    return (statistics.mean(steps), notes) if steps else (None, [])
 
 
 PARTS = {"length": _length, "hook": _hook, "captions": _captions, "position": _place}
@@ -171,20 +228,21 @@ PARTS = {"length": _length, "hook": _hook, "captions": _captions, "position": _p
 
 def distance(measures: dict, mall) -> dict:
     """Avståndet mellan ett mätt klipp och en mall: parts har 0 (stämmer) till 1 (helt fel) per del, eller
-    None när delen inte går att bedöma. score är 0–100, där 100 betyder att klippet stämmer med mallen.
-    notes säger på svenska vad som skiljer."""
-    parts: dict[str, float | None] = {}
-    notes = []
+    None när mallen inte säger något om delen. score är 0–100, där 100 betyder att klippet stämmer med
+    mallen. notes säger på svenska vad som skiljer."""
+    judged, notes = {}, []
     for name, part in PARTS.items():
-        value, note = part(measures, mall)
-        parts[name] = None if value is None else round(value, 2)
-        if value and note:
-            notes.append(note)
-    judged = {name: value for name, value in parts.items() if value is not None}
+        value, why = part(measures, mall)
+        if value is not None:
+            judged[name] = value
+        notes += why
     total = sum(WEIGHTS[name] for name in judged)
     lost = sum(WEIGHTS[name] * value for name, value in judged.items())
-    score = round(100 * (1 - lost / total)) if total else 0
-    return {"score": score, "parts": parts, "notes": notes}
+    return {
+        "score": round(100 * (1 - lost / total)) if total else 0,
+        "parts": {name: round(judged[name], 2) if name in judged else None for name in PARTS},
+        "notes": notes,
+    }
 
 
 def check(video: Path | str, mall) -> dict:

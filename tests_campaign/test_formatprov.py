@@ -252,7 +252,7 @@ def test_captions_in_the_wrong_case_cost_a_quarter() -> None:
 
 
 def test_position_is_the_mean_of_how_far_the_captions_and_the_hook_are_from_their_place() -> None:
-    def position(captions: str | None, hook: str | None = "top") -> float:
+    def position(captions: str | None, hook: str | None = "top") -> float | None:
         measures = {**GOOD, "caption_position": captions, "hook_position": hook}
         return formatprov.distance(measures, Mall())["parts"]["position"]
 
@@ -261,9 +261,11 @@ def test_position_is_the_mean_of_how_far_the_captions_and_the_hook_are_from_thei
     assert position("top") == 0.5
     assert position("bottom", "middle") == 0.25
     assert position("top", "bottom") == 1.0
-    assert position(None) == 0.5  # ingen undertext: platsen räknas som helt fel
-    assert position("top", None) == 1.0  # ingen hook: bara undertextens plats bedöms
+    # en text som saknas har ingen plats: den kostar i sin egen del, inte här
+    assert position(None) == 0.0
+    assert position("top", None) == 1.0
     assert position("bottom", None) == 0.0
+    assert position(None, None) is None
 
 
 def test_a_clip_that_differs_in_every_part_gets_score_0() -> None:
