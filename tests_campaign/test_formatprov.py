@@ -364,7 +364,7 @@ def test_distance_reads_a_mall_with_objects_or_dicts() -> None:
         words_per_chunk: int = 2
         position: str = "bottom"
         caps: bool = True
-        size_px: int = 64
+        size_px: int = 45
 
     as_objects = Mall(hook=Hook(), captions=Captions())
     as_dict = {"length_s": [20, 30], "hook": {"seconds": 3}, "captions": {"words_per_chunk": 2,

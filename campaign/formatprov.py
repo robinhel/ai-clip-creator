@@ -24,6 +24,7 @@ HOOK_S = 3.0  # text på bilden före så här många sekunder räknas som hook-
 HOOK_KINDS = ("title", "caption", "text")
 OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan vara en hook
 HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
+SIZE_SLACK, SIZE_WRONG = 0.1, 0.5  # undertextens storlek: 10 procent ifrån är rätt, 50 procent helt fel
 POSITIONS = ("top", "middle", "bottom")
 
 # Så mycket varje del väger i betyget. Summan är 100, så en del som är helt fel kostar sin vikt.
@@ -33,9 +34,10 @@ POSITIONS = ("top", "middle", "bottom")
 # om blir None, och dess vikt delas på de andra delarna.
 WEIGHTS = {"length": 25, "hook": 25, "captions": 30, "position": 20}
 # Inom en del: en hook som finns kostar högst hälften (en fjärdedel för fel tid, en för för många ord),
-# en hook som saknas kostar allt. I undertexten är ord per bit tre fjärdedelar och versaler en.
+# en hook som saknas kostar allt. I undertexten är ord per bit tre femtedelar, versaler en och
+# storleken en. Det som mallen eller mätningen inte säger något om räknas som rätt.
 HOOK_SECONDS_SHARE = HOOK_WORDS_SHARE = 0.25
-CAPTION_WORDS_SHARE, CAPTION_CAPS_SHARE = 0.75, 0.25
+CAPTION_SHARES = {"words": 0.6, "caps": 0.2, "size": 0.2}
 
 
 def _position(y_pct: float | None) -> str | None:
@@ -70,9 +72,10 @@ def _caps(all_caps_pct: float | None) -> bool | None:
     return None if all_caps_pct is None else all_caps_pct >= 50
 
 
-def _pick(raw: dict) -> dict:
+def pick(raw: dict) -> dict:
     """Urvalet ur measures.json: samma fält som campaign/taste.py sparar per klipp, och efter dem hooken
-    som egen text (hook_seconds, hook_position, hook_words) och om undertexten är i versaler."""
+    som egen text (hook_seconds, hook_position, hook_words), om undertexten är i versaler och dess
+    versalhöjd i pixlar vid 1080 bredd. Samma fältnamn som i campaign/formatmall.py (del F)."""
     shots = raw.get("shots") or {}
     captions = (raw.get("text") or {}).get("captions") or {}
     events = raw.get("text_events") or []
@@ -87,6 +90,7 @@ def _pick(raw: dict) -> dict:
         "words_per_min": (raw.get("speech") or {}).get("wpm_overall"),
         **_own_hook(events),
         "caption_caps": _caps(captions.get("all_caps_pct")),
+        "caption_size_px": captions.get("approx_cap_height_px_at_1080w"),
     }
 
 
@@ -100,15 +104,19 @@ def _prepare(video: Path, workdir: Path) -> None:
     (workdir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
 
 
-def _run(workdir: Path, model: str) -> dict:
-    """Kör measure.py på arbetsmappen och läs measures.json. Kastar RuntimeError när det inte går."""
+def _run(workdir: Path, model: str) -> subprocess.CompletedProcess:
+    """Kör measure.py på arbetsmappen. Kastar RuntimeError vid tidsgräns eller när den inte startar."""
     cmd = [sys.executable, "-I", str(MEASURE), str(workdir), "--stems", "off", "--model", model]
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
     except subprocess.TimeoutExpired as error:
         raise RuntimeError(f"measure.py gick över tidsgränsen {TIMEOUT_S} s och stoppades.") from error
     except OSError as error:
         raise RuntimeError(f"measure.py gick inte att starta: {error}") from error
+
+
+def _read(workdir: Path, result: subprocess.CompletedProcess) -> dict:
+    """measures.json som measure.py skrev. Kastar RuntimeError när körningen misslyckades."""
     raw = workdir / "measures.json"
     if result.returncode or not raw.exists():
         raise RuntimeError(f"measure.py misslyckades: {(result.stderr or result.stdout)[-600:]}")
@@ -127,7 +135,7 @@ def measure(video: Path | str, model: str = WHISPER_MODEL) -> dict:
     with tempfile.TemporaryDirectory(prefix="formatprov-") as tmp:
         workdir = Path(tmp)
         _prepare(video, workdir)
-        return _pick(_run(workdir, model))
+        return pick(_read(workdir, _run(workdir, model)))
 
 
 def _get(obj, key: str):
@@ -142,6 +150,12 @@ def _mall_hook(mall):
     hook = _get(mall, "hook")
     seconds = _get(hook, "seconds")
     return hook if hook and (seconds is None or seconds > 0) else None
+
+
+def _mall_captions(mall):
+    """Mallens undertext, eller None när mallen inte har någon (ingen undertext eller 0 ord per bit)."""
+    captions = _get(mall, "captions")
+    return captions if captions and _get(captions, "words_per_chunk") != 0 else None
 
 
 def _share(over: float, base: float | None) -> float:
@@ -187,30 +201,47 @@ def _hook(measures: dict, mall) -> tuple[float | None, list[str]]:
     return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy, notes
 
 
+def _caption_gaps(measures: dict, captions) -> dict[str, tuple[float, str]]:
+    """Per sak i undertexten: hur fel den är (0 till 1) och vad som skiljer."""
+    words, wanted = measures["caption_words"], _get(captions, "words_per_chunk")
+    caps, is_caps = _get(captions, "caps"), measures.get("caption_caps")
+    size, is_size = _get(captions, "size_px"), measures.get("caption_size_px")
+    gaps = {}
+    if wanted:
+        gaps["words"] = (
+            _share(abs(words - wanted), wanted),
+            f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}.",
+        )
+    if None not in (caps, is_caps):
+        gaps["caps"] = (
+            float(caps != is_caps),
+            f"Undertexten ska {'vara i versaler' if caps else 'inte vara i versaler'}.",
+        )
+    if size and is_size is not None:
+        gaps["size"] = (
+            _share(abs(is_size - size) / size - SIZE_SLACK, SIZE_WRONG - SIZE_SLACK),
+            f"Undertextens versalhöjd är {is_size:g} px, mallen vill ha {size:g} px.",
+        )
+    return gaps
+
+
 def _captions(measures: dict, mall) -> tuple[float | None, list[str]]:
-    """Skillnaden i ord per bit, delad med mallens antal (dubbelt så många ord är helt fel), och om
-    versalerna följer mallen."""
-    captions, words = _get(mall, "captions"), measures.get("caption_words")
+    """Ord per bit (dubbelt så många ord som mallen är helt fel), versaler och storlek."""
+    captions = _mall_captions(mall)
+    if measures.get("caption_words") is None:
+        return (1.0, ["Undertexten saknas."]) if captions else (0.0, [])
     if not captions:
-        return (0.0, []) if words is None else (1.0, ["Klippet har undertext, mallen har ingen."])
-    if words is None:
-        return 1.0, ["Undertexten saknas."]
-    wanted, caps = _get(captions, "words_per_chunk"), _get(captions, "caps")
-    off = _share(abs(words - wanted), wanted) if wanted else 0.0
-    wrong_case = None not in (caps, measures.get("caption_caps")) and caps != measures["caption_caps"]
-    notes = []
-    if off:
-        notes.append(f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}.")
-    if wrong_case:
-        notes.append(f"Undertexten ska {'vara i versaler' if caps else 'inte vara i versaler'}.")
-    return CAPTION_WORDS_SHARE * off + CAPTION_CAPS_SHARE * wrong_case, notes
+        return 1.0, ["Klippet har undertext, mallen har ingen."]
+    gaps = _caption_gaps(measures, captions)
+    value = sum(CAPTION_SHARES[name] * gap for name, (gap, _) in gaps.items())
+    return value, [note for gap, note in gaps.values() if gap]
 
 
 def _place(measures: dict, mall) -> tuple[float | None, list[str]]:
     """Medelvärdet av hur långt undertexten och hooken ligger från mallens plats. En text som saknas i
     klippet har ingen plats och räknas inte här: den kostar redan i sin egen del."""
     pairs = {
-        "Undertexten": (_get(_get(mall, "captions"), "position"), measures.get("caption_position")),
+        "Undertexten": (_get(_mall_captions(mall), "position"), measures.get("caption_position")),
         "Hooken": (_get(_mall_hook(mall), "position"), measures.get("hook_position")),
     }
     steps, notes = [], []
