@@ -21,16 +21,16 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from clipsmith.candidates.builder import load_candidates
-from clipsmith.models.transcript import Transcript, Word
-from clipsmith.rendering import captions as karaoke
+from clipsmith.models.transcript import Transcript
 from clipsmith.rendering import detect
-from clipsmith.rendering.clipper import ZOOM_TOP, _title_slug
+from clipsmith.rendering.clipper import ZOOM_TOP
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
 from . import finish, timemap
@@ -90,6 +90,12 @@ CAPTION_MEASURED = {True: 0.70, False: 0.97}
 HIGHLIGHT_MIN_CHARS, HIGHLIGHT_ALONE_CHARS = 3, 6
 HIGHLIGHT_COLOUR = "0xFFE600"  # gult
 CAPTION_FONT = finish.HOOK_FONTS["sans"]
+# Som clipsmiths undertext (rendering/captions.py: _MAX_GAP, _MAX_WORD och _HOLD). Värdena och de få raderna som
+# använder dem (_spoken_end, _groups, _slug) är kopierade hit, så att en ändring i clipsmiths privata
+# funktioner efter git pull upstream inte bryter den här modulen.
+CAPTION_MAX_GAP_S = 0.6  # en längre paus mellan två ord börjar en ny bit, så att ingen text visas under tystnad
+CAPTION_MAX_WORD_S = 1.0  # whisper drar ibland ut ett ord över tystnaden efter det
+CAPTION_HOLD_S = 0.3  # biten står kvar en stund efter sitt sista ord, men aldrig in i nästa bit
 
 Piece = tuple[float, float]
 Box = tuple[int, int, int, int]  # x, y, bredd, höjd
@@ -206,6 +212,21 @@ def _key_word(text: str) -> int | None:
     return letters.index(longest) if longest >= least else None
 
 
+def _spoken_end(word: dict) -> float:
+    return min(word["end"], word["start"] + CAPTION_MAX_WORD_S)
+
+
+def _groups(words: list[dict], most: int) -> list[list[dict]]:
+    """Orden i grupper om högst most ord. En paus (CAPTION_MAX_GAP_S) börjar en ny grupp."""
+    groups: list[list[dict]] = []
+    for word in words:
+        full = bool(groups) and len(groups[-1]) >= most
+        if not groups or full or word["start"] - _spoken_end(groups[-1][-1]) > CAPTION_MAX_GAP_S:
+            groups.append([])
+        groups[-1].append(word)
+    return groups
+
+
 def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
     """Undertextens bitar {start, end, text, highlight}: captions.words_per_chunk ord i taget, i versaler med
     captions.caps. En paus börjar en ny bit och ingen text visas under den (som clipsmiths undertext). Tecken
@@ -214,16 +235,14 @@ def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
     captions = mall.captions
     if int(captions["words_per_chunk"]) <= 0:
         return []
-    spoken = [Word(float(w["start"]), float(w["end"]), text, 1.0) for w in words
+    spoken = [{"start": float(w["start"]), "end": float(w["end"]), "word": text} for w in words
               if (text := finish.hook_clean(str(w["word"]))[:WORD_CHARS])]
-    groups = karaoke._split_lines(spoken, int(captions["words_per_chunk"]), max_chars=10**6)
+    groups = _groups(spoken, int(captions["words_per_chunk"]))
     chunks = []
-    for i, group in enumerate(groups):
-        end = karaoke._spoken_end(group[-1]) + karaoke._HOLD
-        if i + 1 < len(groups):
-            end = min(end, groups[i + 1][0].start)
-        text = " ".join(w.word for w in group)
-        chunks.append({"start": max(0.0, group[0].start), "end": end,
+    for group, after in zip(groups, [*groups[1:], None], strict=False):  # after: nästa bit, None efter den sista
+        end = _spoken_end(group[-1]) + CAPTION_HOLD_S
+        text = " ".join(word["word"] for word in group)
+        chunks.append({"start": max(0.0, group[0]["start"]), "end": min(end, after[0]["start"]) if after else end,
                        "text": text.upper() if captions["caps"] else text,
                        "highlight": _key_word(text) if captions.get("highlight") else None})
     return chunks
@@ -832,6 +851,14 @@ def make_finish(mall: Mall, run: Run) -> Callable[[str], list[dict]]:
     return finish_in_format
 
 
+def _slug(title: str) -> str:
+    """Titeln som en del av ett filnamn: gemener i ASCII med understreck, högst 40 tecken. Samma namn som
+    clipsmith ger sina råklipp (clipper._title_slug)."""
+    plain = "".join(c for c in unicodedata.normalize("NFKD", title) if not unicodedata.combining(c)).lower()
+    slug = re.sub(r"[\s_]+", "_", re.sub(r"[^\w\s-]", "", plain))
+    return slug.strip("_-")[:40] or "clip"
+
+
 def _cut_raw(vod: Path, span: Piece, raw: Path, encoder: str) -> None:
     """Skär span ur VOD:en med ny kodning, så att råklippet börjar på rätt bildruta (med -c copy börjar det på
     en nyckelbild, och då glider orden). Bilden ändras inte."""
@@ -886,7 +913,7 @@ def make_cut(mall: Mall, run: Run) -> Callable[[list[PickResult], Path], None]:
         vod = _vod(run)
         clip_dir.mkdir(parents=True, exist_ok=True)
         for index, result in enumerate(picks, 1):
-            raw = clip_dir / f"clip_{index:02d}_{_title_slug(result.pick.title)}.mp4"
+            raw = clip_dir / f"clip_{index:02d}_{_slug(result.pick.title)}.mp4"
             _cut_one(vod, result.pick, raw, run.settings.encoder)
 
     return cut_wide
