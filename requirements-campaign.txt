@@ -6,3 +6,10 @@ python-dotenv>=1.0
 pytest>=8
 # MCP-servern för Claude Code (campaign/mcp_server.py). Version 2: FastMCP heter MCPServer.
 mcp>=2.3,<3
+# Formatprov (campaign/formatprov.py kör campaign/vendor/reverse_video/measure.py).
+# rapidocr läser text på bilden och drar med sig opencv-python-headless och Pillow.
+rapidocr>=3.10
+# rapidocr drar annars in OpenCV 5, som saknar CascadeClassifier (webbkameran i clipsmith).
+opencv-python-headless>=4.9,<5
+# measure.py:s ljuddelar (taktslag, ljudtoppar).
+scipy>=1.13
