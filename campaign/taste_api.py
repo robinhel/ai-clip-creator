@@ -159,7 +159,9 @@ def _mall(name: str):
     try:
         return formatmall.load(name)
     except ValueError:
-        names = ", ".join(mall.name for mall in formatmall.all_malls()) or "none"
+        # filernas namn, utan att läsa mallarna: en annan trasig mall ska inte ge 500 här
+        files = (formatmall.REPO / formatmall.FOLDER).glob("*.yaml")
+        names = ", ".join(sorted(path.stem for path in files)) or "none"
         raise HTTPException(400, f"There is no format named {name!r}. The formats are: {names}.") from None
 
 
