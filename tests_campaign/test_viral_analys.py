@@ -162,7 +162,7 @@ def test_monster_md_has_the_summary_and_a_proposal_and_gta_md_is_unchanged(setup
     out = run(setup, FakeBrain(nej=("E",)))  # E har flest visningar, 5 000 av 15 000
     assert out == setup["viral"] / "monster.md"
     text = out.read_text(encoding="utf-8")
-    assert "Klipp: 6" in text and "Medianlängd: 12 s" in text
+    assert "Klipp: 6" in text and "Medianlängd (klipp i VOD:en): 12 s" in text
     assert "Rubrik: 5 av 5 (vägt med visningar 100 %)" in text
     assert "Cold open: 1 av 6\n" in text  # F saknar visningar: ingen viktning
     assert "Bortklippt mellan bitar, median (klipp med fler än en bit): 71,5 s" in text  # bara klipp med fler än en bit
@@ -490,3 +490,16 @@ def test_the_headline_place_in_the_summary_counts_only_clips_with_a_headline(set
     text = run(setup, FakeBrain(extra={"rubrik": "  "})).read_text(encoding="utf-8")  # läge topp, men ingen text
     assert "Rubrik: 0 av 5 (vägt med visningar 0 %)" in text
     assert "Rubrikens läge: ingen 5" in text
+
+
+def test_the_length_counts_only_clips_found_in_the_vod(setup, monkeypatch) -> None:
+    lengths = {f"cr-{letter}": 12.0 for letter in "ABCDE"} | {f"tiktok-{n}": 60.0 for n in range(6)}
+    monkeypatch.setattr(viral_analys, "probe", lambda path: {"duration": lengths[path.parent.name]})
+    add_five(setup, {letter: 1000 for letter in "ABCDE"})
+    other = "helt andra ord som ingen sa i streamen alls någon gång".split()
+    for n in range(6):  # andras klipp som inte finns i VOD:en, längre och fler
+        add_clip(setup["viral"], f"tiktok-{n}", "TikTok", f"T{n}", 1000, other)
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Hittade i VOD:en: 5 av 11" in text
+    assert "Medianlängd (klipp i VOD:en): 12 s" in text
+    assert "- Aim for about 12 s; most viral clips we studied run about 12 s." in proposal(text)
