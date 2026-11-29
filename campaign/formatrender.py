@@ -99,6 +99,7 @@ CAPTION_HOLD_S = 0.3  # biten står kvar en stund efter sitt sista ord, men aldr
 
 Piece = tuple[float, float]
 Box = tuple[int, int, int, int]  # x, y, bredd, höjd
+Zoom = tuple[float, float, float]  # från, till (det färdiga klippets tid) och skala
 
 
 @dataclass(frozen=True)
@@ -150,15 +151,10 @@ def _window(pieces: list[Piece], room: float, payoff_s: float | None, fps: float
     return _slice(pieces, end - room, end, fps)
 
 
-def _late(payoff_s: float | None, duration: float) -> bool:
-    """Payoffen finns och ligger så sent att den kan visas först: en payoff i början är redan en hook."""
-    return payoff_s is not None and timemap.HOOK_EARLIEST_S <= payoff_s < duration
-
-
 def _teaser(raw: Raw, words: list[dict], payoff_s: float | None) -> Piece | None:
     """Biten som visas först: från ordet som sägs i payoffen och högst timemap.HOOK_MAX_S framåt, till slutet av
     ett helt ord. None: ingen payoff, eller den ligger redan i början (timemap.HOOK_EARLIEST_S)."""
-    if not _late(payoff_s, raw.duration):
+    if payoff_s is None or not timemap.HOOK_EARLIEST_S <= payoff_s < raw.duration:  # en payoff i början är redan en hook
         return None
     start = min([w["start"] for w in words if w["start"] <= payoff_s < w["end"]], default=payoff_s)
     limit = min(start + timemap.HOOK_MAX_S, raw.duration)
@@ -561,7 +557,7 @@ def _layout(src: str, panels: list[tuple[Box, int, int]], zoom: float, out: str)
     return [*parts, "".join(f"[{name}]" for name in names) + f"vstack=inputs={len(names)}[{out}]"]
 
 
-def _picture(src: str, panels: list[tuple[Box, int, int]], zoom: tuple[float, float, float] | None) -> list[str]:
+def _picture(src: str, panels: list[tuple[Box, int, int]], zoom: Zoom | None) -> list[str]:
     """Bilden i mallens bildläge till [pic]. zoom (från, till, skala): under den tiden visas en inzoomad kopia,
     som ett klipp in i bilden. Varje del zoomas mot sin egen mitt, så att text och svarta fält står stilla."""
     if zoom is None:
@@ -572,7 +568,7 @@ def _picture(src: str, panels: list[tuple[Box, int, int]], zoom: tuple[float, fl
             f"[plain][punch]overlay=enable='between(t,{start:.3f},{end:.3f})'[pic]"]
 
 
-def _zoom(mall: Mall, plan: dict) -> tuple[float, float, float] | None:
+def _zoom(mall: Mall, plan: dict) -> Zoom | None:
     """Inzoomningen (från, till, skala) i det färdiga klippets tid, när mallen har den och payoffen är med."""
     zoom = mall.zoom
     at = plan["payoff_s"]
@@ -609,14 +605,14 @@ def _room(shot: _Shot, head: _Headline) -> _Room:
                  hook_seconds(shot.mall, shot.profile))
 
 
-def _build_filter(shot: _Shot, plan: dict, words: list[dict], head: _Headline) -> str:
-    """Filtergrafen. Ingång 0 är råklippet, sedan payoffen först (plan["cold_open"]) och kampanjens overlay om
-    de finns. Ordning: bitarna sätts ihop, bildläget och inzoomningen, undertexten, kampanjens overlay och
-    text, och sist rubriken."""
+def _build_filter(shot: _Shot, plan: dict, words: list[dict], head: _Headline) -> tuple[str, list[dict], Zoom | None]:
+    """Filtergrafen, och det den ritar: undertextens bitar och inzoomningen, till manifestet. Ingång 0 är
+    råklippet, sedan payoffen först (plan["cold_open"]) och kampanjens overlay om de finns. Ordning: bitarna
+    sätts ihop, bildläget och inzoomningen, undertexten, kampanjens overlay och text, och sist rubriken."""
     mall, profile, has_audio = shot.mall, shot.profile, shot.info["has_audio"]
     parts = finish._pieces(plan["pieces"], has_audio, plan["cold_open"])
-    parts += _picture("cv", _panels(shot), _zoom(mall, plan))
-    chunks = _moved_chunks(words, plan, mall)
+    zoom, chunks = _zoom(mall, plan), _moved_chunks(words, plan, mall)
+    parts += _picture("cv", _panels(shot), zoom)
     parts.append("[pic]" + ",".join(["setsar=1", *_caption_draws(chunks, mall, _room(shot, head))]) + "[base]")
     overlay_input = None if shot.overlay is None else 1 + int(plan["cold_open"])
     layers, last = _campaign(profile, "base", overlay_input, find_font(profile.text_font_file))
@@ -624,7 +620,7 @@ def _build_filter(shot: _Shot, plan: dict, words: list[dict], head: _Headline) -
     parts += [*layers, f"[{last}]{final}[vout]"]
     if has_audio:
         parts.append(f"[ca]loudnorm=I={profile.lufs}:TP=-1.5:LRA=11[aout]")
-    return ";".join(parts)
+    return ";".join(parts), chunks, zoom
 
 
 def _inputs(raw: Path, plan: dict, overlay: Path | None) -> list[str]:
@@ -669,9 +665,9 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
     found = timemap.silences(raw) if profile.cut_silence and info["has_audio"] else []
     plan = timeline(Raw(info["duration"], info["fps"], found, profile), words, clip.payoff_s, mall)
     head = _headline(shot, headline)
+    graph, chunks, zoom = _build_filter(shot, plan, words, head)
     out.parent.mkdir(parents=True, exist_ok=True)
-    run([need("ffmpeg"), "-y", "-v", "error", *_inputs(raw, plan, overlay),
-         "-filter_complex", _build_filter(shot, plan, words, head), "-map", "[vout]",
+    run([need("ffmpeg"), "-y", "-v", "error", *_inputs(raw, plan, overlay), "-filter_complex", graph, "-map", "[vout]",
          *finish._output_args(info["has_audio"], clip.encoder, 1.0), "-movflags", "+faststart", str(out)])
     return {
         "source": str(raw),
@@ -679,9 +675,9 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
         "format": mall.name,
         "length_s": round(_length(plan["pieces"]), 3),
         "payoff_s": plan["payoff_s"],
-        "zoom_applied": _zoom(mall, plan) is not None,
+        "zoom_applied": zoom is not None,
         "overlay_applied": overlay is not None,
-        "subtitles_applied": bool(_moved_chunks(words, plan, mall)),
+        "subtitles_applied": bool(chunks),
         "silence_cut_s": plan["silence_cut_s"],
         "fillers_cut": plan["fillers_cut"],
         "cold_open_s": plan["cold_open_s"],
@@ -708,12 +704,13 @@ def render(raw: Path, out: Path, mall: Mall, **clip) -> Path:
 
 @dataclass(frozen=True)
 class Run:
-    """Körningen som klippen hör till: samma vod_id, profile, settings, log och game som efterlikna.run får."""
+    """Körningen som klippen hör till: samma vod_id, profile, settings, log och game som efterlikna.run får.
+    log är samma klipplogg som ges till efterlikna.run (log=), som skriver förebildens länk på klippen i den."""
 
     vod_id: str
     profile: Profile
     settings: Settings
-    log: ClipLog | None = None  # None: klipploggen i projektmappen, samma som efterlikna.run öppnar
+    log: ClipLog
     game: str | None = None  # spelets namn, till captionens hashtag
 
 
@@ -830,7 +827,7 @@ def _finish_one(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
             "warnings": warnings, "payoff_s": clip.payoff_s}
 
 
-def make_finish(mall: Mall, run: Run) -> Callable[[str], list[dict]]:
+def make_finish(mall: Mall, job: Run) -> Callable[[str], list[dict]]:
     """Funktionen som skickas som finish= till campaign.efterlikna.run (efterlikna.Finish): den tar körningens
     mapp under out/<VOD>/ och ger ett resultat per råklipp, som workflow.finish_vod.
 
@@ -840,7 +837,6 @@ def make_finish(mall: Mall, run: Run) -> Callable[[str], list[dict]]:
     {file, skipped: "rendering failed: …"}, och nästa klipp görs ändå."""
 
     def finish_in_format(subdir: str) -> list[dict]:
-        job = replace(run, log=run.log or ClipLog(run.settings.data_dir / "klipp.db"))
         _, files, picks = _raw_clips(job.vod_id, job.settings, subdir)
         results = []
         for src in files:
@@ -902,7 +898,7 @@ def _cut_one(vod: _Vod, pick: ClipPick, raw: Path, encoder: str) -> None:
         logger.warning("formatrender: %s could not be cut and is skipped: %s", raw.name, _one_line(error))
 
 
-def make_cut(mall: Mall, run: Run) -> Callable[[list[PickResult], Path], None]:
+def make_cut(mall: Mall, job: Run) -> Callable[[list[PickResult], Path], None]:
     """Funktionen som skickas som cut= till campaign.efterlikna.run (efterlikna.Cut): den skär varje val ur
     VOD:en (work/<VOD>/<VOD>.mp4) till clip_NN_*.mp4 i körningens mapp, liggande och utan bildläge, så att
     make_finish lägger på mallens. Orden sparas i ordfilen bredvid, som pipeline.cut_picks gör. Utan cut= skär
@@ -910,10 +906,10 @@ def make_cut(mall: Mall, run: Run) -> Callable[[list[PickResult], Path], None]:
     hoppas över. mall används inte än: alla bildlägen görs av samma liggande råklipp."""
 
     def cut_wide(picks: list[PickResult], clip_dir: Path) -> None:
-        vod = _vod(run)
+        vod = _vod(job)
         clip_dir.mkdir(parents=True, exist_ok=True)
         for index, result in enumerate(picks, 1):
             raw = clip_dir / f"clip_{index:02d}_{_slug(result.pick.title)}.mp4"
-            _cut_one(vod, result.pick, raw, run.settings.encoder)
+            _cut_one(vod, result.pick, raw, job.settings.encoder)
 
     return cut_wide
