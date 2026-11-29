@@ -357,9 +357,8 @@ def steps(settings, monkeypatch) -> dict:
     monkeypatch.setattr(efterlikna, "run", run)
     monkeypatch.setattr(formatrender, "make_cut", step("cut"))
     monkeypatch.setattr(formatrender, "make_finish", step("finish"))
-    # blocked och Run.uncut kommer i en senare ändring av formatrender. Här: kampanjen tillåter mallen, och allt skars.
-    monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: None, raising=False)
-    monkeypatch.setattr(formatrender.Run, "uncut", 0, raising=False)
+    # kampanjen tillåter mallen här, oavsett vad formatrender.blocked säger om Timmys profil
+    monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: None)
     return seen
 
 
@@ -425,7 +424,7 @@ def test_efterlikna_with_a_format_ends_with_how_many_clips_could_not_be_cut(step
 
     def run(*args, **how) -> int:
         print("Råklippen ligger i out/123. Klara klipp väntar i Att granska.")  # efterliknas egen sista rad
-        object.__setattr__(steps["cut"][1], "uncut", 2)  # som make_cut räknar valen som inte gick att skära
+        steps["cut"][1].uncut = 2  # som make_cut räknar valen som inte gick att skära
         return fake_run(*args, **how)
 
     monkeypatch.setattr(efterlikna, "run", run)
