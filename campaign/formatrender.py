@@ -58,6 +58,9 @@ HOOK_MIDDLE = 0.40  # rubriken i mitten: blockets mitt, som del av bildens höjd
 HOOK_BORDER = 5
 BALANCE_STEP = 20  # så många pixlar smalare per försök när raderna görs lika breda
 CAPTION_MIDDLE = 0.58  # undertexten i mitten står strax under bildens mitt, där spelets sikte är
+# stacked: undertext i mitten står vid skarven mellan kameran och spelet, men mitten räknas som 40–60 % av höjden
+# (formatprov och measure.py), så textens mitt hålls 2 % innanför. Med skarven på 40 % står texten strax under den.
+CAPTION_MIDDLE_BAND = (0.42, 0.58)
 CAPTION_LINE_PX = 900  # bredaste raden: 90 px luft till kanterna, så att TikToks knappar till höger går fria
 CAPTION_MAX_LINES = 2
 CAPTION_MIN_PX = 40  # mindre än så krymper inte texten
@@ -447,8 +450,9 @@ def _room(shot: _Shot, hook: tuple[list[str], int]) -> _Room:
     profile = shot.profile
     text_below = bool(profile.text) and shot.overlay is None and not shot.text_on_top
     bottom = int(HEIGHT * (1 - profile.safe_bottom)) - (int(profile.text_font_size * 1.6) if text_below else 0)
-    # stacked: undertext i mitten står på skarven mellan kameran och spelet
-    middle = int(HEIGHT * (shot.reframe.split_ratio if shot.frame == "stacked" else CAPTION_MIDDLE))
+    low, high = CAPTION_MIDDLE_BAND
+    seam = min(max(shot.reframe.split_ratio, low), high)
+    middle = int(HEIGHT * (seam if shot.frame == "stacked" else CAPTION_MIDDLE))
     block = (hook_top, hook_top + len(lines) * finish.HOOK_LINE_H) if lines else None
     return _Room(finish._hook_start(profile, shot.text_on_top), bottom, middle, block,
                  hook_seconds(shot.mall, shot.profile))
