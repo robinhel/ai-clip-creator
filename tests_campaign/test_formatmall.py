@@ -61,10 +61,34 @@ def test_load_reads_every_field_of_the_contract(tmp_path: Path) -> None:
         length_s=[14, 31],
         cold_open=False,
         layout="zoom",
-        hook={"seconds": 31.0, "position": "top", "max_words": 9, "style": "sans"},
-        captions={"words_per_chunk": 3, "position": "bottom", "caps": True, "size_px": 58},
+        hook={"seconds": 31.0, "position": "top", "max_words": 9, "style": "sans", "box": False},
+        captions={"words_per_chunk": 3, "position": "bottom", "caps": True, "size_px": 58, "highlight": False},
         zoom={"on_payoff": True, "scale": 1.2},
     )
+
+
+def test_load_reads_the_white_box_and_the_coloured_keyword_and_both_are_false_when_missing(tmp_path: Path) -> None:
+    """hook.box är en vit ruta bakom rubriken. captions.highlight är ett färgat nyckelord i undertexten."""
+    assert formatmall.load("rubrik-over-bild", _write(tmp_path, "rubrik-over-bild").parents[1]).hook["box"] is False
+    data = yaml.safe_load(YAML_TEXT)
+    data["hook"]["box"] = True
+    data["captions"]["highlight"] = True
+    _write(tmp_path, "rubrik-over-bild", yaml.safe_dump(data, allow_unicode=True))
+    mall = formatmall.load("rubrik-over-bild", tmp_path)
+    assert (mall.hook["box"], mall.captions["highlight"]) == (True, True)
+    saved = yaml.safe_load(formatmall.save(mall, tmp_path).read_text(encoding="utf-8"))
+    assert list(saved["hook"]) == ["seconds", "position", "max_words", "style", "box"]
+    assert list(saved["captions"]) == ["words_per_chunk", "position", "caps", "size_px", "highlight"]
+    assert formatmall.load("rubrik-over-bild", tmp_path) == mall
+
+
+@pytest.mark.parametrize(("part", "key"), [("hook", "box"), ("captions", "highlight")])
+def test_load_refuses_a_box_or_highlight_that_is_not_true_or_false(tmp_path: Path, part: str, key: str) -> None:
+    data = yaml.safe_load(YAML_TEXT)
+    data[part][key] = "ja"
+    _write(tmp_path, "rubrik-over-bild", yaml.safe_dump(data, allow_unicode=True))
+    with pytest.raises(ValueError, match=f"{part}.{key}"):
+        formatmall.load("rubrik-over-bild", tmp_path)
 
 
 def test_mall_is_frozen(tmp_path: Path) -> None:
@@ -88,7 +112,7 @@ def test_save_writes_the_contract_fields_and_load_gives_the_same_mall_back(tmp_p
     ("changes", "word"),
     [
         ({"layout": "split"}, "layout"),
-        ({"hook": {"seconds": 3, "position": "bottom", "max_words": 8, "style": "sans"}}, "hook.position"),
+        ({"hook": {"seconds": 3, "position": "bottom", "max_words": 8, "style": "sans", "box": False}}, "hook.position"),
         ({"hook": {"seconds": 3, "position": "top", "max_words": 8, "style": "comic"}}, "hook.style"),
         ({"hook": {"seconds": 3, "position": "top", "max_words": 8}}, "hook.style"),
         ({"captions": {"words_per_chunk": 3, "position": "left", "caps": True, "size_px": 58}}, "captions.position"),
@@ -189,12 +213,38 @@ def test_from_measures_hook_comes_from_the_clips_that_have_one() -> None:
         _measure(hook_text=False),
     ]
     hook = formatmall.from_measures("a", measures, []).hook
-    assert hook == {"seconds": 6.0, "position": "top", "max_words": 9, "style": "sans"}
+    assert hook == {"seconds": 6.0, "position": "top", "max_words": 9, "style": "sans", "box": False}
 
 
 def test_from_measures_hook_uses_the_app_defaults_when_only_hook_text_is_known() -> None:
     hook = formatmall.from_measures("a", [_measure(hook_text=True), _measure(hook_text=True)], []).hook
-    assert hook == {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}
+    assert hook == {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans", "box": False}
+
+
+def test_from_measures_box_and_style_of_the_hook_follow_most_clips_that_have_a_hook() -> None:
+    """hook_box och hook_style går inte att mäta. De sätts per klipp efter bildrutorna."""
+    def hook(**seen) -> dict:
+        return _measure(hook_text=True, hook_seconds=4.0, hook_words=5, hook_position="top", **seen)
+
+    measures = [hook(hook_box=True, hook_style="serif"), hook(hook_box=True, hook_style="serif"),
+                hook(hook_box=False, hook_style="sans"), _measure(hook_box=False)]
+    made = formatmall.from_measures("a", measures, []).hook
+    assert (made["box"], made["style"]) == (True, "serif")
+    made = formatmall.from_measures("a", [hook(hook_box=True, hook_style="serif"), hook(), hook()], []).hook
+    assert (made["box"], made["style"]) == (False, "sans")  # ett klipp av tre räcker inte
+    assert formatmall.from_measures("a", [_measure(hook_box=True)], []).hook["box"] is False  # ingen hook, ingen ruta
+
+
+def test_from_measures_highlight_follows_most_clips_that_have_captions() -> None:
+    def captions(**seen) -> dict:
+        return _measure(caption_words=2.0, caption_position="bottom", **seen)
+
+    often = [captions(caption_highlight=True), captions(caption_highlight=True), captions(caption_highlight=False),
+             _measure()]
+    assert formatmall.from_measures("a", often, []).captions["highlight"] is True
+    seldom = [captions(caption_highlight=True), captions(), captions()]
+    assert formatmall.from_measures("a", seldom, []).captions["highlight"] is False
+    assert formatmall.from_measures("a", [_measure(caption_highlight=True)], []).captions["highlight"] is False
 
 
 def test_from_measures_a_hook_at_the_bottom_is_placed_in_the_middle() -> None:
@@ -211,7 +261,8 @@ def test_from_measures_captions_follow_the_clips_with_captions() -> None:
         _measure(caption_words=None),
     ]
     captions = formatmall.from_measures("a", measures, []).captions
-    assert captions == {"words_per_chunk": 3, "position": "bottom", "caps": True, "size_px": 58}
+    assert captions == {"words_per_chunk": 3, "position": "bottom", "caps": True, "size_px": 58,
+                        "highlight": False}
 
 
 def test_from_measures_a_title_that_stays_on_screen_is_the_hook_and_not_captions() -> None:
@@ -225,7 +276,7 @@ def test_from_measures_a_title_that_stays_on_screen_is_the_hook_and_not_captions
     mall = formatmall.from_measures("a", measures, [])
     assert mall.captions["words_per_chunk"] == 0
     # två av tre rubriker står kvar hela klippet: då är seconds den längsta längden, alltså hela klippet
-    assert mall.hook == {"seconds": 44, "position": "top", "max_words": 16, "style": "sans"}
+    assert mall.hook == {"seconds": 44, "position": "top", "max_words": 16, "style": "sans", "box": False}
     assert mall.hook["seconds"] == mall.length_s[1]
 
 
@@ -234,7 +285,7 @@ def test_from_measures_a_title_goes_before_other_text_in_the_first_seconds() -> 
     measures = [_measure(length_s=20.0, caption_words=13.0, caption_hold_s=8.7, caption_position="bottom",
                          hook_text=True, hook_seconds=0.5, hook_words=3, hook_position="top")]
     assert formatmall.from_measures("a", measures, []).hook == {
-        "seconds": 8.7, "position": "middle", "max_words": 13, "style": "sans"}
+        "seconds": 8.7, "position": "middle", "max_words": 13, "style": "sans", "box": False}
 
 
 def test_from_measures_long_sentences_that_follow_the_speech_are_still_captions() -> None:
