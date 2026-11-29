@@ -138,6 +138,27 @@ def test_signals_mode_title_is_the_first_words_said_in_the_clip(settings) -> Non
     assert not [p for p in clip["problems"] if "platshållaren" in p]
 
 
+@needs_ffmpeg
+def test_an_own_version_of_a_viral_moment_keeps_its_placeholder(settings) -> None:
+    """efterlikna ger platshållaren när repliken är förebildens titel. Repliken får inte komma tillbaka här."""
+    from campaign.profile import load_profile
+    from campaign.workflow import finish_vod
+
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    make_clip(settings.out_dir / "123" / "clip_01_moment.mp4")
+    work = settings.work_dir / "123"
+    work.mkdir(parents=True)
+    (work / "picks.json").write_text(json.dumps([{"candidate": {"sources": ["viral"]}, "pick": {
+        "start_offset_s": 10, "end_offset_s": 30, "title": "Moment 0:00:20", "reason": "Egen version."}}]))
+    words = [{"start": 10.5 + i, "end": 10.7 + i, "word": f" {w}", "probability": 1.0}
+             for i, w in enumerate("I can't even shoot a gun".split())]
+    (work / "transcript.json").write_text(json.dumps({"video_id": "123", "language": "en", "segments": [
+        {"start": 10.5, "end": 16.0, "text": " I can't even shoot a gun", "words": words}]}))
+    log = ClipLog(settings.data_dir / "klipp.db")
+    finish_vod("123", load_profile("skiimasktimmy", settings.profiles_dir), settings, log, review=False)
+    assert log.list()[0]["title"] == "Moment 0:00:20"
+
+
 # ---------- leta efter och längd ----------
 
 
