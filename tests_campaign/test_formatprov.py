@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
@@ -683,6 +684,20 @@ def test_the_fixture_has_source_clips_for_every_mall() -> None:
     from campaign import formatmall
 
     assert {clip["format"] for clip in SOURCE_CLIPS} == {mall.name for mall in formatmall.all_malls()}
+
+
+@pytest.mark.parametrize("name", sorted(path.stem for path in FORMAT.glob("*.yaml")))
+def test_the_mall_file_is_what_from_measures_builds_from_the_measured_clips(name) -> None:
+    """format/<namn>.yaml byggs av klippen med det formatet i matningar.json, med flest visningar först.
+    title och why skrivs för hand och jämförs inte. Ändras ett klipp eller en mätning ska mallen byggas om."""
+    from campaign import formatmall
+
+    clips = sorted((c for c in SOURCE_CLIPS if c["format"] == name), key=lambda c: -c["views"])
+    built = asdict(formatmall.from_measures(name, [c["measures"] for c in clips], clips))
+    saved = asdict(formatmall.load(name))
+    by_hand = ("title", "why")
+    assert {k: v for k, v in saved.items() if k not in by_hand} == {
+        k: v for k, v in built.items() if k not in by_hand}
 
 
 @pytest.mark.parametrize("clip", _source_clips(BELOW_OWN_SCORE))
