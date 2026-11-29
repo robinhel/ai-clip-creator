@@ -55,6 +55,13 @@ PAYOFF_TAIL_S = 3.0  # ett för långt klipp kortas så att reaktionen efter pay
 ZOOM_HOLD_S = 2.0  # så länge bilden är inzoomad
 HOOK_MIDDLE = 0.45  # rubriken i mitten: blockets mitt, som del av höjden. Mitten räknas som 40–60 % (formatprov)
 HOOK_BORDER = 5
+HOOK_LINE = 1.25  # radavståndet som del av storleken, som finish.HOOK_LINE_H
+HOOK_MIN_PX = 40  # mindre än så krymper inte rubriken: då kortas den med "…"
+HOOK_SHRINK = 0.92  # så mycket mindre per försök när rubriken inte ryms
+HOOK_TOP_H = finish.HOOK_MAX_LINES * finish.HOOK_LINE_H  # uppe: höjden av tre rader i vanlig storlek
+HOOK_MIDDLE_H = 440  # i mitten: höjden av fem rader i vanlig storlek
+HOOK_BOX_PAD = (28, 18)  # hook.box: rutans luft runt texten, åt sidorna och uppåt och nedåt
+HOOK_ASCENT = {"sans": 0.74, "serif": 0.69}  # de högsta bokstäverna över baslinjen, som del av storleken
 BALANCE_STEP = 20  # så många pixlar smalare per försök när raderna görs lika breda
 CAPTION_MIDDLE = 0.58  # undertexten i mitten står strax under bildens mitt, där spelets sikte är
 # stacked: undertext i mitten står vid skarven mellan kameran och spelet, men mitten räknas som 40–60 % av höjden
@@ -382,33 +389,105 @@ class _Shot:
         return finish._text_on_top(self.profile, self.overlay is not None)
 
 
-def _hook(shot: _Shot, headline: str) -> tuple[list[str], int]:
-    """Rubrikens rader och första radens läge i bilden. Uppe står den som i finish (i zoom på det svarta över
-    bilden), annars med mitten på HOOK_MIDDLE."""
-    hook = _part(shot.mall, "hook")
+@dataclass(frozen=True)
+class _Headline:
+    """Rubriken som den ritas: raderna, första radens överkant, typsnittets storlek, den bredaste radens bredd
+    och om den står i en vit ruta (hook.box)."""
+
+    lines: list[str]
+    top: int = 0
+    size: int = finish.HOOK_FONT_SIZE
+    width: int = 0
+    box: bool = False
+
+    @property
+    def line_h(self) -> int:
+        return int(self.size * HOOK_LINE)
+
+    @property
+    def height(self) -> int:
+        return (len(self.lines) - 1) * self.line_h + self.size
+
+    @property
+    def block(self) -> tuple[int, int] | None:
+        """Raderna i bilden som rubriken tar, med rutans luft. None utan rubrik."""
+        if not self.lines:
+            return None
+        pad = HOOK_BOX_PAD[1] if self.box else 0
+        return self.top - pad, self.top + len(self.lines) * self.line_h + pad
+
+
+def _hook_style(mall: Mall) -> str:
+    return "serif" if mall.hook["style"] == "serif" else "sans"
+
+
+def _hook_space(shot: _Shot) -> tuple[int, int, str]:
+    """Raderna i bilden som rubrikens text får ta (första och sista), och var i dem den ställs: top, bottom
+    eller middle. Uppe börjar den under den säkra zonen och kampanjens text, som i finish. I zoom står den på
+    det svarta precis över bilden. I mitten står den runt HOOK_MIDDLE."""
+    hook = shot.mall.hook
+    if hook["position"] != "top":
+        middle = int(HEIGHT * HOOK_MIDDLE)
+        return middle - HOOK_MIDDLE_H // 2, middle + HOOK_MIDDLE_H // 2, "middle"
+    pad = HOOK_BOX_PAD[1] if hook.get("box") else 0
+    first = finish._hook_start(shot.profile, shot.text_on_top) + pad
+    if shot.frame == "zoom":
+        return first, ZOOM_TOP - finish.HOOK_GAP - pad, "bottom"
+    return first, first + HOOK_TOP_H, "top"
+
+
+def _hook_fit(text: str, font: str, room: tuple[int, int]) -> tuple[list[str], int]:
+    """Rubrikens rader och storlek i ett rum på (bredd, höjd) pixlar. I finish.HOOK_FONT_SIZE om alla ord ryms.
+    Annars krymper texten tills de ryms, men inte under HOOK_MIN_PX: då slutar sista raden med "…"."""
+    width, height = room
+    size = finish.HOOK_FONT_SIZE
+    while True:
+
+        def px(line: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
+            return finish._line_px(line, [font]) * scale
+
+        most = max(1, 1 + (height - size) // int(size * HOOK_LINE))
+        lines = _balance(text, px, width, most)
+        if " ".join(lines) == text or size <= HOOK_MIN_PX:
+            return lines, size
+        size = max(HOOK_MIN_PX, int(size * HOOK_SHRINK))
+
+
+def _headline(shot: _Shot, headline: str) -> _Headline:
+    """Rubriken i bilden: hook_text i rader som ryms på sin plats (_hook_space), i ungefär lika breda rader."""
     text = hook_text(shot.mall, shot.profile, headline)
     if not text:
-        return [], 0
-    serif = hook["style"] == "serif"
-    font = finish.HOOK_FONTS["serif" if serif else "sans"].name
-    frame = shot.frame if hook["position"] == "top" else ""
-    most = finish._max_lines(finish._hook_start(shot.profile, shot.text_on_top), frame)
-    lines = _balance(text, lambda line: finish._line_px(line, [font]),
-                     finish.HOOK_LINE_PX, most)
-    if hook["position"] == "top":
-        return lines, finish._hook_top(shot.profile, shot.text_on_top, len(lines), frame)
-    return lines, int(HEIGHT * HOOK_MIDDLE) - len(lines) * finish.HOOK_LINE_H // 2
+        return _Headline([])
+    boxed = bool(shot.mall.hook.get("box"))
+    font = finish.HOOK_FONTS[_hook_style(shot.mall)].name
+    first, last, align = _hook_space(shot)
+    # rutan håller sig inom finish.HOOK_LINE_PX, så texten i den får smalare rader
+    lines, size = _hook_fit(text, font, (finish.HOOK_LINE_PX - 2 * HOOK_BOX_PAD[0] * boxed, last - first))
+    widest = max(finish._line_px(line, [font]) for line in lines) * size / finish.HOOK_FONT_SIZE
+    head = _Headline(lines, first, size, round(widest), boxed)
+    top = {"top": first, "bottom": max(first, last - head.height), "middle": (first + last - head.height) // 2}
+    return replace(head, top=top[align])
 
 
-def _hook_draws(shot: _Shot, lines: list[str], top: int) -> list[str]:
-    """Rubriken vit med svart kant, centrerad, under hook_seconds."""
-    font = finish.HOOK_FONTS["serif" if _part(shot.mall, "hook")["style"] == "serif" else "sans"]
-    shown = f"enable='lt(t,{hook_seconds(shot.mall, shot.profile):.3f})'"
-    return [
-        f"drawtext=fontfile='{finish._esc(str(font))}':expansion=none:text={finish._hook_esc(line)}:"
-        f"x=(w-text_w)/2:y={top + i * finish.HOOK_LINE_H}:fontsize={finish.HOOK_FONT_SIZE}:fontcolor=white:"
-        f"borderw={HOOK_BORDER}:bordercolor=black@0.9:{shown}"
-        for i, line in enumerate(lines)
+def _hook_draws(shot: _Shot, head: _Headline) -> list[str]:
+    """Rubriken centrerad: vit med svart kant, eller svart i en vit ruta (hook.box). Raderna ställs på sin
+    baslinje (y_align), så att radavståndet är lika med och utan höga tecken. En rubrik som står kvar hela
+    klippet (hook.seconds når formatets längsta längd) får ingen sluttid."""
+    if not head.lines:
+        return []
+    style = _hook_style(shot.mall)
+    seconds = hook_seconds(shot.mall, shot.profile)
+    shown = "" if seconds >= float(shot.mall.length_s[1]) else f":enable='lt(t,{seconds:.3f})'"
+    pad_x, pad_y = HOOK_BOX_PAD
+    box = [f"drawbox=x={(WIDTH - head.width) // 2 - pad_x}:y={head.top - pad_y}:w={head.width + 2 * pad_x}:"
+           f"h={head.height + 2 * pad_y}:color=white:t=fill{shown}"] if head.box else []
+    look = "fontcolor=black" if head.box else f"fontcolor=white:borderw={HOOK_BORDER}:bordercolor=black@0.9"
+    base = head.top + int(head.size * HOOK_ASCENT[style])
+    return box + [
+        f"drawtext=fontfile='{finish._esc(str(finish.HOOK_FONTS[style]))}':expansion=none:"
+        f"text={finish._hook_esc(line)}:x=(w-text_w)/2:y={base + i * head.line_h}:y_align=baseline:"
+        f"fontsize={head.size}:{look}{shown}"
+        for i, line in enumerate(head.lines)
     ]
 
 
@@ -493,32 +572,29 @@ def _campaign(profile: Profile, last: str, overlay_input: int | None, font: str 
             f"fontcolor=white:borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y={y}[withtext]"], "withtext"
 
 
-def _room(shot: _Shot, hook: tuple[list[str], int]) -> _Room:
-    lines, hook_top = hook
+def _room(shot: _Shot, head: _Headline) -> _Room:
     profile = shot.profile
     text_below = bool(profile.text) and shot.overlay is None and not shot.text_on_top
     bottom = int(HEIGHT * (1 - profile.safe_bottom)) - (int(profile.text_font_size * 1.6) if text_below else 0)
     low, high = CAPTION_MIDDLE_BAND
     seam = min(max(shot.reframe.split_ratio, low), high)
     middle = int(HEIGHT * (seam if shot.frame == "stacked" else CAPTION_MIDDLE))
-    block = (hook_top, hook_top + len(lines) * finish.HOOK_LINE_H) if lines else None
-    return _Room(finish._hook_start(profile, shot.text_on_top), bottom, middle, block,
+    return _Room(finish._hook_start(profile, shot.text_on_top), bottom, middle, head.block,
                  hook_seconds(shot.mall, shot.profile))
 
 
-def _build_filter(shot: _Shot, plan: dict, words: list[dict], headline: str) -> str:
+def _build_filter(shot: _Shot, plan: dict, words: list[dict], head: _Headline) -> str:
     """Filtergrafen. Ingång 0 är råklippet, sedan payoffen först (plan["cold_open"]) och kampanjens overlay om
     de finns. Ordning: bitarna sätts ihop, bildläget och inzoomningen, undertexten, kampanjens overlay och
     text, och sist rubriken."""
     mall, profile, has_audio = shot.mall, shot.profile, shot.info["has_audio"]
-    hook = _hook(shot, headline)
     parts = finish._pieces(plan["pieces"], has_audio, plan["cold_open"])
     parts += _picture("cv", _panels(shot), _zoom(mall, plan))
     chunks = _moved_chunks(words, plan, mall)
-    parts.append("[pic]" + ",".join(["setsar=1", *_caption_draws(chunks, mall, _room(shot, hook))]) + "[base]")
+    parts.append("[pic]" + ",".join(["setsar=1", *_caption_draws(chunks, mall, _room(shot, head))]) + "[base]")
     overlay_input = None if shot.overlay is None else 1 + int(plan["cold_open"])
     layers, last = _campaign(profile, "base", overlay_input, find_font(profile.text_font_file))
-    final = ",".join([*_hook_draws(shot, *hook), "format=yuv420p"])
+    final = ",".join([*_hook_draws(shot, head), "format=yuv420p"])
     parts += [*layers, f"[{last}]{final}[vout]"]
     if has_audio:
         parts.append(f"[ca]loudnorm=I={profile.lufs}:TP=-1.5:LRA=11[aout]")
@@ -558,17 +634,18 @@ class Clip:
 
 def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
     """Rendera klippet och ge ett manifest med samma nycklar som finish.finish_clip (regelkontrollen läser
-    overlay_applied och text_applied), plus format, length_s, payoff_s, zoom_applied och warnings: det i mallen
-    som klippet inte kunde följa."""
+    overlay_applied och text_applied), plus format, length_s, payoff_s, zoom_applied, hook_lines (rubrikens
+    rader som de står i bilden) och warnings: det i mallen som klippet inte kunde följa."""
     words, headline, profile = clip.words, clip.headline, clip.profile
     info = probe(raw)
     overlay = finish._overlay_used(profile, Path(clip.root or os.environ.get("KLIPP_ROOT") or Path.cwd()), None)
     shot = _Shot(mall, profile, info, clip.reframe or ReframeConfig(), overlay)
     found = timemap.silences(raw) if profile.cut_silence and info["has_audio"] else []
     plan = timeline(Raw(info["duration"], info["fps"], found, profile.cut_fillers), words, clip.payoff_s, mall)
+    head = _headline(shot, headline)
     out.parent.mkdir(parents=True, exist_ok=True)
     run([need("ffmpeg"), "-y", "-v", "error", *_inputs(raw, plan, overlay),
-         "-filter_complex", _build_filter(shot, plan, words, headline), "-map", "[vout]",
+         "-filter_complex", _build_filter(shot, plan, words, head), "-map", "[vout]",
          *finish._output_args(info["has_audio"], clip.encoder, 1.0), "-movflags", "+faststart", str(out)])
     return {
         "source": str(raw),
@@ -585,6 +662,7 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
         "text_applied": bool(profile.text),
         "text": profile.text,
         "hook_text": hook_text(mall, profile, headline) or None,
+        "hook_lines": head.lines,
         "warnings": [] if shot.frame == mall.layout else [
             f"The raw clip already has the layout {shot.frame}, but the format {mall.name} has {mall.layout}. "
             f"The clip keeps {shot.frame}. Cut the raw clip wide (make_cut) to follow the format."],
