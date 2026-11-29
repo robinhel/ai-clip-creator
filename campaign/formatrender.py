@@ -347,12 +347,15 @@ def hook_seconds(mall: Mall, profile: Profile) -> float:
 
 def hook_text(mall: Mall, profile: Profile, headline: str) -> str:
     """Rubriken som den står i bilden: rensad som i finish och högst hook.max_words ord. En avkortad rubrik
-    slutar med "…". Tom: ingen rubrik, eller den visas inte (hook_seconds 0)."""
-    most = int(_part(mall, "hook")["max_words"]) if hook_seconds(mall, profile) > 0 else 0
+    slutar med "…". Stilen serif skrivs i versaler, som i finish. Tom: ingen rubrik, eller den visas inte
+    (hook_seconds 0)."""
+    hook = _part(mall, "hook")
+    most = int(hook["max_words"]) if hook_seconds(mall, profile) > 0 else 0
     words = finish.hook_clean(headline).split()
     if not words[: max(0, most)]:
         return ""
-    return " ".join(words) if len(words) <= most else " ".join(words[:most]).rstrip(",;:.") + "…"
+    text = " ".join(words) if len(words) <= most else " ".join(words[:most]).rstrip(",;:.") + "…"
+    return text.upper() if hook["style"] == "serif" else text
 
 
 @dataclass(frozen=True)
@@ -381,7 +384,7 @@ class _Shot:
 
 def _hook(shot: _Shot, headline: str) -> tuple[list[str], int]:
     """Rubrikens rader och första radens läge i bilden. Uppe står den som i finish (i zoom på det svarta över
-    bilden), annars med mitten på HOOK_MIDDLE. Stilen serif skrivs i versaler, som i finish."""
+    bilden), annars med mitten på HOOK_MIDDLE."""
     hook = _part(shot.mall, "hook")
     text = hook_text(shot.mall, shot.profile, headline)
     if not text:
@@ -390,7 +393,7 @@ def _hook(shot: _Shot, headline: str) -> tuple[list[str], int]:
     font = finish.HOOK_FONTS["serif" if serif else "sans"].name
     frame = shot.frame if hook["position"] == "top" else ""
     most = finish._max_lines(finish._hook_start(shot.profile, shot.text_on_top), frame)
-    lines = _balance(text.upper() if serif else text, lambda line: finish._line_px(line, [font]),
+    lines = _balance(text, lambda line: finish._line_px(line, [font]),
                      finish.HOOK_LINE_PX, most)
     if hook["position"] == "top":
         return lines, finish._hook_top(shot.profile, shot.text_on_top, len(lines), frame)
