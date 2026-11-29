@@ -99,6 +99,14 @@ def _belongs(row: list[dict], block: list[list[dict]], largest: float) -> bool:
     return _height(row) >= HOOK_ROW_HEIGHT * largest and near <= HOOK_ROW_GAP * largest
 
 
+def _grow(block: list[list[dict]], rows: list[list[dict]], largest: float) -> None:
+    """Lägg raderna till blocket, en i taget bort från det, tills en rad inte hör dit."""
+    for row in rows:
+        if not _belongs(row, block, largest):
+            return
+        block.append(row)
+
+
 def _largest_block(rows: list[list[dict]]) -> list[list[dict]]:
     """Raden med störst text och raderna intill den som är ungefär lika stora. Streamens egen text
     (chatt, HUD, skyltar) är mindre eller står på ett annat ställe, och hör inte till hooken.
@@ -107,14 +115,8 @@ def _largest_block(rows: list[list[dict]]) -> list[list[dict]]:
     if top is None or _height(rows[top]) < HOOK_MIN_HEIGHT:
         return []
     largest, block = _height(rows[top]), [rows[top]]
-    for row in rows[top + 1:]:  # raderna under, uppifrån
-        if not _belongs(row, block, largest):
-            break
-        block.append(row)
-    for row in reversed(rows[:top]):  # raderna över, nerifrån
-        if not _belongs(row, block, largest):
-            break
-        block.append(row)
+    _grow(block, rows[top + 1:], largest)  # raderna under, uppifrån
+    _grow(block, rows[:top][::-1], largest)  # raderna över, nerifrån
     return block
 
 
@@ -247,13 +249,21 @@ def _length(measures: dict, mall) -> tuple[float | None, list[str]]:
     return value, [f"Längden är {seconds:g} s, mallen vill ha {low:g}–{high:g} s."]
 
 
-def _hook_time(measures: dict, mall, hook) -> tuple[float | None, str]:
-    """Så länge hooken ska synas och hur det skrivs. När mallens hook.seconds når length_s[1] står hooken
-    kvar hela klippet, och då gäller klippets egen längd."""
+def _whole_clip(mall, hook) -> bool:
+    """Mallens hook står kvar hela klippet: hook.seconds når length_s[1] (campaign/formatmall.py)."""
     seconds, span = _get(hook, "seconds"), _get(mall, "length_s")
+    if not seconds or not span:
+        return False
+    return seconds >= span[-1]
+
+
+def _hook_time(measures: dict, mall, hook) -> tuple[float | None, str]:
+    """Så länge hooken ska synas och hur det skrivs. När mallens hook står kvar hela klippet gäller
+    klippets egen längd."""
     length = measures.get("length_s")
-    if seconds and span and length and seconds >= span[-1]:
+    if length and _whole_clip(mall, hook):
         return length, f"hela klippet ({length:g} s)"
+    seconds = _get(hook, "seconds")
     return seconds, f"{seconds:g} s" if seconds else ""
 
 
