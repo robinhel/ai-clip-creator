@@ -343,6 +343,49 @@ def _box(video: Path, t: float, look: str = GRAY) -> tuple[int, int, int, int] |
     return min(b[0] for b in bands), bands[0][1], max(b[2] for b in bands), bands[-1][3]
 
 
+# Kamerans ruta i ett liggande råklipp på 1280x720, som kampanjens webcam_rect i clipsmiths inställningar
+CAMERA = ReframeConfig(webcam_rect=[1000, 500, 200, 140], split_ratio=0.4)
+TOP = (100, 100, W - 100, int(H * 0.4) - 100)  # mitt i klippets övre del, där kameran ligger i stacked
+
+
+@pytest.fixture(scope="module")
+def with_camera(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Ett svart liggande råklipp med en vit kameraruta nere till höger, utanför bildens mitt."""
+    x, y, w, h = CAMERA.webcam_rect
+    return _raw(tmp_path_factory.mktemp("raw") / "camera.mp4",
+                f"color=c=black:s=1280x720:r=30,drawbox=x={x}:y={y}:w={w}:h={h}:color=white:t=fill", seconds=6)
+
+
+@needs_ffmpeg
+def test_a_campaign_that_requires_the_facecam_gets_the_camera_also_in_a_centre_format(
+    with_camera: Path, tmp_path: Path,
+) -> None:
+    def render(name: str, required: bool) -> dict:
+        clip = formatrender.Clip(words=[], payoff_s=None, headline="", profile=_profile(facecam_required=required),
+                                 reframe=CAMERA)
+        return formatrender.render_clip(with_camera, tmp_path / name, _mall(layout="center"), clip)
+
+    required, free = render("required.mp4", True), render("free.mp4", False)
+    assert required["layout"] == "stacked"  # center tar bildens mitt och skär bort kameran
+    assert _mean(Path(required["file"]), 1.0, TOP, GRAY) > 200  # kameran fyller klippets övre del
+    assert any("facecam" in warning for warning in required["warnings"])
+    assert (free["layout"], free["warnings"]) == ("center", [])  # utan kravet gäller mallens bildläge
+    assert _mean(Path(free["file"]), 1.0, TOP, GRAY) < 40
+
+
+@needs_ffmpeg
+def test_a_stacked_format_without_a_camera_box_becomes_centre(pattern: Path, tmp_path: Path) -> None:
+    def render(name: str, layout: str) -> dict:
+        clip = formatrender.Clip(words=[], payoff_s=None, headline="", profile=_profile())  # ingen kameraruta
+        return formatrender.render_clip(pattern, tmp_path / name, _mall(layout=layout), clip)
+
+    stacked, centre = render("stacked.mp4", "stacked"), render("centre.mp4", "center")
+    assert stacked["layout"] == "center"  # stacked utan kamera vore två utsnitt av samma bild
+    assert _apart(Path(stacked["file"]), Path(centre["file"]), 1.0) < 1.0  # samma bild som ett center-format
+    assert any("camera" in warning for warning in stacked["warnings"])
+    assert centre["warnings"] == []
+
+
 # Två långa ord i versaler och stor text: de ryms inte på en rad i den storleken
 LONG = [_w(0.5, 1.0, "unbelievable"), _w(1.0, 1.5, "extraordinary"), _w(4.0, 4.4, "no"), _w(4.4, 4.9, "way")]
 
@@ -354,7 +397,7 @@ def test_the_captions_stay_inside_the_picture_and_the_safe_zone(
 ) -> None:
     mall = _mall(layout=layout, captions={"position": position, "size_px": 110})
     out = formatrender.render(black, tmp_path / "out.mp4", mall, words=LONG, payoff_s=None, headline="",
-                              profile=_profile())
+                              profile=_profile(), reframe=CAMERA)
     info = probe(out)
     assert (info["width"], info["height"], info["has_audio"]) == (W, H, True)
     for t in (0.75, 4.5):  # de långa orden och de korta
@@ -523,7 +566,7 @@ def test_the_picture_zooms_in_at_the_payoff_and_back_again(pattern: Path, tmp_pa
     def render(name: str, on: bool) -> Path:
         mall = _mall(layout="stacked", zoom={"on_payoff": on, "scale": 1.3})
         return formatrender.render(pattern, tmp_path / name, mall, words=[], payoff_s=3.0, headline="",
-                                   profile=_profile())
+                                   profile=_profile(), reframe=CAMERA)
 
     plain, zoomed = render("plain.mp4", False), render("zoomed.mp4", True)
     assert _apart(plain, zoomed, 2.0) < 1.0  # före payoffen: samma bild
