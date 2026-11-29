@@ -147,6 +147,19 @@ def test_the_hook_is_the_text_outside_the_captions_that_starts_before_3_s(video,
         None, None, None)
 
 
+def test_a_hook_line_that_ocr_reads_in_two_ways_is_counted_once() -> None:
+    """Prov 2026-11-29: OCR läste samma rad som WAIT FOR IT och sedan WAITFOR IT. Det gav 5 ord."""
+    events = [
+        {"kind": "title", "start": 0.0, "end": 2.0, "text": "WAIT FOR IT",
+         "box": {"y0": 0.125, "y1": 0.175}},
+        {"kind": "title", "start": 2.0, "end": 3.0, "text": "WAITFOR IT",
+         "box": {"y0": 0.126, "y1": 0.174}},
+    ]
+    measures = formatprov.pick({**RAW, "text_events": events})
+    assert (measures["hook_seconds"], measures["hook_position"], measures["hook_words"]) == (
+        3.0, "top", 3)
+
+
 def test_measure_raises_runtime_error_on_timeout(video, monkeypatch) -> None:
     def run(cmd, **kwargs):
         raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
