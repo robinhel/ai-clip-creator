@@ -14,6 +14,7 @@ import logging
 from collections import Counter
 from pathlib import Path
 from statistics import median
+from urllib.parse import parse_qs, urlparse
 
 from clipsmith.models.transcript import Transcript
 
@@ -132,6 +133,23 @@ def _ask(brain, meta: dict, tider: dict, frames: list[Path]) -> dict:
     )
 
 
+def _other_picture(folder: Path) -> dict | None:
+    """Bilden ur en annan VOD:s analys.json för samma klippmapp (work/*/viral/<namn>/), eller None.
+    Det mesta i bildanalysen beskriver videons bild och gäller för alla VOD:er. Men _ask skickar också med var
+    klippet låg i den VOD:en som analyserades först, så fore_poangen och varfor kan bygga på den VOD:ens tider.
+    Vi tar den risken för att slippa ett nytt Haiku-anrop för samma video."""
+    for other in sorted(folder.parents[2].glob(f"*/viral/{folder.name}/analys.json")):
+        if other.parent == folder:
+            continue
+        try:
+            saved = json.loads(other.read_text(encoding="utf-8"))
+        except (OSError, ValueError):  # trasig eller oläslig fil: prova nästa
+            continue
+        if isinstance(saved, dict) and saved.get("version") == VERSION and isinstance(saved.get("bild"), dict):
+            return saved["bild"]
+    return None
+
+
 def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
     """analys.json för ett klipp. Misslyckas Haiku-anropet sparas inget, så nästa körning försöker igen."""
     cache = folder / "analys.json"
@@ -163,8 +181,10 @@ def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
             log.warning("Viral analys: hoppar över %s: videon gick inte att läsa", folder.name)
             return {"version": VERSION, "tider": tider, "bild": None, "ofullstandig": True}
         try:
-            frames = grab_frames(mp4, folder / "bilder", count=FRAMES, width=WIDTH)
-            bild = _ask(brain, meta, tider, frames)
+            bild = _other_picture(folder)
+            if bild is None:
+                frames = grab_frames(mp4, folder / "bilder", count=FRAMES, width=WIDTH)
+                bild = _ask(brain, meta, tider, frames)
         except Exception as error:  # budgeten, nätverket, ffmpeg: klippet hoppas över
             log.warning("Viral analys: hoppar över %s: %s: %s", folder.name, type(error).__name__, error)
             return {"version": VERSION, "tider": tider, "bild": None, "ofullstandig": True}
@@ -247,7 +267,8 @@ def _proposals(rows: list[dict]) -> list[str]:
     """Högst tre rader till smak/gta.md, räknade ur datan. Engelska, som smakfilen. Varje rad kräver minst
     MIN_CLIPS klipp i sin egen grupp, och att antal klipp och andel av visningarna pekar åt samma håll."""
     lines: list[str] = []
-    timed = sorted((r for r in rows if r["tider"]["langd"]), key=lambda r: r["tider"]["langd"])
+    # bara klipp som hittades i VOD:en: andras klipp från andra streams säger inget om den här streamerns längd
+    timed = sorted((r for r in rows if r["tider"]["langd"] and r["tider"]["bitar"]), key=lambda r: r["tider"]["langd"])
     if len(timed) >= MIN_CLIPS:
         lengths = [r["tider"]["langd"] for r in timed]
         k = len(lengths) // 2 + 1  # det kortaste spannet som rymmer över hälften av klippen
@@ -298,7 +319,7 @@ def _proposals(rows: list[dict]) -> list[str]:
 
 def _report(vod_id: str, rows: list[dict]) -> str:
     found = [r for r in rows if r["tider"]["bitar"]]
-    lengths = [r["tider"]["langd"] for r in rows if r["tider"]["langd"]]
+    lengths = [r["tider"]["langd"] for r in found if r["tider"]["langd"]]
     seen = [r for r in rows if r["bild"]]
     out = [
         f"# Mönster i virala klipp, VOD {vod_id}",
@@ -306,7 +327,7 @@ def _report(vod_id: str, rows: list[dict]) -> str:
         f"Klipp: {len(rows)} ({len(seen)} med bilder analyserade, bara Content Rewards)",
     ]
     if lengths:
-        out.append(f"Medianlängd: {_seconds(median(lengths))}")
+        out.append(f"Medianlängd (klipp i VOD:en): {_seconds(median(lengths))}")
     out.append(f"Hittade i VOD:en: {_share(rows, lambda r: r['tider']['bitar'])}")
     if found:
         out += [
@@ -358,6 +379,25 @@ def _report(vod_id: str, rows: list[dict]) -> str:
     return "\n".join(out) + "\n"
 
 
+def _same_url(url) -> str:
+    """Länken utan mellanslag, fragment, avslutande / och query utom v (YouTubes watch?v=<id>), så att samma
+    video känns igen. Tom utan länk."""
+    parts = urlparse(str(url or "").strip())
+    video = parse_qs(parts.query).get("v")
+    return parts._replace(path=parts.path.rstrip("/"), params="", query=f"v={video[0]}" if video else "",
+                          fragment="").geturl()
+
+
+def _without_duplicates(rows: list[dict]) -> list[dict]:
+    """En rad per video: samma video kan finnas både från Content Rewards och från TikTok. Raden med bild
+    behålls, annars den första. Rader utan länk är aldrig dubbletter."""
+    keep: dict[str, dict] = {}
+    for row in rows:
+        if row["url"] and (row["url"] not in keep or (row["bild"] and not keep[row["url"]]["bild"])):
+            keep[row["url"]] = row
+    return [r for r in rows if not r["url"] or keep[r["url"]] is r]
+
+
 def analyse(vod_id: str, work_dir: Path, brain) -> Path:
     """Analysera alla transkriberade virala klipp för VOD:en och skriv viral/monster.md. Ger sökvägen till filen.
 
@@ -386,9 +426,11 @@ def analyse(vod_id: str, work_dir: Path, brain) -> Path:
                 "name": folder.name,
                 "title": viral._clean(meta.get("title")).strip(),
                 "views": v if isinstance(v := meta.get("views"), int) and v > 0 else None,  # 0 är okänt
+                "url": _same_url(meta.get("url")),
                 **result,
             }
         )
+    rows = _without_duplicates(rows)
     out = viral_dir / "monster.md"
     viral_dir.mkdir(parents=True, exist_ok=True)
     out.write_text(_report(vod_id, rows), encoding="utf-8")

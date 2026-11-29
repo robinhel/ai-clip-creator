@@ -162,7 +162,7 @@ def test_monster_md_has_the_summary_and_a_proposal_and_gta_md_is_unchanged(setup
     out = run(setup, FakeBrain(nej=("E",)))  # E har flest visningar, 5 000 av 15 000
     assert out == setup["viral"] / "monster.md"
     text = out.read_text(encoding="utf-8")
-    assert "Klipp: 6" in text and "Medianlängd: 12 s" in text
+    assert "Klipp: 6" in text and "Medianlängd (klipp i VOD:en): 12 s" in text
     assert "Rubrik: 5 av 5 (vägt med visningar 100 %)" in text
     assert "Cold open: 1 av 6\n" in text  # F saknar visningar: ingen viktning
     assert "Bortklippt mellan bitar, median (klipp med fler än en bit): 71,5 s" in text  # bara klipp med fler än en bit
@@ -490,3 +490,67 @@ def test_the_headline_place_in_the_summary_counts_only_clips_with_a_headline(set
     text = run(setup, FakeBrain(extra={"rubrik": "  "})).read_text(encoding="utf-8")  # läge topp, men ingen text
     assert "Rubrik: 0 av 5 (vägt med visningar 0 %)" in text
     assert "Rubrikens läge: ingen 5" in text
+
+
+def test_the_length_counts_only_clips_found_in_the_vod(setup, monkeypatch) -> None:
+    lengths = {f"cr-{letter}": 12.0 for letter in "ABCDE"} | {f"tiktok-{n}": 60.0 for n in range(6)}
+    monkeypatch.setattr(viral_analys, "probe", lambda path: {"duration": lengths[path.parent.name]})
+    add_five(setup, {letter: 1000 for letter in "ABCDE"})
+    other = "helt andra ord som ingen sa i streamen alls någon gång".split()
+    for n in range(6):  # andras klipp som inte finns i VOD:en, längre och fler
+        add_clip(setup["viral"], f"tiktok-{n}", "TikTok", f"T{n}", 1000, other)
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Hittade i VOD:en: 5 av 11" in text
+    assert "Medianlängd (klipp i VOD:en): 12 s" in text
+    assert "- Aim for about 12 s; most viral clips we studied run about 12 s." in proposal(text)
+
+
+def test_the_picture_analysis_is_reused_from_another_vod_and_the_times_are_its_own(setup) -> None:
+    add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    other_vod = setup["work"] / "901"
+    other_vod.mkdir()
+    words = clip_words("helt andra ord som ingen sa i streamen alls någon gång".split())
+    transcript = Transcript("901", "sv", [Segment(words[0].start, words[-1].end, "x", words)])
+    (other_vod / "transcript.json").write_text(transcript.to_json(), encoding="utf-8")
+    folder = add_clip(other_vod / "viral", "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    brain = FakeBrain()
+    run(setup, brain)
+    assert len(brain.calls) == 1
+    viral_analys.analyse("901", setup["work"], brain)
+    assert len(brain.calls) == 1  # samma video: ingen ny bildanalys
+    assert read(folder)["bild"] == read(setup["viral"] / "cr-a")["bild"]
+    assert read(folder)["tider"]["bitar"] == 0  # tiderna räknas mot 901:s transkript
+
+
+def set_url(folder: Path, url: str | None) -> None:
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    meta["url"] = url
+    (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_the_same_video_from_tiktok_and_content_rewards_is_counted_once(setup) -> None:
+    url = "https://www.tiktok.com/@laurenhamdenclipzx/video/7710484911202880789"
+    # TikTok-raden kommer först i ordningen, men Content Rewards-raden har bild och behålls
+    set_url(add_clip(setup["viral"], "a-tiktok", "TikTok", "Från TikTok", 1000, VOD[20:32]), f" {url}/?lang=sv ")
+    set_url(add_clip(setup["viral"], "cr-b", "contentrewards", "Från CR", 1000, VOD[20:32]), url)
+    for name in ("utan-1", "utan-2"):  # rader utan url är aldrig dubbletter
+        set_url(add_clip(setup["viral"], name, "TikTok", name, 500, VOD[40:52]), None)
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Klipp: 3 (1 med bilder analyserade" in text
+    assert "- Från CR, 1 000 visningar" in text and "Från TikTok" not in text
+
+
+def test_two_youtube_videos_are_not_duplicates(setup) -> None:
+    set_url(add_clip(setup["viral"], "yt-a", "YouTube", "A", 1000, VOD[20:32]), "https://www.youtube.com/watch?v=aaa")
+    set_url(add_clip(setup["viral"], "yt-b", "YouTube", "B", 1000, VOD[40:52]),
+            "https://www.youtube.com/watch?v=bbb&t=12#x")
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Klipp: 2 " in text
+
+
+def test_an_unreadable_analys_json_in_another_vod_is_skipped(setup) -> None:
+    folder = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    (setup["work"] / "901" / "viral" / "cr-a" / "analys.json").mkdir(parents=True)  # går inte att läsa som fil
+    brain = FakeBrain()
+    run(setup, brain)
+    assert len(brain.calls) == 1 and read(folder)["bild"] is not None
