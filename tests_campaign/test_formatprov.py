@@ -1,14 +1,17 @@
-"""Formatprov: mät ett färdigt klipp och ge avståndet till en formatmall. measure.py körs aldrig här."""
+"""Formatprov: mät ett färdigt klipp och ge avståndet till en formatmall. measure.py körs bara i testet som
+är märkt slow (KLIPP_SLOW=1)."""
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from campaign import formatprov
+from campaign.finish import HOOK_FONTS
 from campaign.formatmall import Mall
 from campaign.profile import Profile
 
@@ -580,6 +583,58 @@ def test_check_measures_the_clip_as_it_is_without_campaign_text(video, measured)
     assert measured["path"] == video
     formatprov.check(video, make_mall())
     assert measured["path"] == video
+
+
+# ---------------------------------------------------------------- den riktiga measure.py
+FONT = HOOK_FONTS["sans"]
+SPOKEN = "OKAY SO WE GO IN THROUGH THE DOOR ON THE LEFT AND THEN UP THE STAIRS THE KEY SHOULD BE".split()
+# Mätningen tar cirka en minut, och rapidocr hämtar sina modeller första gången. Körs med KLIPP_SLOW=1.
+real_measure = pytest.mark.skipif(os.environ.get("KLIPP_SLOW") != "1", reason="kör med KLIPP_SLOW=1")
+
+
+def _draw(line: str, size: int, y: int, shown: str = "") -> str:
+    on = f":enable='{shown}'" if shown else ""
+    return (f"drawtext=fontfile={FONT}:text='{line}':fontsize={size}:fontcolor=white:borderw=4:"
+            f"bordercolor=black:x=(w-text_w)/2:y={y}{on}")
+
+
+def _campaign_clip(path: Path, campaign_text: str, seconds: int = 8) -> Path:
+    """Ett klipp utan ljud med texterna där finish.py ritar dem: kampanjens vita text på safe_top hela
+    klippet, hooken WAIT FOR IT under den i 3 s och undertext med två ord i versaler nere. Ett hårt klipp
+    i mitten."""
+    top = int(1920 * 0.07)
+    chunks = [" ".join(SPOKEN[i:i + 2]) for i in range(0, len(SPOKEN), 2)]
+    step = seconds / len(chunks)
+    draws = [_draw(campaign_text.replace(":", "\\:"), 46, top), _draw("WAIT FOR IT", 64, top + 73, "lt(t,3)")]
+    draws += [_draw(chunk, 64, 1480, f"between(t,{i * step:.3f},{(i + 1) * step - 0.001:.3f})")
+              for i, chunk in enumerate(chunks)]
+    colours = [arg for colour in ("0x1f3a5f", "0x5f1f3a")
+               for arg in ("-f", "lavfi", "-t", str(seconds / 2), "-i", f"color=c={colour}:s=1080x1920:r=30")]
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", *colours,
+         "-filter_complex", f"[0:v][1:v]concat=n=2:v=1:a=0,{','.join(draws)}",
+         "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", str(path)], check=True)
+    return path
+
+
+@pytest.mark.slow
+@real_measure
+@needs_ffmpeg
+def test_a_clip_with_the_campaigns_fixed_text_follows_the_mall_when_measured_for_real(
+    tmp_path, monkeypatch
+) -> None:
+    """Granskningen 2026-11-29: kampanjens text mättes som undertext, och ett rätt renderat klipp fick 61.
+    Samma klipp utan döljningen fick 50 här: texten och hooken lästes som en bit undertext uppe."""
+    monkeypatch.setenv("KLIPP_ROOT", str(tmp_path))
+    video = _campaign_clip(tmp_path / "klipp.mp4", "twitch.tv/skiimasktimmy")
+    profile = Profile(name="prov", streamer="x", text="twitch.tv/skiimasktimmy", hook_text=True)
+    result = formatprov.check(video, make_mall(length_s=(6, 10)), profile)
+    measures = result["measures"]
+    assert (measures["hook_seconds"], measures["hook_words"], measures["hook_position"]) == (3.0, 3, "top")
+    assert (measures["caption_words"], measures["caption_position"], measures["caption_caps"]) == (
+        2.0, "bottom", True)
+    assert result["parts"] == {"length": 0.0, "hook": 0.0, "captions": 0.0, "position": 0.0}
+    assert result["score"] == 100
 
 
 # ---------------------------------------------------------------- källklippen mot de riktiga mallarna
