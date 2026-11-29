@@ -165,6 +165,24 @@ def test_emoji_leave_the_chunks_because_the_font_cannot_draw_them() -> None:
     assert [c["text"] for c in chunks] == ["NICE SHOT"]
 
 
+def test_the_longest_word_of_each_chunk_gets_the_colour() -> None:
+    words = [_w(0.0, 0.3, "no"), _w(0.3, 0.6, "way"), _w(0.6, 0.9, "wait"), _w(0.9, 1.2, "what"),
+             _w(3.0, 3.3, "uh"), _w(6.0, 6.5, "insane")]
+    chunks = formatrender.caption_chunks(words, _mall(captions={"words_per_chunk": 2, "highlight": True}))
+    # numret är ordets plats i biten. Vid lika långa ord det första. Ett ensamt kort ord får ingen färg.
+    assert [(c["text"], c["highlight"]) for c in chunks] == [
+        ("NO WAY", 1), ("WAIT WHAT", 0), ("UH", None), ("INSANE", 0)]
+
+
+def test_no_word_gets_the_colour_when_the_format_does_not_ask_for_it() -> None:
+    assert [c["highlight"] for c in formatrender.caption_chunks(FIVE, _mall())] == [None, None, None]
+
+
+def test_a_serif_hook_is_written_in_capitals_and_a_sans_hook_as_it_is() -> None:
+    assert formatrender.hook_text(_mall(hook={"style": "serif"}), _profile(), "No way, dude!") == "NO WAY, DUDE!"
+    assert formatrender.hook_text(_mall(hook={"style": "sans"}), _profile(), "No way, dude!") == "No way, dude!"
+
+
 def test_no_captions_when_the_format_has_zero_words_per_chunk() -> None:
     assert formatrender.caption_chunks(FIVE, _mall(captions={"words_per_chunk": 0})) == []
 
@@ -343,7 +361,58 @@ def test_a_hook_in_the_middle_stands_in_the_middle(black: Path, tmp_path: Path) 
     assert SIDE <= x1 and x2 <= W - SIDE
 
 
+def _light_share(video: Path, t: float, box: tuple[int, int, int, int]) -> float:
+    """Andelen ljusa pixlar i rutan."""
+    x1, y1, x2, y2 = box
+    frame = _gray(video, t).translate(_LIGHT)
+    light = sum(frame[y * W + x1:y * W + x2 + 1].count(1) for y in range(y1, y2 + 1))
+    return light / ((x2 - x1 + 1) * (y2 - y1 + 1))
+
+
+@needs_ffmpeg
+def test_a_hook_with_a_box_is_dark_text_in_a_white_box(black: Path, tmp_path: Path) -> None:
+    def render(name: str, box: bool) -> Path:
+        return formatrender.render(black, tmp_path / name, _mall(hook={"seconds": 2.0, "box": box}), words=[],
+                                   payoff_s=None, headline="He did not see that coming", profile=_profile())
+
+    boxed, plain = render("boxed.mp4", True), render("plain.mp4", False)
+    box = _box(boxed, 1.0)
+    assert 0.6 < _light_share(boxed, 1.0, box) < 0.97  # mest vitt, med mörk text i
+    assert _light_share(plain, 1.0, _box(plain, 1.0)) < 0.5  # utan ruta: vit text med luft emellan
+    assert SAFE_TOP <= box[1] and SIDE <= box[0] and box[2] <= W - SIDE
+    assert _box(boxed, 2.5) is None  # rutan försvinner med rubriken
+
+
 SIXTEEN = "He peeked the corner with one bullet left and nobody on his team saw it coming"
+
+
+@needs_ffmpeg
+def test_a_long_hook_shrinks_to_fit_above_the_picture_and_stays_the_whole_clip(black: Path, tmp_path: Path) -> None:
+    # hook.seconds lika med length_s[1] betyder att rubriken står kvar hela klippet
+    mall = _mall(layout="zoom", length_s=[5.0, 8.0], hook={"seconds": 8, "max_words": 16, "box": True})
+    out = tmp_path / "out.mp4"
+    clip = formatrender.Clip(words=[], payoff_s=None, headline=SIXTEEN, profile=_profile())
+    manifest = formatrender.render_clip(black, out, mall, clip)
+    assert manifest["hook_text"] == SIXTEEN  # hela rubriken står i bilden, utan "…"
+    for t in (0.5, 7.8):  # också i klippets sista bildrutor
+        x1, y1, x2, y2 = _box(out, t)
+        assert SAFE_TOP <= y1 and y2 < 416  # ovanför bilden, som börjar på rad 416 i bildläget zoom
+        assert SIDE <= x1 and x2 <= W - SIDE
+
+
+@needs_ffmpeg
+def test_the_key_word_is_yellow_and_the_words_stand_as_without_the_colour(black: Path, tmp_path: Path) -> None:
+    def render(name: str, highlight: bool) -> Path:
+        mall = _mall(captions={"words_per_chunk": 2, "size_px": 40, "highlight": highlight})
+        return formatrender.render(black, tmp_path / name, mall, words=[_w(0.5, 1.0, "unbelievable"), _w(1.0, 1.5, "shot")],
+                                   payoff_s=None, headline="", profile=_profile())
+
+    coloured, plain = render("coloured.mp4", True), render("plain.mp4", False)
+    line, white = _box(coloured, 1.0, RED), _box(coloured, 1.0, BLUE)
+    assert white[0] - line[0] > 0.6 * (line[2] - line[0])  # UNBELIEVABLE är gult, bara SHOT är vitt
+    assert white[2] == pytest.approx(line[2], abs=3)
+    assert _box(plain, 1.0, BLUE) == pytest.approx(_box(plain, 1.0, RED), abs=3)  # utan färg är hela raden vit
+    assert line == pytest.approx(_box(plain, 1.0, RED), abs=10)  # samma plats och bredd som utan färg
 
 
 @needs_ffmpeg
