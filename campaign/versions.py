@@ -152,11 +152,18 @@ def _files(folder: Path, url: str, prefix: str = "") -> list[dict]:
             for p in sorted(folder.glob("*.png")) if p.is_file()]
 
 
+def _root(log: ClipLog, clip: dict) -> dict:
+    """Originalet: klippet självt, eller det som versionen kommer från. Ett klipp i ett viralt format får ingen
+    version än, eftersom versionen renderas med finish_clip, utan formatet."""
+    root = log.get(clip["version_of"]) if clip.get("version_of") else clip
+    if editor.in_format(root):
+        raise VersionError(editor.FORMAT_CLIP)
+    return root
+
+
 def _ready(settings: Settings, log: ClipLog, clip: dict, platform: str, account: str) -> dict:
     """Klippet (originalet, om det är en version) och allt som behövs, efter kontraktets regler."""
-    root = log.get(clip["version_of"]) if clip.get("version_of") else clip
-    if (root.get("viral_format") or "").strip():  # versionen renderas med finish_clip, utan formatet
-        raise VersionError(editor.FORMAT_CLIP)
+    root = _root(log, clip)
     if root["status"] not in ("godkand", *POST_STATUSES) or root["problems"]:
         raise VersionError("Only approved clips without problems can get a new version.")
     raw = editor.raw_path(root, settings)
