@@ -405,3 +405,20 @@ def test_check_measures_the_video_and_gives_the_distance(video, monkeypatch) -> 
     assert result["measures"] == GOOD
     assert result["score"] == 100
     assert set(result["parts"]) == {"length", "hook", "captions", "position"}
+
+
+def test_check_counts_a_title_that_stands_still_as_the_hook(video, monkeypatch) -> None:
+    """measure.py läser en rubrik som står still som undertext som hålls länge. check räknar den som
+    klippets hook, på samma sätt som mallen byggdes (formatmall.title_as_hook)."""
+    still = {"words_per_caption_median": 11.0, "y_centre_pct": 12.0, "all_caps_pct": 0.0,
+             "approx_cap_height_px_at_1080w": 38, "hold_median_s": 24.0}
+    raw = {**RAW, "text": {"captions": still}, "text_events": []}
+    mall = Mall(hook={"seconds": 24, "position": "top", "max_words": 16, "style": "sans"},
+                captions={"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0})
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(raw))
+    result = formatprov.check(video, mall)
+    assert result["parts"] == {"length": 0.0, "hook": 0.0, "captions": 0.0, "position": 0.0}
+    assert result["score"] == 100
+    judged = result["measures"]  # mätvärdena som betyget räknades på
+    assert (judged["hook_seconds"], judged["hook_words"], judged["hook_position"]) == (24.0, 11, "top")
+    assert judged["caption_words"] is None
