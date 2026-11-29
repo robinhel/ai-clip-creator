@@ -70,6 +70,9 @@ CAPTION_ASCENT, CAPTION_DESCENT, CAPTION_LINE = 0.74, 0.24, 1.2
 # captions.size_px är versalhöjden som measure.py mäter den, inte typsnittets storlek. Versaler mäts till 0,70
 # av storleken (64 px ger 45) och gemener till 0,97 (64 px ger 62), så storleken är size_px delat med det.
 CAPTION_MEASURED = {True: 0.70, False: 0.97}
+# captions.highlight: bitens längsta ord får färgen. Ordet behöver så många bokstäver, och fler när det står
+# ensamt i biten: med ett ord i taget skulle annars nästan varje ord få färg.
+HIGHLIGHT_MIN_CHARS, HIGHLIGHT_ALONE_CHARS = 3, 6
 CAPTION_FONT = finish.HOOK_FONTS["sans"]
 
 Piece = tuple[float, float]
@@ -178,10 +181,21 @@ def timeline(raw: Raw, words: list[dict], payoff_s: float | None, mall: Mall) ->
 # ---------- undertexten ----------
 
 
+def _key_word(text: str) -> int | None:
+    """Platsen i biten för ordet som får färg (captions.highlight): det längsta ordet, vid lika det första.
+    None när det är för kort (HIGHLIGHT_MIN_CHARS, HIGHLIGHT_ALONE_CHARS). Orden har inget mått på betoning,
+    så längden får säga vilket ord som bär biten."""
+    letters = [len(re.sub(r"\W", "", word)) for word in text.split()]
+    longest = max(letters, default=0)
+    least = HIGHLIGHT_MIN_CHARS if len(letters) > 1 else HIGHLIGHT_ALONE_CHARS
+    return letters.index(longest) if longest >= least else None
+
+
 def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
-    """Undertextens bitar {start, end, text}: captions.words_per_chunk ord i taget, i versaler med captions.caps.
-    En paus börjar en ny bit och ingen text visas under den (som clipsmiths undertext). Tecken som fonten
-    saknar tas bort. words_per_chunk 0: ingen undertext."""
+    """Undertextens bitar {start, end, text, highlight}: captions.words_per_chunk ord i taget, i versaler med
+    captions.caps. En paus börjar en ny bit och ingen text visas under den (som clipsmiths undertext). Tecken
+    som fonten saknar tas bort. words_per_chunk 0: ingen undertext. highlight: platsen i biten för ordet som
+    får färg, eller None (alltid None utan captions.highlight)."""
     captions = _part(mall, "captions")
     if int(captions["words_per_chunk"]) <= 0:
         return []
@@ -195,7 +209,8 @@ def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
             end = min(end, groups[i + 1][0].start)
         text = " ".join(w.word for w in group)
         chunks.append({"start": max(0.0, group[0].start), "end": end,
-                       "text": text.upper() if captions["caps"] else text})
+                       "text": text.upper() if captions["caps"] else text,
+                       "highlight": _key_word(text) if captions.get("highlight") else None})
     return chunks
 
 
