@@ -62,6 +62,17 @@ Piece = tuple[float, float]
 Box = tuple[int, int, int, int]  # x, y, bredd, höjd
 
 
+@dataclass(frozen=True)
+class Raw:
+    """Råklippet på tidslinjen: längd, bildrutor per sekund, tystnaderna (timemap.silences) och om
+    utfyllnadsord tas bort (kampanjens val)."""
+
+    duration: float
+    fps: float
+    silences: tuple[Piece, ...] | list[Piece] = ()
+    cut_fillers: bool = True
+
+
 def _part(mall: Mall, name: str) -> dict:
     """Mallens del hook, captions eller zoom som dict, också när den är ett objekt."""
     part = getattr(mall, name)
@@ -108,23 +119,27 @@ def _window(pieces: list[Piece], room: float, payoff_s: float | None, fps: float
     return _slice(pieces, end - room, end, fps)
 
 
-def _teaser(duration: float, fps: float, words: list[dict], payoff_s: float | None) -> Piece | None:
+def _late(payoff_s: float | None, duration: float) -> bool:
+    """Payoffen finns och ligger så sent att den kan visas först: en payoff i början är redan en hook."""
+    return payoff_s is not None and timemap.HOOK_EARLIEST_S <= payoff_s < duration
+
+
+def _teaser(raw: Raw, words: list[dict], payoff_s: float | None) -> Piece | None:
     """Biten som visas först: från ordet som sägs i payoffen och högst timemap.HOOK_MAX_S framåt, till slutet av
     ett helt ord. None: ingen payoff, eller den ligger redan i början (timemap.HOOK_EARLIEST_S)."""
-    if payoff_s is None or payoff_s < timemap.HOOK_EARLIEST_S or payoff_s >= duration:
+    if not _late(payoff_s, raw.duration):
         return None
     start = min([w["start"] for w in words if w["start"] <= payoff_s < w["end"]], default=payoff_s)
-    limit = min(start + timemap.HOOK_MAX_S, duration)
+    limit = min(start + timemap.HOOK_MAX_S, raw.duration)
     shortest = start + timemap.HOOK_MIN_S - timemap.EPS
     end = max([w["end"] for w in words if w["start"] >= start and shortest <= w["end"] <= limit + timemap.EPS],
               default=limit)
     if end < shortest:
         return None
-    return timemap._frame(start, fps), timemap._frame(end, fps)
+    return timemap._frame(start, raw.fps), timemap._frame(end, raw.fps)
 
 
-def timeline(duration: float, fps: float, words: list[dict], silences: list[Piece], payoff_s: float | None,
-             mall: Mall, cut_fillers: bool = True) -> dict:
+def timeline(raw: Raw, words: list[dict], payoff_s: float | None, mall: Mall) -> dict:
     """Bitarna av råklippet som blir det färdiga klippet, som en plan i timemap (pieces, cold_open) plus
     payoff_s: payoffens tid i det färdiga klippet (None när den inte är med).
 
@@ -132,13 +147,14 @@ def timeline(duration: float, fps: float, words: list[dict], silences: list[Piec
     cold_open visas payoffen först, och resten kortas så att allt ryms. Ett klipp under den kortaste längden
     blir inte längre: det renderas som det är."""
     low, high = (float(x) for x in mall.length_s)
-    cut = timemap.plan(duration, fps, words, silences, None, low, high, cut_fillers=cut_fillers)
-    main = cut["pieces"] if cut else [(0.0, timemap._frame(duration, fps))]
-    teaser = _teaser(duration, fps, words, payoff_s) if mall.cold_open else None
+    cut = timemap.plan(raw.duration, raw.fps, words, list(raw.silences), None, low, high,
+                       cut_fillers=raw.cut_fillers)
+    main = cut["pieces"] if cut else [(0.0, timemap._frame(raw.duration, raw.fps))]
+    teaser = _teaser(raw, words, payoff_s) if mall.cold_open else None
     lead = teaser[1] - teaser[0] if teaser else 0.0
     if high - lead < low:  # resten skulle bli kortare än formatet tillåter: ingen payoff först
         teaser, lead = None, 0.0
-    main = _window(main, high - lead, payoff_s, fps)
+    main = _window(main, high - lead, payoff_s, raw.fps)
     at = None if payoff_s is None else _on_timeline(main, payoff_s)
     return {"pieces": [teaser, *main] if teaser else main, "cold_open": teaser is not None,
             "cold_open_s": round(lead, 3), "payoff_s": None if at is None else round(lead + at, 3),
@@ -198,8 +214,8 @@ def _fit(text: str, size: int) -> tuple[list[str], int]:
             return finish._line_px(line, [CAPTION_FONT.name]) * scale
 
         lines = _balance(text, px, CAPTION_LINE_PX, len(text))
-        whole_words = all(px(word) <= CAPTION_LINE_PX for word in text.split())
-        if (len(lines) <= CAPTION_MAX_LINES and whole_words) or size <= CAPTION_MIN_PX:
+        fits = len(lines) <= CAPTION_MAX_LINES and all(px(word) <= CAPTION_LINE_PX for word in text.split())
+        if fits or size <= CAPTION_MIN_PX:
             return lines, size
         size = max(CAPTION_MIN_PX, int(size * 0.9))
 
@@ -261,27 +277,52 @@ def hook_text(mall: Mall, headline: str) -> str:
     """Rubriken som den står i bilden: rensad som i finish och högst hook.max_words ord. En avkortad rubrik
     slutar med "…". Tom: ingen rubrik, eller mallen visar den inte (hook.seconds 0)."""
     hook = _part(mall, "hook")
-    words, most = finish.hook_clean(headline).split(), int(hook["max_words"])
-    if not words or most <= 0 or float(hook["seconds"]) <= 0:
+    most = int(hook["max_words"]) if float(hook["seconds"]) > 0 else 0
+    words = finish.hook_clean(headline).split()
+    if not words[: max(0, most)]:
         return ""
     return " ".join(words) if len(words) <= most else " ".join(words[:most]).rstrip(",;:.") + "…"
 
 
-def _hook(mall: Mall, profile: Profile, headline: str, text_on_top: bool, frame: str) -> tuple[list[str], int]:
+@dataclass(frozen=True)
+class _Shot:
+    """Ett råklipp som ska bli ett klipp: mallen, kampanjen, råklippet (media.probe), hur clipsmith har lagt
+    bilden (reframe) och kampanjens overlay, om den finns."""
+
+    mall: Mall
+    profile: Profile
+    info: dict
+    reframe: ReframeConfig
+    overlay: Path | None
+
+    @property
+    def frame(self) -> str:
+        """Bildläget klippet får. Ett liggande råklipp får mallens. Ett stående är redan lagt i sitt bildläge
+        av clipsmith (reframe.mode i ordfilen) och behåller det."""
+        if self.info["height"] <= self.info["width"]:
+            return self.mall.layout
+        return self.reframe.mode if self.reframe.mode in LAYOUTS else "center"
+
+    @property
+    def text_on_top(self) -> bool:
+        return finish._text_on_top(self.profile, self.overlay is not None)
+
+
+def _hook(shot: _Shot, headline: str) -> tuple[list[str], int]:
     """Rubrikens rader och första radens läge i bilden. Uppe står den som i finish (i zoom på det svarta över
     bilden), annars med mitten på HOOK_MIDDLE. Stilen serif skrivs i versaler, som i finish."""
-    hook = _part(mall, "hook")
-    text = hook_text(mall, headline)
+    hook = _part(shot.mall, "hook")
+    text = hook_text(shot.mall, headline)
     if not text:
         return [], 0
     serif = hook["style"] == "serif"
     font = finish.HOOK_FONTS["serif" if serif else "sans"].name
-    frame = frame if hook["position"] == "top" else ""
-    most = finish._max_lines(finish._hook_start(profile, text_on_top), frame)
+    frame = shot.frame if hook["position"] == "top" else ""
+    most = finish._max_lines(finish._hook_start(shot.profile, shot.text_on_top), frame)
     lines = _balance(text.upper() if serif else text, lambda line: finish._line_px(line, [font]),
                      finish.HOOK_LINE_PX, most)
     if hook["position"] == "top":
-        return lines, finish._hook_top(profile, text_on_top, len(lines), frame)
+        return lines, finish._hook_top(shot.profile, shot.text_on_top, len(lines), frame)
     return lines, int(HEIGHT * HOOK_MIDDLE) - len(lines) * finish.HOOK_LINE_H // 2
 
 
@@ -300,17 +341,10 @@ def _hook_draws(mall: Mall, lines: list[str], top: int) -> list[str]:
 # ---------- bilden ----------
 
 
-def _frame_mode(mall: Mall, info: dict, reframe: ReframeConfig) -> str:
-    """Bildläget klippet får. Ett liggande råklipp får mallens. Ett stående är redan lagt i sitt bildläge av
-    clipsmith (reframe.mode i ordfilen) och behåller det."""
-    if info["height"] <= info["width"]:
-        return mall.layout
-    return reframe.mode if reframe.mode in LAYOUTS else "center"
-
-
-def _panels(frame: str, width: int, height: int, reframe: ReframeConfig) -> list[tuple[Box, int, int]]:
+def _panels(shot: _Shot) -> list[tuple[Box, int, int]]:
     """Bildens delar uppifrån och ned: (rutan i råklippet, bredd och höjd i klippet). I ett stående råklipp är
     delarna de som clipsmith redan har lagt där, så att inzoomningen går mot varje dels mitt."""
+    frame, reframe, width, height = shot.frame, shot.reframe, shot.info["width"], shot.info["height"]
     if frame not in LAYOUTS:
         raise ValueError(f"Okänt bildläge i mallen: {frame!r}. Välj {', '.join(LAYOUTS)}.")
     whole, tall = (0, 0, width, height), height > width
@@ -363,9 +397,10 @@ def _zoom(mall: Mall, plan: dict) -> tuple[float, float, float] | None:
     """Inzoomningen (från, till, skala) i det färdiga klippets tid, när mallen har den och payoffen är med."""
     zoom = _part(mall, "zoom")
     at = plan["payoff_s"]
-    if not zoom["on_payoff"] or at is None or float(zoom["scale"]) <= 1.0:
+    scale = float(zoom["scale"]) if zoom["on_payoff"] else 1.0
+    if at is None or scale <= 1.0:
         return None
-    return at, min(at + ZOOM_HOLD_S, _length(plan["pieces"])), float(zoom["scale"])
+    return at, min(at + ZOOM_HOLD_S, _length(plan["pieces"])), scale
 
 
 def _campaign(profile: Profile, last: str, overlay_input: int | None, font: str | None) -> tuple[list[str], str]:
@@ -384,36 +419,44 @@ def _campaign(profile: Profile, last: str, overlay_input: int | None, font: str 
             f"fontcolor=white:borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y={y}[withtext]"], "withtext"
 
 
-def _room(mall: Mall, profile: Profile, frame: str, split_ratio: float, has_overlay: bool,
-          hook: tuple[list[str], int]) -> _Room:
+def _room(shot: _Shot, hook: tuple[list[str], int]) -> _Room:
     lines, hook_top = hook
-    text_on_top = finish._text_on_top(profile, has_overlay)
-    text_below = bool(profile.text) and not has_overlay and not text_on_top
+    profile = shot.profile
+    text_below = bool(profile.text) and shot.overlay is None and not shot.text_on_top
     bottom = int(HEIGHT * (1 - profile.safe_bottom)) - (int(profile.text_font_size * 1.6) if text_below else 0)
-    middle = int(HEIGHT * (split_ratio if frame == "stacked" else CAPTION_MIDDLE))  # stacked: på skarven
+    # stacked: undertext i mitten står på skarven mellan kameran och spelet
+    middle = int(HEIGHT * (shot.reframe.split_ratio if shot.frame == "stacked" else CAPTION_MIDDLE))
     block = (hook_top, hook_top + len(lines) * finish.HOOK_LINE_H) if lines else None
-    return _Room(finish._hook_start(profile, text_on_top), bottom, middle, block, float(_part(mall, "hook")["seconds"]))
+    return _Room(finish._hook_start(profile, shot.text_on_top), bottom, middle, block,
+                 float(_part(shot.mall, "hook")["seconds"]))
 
 
-def build_filter(mall: Mall, profile: Profile, info: dict, plan: dict, words: list[dict], headline: str,
-                 reframe: ReframeConfig, overlay_input: int | None = None, font: str | None = None) -> str:
-    """Filtergrafen. Ingång 0 är råklippet, ingång 1 payoffen först (plan["cold_open"]) och overlay_input
-    kampanjens overlay. Ordning: bitarna sätts ihop, bildläget och inzoomningen, undertexten, kampanjens
-    overlay och text, och sist rubriken."""
-    has_overlay = overlay_input is not None
-    frame = _frame_mode(mall, info, reframe)
-    hook = _hook(mall, profile, headline, finish._text_on_top(profile, has_overlay), frame)
-    room = _room(mall, profile, frame, reframe.split_ratio, has_overlay, hook)
-    parts = finish._pieces(plan["pieces"], info["has_audio"], plan["cold_open"])
-    parts += _picture("cv", _panels(frame, info["width"], info["height"], reframe), _zoom(mall, plan))
-    captions = ",".join(["setsar=1", *_caption_draws(_moved_chunks(words, plan, mall), mall, room)])
-    parts.append(f"[pic]{captions}[base]")
-    layers, last = _campaign(profile, "base", overlay_input, font)
+def _build_filter(shot: _Shot, plan: dict, words: list[dict], headline: str) -> str:
+    """Filtergrafen. Ingång 0 är råklippet, sedan payoffen först (plan["cold_open"]) och kampanjens overlay om
+    de finns. Ordning: bitarna sätts ihop, bildläget och inzoomningen, undertexten, kampanjens overlay och
+    text, och sist rubriken."""
+    mall, profile, has_audio = shot.mall, shot.profile, shot.info["has_audio"]
+    hook = _hook(shot, headline)
+    parts = finish._pieces(plan["pieces"], has_audio, plan["cold_open"])
+    parts += _picture("cv", _panels(shot), _zoom(mall, plan))
+    chunks = _moved_chunks(words, plan, mall)
+    parts.append("[pic]" + ",".join(["setsar=1", *_caption_draws(chunks, mall, _room(shot, hook))]) + "[base]")
+    overlay_input = None if shot.overlay is None else 1 + int(plan["cold_open"])
+    layers, last = _campaign(profile, "base", overlay_input, find_font(profile.text_font_file))
     final = ",".join([*_hook_draws(mall, *hook), "format=yuv420p"])
     parts += [*layers, f"[{last}]{final}[vout]"]
-    if info["has_audio"]:
+    if has_audio:
         parts.append(f"[ca]loudnorm=I={profile.lufs}:TP=-1.5:LRA=11[aout]")
     return ";".join(parts)
+
+
+def _inputs(raw: Path, plan: dict, overlay: Path | None) -> list[str]:
+    """ffmpegs ingångar: råklippet, payoffen först (samma fil från payoffens start) och kampanjens overlay."""
+    args = ["-i", str(raw)]
+    if plan["cold_open"]:
+        start, end = plan["pieces"][0]
+        args += ["-ss", f"{start:.6f}", "-t", f"{end - start:.6f}", "-i", str(raw)]
+    return args + (["-i", str(overlay)] if overlay is not None else [])
 
 
 # ---------- klippet ----------
@@ -430,27 +473,15 @@ def render_clip(raw: Path, out: Path, mall: Mall, *, words: list[dict], payoff_s
     reframe: clipsmiths reframe. För ett liggande råklipp ger den webcam_rect, gameplay_rect och split_ratio
     till bildläget stacked (utan rutor tas mitten av bilden). För ett stående säger mode vilket bildläge
     råklippet redan har."""
-    reframe = reframe or ReframeConfig()
     info = probe(raw)
-    found = timemap.silences(raw) if profile.cut_silence and info["has_audio"] else []
-    plan = timeline(info["duration"], info["fps"], words, found, payoff_s, mall, cut_fillers=profile.cut_fillers)
     overlay = finish._overlay_used(profile, Path(root or os.environ.get("KLIPP_ROOT") or Path.cwd()), None)
+    shot = _Shot(mall, profile, info, reframe or ReframeConfig(), overlay)
+    found = timemap.silences(raw) if profile.cut_silence and info["has_audio"] else []
+    plan = timeline(Raw(info["duration"], info["fps"], found, profile.cut_fillers), words, payoff_s, mall)
     out.parent.mkdir(parents=True, exist_ok=True)
-
-    cmd = [need("ffmpeg"), "-y", "-v", "error", "-i", str(raw)]
-    if plan["cold_open"]:
-        start, end = plan["pieces"][0]
-        cmd += ["-ss", f"{start:.6f}", "-t", f"{end - start:.6f}", "-i", str(raw)]
-    overlay_input = None
-    if overlay is not None:
-        overlay_input = 2 if plan["cold_open"] else 1
-        cmd += ["-i", str(overlay)]
-    graph = build_filter(mall, profile, info, plan, words, headline, reframe, overlay_input,
-                         find_font(profile.text_font_file))
-    cmd += ["-filter_complex", graph, "-map", "[vout]", *finish._output_args(info["has_audio"], encoder, 1.0),
-            "-movflags", "+faststart", str(out)]
-    run(cmd)
-    frame = _frame_mode(mall, info, reframe)
+    run([need("ffmpeg"), "-y", "-v", "error", *_inputs(raw, plan, overlay),
+         "-filter_complex", _build_filter(shot, plan, words, headline), "-map", "[vout]",
+         *finish._output_args(info["has_audio"], encoder, 1.0), "-movflags", "+faststart", str(out)])
     return {
         "source": str(raw),
         "file": str(out),
@@ -466,19 +497,18 @@ def render_clip(raw: Path, out: Path, mall: Mall, *, words: list[dict], payoff_s
         "text_applied": bool(profile.text),
         "text": profile.text,
         "hook_text": hook_text(mall, headline) or None,
-        "warnings": [] if frame == mall.layout else [
-            f"Råklippet har redan bildläget {frame}, men formatet {mall.name} har bildläget {mall.layout}. "
-            f"Klippet behåller {frame}. Skär råklippet i {mall.layout} för att följa formatet."],
+        "warnings": [] if shot.frame == mall.layout else [
+            f"Råklippet har redan bildläget {shot.frame}, men formatet {mall.name} har bildläget {mall.layout}. "
+            f"Klippet behåller {shot.frame}. Skär råklippet i {mall.layout} för att följa formatet."],
     }
 
 
-def render(raw: Path, out: Path, mall: Mall, *, words: list[dict], payoff_s: float | None, headline: str,
-           profile: Profile, root: Path | None = None, reframe: ReframeConfig | None = None,
-           encoder: str = "libx264") -> Path:
-    """Gör ett färdigt 9:16-klipp av råklippet i mallens format och ge filen. words: ord med tider
-    ({word, start, end}) från råklippets start. payoff_s: payoffens tid i råklippet, eller None. Se render_clip."""
-    render_clip(raw, out, mall, words=words, payoff_s=payoff_s, headline=headline, profile=profile, root=root,
-                reframe=reframe, encoder=encoder)
+def render(raw: Path, out: Path, mall: Mall, **clip) -> Path:
+    """Gör ett färdigt 9:16-klipp av råklippet i mallens format och ge filen:
+    render(raw, out, mall, *, words, payoff_s, headline, profile). words: ord med tider ({word, start, end})
+    från råklippets start. payoff_s: payoffens tid i råklippet, eller None. Samma argument som render_clip,
+    också root, reframe och encoder."""
+    render_clip(raw, out, mall, **clip)
     return out
 
 
@@ -502,7 +532,8 @@ def _title(src: Path, pick: dict, job: _Run) -> str:
     transkriptet, utom för en egen version av ett viralt moment (källan viral). Där satte efterlikna
     platshållaren för att repliken var förebildens titel, och den ska inte tillbaka."""
     title = pick.get("title") or title_from_name(src)
-    if PLACEHOLDER.search(title) and "viral" not in (pick.get("signals") or []):
+    signals = pick.get("signals") or []
+    if PLACEHOLDER.search(title) and "viral" not in signals:
         transcript = job.settings.work_dir / job.vod_id / "transcript.json"
         title = spoken_title(transcript, pick.get("start"), pick.get("end")) or title
     return title
@@ -512,8 +543,8 @@ def _skipped(src: Path, out: Path, pick: dict, job: _Run) -> str | None:
     """Varför klippet inte görs: det finns redan i klipploggen, eller samma del av VOD:en är redan klippt."""
     if {str(src), str(out)} & {clip["file"] for clip in job.log.list()}:
         return "finns redan i klipploggen"
-    start, end = pick.get("start"), pick.get("end")
-    if start is not None and end is not None and job.log.overlaps(job.vod_id, start, end):
+    span = (pick.get("start"), pick.get("end"))
+    if None not in span and job.log.overlaps(job.vod_id, *span):
         return "samma del av VOD:en är redan klippt"
     return None
 

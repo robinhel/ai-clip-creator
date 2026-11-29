@@ -15,6 +15,7 @@ import pytest
 from campaign import formatrender
 from campaign.cliplog import ClipLog
 from campaign.config import Settings
+from campaign.formatrender import Raw
 from campaign.media import probe
 from campaign.profile import Profile, load_profile
 from campaign.subtitles import save_words
@@ -71,20 +72,20 @@ def _length(pieces: list[tuple[float, float]]) -> float:
 
 
 def test_a_clip_inside_the_length_is_left_whole() -> None:
-    plan = formatrender.timeline(10.0, 30.0, [], [], 6.0, _mall(length_s=(5.0, 60.0)))
+    plan = formatrender.timeline(Raw(10.0, 30.0, []), [], 6.0, _mall(length_s=(5.0, 60.0)))
     assert plan["pieces"] == [(0.0, 10.0)]
     assert plan["cold_open"] is False
     assert plan["payoff_s"] == pytest.approx(6.0)
 
 
 def test_a_too_long_clip_without_payoff_keeps_its_start() -> None:
-    plan = formatrender.timeline(40.0, 30.0, [], [], None, _mall(length_s=(5.0, 20.0)))
+    plan = formatrender.timeline(Raw(40.0, 30.0, []), [], None, _mall(length_s=(5.0, 20.0)))
     assert plan["pieces"] == [(0.0, 20.0)]
     assert plan["payoff_s"] is None
 
 
 def test_a_too_long_clip_keeps_the_payoff_and_the_reaction_after_it() -> None:
-    plan = formatrender.timeline(40.0, 30.0, [], [], 35.0, _mall(length_s=(5.0, 20.0)))
+    plan = formatrender.timeline(Raw(40.0, 30.0, []), [], 35.0, _mall(length_s=(5.0, 20.0)))
     (start, end), = plan["pieces"]
     assert end - start == pytest.approx(20.0)
     assert plan["payoff_s"] == pytest.approx(35.0 - start)
@@ -92,7 +93,7 @@ def test_a_too_long_clip_keeps_the_payoff_and_the_reaction_after_it() -> None:
 
 
 def test_cold_open_puts_the_payoff_first_and_stays_inside_the_length() -> None:
-    plan = formatrender.timeline(40.0, 30.0, [], [], 30.0, _mall(length_s=(5.0, 20.0), cold_open=True))
+    plan = formatrender.timeline(Raw(40.0, 30.0, []), [], 30.0, _mall(length_s=(5.0, 20.0), cold_open=True))
     first, *main = plan["pieces"]
     assert plan["cold_open"] is True
     assert first[0] == pytest.approx(30.0)
@@ -105,39 +106,39 @@ def test_cold_open_puts_the_payoff_first_and_stays_inside_the_length() -> None:
 
 def test_the_teaser_ends_with_a_whole_word() -> None:
     words = [_w(30.0, 30.4, "no"), _w(30.5, 31.2, "way"), _w(31.3, 32.6, "dude"), _w(32.8, 33.5, "what")]
-    plan = formatrender.timeline(40.0, 100.0, words, [], 30.0, _mall(cold_open=True))
+    plan = formatrender.timeline(Raw(40.0, 100.0, []), words, 30.0, _mall(cold_open=True))
     assert plan["pieces"][0] == (30.0, 32.6)  # "what" slutar efter tre sekunder och klipps inte mitt i
 
 
 def test_the_teaser_starts_with_the_word_that_is_being_said() -> None:
     words = [_w(29.8, 30.4, "no"), _w(30.5, 31.2, "way")]
-    plan = formatrender.timeline(40.0, 100.0, words, [], 30.0, _mall(cold_open=True))
+    plan = formatrender.timeline(Raw(40.0, 100.0, []), words, 30.0, _mall(cold_open=True))
     assert plan["pieces"][0][0] == pytest.approx(29.8)
 
 
 @pytest.mark.parametrize("payoff", [None, 1.0])
 def test_no_teaser_without_a_payoff_or_when_the_payoff_already_is_the_start(payoff: float | None) -> None:
-    plan = formatrender.timeline(10.0, 30.0, [], [], payoff, _mall(cold_open=True))
+    plan = formatrender.timeline(Raw(10.0, 30.0, []), [], payoff, _mall(cold_open=True))
     assert plan["cold_open"] is False
     assert plan["pieces"] == [(0.0, 10.0)]
 
 
 def test_no_teaser_when_the_rest_would_be_shorter_than_the_format_allows() -> None:
-    plan = formatrender.timeline(40.0, 30.0, [], [], 30.0, _mall(length_s=(6.0, 8.0), cold_open=True))
+    plan = formatrender.timeline(Raw(40.0, 30.0, []), [], 30.0, _mall(length_s=(6.0, 8.0), cold_open=True))
     assert plan["cold_open"] is False
     assert _length(plan["pieces"]) == pytest.approx(8.0)
 
 
 def test_silence_is_removed_and_the_payoff_moves_with_it() -> None:
-    plan = formatrender.timeline(10.0, 100.0, [], [(4.0, 6.0)], 7.0, _mall())
+    plan = formatrender.timeline(Raw(10.0, 100.0, [(4.0, 6.0)]), [], 7.0, _mall())
     assert plan["pieces"] == [(0.0, 4.15), (5.85, 10.0)]
     assert plan["payoff_s"] == pytest.approx(5.3)
 
 
 def test_filler_words_stay_when_the_campaign_turns_it_off() -> None:
     words = [_w(2.0, 2.4, "uh")]
-    assert formatrender.timeline(10.0, 100.0, words, [], None, _mall())["pieces"] == [(0.0, 2.0), (2.4, 10.0)]
-    kept = formatrender.timeline(10.0, 100.0, words, [], None, _mall(), cut_fillers=False)
+    assert formatrender.timeline(Raw(10.0, 100.0, []), words, None, _mall())["pieces"] == [(0.0, 2.0), (2.4, 10.0)]
+    kept = formatrender.timeline(Raw(10.0, 100.0, [], cut_fillers=False), words, None, _mall())
     assert kept["pieces"] == [(0.0, 10.0)]
 
 
@@ -379,11 +380,12 @@ def _pick(start: float, title: str, headline: str = "") -> PickResult:
     )
 
 
-def _efterlikna(settings: Settings, tall: Path, name: str, pick: PickResult, mode: str) -> Path:
-    """Det efterlikna.run lämnar till finish: råklippet med ordfil och picks.json i out/<VOD>/<subdir>/."""
+def _efterlikna(settings: Settings, tall: Path, pick: PickResult, mode: str) -> Path:
+    """Det efterlikna.run lämnar till finish: råklippet med ordfil och picks.json i out/<VOD>/<subdir>/. mode:
+    bildläget som clipsmith har lagt råklippet i."""
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     make_overlay(settings.root / "overlays" / "skiimasktimmy.png")
-    raw = settings.out_dir / "123" / SUBDIR / name
+    raw = settings.out_dir / "123" / SUBDIR / "clip_01_no_way.mp4"
     raw.parent.mkdir(parents=True)
     shutil.copy(tall, raw)
     save_words(raw, [_w(0.5, 1.0, "no"), _w(1.0, 1.5, "way")], CaptionConfig(),
@@ -402,8 +404,7 @@ class FormatLog(ClipLog):
 
 @needs_ffmpeg
 def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: Settings, tall: Path) -> None:
-    raw = _efterlikna(settings, tall, "clip_01_no_way.mp4",
-                      _pick(100.0, "No way he did that", "He did not see that coming"), "stacked")
+    raw = _efterlikna(settings, tall, _pick(100.0, "No way he did that", "He did not see that coming"), "stacked")
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     log = FormatLog(settings.data_dir / "klipp.db")
     mall = _mall(name="payoff-forst", layout="stacked", captions={"position": "middle"})
@@ -428,7 +429,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
 
 @needs_ffmpeg
 def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged(settings: Settings, tall: Path) -> None:
-    _efterlikna(settings, tall, "clip_01_moment.mp4", _pick(600.0, "Moment 0:10:00"), "stacked")
+    _efterlikna(settings, tall, _pick(600.0, "Moment 0:10:00"), "stacked")
     said = {"segments": [{"start": 600.0, "end": 603.0, "text": "that title", "words": [
         {"word": "that", "start": 600.5, "end": 601.0, "probability": 1.0},
         {"word": "title", "start": 601.0, "end": 601.5, "probability": 1.0}]}]}
@@ -445,4 +446,4 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
     assert any("platshållaren" in problem for problem in result["problems"])
     assert log.get(result["id"])["status"] == "underkand"
     assert any("bildläge" in warning for warning in result["warnings"])  # råklippet är stacked, mallen zoom
-    assert finish(SUBDIR) == [{"file": "clip_01_moment.mp4", "skipped": "finns redan i klipploggen"}]
+    assert finish(SUBDIR) == [{"file": "clip_01_no_way.mp4", "skipped": "finns redan i klipploggen"}]
