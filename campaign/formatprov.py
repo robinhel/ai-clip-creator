@@ -26,8 +26,8 @@ OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan v
 HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
 # Hookens rader: minst så stor del av den största radens höjd, och högst så många radhöjder från nästa rad
 HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
-# En hook är stor text: minst så stor del av bildens höjd. Appens hook på 64 px mäts till 0,04, och
-# streamens chatt och HUD till cirka 0,025 i provet.
+# En hook är stor text: minst så stor del av bildens höjd. I provet mättes en rubrik på 64 px till
+# 0,032–0,035 per rad, och streamens chatt och HUD på 34 px till 0,021–0,026.
 HOOK_MIN_HEIGHT = 0.03
 SIZE_SLACK, SIZE_WRONG = 0.1, 0.5  # undertextens storlek: 10 procent ifrån är rätt, 50 procent helt fel
 POSITIONS = ("top", "middle", "bottom")
