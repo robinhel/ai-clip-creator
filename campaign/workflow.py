@@ -138,7 +138,9 @@ def finish_vod(
         headline = hook_clean(pick.get("headline") or "")  # "" utan headline
         hook = headline_text(pick)  # captionen byggs av title nedan, aldrig av headline
         start, end = pick.get("start"), pick.get("end")
-        if PLACEHOLDER.search(title):  # rubrik och caption utan platshållaren, men ingen hook-text av talet
+        # rubrik och caption utan platshållaren, men ingen hook-text av talet. efterlikna (källan viral) satte
+        # platshållaren för att repliken var förebildens titel: den ska inte tillbaka.
+        if PLACEHOLDER.search(title) and "viral" not in (pick.get("signals") or []):
             title = spoken_title(settings.work_dir / vod_id / "transcript.json", start, end) or title
         out = clip_dir / "klara" / src.name
 
