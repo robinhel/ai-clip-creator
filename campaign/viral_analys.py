@@ -25,6 +25,7 @@ VERSION = 1  # höj när analys.json får nytt innehåll, så att gamla analyser
 MODEL = "claude-haiku-5-5"  # samma Haiku som repliker.py
 FRAMES = 6
 WIDTH = 360
+MIN_CLIPS = 5  # så många klipp krävs i en grupp innan monster.md föreslår en rad till smakfilen
 
 SYSTEM = (
     "You study short vertical clips (TikTok, Reels, Shorts) cut from a streamer's Twitch streams. "
@@ -71,8 +72,9 @@ def is_content_rewards(meta: dict) -> bool:
 
 
 def times(pieces: list[dict], length: float | None) -> dict:
-    """Tiderna för ett klipp: längd, spannet i VOD:en, antal bitar, sekunder bortklippta mellan bitarna,
-    cold open, och hur många sekunder klippet visar före och efter huvudbiten (biten med flest ord som stämmer)."""
+    """Tiderna för ett klipp: längd, spannet i VOD:en, antal bitar, sekunder bortklippta mellan bitarna och
+    cold open. fore och efter (sekunder före och efter huvudbiten) är rådata: med en bit är de alltid 0, så de
+    säger inget om uppbyggnad före poängen och visas inte som mönster."""
     out: dict = {"langd": length, "bitar": len(pieces), "cold_open": viral.cold_open(pieces)}
     if not pieces:
         return {**out, "start": None, "slut": None, "bortklippt": None, "fore": None, "efter": None}
@@ -105,7 +107,7 @@ def _ask(brain, meta: dict, tider: dict, frames: list[Path]) -> dict:
         f"In the stream it covers {viral.clock(tider['start'])}–{viral.clock(tider['slut'])} in "
         f"{tider['bitar']} piece(s), {tider['bortklippt']} s cut out between them"
         + (", cold open (a later part is shown first)" if tider["cold_open"] else "")
-        + f". It shows {tider['fore']} s before and {tider['efter']} s after the main piece."
+        + "."
         if tider["bitar"]
         else "It was not found in the stream transcript."
     )
@@ -128,8 +130,11 @@ def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
     """analys.json för ett klipp. Misslyckas Haiku-anropet sparas inget, så nästa körning försöker igen."""
     cache = folder / "analys.json"
     if cache.exists():
-        saved = json.loads(cache.read_text(encoding="utf-8"))
-        if saved.get("version") == VERSION:
+        try:
+            saved = json.loads(cache.read_text(encoding="utf-8"))
+        except ValueError:  # trasig fil: analysen görs om
+            saved = None
+        if isinstance(saved, dict) and saved.get("version") == VERSION:
             return saved
     clip = Transcript.from_json((folder / "transcript.json").read_text(encoding="utf-8"))
     pieces = viral.find(viral._all_words(clip), vod)
@@ -140,7 +145,10 @@ def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
         length = None
     tider = times(pieces, length)
     bild = None
-    if is_content_rewards(meta) and length is not None:
+    if is_content_rewards(meta):
+        if length is None:
+            log.warning("Viral analys: hoppar över %s: videon gick inte att läsa", folder.name)
+            return {"version": VERSION, "tider": tider, "bild": None, "ofullstandig": True}
         try:
             frames = grab_frames(mp4, folder / "bilder", count=FRAMES, width=WIDTH)
             bild = _ask(brain, meta, tider, frames)
@@ -173,31 +181,45 @@ def _count(values: list[str]) -> str:
     return ", ".join(f"{k} {n}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
 
 
+def _weighted(rows: list[dict], hits: list[dict]) -> str:
+    """" (67 % of their views)", eller inget när inget klipp har visningar."""
+    total = sum(r["views"] or 0 for r in rows)
+    return f" ({100 * sum(r['views'] or 0 for r in hits) / total:.0f} % of their views)" if total else ""
+
+
 def _proposals(rows: list[dict]) -> list[str]:
-    """Högst tre rader till smak/gta.md, räknade ur datan. Engelska, som smakfilen."""
+    """Högst tre rader till smak/gta.md, räknade ur datan. Engelska, som smakfilen. Varje rad kräver minst
+    MIN_CLIPS klipp i sin egen grupp."""
     lines: list[str] = []
     lengths = sorted(r["tider"]["langd"] for r in rows if r["tider"]["langd"])
-    if lengths:
-        low, high = lengths[len(lengths) // 4], lengths[(3 * len(lengths)) // 4 if len(lengths) > 1 else 0]
+    if len(lengths) >= MIN_CLIPS:
+        low, high = lengths[len(lengths) // 4], lengths[(3 * len(lengths)) // 4]
         lines.append(
             f"- Aim for about {median(lengths):.0f} s; the viral clips we studied run {low:.0f}–{high:.0f} s."
         )
-    found = [r["tider"] for r in rows if r["tider"]["bitar"]]
-    if found:
+    seen = [r for r in rows if r["bild"]]
+    judged = [r for r in seen if r["bild"].get("fore_poangen") in ("ja", "nej")]
+    if len(judged) >= MIN_CLIPS:
+        yes = [r for r in judged if r["bild"]["fore_poangen"] == "ja"]
+        total = sum(r["views"] or 0 for r in judged)
+        share = sum(r["views"] or 0 for r in yes) / total if total else len(yes) / len(judged)
         lines.append(
-            f"- Start about {median(t['fore'] for t in found):.0f} s before the main line and end about "
-            f"{median(t['efter'] for t in found):.0f} s after it (median of {len(found)} viral clips)."
+            f"- Start with some build-up before the payoff: {len(yes)} of {len(judged)} viral clips do"
+            if share >= 0.5
+            else f"- Get to the payoff fast: only {len(yes)} of {len(judged)} viral clips start with build-up"
         )
-    seen = [r["bild"] for r in rows if r["bild"]]
-    with_headline = [b for b in seen if b.get("rubrik_lage") not in (None, "ingen") and b.get("rubrik")]
+        lines[-1] += _weighted(judged, yes) + "."
+    with_headline = [b for b in (r["bild"] for r in seen) if b.get("rubrik_lage") not in (None, "ingen") and b.get("rubrik")]
+    found = [r["tider"] for r in rows if r["tider"]["bitar"]]
     cold = [t for t in found if t["cold_open"]]
-    if seen and 2 * len(with_headline) >= len(seen):
-        place = max({b["rubrik_lage"] for b in with_headline}, key=[b["rubrik_lage"] for b in with_headline].count)
+    if len(seen) >= MIN_CLIPS and with_headline and 2 * len(with_headline) >= len(seen):
+        places = [b["rubrik_lage"] for b in with_headline]
+        place = max(set(places), key=places.count)
         lines.append(
             f"- Put the headline at the {dict(topp='top', mitt='middle', botten='bottom')[place]} of the frame; "
             f"{len(with_headline)} of {len(seen)} viral clips have one."
         )
-    elif found and 10 * len(cold) >= 3 * len(found):
+    elif len(found) >= MIN_CLIPS and 10 * len(cold) >= 3 * len(found):
         lines.append(f"- A cold open (payoff first, then the build-up) works: {len(cold)} of {len(found)} viral clips use one.")
     return lines[:3]
 
@@ -220,8 +242,6 @@ def _report(vod_id: str, rows: list[dict]) -> str:
             f"Cold open: {_share(rows, lambda r: r['tider']['cold_open'])}",
             f"Mer än en bit: {_share(found, lambda r: r['tider']['bitar'] > 1)}",
             f"Bortklippt mellan bitar, median: {_seconds(median(x['bortklippt'] for x in t))}",
-            f"Före huvudbiten, median: {_seconds(median(x['fore'] for x in t))}. "
-            f"Efter: {_seconds(median(x['efter'] for x in t))}",
         ]
     if seen:
         b = [r["bild"] for r in seen]
@@ -235,7 +255,9 @@ def _report(vod_id: str, rows: list[dict]) -> str:
             f"Facecam: {_share(seen, lambda r: r['bild'].get('facecam'))}",
             f"Undertext: {_share(seen, lambda r: r['bild'].get('undertext'))}",
             f"Zoom eller effekter: {_share(seen, lambda r: r['bild'].get('effekter'))}",
-            f"Börjar före poängen: {_count([x.get('fore_poangen', 'oklart') for x in b])}",
+            f"Börjar före poängen: "
+            f"{_share([r for r in seen if r['bild'].get('fore_poangen') in ('ja', 'nej')], lambda r: r['bild']['fore_poangen'] == 'ja')}"
+            f" (oklart: {sum(x.get('fore_poangen') not in ('ja', 'nej') for x in b)})",
         ]
     out += ["", "## Klippen", ""]
     for r in sorted(rows, key=lambda r: -(r["views"] or 0)):
@@ -259,15 +281,15 @@ def _report(vod_id: str, rows: list[dict]) -> str:
         "",
         "Rader att lägga till i smak/gta.md om Robin säger ja. Filen har inte ändrats.",
         "",
-        *(_proposals(rows) or ["(för lite data för ett förslag)"]),
+        *(_proposals(rows) or [f"(för lite data för ett förslag: varje rad kräver minst {MIN_CLIPS} klipp)"]),
     ]
     return "\n".join(out) + "\n"
 
 
-def analyse(vod_id: str, work_dir: Path, brain, root: Path) -> Path:
+def analyse(vod_id: str, work_dir: Path, brain) -> Path:
     """Analysera alla transkriberade virala klipp för VOD:en och skriv viral/monster.md. Ger sökvägen till filen.
 
-    root är projektmappen. smak/gta.md där ändras inte; förslagen i monster.md visas för Robin först."""
+    smak/gta.md ändras inte; förslagen i monster.md visas för Robin först."""
     vod_dir = Path(work_dir) / vod_id
     path = vod_dir / "transcript.json"
     if not path.exists():
