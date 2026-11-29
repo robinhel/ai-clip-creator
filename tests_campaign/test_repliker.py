@@ -149,14 +149,16 @@ def test_the_hint_gives_the_time_but_none_of_the_quotes_words() -> None:
         return [r for r in marked[0].reasons if "Haiku" in r]
 
     even = [CandidateMoment(t, 100.0 - t / 100, ["chat_density"], ["x"]) for t in range(0, 6000, 200)]
-    cases = {
-        "lyft kandidat": (_run47(), 4512),
-        "ny kandidat": (even, 9000),
-        "i en toppkandidats fönster": (even, 410),
+    before = [CandidateMoment(1040.0, 1.0, ["audio_energy"], ["loud"])]  # fönstret 980-1070 har 1000
+    cases = {  # Claudes transkript har tider från mitten ([-40.0s]), så ledtråden säger avståndet dit
+        "lyft kandidat": (_run47(), 4512, "+0s"),  # mitten flyttas till repliken
+        "ny kandidat": (even, 9000, "+0s"),
+        "i en toppkandidats fönster": (even, 410, "+10s"),  # mitten 400
+        "lyft kandidat med repliken före mitten": ([c for c in even if c.t_center >= 3000] + before, 1000, "-40s"),
     }
-    for name, (candidates, t) in cases.items():
+    for name, (candidates, t, offset) in cases.items():
         (hint,) = hints(candidates, t)
-        assert f"at {t}s" in hint, name  # tiden står kvar, så Claude hittar repliken i transkriptet
+        assert f"at {t}s ({offset} from the center)" in hint, name  # Claude hittar repliken utan citatet
         assert "funny line" in hint, name
         assert "viewers' signals may point at a different moment" in hint and "stronger" in hint, name
 
