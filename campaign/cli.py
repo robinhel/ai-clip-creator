@@ -455,12 +455,23 @@ def cmd_efterlikna(args, settings: Settings) -> int:
     from . import efterlikna
 
     profile = _profile(settings, args.profile)
+    db = settings.data_dir / "klipp.db"
+    log = None if args.dry_run and not db.exists() else ClipLog(db)  # provkörningen skapar ingen klipplogg
+    steps = {}  # utan --format skär och gör efterlikna klart klippen själv, som kampanjens vanliga klipp
+    if args.format:
+        from . import formatmall, formatrender
+
+        try:
+            mall = formatmall.load(args.format)
+        except ValueError as error:
+            names = ", ".join(m.name for m in formatmall.all_malls()) or "inga"
+            raise SystemExit(f"{error}. Formaten som finns: {names}.") from None
+        job = formatrender.Run(args.vod_id, profile, settings, log, args.game)
+        steps = {"cut": formatrender.make_cut(mall, job), "finish": formatrender.make_finish(mall, job)}
     if args.dry_run:  # inget anrop till Claude och inget skrivs i klipploggen
-        db = settings.data_dir / "klipp.db"
-        return efterlikna.run(args.vod_id, profile, settings, log=ClipLog(db) if db.exists() else None,
-                              max_n=args.max, dry_run=True)
-    return efterlikna.run(args.vod_id, profile, settings, log=_log(settings),
-                          brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max)
+        return efterlikna.run(args.vod_id, profile, settings, log=log, max_n=args.max, dry_run=True, **steps)
+    return efterlikna.run(args.vod_id, profile, settings, log=log,
+                          brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max, **steps)
 
 
 def cmd_repliker(args, settings: Settings) -> int:
@@ -674,6 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--game", help="Spelets namn, blir en hashtag")
     p.add_argument("--max", type=int, default=5, help="högst så många klipp, flest visningar först (förval 5)")
     p.add_argument("--dry-run", action="store_true", help="Visa bara listan: ingen klippning och ingen Claude")
+    p.add_argument("--format", help="Gör klippen i ett viralt format: namnet på en mall i format/, utan .yaml")
     p.set_defaults(func=cmd_efterlikna)
 
     p = sub.add_parser("repliker", help="Prova bara Haikus roliga repliker på en VOD:s transkript")
