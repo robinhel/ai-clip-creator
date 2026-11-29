@@ -712,7 +712,7 @@ def run(vod_id: str, sources: list[str], work_dir: Path, transcribe: Transcribe)
             try:
                 seconds = probe(mp4)["duration"]
             except RuntimeError as error:  # TikTok-bildspel kommer som mp3 eller m4a
-                if "ingen videoström" not in str(error):
+                if "no video stream" not in str(error):  # campaign/media.py:s text
                     raise
                 print(
                     f"  {clip['dir'].name}: hoppar över, filen har ingen video (bildspel eller bara ljud).",
