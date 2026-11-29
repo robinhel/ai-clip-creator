@@ -1,7 +1,7 @@
 """Formatprov: mät ett färdigt klipp och säg hur nära det ligger en formatmall.
 
 measure kör reverse-videos measure.py (campaign/vendor/reverse_video) på en lokal video och behåller några
-siffror. distance jämför siffrorna med en formatmall (campaign.formatmall.Mall) och ger ett avstånd per del
+siffror (pick). distance jämför siffrorna med en formatmall (campaign.formatmall.Mall) och ger ett avstånd per del
 och ett betyg 0–100. check gör båda. Provloopen kör check på våra egna klipp, rättar renderingen och kör
 igen tills betyget är högt. Ingen video laddas ner och inget AI-anrop görs.
 """
@@ -73,18 +73,28 @@ def _rows(events: list[dict]) -> list[list[dict]]:
     return rows
 
 
+def _hook_events(events: list[dict]) -> list[dict]:
+    """Text som inte är undertext och börjar före 3 s."""
+    return [e for e in events if e.get("kind") in OWN_KINDS and e.get("start", HOOK_S) < HOOK_S]
+
+
+def _row_words(row: list[dict]) -> int:
+    """Radens ord. En rad som är läst flera gånger räknas en gång, med läsningen som har flest ord
+    (OCR tappar mellanslag)."""
+    return max(len(e["text"].split()) for e in row)
+
+
 def _own_hook(events: list[dict]) -> dict:
-    """Hooken som egen text: det som inte är undertext och börjar före 3 s. Raderna räknas ihop, och en
-    rad som är läst flera gånger räknas en gång, med läsningen som har flest ord (OCR tappar mellanslag).
+    """Hooken som egen text: det som inte är undertext och börjar före 3 s. Raderna räknas ihop.
     En hook som ligger i undertextens band går inte att skilja från undertexten och syns inte här."""
-    own = [e for e in events if e.get("kind") in OWN_KINDS and e.get("start", HOOK_S) < HOOK_S]
+    own = _hook_events(events)
     if not own:
         return {"hook_seconds": None, "hook_position": None, "hook_words": None}
     rows = _rows(own)
     return {
         "hook_seconds": round(max(e["end"] for e in own) - min(e["start"] for e in own), 2),
         "hook_position": _position(statistics.mean(_centre(row[0]) for row in rows) * 100),
-        "hook_words": sum(max(len(e["text"].split()) for e in row) for row in rows),
+        "hook_words": sum(_row_words(row) for row in rows),
     }
 
 
@@ -221,43 +231,54 @@ def _hook(measures: dict, mall) -> tuple[float | None, list[str]]:
     return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy, notes
 
 
-def _caption_gaps(measures: dict, captions) -> dict[str, tuple[float, str]]:
-    """Per sak i undertexten: hur fel den är (0 till 1) och vad som skiljer."""
+def _words_gap(measures: dict, captions) -> tuple[float, str] | None:
+    """Skillnaden i ord per bit, delad med mallens antal: dubbelt så många ord är helt fel."""
     words, wanted = measures["caption_words"], _get(captions, "words_per_chunk")
+    if not wanted:
+        return None
+    note = f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}."
+    return _share(abs(words - wanted), wanted), note
+
+
+def _caps_gap(measures: dict, captions) -> tuple[float, str] | None:
     caps, is_caps = _get(captions, "caps"), measures.get("caption_caps")
+    if None in (caps, is_caps):
+        return None
+    return float(caps != is_caps), f"Undertexten ska {'' if caps else 'inte '}vara i versaler."
+
+
+def _size_gap(measures: dict, captions) -> tuple[float, str] | None:
+    """Versalhöjden mot mallens. Bedöms inte när versalerna skiljer sig från mallen (se CAPTION_SHARES)."""
     size, is_size = _get(captions, "size_px"), measures.get("caption_size_px")
-    gaps = {}
-    if wanted:
-        gaps["words"] = (
-            _share(abs(words - wanted), wanted),
-            f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}.",
-        )
-    if None not in (caps, is_caps):
-        gaps["caps"] = (
-            float(caps != is_caps),
-            f"Undertexten ska {'vara i versaler' if caps else 'inte vara i versaler'}.",
-        )
-    if size and is_size is not None and caps == is_caps:
-        gaps["size"] = (
-            _share(abs(is_size - size) / size - SIZE_SLACK, SIZE_WRONG - SIZE_SLACK),
-            f"Undertextens versalhöjd är {is_size:g} px, mallen vill ha {size:g} px.",
-        )
-    return gaps
+    if _get(captions, "caps") != measures.get("caption_caps"):
+        return None
+    if not size or is_size is None:
+        return None
+    gap = _share(abs(is_size - size) / size - SIZE_SLACK, SIZE_WRONG - SIZE_SLACK)
+    return gap, f"Undertextens versalhöjd är {is_size:g} px, mallen vill ha {size:g} px."
+
+
+CAPTION_GAPS = {"words": _words_gap, "caps": _caps_gap, "size": _size_gap}
+
+
+def _caption_style(measures: dict, captions) -> tuple[float, list[str]]:
+    """Ord per bit, versaler och storlek, vägda med CAPTION_SHARES över det som går att bedöma."""
+    found = {name: gap(measures, captions) for name, gap in CAPTION_GAPS.items()}
+    judged = {name: pair for name, pair in found.items() if pair is not None}
+    total = sum(CAPTION_SHARES[name] for name in judged)
+    lost = sum(CAPTION_SHARES[name] * gap for name, (gap, _) in judged.items())
+    return (lost / total if total else 0.0), [note for gap, note in judged.values() if gap]
 
 
 def _captions(measures: dict, mall) -> tuple[float | None, list[str]]:
-    """Ord per bit (dubbelt så många ord som mallen är helt fel), versaler och storlek, vägda med
-    CAPTION_SHARES över det som går att bedöma."""
+    """Mallen har undertext: klippet ska ha den i mallens stil. Mallen har ingen: klippet ska inte ha
+    någon."""
     captions = _mall_captions(mall)
     if measures.get("caption_words") is None:
         return (1.0, ["Undertexten saknas."]) if captions else (0.0, [])
     if not captions:
         return 1.0, ["Klippet har undertext, mallen har ingen."]
-    gaps = _caption_gaps(measures, captions)
-    if not gaps:
-        return 0.0, []
-    lost = sum(CAPTION_SHARES[name] * gap for name, (gap, _) in gaps.items())
-    return lost / sum(CAPTION_SHARES[name] for name in gaps), [n for gap, n in gaps.values() if gap]
+    return _caption_style(measures, captions)
 
 
 def _place(measures: dict, mall) -> tuple[float | None, list[str]]:
