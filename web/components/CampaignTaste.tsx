@@ -31,7 +31,12 @@ function parseMax(text: string): number | null {
   const n = Number(text);
   return text.trim() !== "" && Number.isInteger(n) && n >= 1 && n <= MOST_CLIPS ? n : null;
 }
-const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** Hur många klipp som blev klara och hur många moment som inte gick att skära. */
+function numbersText(job: EfterliknaJob): string {
+  const clips = job.made === 1 ? "clip" : "clips";
+  const moments = job.uncut === 1 ? "moment" : "moments";
+  return `${job.made} ${clips} made, ${job.uncut} ${moments} could not be cut.`;
+}
 /** Källa, skapare och platsen i originalströmmen. */
 function whereText(c: ViralClip): string {
   const place = c.location ? `${c.location.vod_id} at ${clock(c.location.start_s)}` : "not found in the stream";
@@ -82,10 +87,24 @@ function useTaste(id: string) {
   return { data, setData, loadError, retry: () => setAttempt((n) => n + 1) };
 }
 
+/** Felet från ett anrop, och knappen det hör till. */
+type ActError = { kind: Busy; text: string };
+
+/** Felet från starten av efterlikna, annars null. */
+const efterliknaError = (error: ActError | null) => (error?.kind === "efterlikna" ? error.text : null);
+/** Felet från smakens knappar, annars null. */
+const tasteError = (error: ActError | null) => (error && error.kind !== "efterlikna" ? error.text : null);
+
+/** Raden under smakens knappar. Efterlikna har sin egen rad under sin knapp, med sitt eget fel. */
+function tasteStatus(data: TasteData, error: ActError | null) {
+  const making = data.efterlikna?.state === "running";
+  return { running: Boolean(data.running) && !making, error: tasteError(error) ?? data.error ?? null };
+}
+
 /** Smaken: andras virala klipp, var de kommer ifrån i strömmen och reglerna Claude får när den väljer klipp. */
 export function CampaignTaste({ id }: { id: string }) {
   const { data, setData, loadError, retry } = useTaste(id);
-  const [error, setError] = useState<{ kind: Busy; text: string } | null>(null); // felet och knappen det hör till
+  const [error, setError] = useState<ActError | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
 
   /** Ett anrop i taget. true när det gick. */
@@ -109,9 +128,6 @@ export function CampaignTaste({ id }: { id: string }) {
   const spin = (kind: Busy) => busy === kind && <Loader2 className="animate-spin" aria-hidden />;
   const { taste, clips, text, running = false } = data;
   const blocked = busy !== null || running;
-  const job = data.efterlikna ?? null;
-  const making = job?.state === "running"; // efterlikna har sin egen rad under sin knapp
-  const tasteError = error && error.kind !== "efterlikna" ? error.text : null;
 
   return (
     <div className="space-y-8">
@@ -139,7 +155,7 @@ export function CampaignTaste({ id }: { id: string }) {
           Analyse
         </Button>
       </section>
-      <JobStatus running={running && !making} error={tasteError ?? data.error ?? null} />
+      <JobStatus {...tasteStatus(data, error)} />
 
       <section className="max-w-[760px] space-y-3">
         <h2 className="text-[13px] text-muted-foreground">Recreate viral moments</h2>
@@ -153,7 +169,7 @@ export function CampaignTaste({ id }: { id: string }) {
           blocked={blocked}
           onStart={(body) => act("efterlikna", () => api.campaign.profile.efterlikna(id, body))}
         />
-        <EfterliknaStatus job={job} error={error?.kind === "efterlikna" ? error.text : null} />
+        <EfterliknaStatus job={data.efterlikna} error={efterliknaError(error)} />
       </section>
 
       <Outliers clips={clips} />
@@ -265,6 +281,35 @@ function useFormats(id: string) {
   return { formats, error };
 }
 
+type EfterliknaBody = { vod_id: string; format: string; max: number };
+/** Fälten som de står i formuläret. */
+type EfterliknaFields = { vod: string; format: string; max: string };
+
+/** true när fältet har något som inte är ett VOD-id. Ett tomt fält är inte fel. */
+const badVod = ({ vod }: EfterliknaFields) => vod.trim() !== "" && !VOD_ID.test(vod.trim());
+
+/** Det som skickas när fälten är rätt ifyllda, annars null. */
+function efterliknaBody(fields: EfterliknaFields): EfterliknaBody | null {
+  const vod_id = fields.vod.trim();
+  const max = parseMax(fields.max);
+  if (!VOD_ID.test(vod_id)) return null;
+  if (!fields.format) return null;
+  return max === null ? null : { vod_id, format: fields.format, max };
+}
+
+/** Listan med format. Ett format som kampanjen inte tillåter går inte att välja. */
+function FormatSelect({ formats, value, onPick }: { formats: FormatChoice[]; value: string; onPick: (name: string) => void }) {
+  return (
+    <NativeSelect value={value} onChange={(e) => onPick(e.target.value)} className="w-64">
+      {formats.map((f) => (
+        <option key={f.name} value={f.name} disabled={f.blocked}>
+          {f.blocked ? `${f.title} (needs a headline)` : f.title}
+        </option>
+      ))}
+    </NativeSelect>
+  );
+}
+
 /** VOD, format och högst antal klipp. Förvalt är det första formatet som kampanjen tillåter, och 5 klipp. */
 function EfterliknaForm({
   id,
@@ -275,17 +320,15 @@ function EfterliknaForm({
   id: string;
   busy: Busy;
   blocked: boolean;
-  onStart: (body: { vod_id: string; format: string; max: number }) => Promise<boolean>;
+  onStart: (body: EfterliknaBody) => Promise<boolean>;
 }) {
   const { formats, error } = useFormats(id);
   const [vod, setVod] = useState("");
   const [picked, setPicked] = useState("");
   const [max, setMax] = useState("5");
-  const vodId = vod.trim();
-  const format = picked || (formats.find((f) => !f.blocked)?.name ?? "");
-  const most = parseMax(max);
-  const badVod = vodId !== "" && !VOD_ID.test(vodId);
-  const ready = VOD_ID.test(vodId) && format !== "" && most !== null;
+  const firstAllowed = formats.find((f) => !f.blocked)?.name ?? "";
+  const fields = { vod, format: picked || firstAllowed, max };
+  const body = efterliknaBody(fields);
 
   if (error) {
     return (
@@ -299,28 +342,22 @@ function EfterliknaForm({
       className="flex flex-wrap items-end gap-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ready && !blocked) void onStart({ vod_id: vodId, format, max: most });
+        if (body && !blocked) void onStart(body);
       }}
     >
       <label className="block space-y-1">
         <span className="block text-[13px] text-muted-foreground">VOD ID</span>
-        <Input value={vod} onChange={(e) => setVod(e.target.value)} placeholder="2925991945" className="w-44" aria-invalid={badVod} />
+        <Input value={vod} onChange={(e) => setVod(e.target.value)} placeholder="2925991945" className="w-44" aria-invalid={badVod(fields)} />
       </label>
       <label className="block space-y-1">
         <span className="block text-[13px] text-muted-foreground">Format</span>
-        <NativeSelect value={format} onChange={(e) => setPicked(e.target.value)} className="w-64">
-          {formats.map((f) => (
-            <option key={f.name} value={f.name} disabled={f.blocked}>
-              {f.blocked ? `${f.title} (needs a headline)` : f.title}
-            </option>
-          ))}
-        </NativeSelect>
+        <FormatSelect formats={formats} value={fields.format} onPick={setPicked} />
       </label>
       <label className="block space-y-1">
         <span className="block text-[13px] text-muted-foreground">Max clips</span>
-        <Input value={max} onChange={(e) => setMax(e.target.value)} inputMode="numeric" className="w-24" aria-invalid={most === null} />
+        <Input value={max} onChange={(e) => setMax(e.target.value)} inputMode="numeric" className="w-24" aria-invalid={parseMax(max) === null} />
       </label>
-      <Button type="submit" disabled={blocked || !ready}>
+      <Button type="submit" disabled={blocked || !body}>
         {busy === "efterlikna" && <Loader2 className="animate-spin" aria-hidden />}
         Make clips
       </Button>
@@ -329,7 +366,7 @@ function EfterliknaForm({
 }
 
 /** Det senaste efterlikna-jobbet: arbetar, klart med antal klipp, eller felet. error är felet från starten. */
-function EfterliknaStatus({ job, error }: { job: EfterliknaJob | null; error: string | null }) {
+function EfterliknaStatus({ job, error }: { job?: EfterliknaJob | null; error: string | null }) {
   if (error) {
     return (
       <p role="alert" className="text-sm text-bad">
@@ -347,7 +384,7 @@ function EfterliknaStatus({ job, error }: { job: EfterliknaJob | null; error: st
       </p>
     );
   }
-  const numbers = `${count(job.made, "clip")} made, ${count(job.uncut, "moment")} could not be cut.`;
+  const numbers = numbersText(job);
   if (job.state === "error") {
     return (
       <p role="alert" className="text-sm text-bad">
