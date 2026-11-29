@@ -207,6 +207,13 @@ def test_dry_run_counts_the_same_way(settings, vod, capsys) -> None:
     assert "Provkörning: 2 klipp skulle göras." in shown
 
 
+def test_max_zero_gives_no_clips(settings, vod) -> None:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = FakeBrain({"headline": "x", "title": "y"})
+    run(settings, brain, log, max_n=0)
+    assert log.list() == [] and brain.calls == []
+
+
 def test_without_facit_the_error_says_to_run_viral_first(settings) -> None:
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     with pytest.raises(SystemExit, match=f"python -m campaign viral vod {VOD} <källor>"):
