@@ -8,8 +8,11 @@ measure_url laddar ner en video från Content Rewards CDN, mäter den och radera
 laddas ner, och bara siffrorna blir kvar.
 
 Tal som betyder att delen saknas: hook.seconds 0 är ingen hook-text, och captions.words_per_chunk 0
-är ingen undertext. hook.seconds lika med length_s[1] betyder att hooken står kvar hela klippet. captions.size_px är versalhöjden vid 1080 px bredd, som measure.py mäter den
-(approx_cap_height_px_at_1080w). Det är inte typsnittets storlek: ett typsnitt på 64 px mäts till cirka 45.
+är ingen undertext. hook.seconds lika med length_s[1] betyder att hooken står kvar hela klippet.
+captions.size_px är versalhöjden vid 1080 px bredd, som measure.py mäter den (approx_cap_height_px_at_1080w).
+Det är inte typsnittets storlek: ett typsnitt på 64 px mäts till cirka 45.
+hook.box är en vit ruta bakom rubriken och captions.highlight ett färgat nyckelord i undertexten. Båda är
+false när de saknas i filen.
 """
 
 from __future__ import annotations
@@ -38,8 +41,9 @@ WHOLE_CLIP = 0.9  # en hook som syns minst så stor del av klippet står kvar he
 TITLE_HOLD_S = 5.0  # text som hålls så här länge är en rubrik som står still, inte undertext som följer talet
 APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
 APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
-NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans"}
-NO_CAPTIONS = {"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0}
+NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans", "box": False}
+NO_CAPTIONS = {"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0, "highlight": False}
+FLAGS = ("hook.box", "captions.highlight")  # true eller false; false när fältet saknas i filen
 NO_ZOOM = {"on_payoff": False, "scale": 1.0}
 SOURCE_KEYS = ("url", "views", "views_per_day", "outlier", "campaign")
 
@@ -65,8 +69,10 @@ class Mall:
     length_s: list[float]  # [kortast, längst]
     cold_open: bool  # klippet börjar med en kort bit ur det starkaste ögonblicket
     layout: str  # stacked, zoom eller center
-    hook: dict  # seconds, position (top|middle), max_words, style (sans|serif)
-    captions: dict  # words_per_chunk, position (top|middle|bottom), caps, size_px (versalhöjd vid 1080 px bredd)
+    hook: dict  # seconds, position (top|middle), max_words, style (sans|serif), box (vit ruta bakom rubriken)
+    # words_per_chunk, position (top|middle|bottom), caps, size_px (versalhöjd vid 1080 px bredd),
+    # highlight (ett färgat nyckelord i varje bit)
+    captions: dict
     zoom: dict  # on_payoff, scale
 
 
@@ -103,11 +109,26 @@ def _wrong_choice(data: dict) -> str | None:
     return f"{key} ska vara {', '.join(CHOICES[key])}, inte {_get(data, key)!r}"
 
 
+def _wrong_flag(data: dict) -> str | None:
+    wrong = [key for key in FLAGS if not isinstance(_get(data, key), bool) and _get(data, key) is not MISSING]
+    return f"{wrong[0]} ska vara true eller false, inte {_get(data, wrong[0])!r}" if wrong else None
+
+
+def _with_flags(data: dict) -> dict:
+    """Mallens data med delarnas fält i kontraktets ordning. hook.box och captions.highlight är false när de
+    saknas."""
+    filled = dict(data)
+    for part, keys in PARTS.items():
+        flags = [flag.split(".")[1] for flag in FLAGS if flag.startswith(f"{part}.")]
+        filled[part] = {key: data[part].get(key, False) for key in (*keys, *flags)}
+    return filled
+
+
 def _problem(data: object, name: str) -> str | None:
     """Det första felet i mallens data, eller None."""
     if not isinstance(data, dict):
         return "filen är inte en mall"
-    problem = _missing(data) or _wrong_choice(data)
+    problem = _missing(data) or _wrong_choice(data) or _wrong_flag(data)
     if problem:
         return problem
     if data["name"] != name:
@@ -126,7 +147,8 @@ def _mall(data: object, name: str) -> Mall:
     problem = _problem(data, name)
     if problem:
         raise ValueError(f"{FOLDER}/{name}.yaml: {problem}")
-    return Mall(**{key: data[key] for key in FIELDS})
+    filled = _with_flags(data)
+    return Mall(**{key: filled[key] for key in FIELDS})
 
 
 def load(name: str, root: Path = REPO) -> Mall:
@@ -214,20 +236,29 @@ def _whole_clip(measure: dict) -> bool:
     return bool(length) and _hook_seconds(measure) >= WHOLE_CLIP * length
 
 
+def _hook_time(own: list[dict], measures: list[dict]) -> float:
+    """Så länge hooken syns: den längsta längden när den står kvar hela klippet i de flesta klippen."""
+    if _most([m for m in own if _whole_clip(m)], own):
+        return math.ceil(max(_values(measures, "length_s")))  # samma tal som length_s[1]: hela klippet
+    return round(statistics.median(_hook_seconds(m) for m in own), 1)
+
+
+def _hook_look(own: list[dict]) -> dict:
+    """Typsnitt och vit ruta går inte att mäta: de följer det som setts i bildrutorna i de flesta klippen."""
+    serif = _most([m for m in own if m.get("hook_style") == "serif"], own)
+    return {"style": "serif" if serif else APP_HOOK["style"], "box": _most([m for m in own if m.get("hook_box")], own)}
+
+
 def _hook(measures: list[dict]) -> dict:
     own = [m for m in measures if _hook_seconds(m) is not None]
     if not _most(own, measures):
         return dict(NO_HOOK)
     position = _common(_values(own, "hook_position"), APP_HOOK["position"])
-    if _most([m for m in own if _whole_clip(m)], own):
-        seconds = math.ceil(max(_values(measures, "length_s")))  # samma tal som length_s[1]: hela klippet
-    else:
-        seconds = round(statistics.median(_hook_seconds(m) for m in own), 1)
     return {
-        "seconds": seconds,
+        "seconds": _hook_time(own, measures),
         "position": "top" if position == "top" else "middle",  # kontraktet har bara top och middle
         "max_words": max(_values(own, "hook_words"), default=APP_HOOK["max_words"]),
-        "style": APP_HOOK["style"],  # sans eller serif går inte att mäta: rätta för hand efter bildrutorna
+        **_hook_look(own),
     }
 
 
@@ -241,6 +272,7 @@ def _captions(measures: list[dict]) -> dict:
         "position": _common(_values(own, "caption_position"), "bottom"),
         "caps": bool(_common(_values(own, "caption_caps"), False)),
         "size_px": round(statistics.median(sizes)) if sizes else APP_CAPTION_PX,
+        "highlight": _most([m for m in own if m.get("caption_highlight")], own),
     }
 
 
@@ -255,7 +287,8 @@ def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     """En mall ur mätningarna av klippen i ett format. measures har fälten från campaign.formatprov.pick.
     Fälten efter de åtta första (hook_seconds, hook_words, hook_position, caption_caps, caption_size_px) får
     saknas. Det får också fyra fält som pick inte ger än: caption_hold_s (hold_median_s i measures.json),
-    punch_zoom (zoomens skala i klipp som zoomar in), och layout och cold_open (sedda i bildrutorna).
+    punch_zoom (zoomens skala i klipp som zoomar in), och det som bara syns i bildrutorna: layout, cold_open,
+    hook_box, hook_style (sans eller serif) och caption_highlight.
     En del finns i mallen när fler än hälften av klippen har den. Undertext som hålls minst TITLE_HOLD_S
     sekunder räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från."""
     _path(name, REPO)  # samma krav på namnet som när mallen sparas

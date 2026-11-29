@@ -38,11 +38,13 @@ hook:
   position: top
   max_words: 11
   style: sans
+  box: true
 captions:
   words_per_chunk: 2
   position: bottom
   caps: true
   size_px: 45
+  highlight: true
 zoom:
   on_payoff: false
   scale: 1.0
