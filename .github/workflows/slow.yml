@@ -1,8 +1,8 @@
 name: Slow tests
 # The test that runs the real measure.py (marker slow, KLIPP_SLOW=1). ci.yml skips it: it takes minutes and
-# downloads the OCR models. It runs here when the measuring or what it measures changes, and once a week.
+# downloads the OCR models. It runs on pull requests that change the measuring or what it measures, and on demand.
 on:
-  push:
+  pull_request:
     paths:
       - campaign/formatprov.py
       - campaign/taste.py
@@ -11,17 +11,6 @@ on:
       - campaign/vendor/reverse_video/**
       - requirements-campaign.txt
       - .github/workflows/slow.yml
-  pull_request:
-    paths:  # the same list as for push
-      - campaign/formatprov.py
-      - campaign/taste.py
-      - campaign/finish.py
-      - campaign/formatmall.py
-      - campaign/vendor/reverse_video/**
-      - requirements-campaign.txt
-      - .github/workflows/slow.yml
-  schedule:
-    - cron: "0 5 * * 1"  # Mondays 05:00 UTC, on the default branch
   workflow_dispatch:
 
 jobs:

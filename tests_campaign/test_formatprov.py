@@ -424,6 +424,10 @@ def test_a_mall_without_captions_wants_no_captions_and_judges_only_the_hook_posi
     assert with_captions["score"] == 100 - formatprov.WEIGHTS["captions"]
 
 
+ONLY_HOOK = {"captions": {"words_per_chunk": 0}}  # rubriken är mallens enda text
+NO_TEXT = {**GOOD, **NO_HOOK, **NO_CAPTIONS}
+
+
 def test_the_hook_is_not_judged_when_the_campaign_says_no_to_a_hook() -> None:
     """Kampanjen går före mallen om rubriken (formatrender.hook_seconds): med hook_text av renderas ingen
     rubrik, och då ska den inte kosta 25 poäng mot en mall som har en."""
@@ -446,6 +450,44 @@ def test_check_passes_the_profile_on_to_distance(video, monkeypatch) -> None:
     result = formatprov.check(video, make_mall(), Profile(name="prov", streamer="x", hook_text=False))
     assert result["parts"]["hook"] is None
     assert result["score"] == 100
+    blocked = formatprov.check(video, make_mall(**ONLY_HOOK), Profile(name="prov", streamer="x", hook_text=False))
+    assert blocked["score"] == 0  # formatet är spärrat för kampanjen
+    assert blocked["notes"] == ["Formatet Prov bygger på en rubrik i bilden, men kampanjen prov visar ingen rubrik."]
+
+
+def test_a_format_the_campaign_blocks_scores_0_with_the_reason_as_the_only_note() -> None:
+    """formatrender.blocked: ett format där rubriken är den enda texten går inte att göra för en kampanj
+    som inte visar rubrik. Utan spärren bedöms ingen textdel, och ett klipp utan text får 100."""
+    no_hook = Profile(name="prov", streamer="x", hook_text=False)
+    result = formatprov.distance(NO_TEXT, make_mall(**ONLY_HOOK), no_hook)
+    assert result["score"] == 0
+    assert result["notes"] == ["Formatet Prov bygger på en rubrik i bilden, men kampanjen prov visar ingen rubrik."]
+    assert result["parts"] == {"length": 0.0, "hook": None, "captions": 0.0, "position": None}
+    assert formatprov.distance(GOOD, make_mall(**ONLY_HOOK), no_hook)["score"] == 0  # också med text i klippet
+    assert formatprov.distance(NO_TEXT, make_mall(), no_hook)["score"] > 0  # mallen har undertext: går att göra
+    allowed = Profile(name="prov", streamer="x")
+    with_hook = {**GOOD, **NO_CAPTIONS}
+    assert formatprov.distance(with_hook, make_mall(**ONLY_HOOK), allowed)["score"] == 100
+    assert formatprov.distance(with_hook, make_mall(**ONLY_HOOK))["score"] == 100  # utan kampanj: ingen spärr
+    both = formatprov.distance({**NO_TEXT, "width": 1920, "height": 1080}, make_mall(**ONLY_HOOK), no_hook)
+    assert both["notes"] == ["Klippet är liggande (1920x1080). Mallarna gäller stående klipp.", result["notes"][0]]
+
+
+@pytest.mark.parametrize(
+    ("name", "blocked"),
+    [("rubrik-over-bilden", True), ("text-pa-bilden", True), ("rubrik-och-ordtext", False), ("ett-ord-i-taget", False)],
+)
+def test_a_timmy_clip_without_text_scores_0_against_the_formats_timmy_cannot_make(name, blocked) -> None:
+    """Kampanjen skiimasktimmy visar ingen rubrik. De två format där rubriken är den enda texten gav 100
+    för ett klipp utan text, fast formatet inte går att göra för kampanjen."""
+    from campaign import formatmall
+    from campaign.profile import load_profile
+
+    mall = formatmall.load(name)
+    timmy = load_profile("skiimasktimmy", FORMAT.parent / "profiles")
+    result = formatprov.distance({**NO_TEXT, "length_s": sum(mall.length_s) / 2}, mall, timmy)
+    reason = f"Formatet {mall.title} bygger på en rubrik i bilden, men kampanjen skiimasktimmy visar ingen rubrik."
+    assert (result["score"] == 0, result["notes"] == [reason]) == (blocked, blocked)
 
 
 def test_a_landscape_clip_scores_0_and_a_portrait_clip_is_judged_as_usual() -> None:
@@ -722,14 +764,7 @@ def test_a_source_clip_scores_clearly_lower_against_the_other_malls(clip, video,
     assert max(scores.values()) <= own - MARGIN
 
 
-LANDSCAPE = [clip for clip in ALL_CLIPS if clip["platform"] == "x"]
-
-
-def test_the_fixture_has_the_two_landscape_clips_from_x() -> None:
-    assert len(LANDSCAPE) == 2
-    assert all(clip["format"] is None for clip in LANDSCAPE)
-
-
-@pytest.mark.parametrize("clip", LANDSCAPE, ids=lambda clip: clip["url"].rsplit("/", 1)[-1])
-def test_a_landscape_clip_from_x_scores_0_against_every_mall(clip, video, monkeypatch) -> None:
+@pytest.mark.parametrize("status", ["2123058941253013662", "2123171100314239480"])
+def test_a_landscape_clip_from_x_scores_0_against_every_mall(status, video, monkeypatch) -> None:
+    (clip,) = (clip for clip in ALL_CLIPS if clip["url"].endswith(f"/status/{status}"))
     assert set(_scores(clip, video, monkeypatch).values()) == {0}

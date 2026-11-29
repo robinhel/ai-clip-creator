@@ -454,7 +454,7 @@ def _viral_vod(args, settings: Settings) -> int:
 def _format_steps(args, profile: Profile, settings: Settings, log: ClipLog | None) -> tuple[object, dict]:
     """Körningen och stegen (cut, finish) som gör klippen i formatet --format. Stannar med en text när formatet
     saknas, eller när det kräver en rubrik som kampanjen inte tillåter."""
-    from . import formatmall, formatrender
+    from . import formatjobb, formatmall, formatrender
 
     try:
         mall = formatmall.load(args.format)
@@ -466,8 +466,8 @@ def _format_steps(args, profile: Profile, settings: Settings, log: ClipLog | Non
     reason = formatrender.blocked(mall, profile)
     if reason:
         raise SystemExit(reason)
-    job = formatrender.Run(args.vod_id, profile, settings, log, args.game)
-    return job, {"cut": formatrender.make_cut(mall, job), "finish": formatrender.make_finish(mall, job)}
+    job = formatjobb.Run(args.vod_id, profile, settings, log, args.game)
+    return job, {"cut": formatjobb.make_cut(mall, job), "finish": formatjobb.make_finish(mall, job)}
 
 
 def cmd_efterlikna(args, settings: Settings) -> int:
@@ -482,7 +482,7 @@ def cmd_efterlikna(args, settings: Settings) -> int:
         return efterlikna.run(args.vod_id, profile, settings, log=log, max_n=args.max, dry_run=True, **steps)
     code = efterlikna.run(args.vod_id, profile, settings, log=log,
                           brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max, **steps)
-    if job:  # formatrender räknar valen som inte gick att skära ur VOD:en
+    if job:  # formatjobb räknar valen som inte gick att skära ur VOD:en
         print(f"{job.uncut} klipp gick inte att skära.")
     return code
 
