@@ -34,7 +34,8 @@ log = logging.getLogger(__name__)
 JOBS: dict[str, dict] = {}  # kampanjens namn -> {"running": bool, "error": str | None}
 _jobs_lock = threading.Lock()
 IDLE = {"running": False, "error": None}
-# kampanjens namn -> det senaste efterlikna-jobbet: vod_id, format, state (running | done | error), made, uncut, error
+# kampanjens namn -> det senaste efterlikna-jobbet: vod_id, format, title (formatets), state (running | done | error),
+# made, uncut och error
 EFTERLIKNA: dict[str, dict] = {}
 
 
@@ -47,6 +48,7 @@ class Efterlikna(BaseModel):
     vod_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")  # mappens namn i work/: ett Twitch-id eller en egen fil
     format: str = Field(min_length=1, max_length=80)  # namnet på en mall i format/
     max: int = Field(default=5, ge=1, le=20)  # högst så många klipp, flest visningar först
+    game: str | None = Field(default=None, max_length=80)  # spelets namn, blir en hashtag (som --game)
 
 
 def _load(profile_id: str, settings: Settings) -> Profile:
@@ -217,13 +219,15 @@ def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
     if problem:
         raise HTTPException(400, problem)
     clips = ClipLog(settings.data_dir / "klipp.db")
-    job = formatrender.Run(body.vod_id, profile, settings, clips)
+    game = (body.game or "").strip() or None  # ett tomt fält är inget spel
+    job = formatrender.Run(body.vod_id, profile, settings, clips, game)
     cut, finish = formatrender.make_cut(mall, job), formatrender.make_finish(mall, job)
     brain = Brain(settings, budget_from_settings(settings))  # utan nyckel blir en replik ur transkriptet titeln
-    status = {"vod_id": body.vod_id, "format": mall.name, "state": "running", "made": 0, "uncut": 0, "error": None}
+    status = {"vod_id": body.vod_id, "format": mall.name, "title": mall.title, "state": "running", "made": 0,
+              "uncut": 0, "error": None}
 
     def run(counted: Callable) -> object:
-        return efterlikna.run(body.vod_id, profile, settings, log=clips, brain=brain, max_n=body.max,
+        return efterlikna.run(body.vod_id, profile, settings, log=clips, brain=brain, game=game, max_n=body.max,
                               cut=cut, finish=counted)
 
     started = _start(profile, tasks, lambda: _efterlikna(status, job, run, finish))
