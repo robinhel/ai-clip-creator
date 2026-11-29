@@ -20,11 +20,14 @@ GTA = "# GTA clips that spread\n\n- One moment per clip.\n"
 class FakeBrain:
     """Räknar anrop och svarar per titel. Titlar i `fail` ger BudgetExceeded, titlar i `nej` börjar på poängen."""
 
-    def __init__(self, fail: tuple[str, ...] = (), nej: tuple[str, ...] = (), lage: str = "topp"):
+    def __init__(
+        self, fail: tuple[str, ...] = (), nej: tuple[str, ...] = (), lage: str = "topp", lagen: dict | None = None
+    ):
         self.calls: list[dict] = []
         self.fail = fail
         self.nej = nej
         self.lage = lage
+        self.lagen = lagen or {}  # rubrikens läge per titel
 
     def ask(self, **kwargs) -> dict:
         self.calls.append(kwargs)
@@ -33,7 +36,9 @@ class FakeBrain:
             raise BudgetExceeded("taket är nått")
         return {
             "rubrik": "\"I can't even shoot\"",
-            "rubrik_lage": self.lage,
+            "rubrik_lage": next(
+                (lage for title, lage in self.lagen.items() if f"Title: {title}." in text), self.lage
+            ),
             "layout": "stacked",
             "facecam": True,
             "facecam_lage": "topp",
@@ -242,3 +247,64 @@ def test_an_old_version_of_analys_json_is_made_again(setup) -> None:
     brain = FakeBrain()
     run(setup, brain)
     assert len(brain.calls) == 1 and read(folder)["version"] == viral_analys.VERSION
+
+
+def add_five(setup, views: dict[str, int | None]) -> None:
+    for n, letter in enumerate("ABCDE"):
+        add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, views[letter], VOD[10 * n : 10 * n + 8])
+
+
+def test_the_headline_line_needs_half_of_the_views_too(setup) -> None:
+    add_five(setup, {"A": 100, "B": 100, "C": 100, "D": 5000, "E": 5000})
+    lines = proposal(run(setup, FakeBrain(lagen={"D": "ingen", "E": "ingen"})).read_text(encoding="utf-8"))
+    assert not any("headline" in line for line in lines)  # 3 av 5 men 3 % av visningarna
+
+
+def test_zero_views_are_unknown_and_the_clips_are_counted(setup) -> None:
+    add_five(setup, {"A": 0, "B": 0, "C": 0, "D": 0, "E": 1000})
+    text = run(setup, FakeBrain(nej=("A", "B", "C", "D"))).read_text(encoding="utf-8")
+    assert "Börjar före poängen: 1 av 5 (oklart: 0)" in text
+    lines = proposal(text)
+    assert not any("build-up" in line for line in lines)
+    assert "- Get to the payoff fast: only 1 of 5 viral clips start before it (counted by clips)." in lines
+
+
+def test_a_transcript_of_the_wrong_type_is_skipped(setup) -> None:
+    good = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    for name, body in (("cr-b", "[]"), ("cr-c", '{"video_id": "c", "language": "sv", "segments": null}')):
+        folder = add_clip(setup["viral"], name, "contentrewards", name, 1000, VOD[40:52])
+        (folder / "transcript.json").write_text(body, encoding="utf-8")
+    brain = FakeBrain()
+    text = run(setup, brain).read_text(encoding="utf-8")
+    assert len(brain.calls) == 1 and read(good)["bild"] is not None and "Klipp: 1 " in text
+
+
+def test_a_tie_between_headline_places_names_no_place(setup) -> None:
+    add_five(setup, {letter: 1000 for letter in "ABCDE"})
+    brain = FakeBrain(lagen={"A": "topp", "B": "topp", "C": "botten", "D": "botten", "E": "ingen"})
+    lines = proposal(run(setup, brain).read_text(encoding="utf-8"))
+    assert not any("top of" in line or "bottom of" in line for line in lines)
+
+
+def test_no_line_when_the_count_and_the_views_disagree(setup) -> None:
+    add_five(setup, {"A": 100, "B": 100, "C": 100, "D": 5000, "E": 5000})
+    lines = proposal(run(setup, FakeBrain(nej=("D", "E"))).read_text(encoding="utf-8"))
+    assert not any("payoff" in line for line in lines)  # 3 av 5 med uppbyggnad men 3 % av visningarna
+
+
+def test_a_cold_open_line_needs_half_of_the_clips(setup) -> None:
+    clips = [VOD[50:58] + VOD[12:22], VOD[40:48] + VOD[0:8], VOD[20:28], VOD[30:38], VOD[58:66]]
+    for n, tokens in enumerate(clips):
+        add_clip(setup["viral"], f"tiktok-{n}", "TikTok", f"T{n}", 1000, tokens)
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Cold open: 2 av 5" in text
+    assert not any("cold open" in line.lower() for line in proposal(text))
+
+
+def test_analys_json_without_tider_is_made_again(setup) -> None:
+    folder = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    old = {"version": viral_analys.VERSION, "tider": None, "bild": None}
+    (folder / "analys.json").write_text(json.dumps(old), encoding="utf-8")
+    brain = FakeBrain()
+    run(setup, brain)
+    assert len(brain.calls) == 1 and read(folder)["tider"]["bitar"] == 1
