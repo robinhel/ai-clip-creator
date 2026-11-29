@@ -298,6 +298,15 @@ def _landscape(measures: dict) -> str | None:
     return f"Klippet är liggande ({width}x{height}). Mallarna gäller stående klipp."
 
 
+def _blocked(mall: Mall, profile: Profile | None) -> str | None:
+    """Skälet när formatet inte går att göra för kampanjen (formatrender.blocked), annars None."""
+    if profile is None:
+        return None
+    from . import formatrender  # först här: formatrender drar in clipsmiths pipeline
+
+    return formatrender.blocked(mall, profile)
+
+
 def _campaign_decides(profile: Profile | None) -> set[str]:
     """Delarna som kampanjen bestämmer över mallen. Säger kampanjen nej till rubrik (hook_text av) renderas
     ingen, som i formatrender.hook_seconds, och då bedöms inte hooken."""
@@ -308,8 +317,9 @@ def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict
     """Avståndet mellan ett mätt klipp och en mall: parts har 0 (stämmer) till 1 (helt fel) per del, eller
     None när delen inte bedöms: mallen säger inget om den, eller kampanjen (profile) bestämmer över
     mallen. En del som inte bedöms räknas bort ur vikterna. score är 0–100, där 100 betyder att klippet
-    stämmer med mallen. Mallarna är stående klipp: ett liggande klipp får score 0 mot alla mallar, och
-    skälet står då ensamt i notes. notes säger på svenska vad som skiljer."""
+    stämmer med mallen. notes säger på svenska vad som skiljer. Två spärrar ger score 0, och då står bara
+    skälen i notes: klippet är liggande (mallarna är stående klipp), eller formatet går inte att göra för
+    kampanjen (formatrender.blocked). parts räknas som vanligt också då."""
     skipped = _campaign_decides(profile)
     if "hook" in skipped:
         measures = measures | {"hook_position": None}  # hookens plats bedöms inte heller
@@ -321,11 +331,11 @@ def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict
         notes += why
     total = sum(WEIGHTS[name] for name in judged)
     lost = sum(WEIGHTS[name] * value for name, value in judged.items())
-    landscape = _landscape(measures)
+    stops = [why for why in (_landscape(measures), _blocked(mall, profile)) if why]
     return {
-        "score": round(100 * (1 - lost / total)) if total and not landscape else 0,
+        "score": round(100 * (1 - lost / total)) if total and not stops else 0,
         "parts": {name: round(judged[name], 2) if name in judged else None for name in PARTS},
-        "notes": [landscape] if landscape else notes,
+        "notes": stops or notes,
     }
 
 
