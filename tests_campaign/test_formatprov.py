@@ -1,0 +1,405 @@
+"""Formatprov: mät ett färdigt klipp och ge avståndet till en formatmall. measure.py körs aldrig här."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from campaign import formatprov
+
+
+@dataclass
+class Mall:
+    """Samma form som campaign.formatmall.Mall (del F): hook, captions och zoom är dicts. hook.seconds 0
+    betyder ingen hook och captions.words_per_chunk 0 ingen undertext. size_px är versalhöjden som
+    measure.py mäter den (approx_cap_height_px_at_1080w)."""
+
+    length_s: list[float] = field(default_factory=lambda: [20, 30])
+    cold_open: bool = True
+    layout: str = "stacked"
+    hook: dict | None = field(
+        default_factory=lambda: {"seconds": 3, "position": "top", "max_words": 4, "style": "sans"}
+    )
+    captions: dict | None = field(
+        default_factory=lambda: {
+            "words_per_chunk": 2,
+            "position": "bottom",
+            "caps": True,
+            "size_px": 45,
+        }
+    )
+    zoom: dict = field(default_factory=lambda: {"on_payoff": True, "scale": 1.2})
+
+
+# measures.json som measure.py skriver den, bara de delar som formatprov läser
+RAW = {
+    "format": {"duration": 24.0},
+    "shots": {"first_cut_at": 3.0, "cuts_per_min": 17.5},
+    "text": {"captions": {"words_per_caption_median": 2.0, "y_centre_pct": 78.0,
+                          "all_caps_pct": 100.0, "approx_cap_height_px_at_1080w": 45}},
+    "text_events": [
+        {"kind": "title", "start": 0.0, "end": 3.0, "text": "WAIT FOR IT",
+         "box": {"y0": 0.13, "y1": 0.17}},
+        {"kind": "caption", "start": 0.0, "end": 0.8, "text": "OKAY SO",
+         "box": {"y0": 0.76, "y1": 0.80}},
+        {"kind": "ui/small", "start": 0.0, "end": 24.0, "text": "12:04",
+         "box": {"y0": 0.50, "y1": 0.51}},
+        {"kind": "text", "start": 12.0, "end": 14.0, "text": "a sign in the game",
+         "box": {"y0": 0.50, "y1": 0.53}},
+    ],
+    "faces": {"on_screen_pct": 0.0},
+    "speech": {"wpm_overall": 150},
+}
+GOOD = {
+    "length_s": 24.0,
+    "first_cut_s": 3.0,
+    "cuts_per_min": 17.5,
+    "caption_words": 2.0,
+    "caption_position": "bottom",
+    "hook_text": True,
+    "has_face": False,
+    "words_per_min": 150,
+    "hook_seconds": 3.0,
+    "hook_position": "top",
+    "hook_words": 3,
+    "caption_caps": True,
+    "caption_size_px": 45,
+}
+NO_CAPTIONS = {"caption_words": None, "caption_position": None, "caption_caps": None,
+               "caption_size_px": None}
+NO_HOOK = {"hook_seconds": None, "hook_position": None, "hook_words": None}
+
+
+def fake_measure(raw: dict | None = RAW, returncode: int = 0, calls: list | None = None):
+    """Låtsas-measure.py: sparar kommandot och skriver measures.json i arbetsmappen."""
+
+    def run(cmd, **kwargs):
+        workdir = Path(cmd[3])
+        if calls is not None:
+            calls.append({"cmd": cmd, "kwargs": kwargs, "workdir": workdir,
+                          "files": sorted(p.name for p in workdir.iterdir())})
+        if raw is not None:
+            (workdir / "measures.json").write_text(json.dumps(raw), encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, returncode, stdout="", stderr="boom in measure")
+
+    return run
+
+
+@pytest.fixture
+def video(tmp_path: Path) -> Path:
+    path = tmp_path / "klipp.mp4"
+    path.write_bytes(b"inte en riktig video")
+    return path
+
+
+def test_measure_runs_measure_py_without_stems_and_picks_the_fields(video, monkeypatch) -> None:
+    calls: list = []
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(calls=calls))
+    assert formatprov.measure(video) == GOOD
+    (call,) = calls
+    cmd = call["cmd"]
+    assert cmd[1] == "-I"
+    assert Path(cmd[2]) == formatprov.MEASURE and formatprov.MEASURE.is_file()
+    assert cmd[cmd.index("--stems") + 1] == "off"
+    assert call["files"] == ["meta.json", "video.mp4"]
+    assert call["kwargs"]["timeout"] == formatprov.TIMEOUT_S
+    assert not call["workdir"].exists()  # arbetsmappen raderas efter mätningen
+
+
+def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monkeypatch) -> None:
+    raw = {"format": {"duration": 9.0}, "shots": {"first_cut_at": None, "cuts_per_min": 0.0},
+           "text": None, "text_events": [], "faces": None, "speech": {"words": 0}}
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(raw))
+    assert formatprov.measure(video) == {
+        "length_s": 9.0, "first_cut_s": None, "cuts_per_min": 0.0, "caption_words": None,
+        "caption_position": None, "hook_text": False, "has_face": None, "words_per_min": None,
+        "hook_seconds": None, "hook_position": None, "hook_words": None, "caption_caps": None,
+        "caption_size_px": None,
+    }
+
+
+def test_pick_is_public_and_gives_the_same_fields_from_raw_measures() -> None:
+    """Del F har en egen measure och pick med samma fält. De ska slås ihop till en."""
+    assert formatprov.pick(RAW) == GOOD
+
+
+def test_the_hook_is_the_text_outside_the_captions_that_starts_before_3_s(video, monkeypatch) -> None:
+    """Två rader hook mäts som en hook: orden läggs ihop, tiden är den sista radens slut."""
+    two_lines = [
+        {"kind": "title", "start": 0.0, "end": 4.0, "text": "HE DID NOT", "box": {"y0": 0.44, "y1": 0.48}},
+        {"kind": "title", "start": 0.25, "end": 4.25, "text": "SEE THAT COMING",
+         "box": {"y0": 0.50, "y1": 0.54}},
+        {"kind": "caption", "start": 0.0, "end": 0.8, "text": "OKAY SO", "box": {"y0": 0.76, "y1": 0.80}},
+    ]
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure({**RAW, "text_events": two_lines}))
+    measures = formatprov.measure(video)
+    assert (measures["hook_seconds"], measures["hook_position"], measures["hook_words"]) == (
+        4.25, "middle", 6)
+    only_captions = [two_lines[2]]
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure({**RAW, "text_events": only_captions}))
+    measures = formatprov.measure(video)
+    assert measures["hook_text"] is True  # undertexten börjar före 3 s
+    assert (measures["hook_seconds"], measures["hook_position"], measures["hook_words"]) == (
+        None, None, None)
+
+
+def test_a_hook_line_that_ocr_reads_in_two_ways_is_counted_once() -> None:
+    """Prov 2026-11-29: OCR läste samma rad som WAIT FOR IT och sedan WAITFOR IT. Det gav 5 ord."""
+    events = [
+        {"kind": "title", "start": 0.0, "end": 2.0, "text": "WAIT FOR IT",
+         "box": {"y0": 0.125, "y1": 0.175}},
+        {"kind": "title", "start": 2.0, "end": 3.0, "text": "WAITFOR IT",
+         "box": {"y0": 0.126, "y1": 0.174}},
+    ]
+    measures = formatprov.pick({**RAW, "text_events": events})
+    assert (measures["hook_seconds"], measures["hook_position"], measures["hook_words"]) == (
+        3.0, "top", 3)
+
+
+def test_measure_raises_runtime_error_on_timeout(video, monkeypatch) -> None:
+    def run(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(formatprov.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="tidsgräns"):
+        formatprov.measure(video)
+
+
+def test_measure_raises_runtime_error_with_the_error_text_when_measure_py_fails(
+    video, monkeypatch
+) -> None:
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(returncode=1))
+    with pytest.raises(RuntimeError, match="boom in measure"):
+        formatprov.measure(video)
+
+
+def test_measure_raises_runtime_error_without_measures_json(video, monkeypatch) -> None:
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(raw=None))
+    with pytest.raises(RuntimeError):
+        formatprov.measure(video)
+
+
+def test_measure_raises_runtime_error_when_measures_json_is_broken(video, monkeypatch) -> None:
+    def run(cmd, **kwargs):
+        (Path(cmd[3]) / "measures.json").write_text("{halv", encoding="utf-8")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(formatprov.subprocess, "run", run)
+    with pytest.raises(RuntimeError):
+        formatprov.measure(video)
+
+
+def test_measure_raises_runtime_error_when_the_program_cannot_start(video, monkeypatch) -> None:
+    def run(cmd, **kwargs):
+        raise OSError("ingen python")
+
+    monkeypatch.setattr(formatprov.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="ingen python"):
+        formatprov.measure(video)
+
+
+def test_measure_raises_runtime_error_when_the_video_is_missing(tmp_path, monkeypatch) -> None:
+    calls: list = []
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure(calls=calls))
+    with pytest.raises(RuntimeError, match="finns inte"):
+        formatprov.measure(tmp_path / "saknas.mp4")
+    assert calls == []
+
+
+def test_distance_is_zero_and_score_100_when_the_clip_follows_the_mall() -> None:
+    result = formatprov.distance(GOOD, Mall())
+    assert result["parts"] == {"length": 0.0, "hook": 0.0, "captions": 0.0, "position": 0.0}
+    assert result["score"] == 100
+    assert result["notes"] == []
+
+
+def test_length_inside_the_span_is_zero_and_grows_with_the_gap_outside() -> None:
+    def length(seconds: float) -> float:
+        return formatprov.distance({**GOOD, "length_s": seconds}, Mall())["parts"]["length"]
+
+    assert length(20) == length(30) == 0.0
+    assert 0 < length(33) < length(40) < 1.0
+    assert 0 < length(18) < length(14) < 1.0
+    assert length(9) == length(60) == 1.0  # mer än halva gränsen bort räknas som helt fel
+
+
+def test_hook_is_wrong_when_the_mall_has_a_hook_and_the_clip_only_has_captions() -> None:
+    """hook_text är sann också av undertext före 3 s, så den räcker inte som hook."""
+    result = formatprov.distance({**GOOD, **NO_HOOK}, Mall())
+    assert result["parts"]["hook"] == 1.0
+    assert result["score"] == 100 - formatprov.WEIGHTS["hook"]
+    assert any("hook" in note.lower() for note in result["notes"])
+
+
+def test_a_hook_that_is_there_but_too_long_or_too_wordy_costs_at_most_half() -> None:
+    def hook(**changes) -> float:
+        return formatprov.distance({**GOOD, **changes}, Mall())["parts"]["hook"]
+
+    assert hook(hook_seconds=3.25) == 0.0  # measure.py läser texten 4 gånger i sekunden
+    assert 0 < hook(hook_seconds=5.0) < hook(hook_seconds=24.0) == 0.25
+    assert hook(hook_words=4) == 0.0
+    assert 0 < hook(hook_words=6) < hook(hook_words=9) == 0.25
+    assert hook(hook_seconds=24.0, hook_words=9) == 0.5
+
+
+def test_a_mall_without_hook_wants_no_hook_also_when_it_has_captions() -> None:
+    mall = Mall(hook=None)
+    with_hook = formatprov.distance(GOOD, mall)
+    assert with_hook["parts"]["hook"] == 1.0
+    assert any("hook" in note.lower() for note in with_hook["notes"])
+    assert formatprov.distance({**GOOD, **NO_HOOK}, mall)["parts"]["hook"] == 0.0
+
+
+def test_captions_distance_follows_words_per_chunk() -> None:
+    def captions(words: float | None) -> float:
+        return formatprov.distance({**GOOD, "caption_words": words}, Mall())["parts"]["captions"]
+
+    assert captions(2) == 0.0
+    assert 0 < captions(3) < captions(4) == 0.6  # dubbelt så många ord: ordens hela andel
+    assert captions(1) == captions(3)
+    assert captions(7) == 0.6
+    assert captions(None) == 1.0  # mallen har undertext, klippet har ingen
+
+
+def test_captions_in_the_wrong_case_cost_a_quarter_of_words_and_case() -> None:
+    lower = {**GOOD, "caption_caps": False}
+    assert formatprov.distance(lower, Mall())["parts"]["captions"] == 0.25
+    unknown = {**GOOD, "caption_caps": None}
+    assert formatprov.distance(unknown, Mall())["parts"]["captions"] == 0.0
+    no_rule = Mall(captions={"words_per_chunk": 2, "position": "bottom"})
+    assert formatprov.distance(lower, no_rule)["parts"]["captions"] == 0.0
+
+
+def test_caption_size_may_differ_a_little_and_costs_at_most_a_fifth() -> None:
+    def captions(size: float | None) -> float:
+        return formatprov.distance({**GOOD, "caption_size_px": size}, Mall())["parts"]["captions"]
+
+    assert captions(45) == captions(41) == captions(49) == 0.0  # inom 10 procent
+    assert 0 < captions(56) < captions(68) == 0.2  # hälften större eller mer är helt fel
+    assert 0 < captions(34) < captions(22) == 0.2
+    assert captions(None) == 0.0
+    result = formatprov.distance({**GOOD, "caption_size_px": 68}, Mall())
+    assert result["notes"] == ["Undertextens versalhöjd är 68 px, mallen vill ha 45 px."]
+
+
+def test_caption_size_is_not_judged_when_the_case_differs_from_the_mall() -> None:
+    """Prov 2026-11-29: samma typsnitt på 64 px mättes till 45 px i versaler och 62 px i gemener.
+    measure.py mäter versalhöjden på två sätt, så talen går bara att jämföra i samma stil."""
+    lower = {**GOOD, "caption_caps": False, "caption_size_px": 62}
+    result = formatprov.distance(lower, Mall())
+    assert result["parts"]["captions"] == 0.25  # bara versalerna är fel, av det som går att bedöma
+    assert result["notes"] == ["Undertexten ska vara i versaler."]
+
+
+def test_captions_with_everything_wrong_are_fully_wrong() -> None:
+    wrong = {**GOOD, "caption_words": 7.0, "caption_size_px": 90}
+    assert formatprov.distance(wrong, Mall())["parts"]["captions"] == 0.8
+    wrong_case = {**GOOD, "caption_words": 7.0, "caption_caps": False}
+    result = formatprov.distance(wrong_case, Mall())
+    assert result["parts"]["captions"] == 1.0
+    assert result["score"] == 100 - formatprov.WEIGHTS["captions"]
+
+
+def test_position_is_the_mean_of_how_far_the_captions_and_the_hook_are_from_their_place() -> None:
+    def position(captions: str | None, hook: str | None = "top") -> float | None:
+        measures = {**GOOD, "caption_position": captions, "hook_position": hook}
+        return formatprov.distance(measures, Mall())["parts"]["position"]
+
+    assert position("bottom") == 0.0
+    assert position("middle") == 0.25  # undertexten ett steg bort, hooken rätt
+    assert position("top") == 0.5
+    assert position("bottom", "middle") == 0.25
+    assert position("top", "bottom") == 1.0
+    # en text som saknas har ingen plats: den kostar i sin egen del, inte här
+    assert position(None) == 0.0
+    assert position("top", None) == 1.0
+    assert position("bottom", None) == 0.0
+    assert position(None, None) is None
+
+
+def test_a_clip_that_differs_in_every_part_gets_score_0() -> None:
+    bad = {**GOOD, **NO_HOOK, "length_s": 9.0, "caption_words": 7.0, "caption_caps": False,
+           "caption_size_px": 90, "caption_position": "top"}
+    result = formatprov.distance(bad, Mall())
+    assert result["parts"] == {"length": 1.0, "hook": 1.0, "captions": 1.0, "position": 1.0}
+    assert result["score"] == 0
+    assert len(result["notes"]) == 5  # längd, hook, ord per bit, versaler, plats
+
+
+def test_one_wrong_part_costs_its_weight() -> None:
+    assert sum(formatprov.WEIGHTS.values()) == 100
+    for part, measures in {
+        "length": {**GOOD, "length_s": 60.0},
+        "hook": {**GOOD, **NO_HOOK},
+        "captions": {**GOOD, "caption_words": 7.0, "caption_caps": False, "caption_size_px": 90},
+        "position": {**GOOD, "caption_position": "top", "hook_position": "bottom"},
+    }.items():
+        assert formatprov.distance(measures, Mall())["score"] == 100 - formatprov.WEIGHTS[part]
+
+
+@pytest.mark.parametrize(
+    "captions", [None, {"words_per_chunk": 0, "position": "bottom", "caps": True, "size_px": 45}]
+)
+def test_a_mall_without_captions_wants_no_captions_and_judges_only_the_hook_position(
+    captions,
+) -> None:
+    """Ingen undertext i mallen: captions saknas eller words_per_chunk är 0 (kontraktet från del F)."""
+    mall = Mall(captions=captions)
+    assert formatprov.distance({**GOOD, **NO_CAPTIONS}, mall)["parts"] == {
+        "length": 0.0, "hook": 0.0, "captions": 0.0, "position": 0.0}
+    with_captions = formatprov.distance({**GOOD, "caption_position": "top"}, mall)
+    assert with_captions["parts"] == {"length": 0.0, "hook": 0.0, "captions": 1.0, "position": 0.0}
+    assert with_captions["notes"] == ["Klippet har undertext, mallen har ingen."]
+    assert with_captions["score"] == 100 - formatprov.WEIGHTS["captions"]
+
+
+def test_hook_seconds_0_in_the_mall_means_no_hook() -> None:
+    mall = Mall(hook={"seconds": 0, "position": "top", "max_words": 4, "style": "sans"})
+    assert formatprov.distance(GOOD, mall)["parts"]["hook"] == 1.0
+    result = formatprov.distance({**GOOD, **NO_HOOK}, mall)
+    assert result["parts"]["hook"] == 0.0
+    assert result["score"] == 100
+
+
+def test_a_mall_that_says_nothing_about_position_skips_the_part_and_shares_its_weight() -> None:
+    mall = Mall(hook=None, captions=None)
+    clean = {**GOOD, **NO_HOOK, **NO_CAPTIONS}
+    result = formatprov.distance(clean, mall)
+    assert result["parts"]["position"] is None
+    assert result["score"] == 100
+    too_long = formatprov.distance({**clean, "length_s": 60.0}, mall)
+    assert too_long["score"] == round(100 * (1 - 25 / 80))
+
+
+def test_distance_reads_a_mall_with_objects_or_dicts() -> None:
+    @dataclass
+    class Hook:
+        seconds: float = 3
+        position: str = "top"
+        max_words: int = 4
+        style: str = "sans"
+
+    @dataclass
+    class Captions:
+        words_per_chunk: int = 2
+        position: str = "bottom"
+        caps: bool = True
+        size_px: int = 45
+
+    as_objects = Mall(hook=Hook(), captions=Captions())
+    as_dict = {"length_s": [20, 30], "hook": {"seconds": 3}, "captions": {"words_per_chunk": 2,
+                                                                         "position": "bottom"}}
+    assert formatprov.distance(GOOD, as_objects)["score"] == 100
+    assert formatprov.distance(GOOD, as_dict)["score"] == 100
+
+
+def test_check_measures_the_video_and_gives_the_distance(video, monkeypatch) -> None:
+    monkeypatch.setattr(formatprov.subprocess, "run", fake_measure())
+    result = formatprov.check(video, Mall())
+    assert result["measures"] == GOOD
+    assert result["score"] == 100
+    assert set(result["parts"]) == {"length", "hook", "captions", "position"}

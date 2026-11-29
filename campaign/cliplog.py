@@ -44,7 +44,7 @@ POST_VIEWS_TABLE = """CREATE TABLE IF NOT EXISTS post_views (
 COLUMNS = (
     "id, vod_id, profile, start_s, end_s, title, format, signals, file, caption, status, "
     "problems, warnings, review, platform, url, views, likes, comments, shares, note, "
-    "created, updated, score, reason, subscores, version_of, headline, length_s"
+    "created, updated, score, reason, subscores, version_of, headline, length_s, viral_format"
 )
 
 # Kolumner som kom till efter första versionen. Saknas de läggs de till när loggen öppnas.
@@ -52,7 +52,10 @@ NEW_COLUMNS = {
     "clips": {"score": "INTEGER", "reason": "TEXT", "subscores": "TEXT",
               "version_of": "INTEGER",  # en ny version för ett annat konto: originalets id
               "headline": "TEXT",  # texten i bilden; tom ger titeln (caption.headline_text), NULL i gamla klipp
-              "length_s": "REAL"},  # den färdiga filens längd, räknas första gången Statistik behöver den
+              "length_s": "REAL",  # den färdiga filens längd, räknas första gången Statistik behöver den
+              # Namnet på formatmallen klippet gjordes i (format/<namn>.yaml), NULL eller tomt utan mall.
+              # Inte kampanjens format: det står i kolumnen format.
+              "viral_format": "TEXT"},
     "runs": {"focus": "TEXT", "min_s": "INTEGER", "max_s": "INTEGER", "title": "TEXT",
              "channel_name": "TEXT", "thumbnail_url": "TEXT", "duration_s": "INTEGER", "created": "TEXT",
              "start_s": "REAL", "end_s": "REAL"},
@@ -317,22 +320,24 @@ class ClipLog:
             clip_format: str | None = None, signals: list | None = None,
             problems: list | None = None, warnings: list | None = None,
             review: dict | None = None, score: int | None = None, reason: str = "",
-            subscores: dict | None = None, version_of: int | None = None, headline: str | None = None) -> int:
+            subscores: dict | None = None, version_of: int | None = None, headline: str | None = None,
+            viral_format: str | None = None) -> int:
+        """viral_format: namnet på formatmallen klippet gjordes i, för Statistik per format."""
         if status not in STATUSES:
             raise ValueError(f"Unknown status: {status}")
         with self._db() as db:
             cursor = db.execute(
                 """INSERT INTO clips (vod_id, profile, start_s, end_s, title, format, signals,
                    file, caption, status, problems, warnings, review, created, updated, score, reason,
-                   subscores, version_of, headline)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   subscores, version_of, headline, viral_format)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (vod_id, profile, start_s, end_s, title, clip_format,
                  json.dumps(signals or []), file, caption, status,
                  json.dumps(problems or [], ensure_ascii=False),
                  json.dumps(warnings or [], ensure_ascii=False),
                  json.dumps(review, ensure_ascii=False) if review else None,
                  _now(), _now(), score, reason, json.dumps(subscores) if subscores else None, version_of,
-                 headline),
+                 headline, viral_format),
             )
             return int(cursor.lastrowid)
 

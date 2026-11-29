@@ -1,0 +1,715 @@
+"""Rendera ett råklipp i ett viralt format (campaign.formatmall.Mall), i ett enda ffmpeg-pass.
+
+Mallen bestämmer bildläget (layout), rubriken de första sekunderna (hook), undertexten några ord i taget
+(captions), inzoomningen i payoffen (zoom), längden (length_s) och om payoffen visas först (cold_open).
+Kampanjens overlay och text läggs på som i finish.finish_clip, så att regelkontrollen blir grön.
+
+Tider: words och payoff_s räknas från råklippets start. timeline gör om dem till det färdiga klippets tid.
+Text ritas med drawtext och samma fonter och breddtabell som rubriken i finish, så att storleken är i pixlar
+och inget hamnar utanför bilden.
+
+make_finish ger funktionen som campaign.efterlikna.run tar som finish=: den renderar körningens råklipp i
+mallens format, kör regelkontrollen och lägger klippen i klipploggen (Att granska). make_cut ger funktionen
+till cut=: den skär råklippen liggande, så att mallens bildläge går att lägga på.
+
+Kampanjens regler går före mallen: kampanjen bestämmer om rubriken får visas (hook_seconds), och dess overlay
+och text läggs alltid på.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from collections.abc import Callable
+from dataclasses import asdict, dataclass, is_dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from clipsmith.candidates.builder import load_candidates
+from clipsmith.models.transcript import Transcript, Word
+from clipsmith.rendering import captions as karaoke
+from clipsmith.rendering import detect
+from clipsmith.rendering.clipper import ZOOM_TOP, _title_slug
+from clipsmith.settings import CaptionConfig, ReframeConfig
+
+from . import finish, timemap
+from .caption import build_caption, headline_text
+from .cliplog import ClipLog
+from .config import Settings
+from .media import find_font, need, probe, run
+from .pipeline import clipsmith_config
+from .profile import Profile
+from .rules import check_clip
+from .subtitles import WORD_CHARS, load_words, pick_words, save_words
+from .workflow import _raw_clips, title_from_name
+
+if TYPE_CHECKING:
+    from clipsmith.selection.selector import PickResult
+
+    from .formatmall import Mall
+
+WIDTH, HEIGHT = finish.WIDTH, finish.HEIGHT
+LAYOUTS = ("stacked", "zoom", "center")
+ZOOM_H = 1000  # zoom: bildens höjd på det svarta, som clipsmiths bildläge zoom (clipper._video_filter)
+PAYOFF_TAIL_S = 3.0  # ett för långt klipp kortas så att reaktionen efter payoffen är kvar
+ZOOM_HOLD_S = 2.0  # så länge bilden är inzoomad
+HOOK_MIDDLE = 0.45  # rubriken i mitten: blockets mitt, som del av höjden. Mitten räknas som 40–60 % (formatprov)
+HOOK_BORDER = 5
+BALANCE_STEP = 20  # så många pixlar smalare per försök när raderna görs lika breda
+CAPTION_MIDDLE = 0.58  # undertexten i mitten står strax under bildens mitt, där spelets sikte är
+# stacked: undertext i mitten står vid skarven mellan kameran och spelet, men mitten räknas som 40–60 % av höjden
+# (formatprov och measure.py), så textens mitt hålls 2 % innanför. Med skarven på 40 % står texten strax under den.
+CAPTION_MIDDLE_BAND = (0.42, 0.58)
+CAPTION_LINE_PX = 900  # bredaste raden: 90 px luft till kanterna, så att TikToks knappar till höger går fria
+CAPTION_MAX_LINES = 2
+CAPTION_MIN_PX = 40  # mindre än så krymper inte texten
+CAPTION_PAD = 16  # luft till den säkra zonens kant
+CAPTION_GAP = 20  # luft mellan rubriken och undertexten
+# Montserrat ExtraBold: versalerna är 0,70 av storleken höga och g, j, y och komma går 0,24 under baslinjen
+CAPTION_ASCENT, CAPTION_DESCENT, CAPTION_LINE = 0.74, 0.24, 1.2
+# captions.size_px är versalhöjden som measure.py mäter den, inte typsnittets storlek. Versaler mäts till 0,70
+# av storleken (64 px ger 45) och gemener till 0,97 (64 px ger 62), så storleken är size_px delat med det.
+CAPTION_MEASURED = {True: 0.70, False: 0.97}
+CAPTION_FONT = finish.HOOK_FONTS["sans"]
+
+Piece = tuple[float, float]
+Box = tuple[int, int, int, int]  # x, y, bredd, höjd
+
+
+@dataclass(frozen=True)
+class Raw:
+    """Råklippet på tidslinjen: längd, bildrutor per sekund, tystnaderna (timemap.silences) och om
+    utfyllnadsord tas bort (kampanjens val)."""
+
+    duration: float
+    fps: float
+    silences: tuple[Piece, ...] | list[Piece] = ()
+    cut_fillers: bool = True
+
+
+def _part(mall: Mall, name: str) -> dict:
+    """Mallens del hook, captions eller zoom som dict, också när den är ett objekt."""
+    part = getattr(mall, name)
+    if isinstance(part, dict):
+        return part
+    return asdict(part) if is_dataclass(part) else vars(part)
+
+
+# ---------- tidslinjen ----------
+
+
+def _length(pieces: list[Piece]) -> float:
+    return sum(end - start for start, end in pieces)
+
+
+def _on_timeline(pieces: list[Piece], t: float) -> float | None:
+    """Källans tid t på bitarnas tidslinje. En tid i en borttagen lucka blir nästa bits start. None: efter slutet."""
+    offset = 0.0
+    for start, end in pieces:
+        if t < end:
+            return offset + max(t, start) - start
+        offset += end - start
+    return None
+
+
+def _slice(pieces: list[Piece], a: float, b: float, fps: float) -> list[Piece]:
+    """Bitarna mellan a och b på bitarnas egen tidslinje, i hela bildrutor."""
+    out, offset = [], 0.0
+    for start, end in pieces:
+        low, high = max(a, offset), min(b, offset + end - start)
+        if high - low >= timemap.MIN_PIECE_S - timemap.EPS:
+            out.append((timemap._frame(start + low - offset, fps), timemap._frame(start + high - offset, fps)))
+        offset += end - start
+    return out
+
+
+def _window(pieces: list[Piece], room: float, payoff_s: float | None, fps: float) -> list[Piece]:
+    """Högst room sekunder av bitarna: från början, eller så att payoffen och reaktionen efter den är med."""
+    total = _length(pieces)
+    if total <= room + timemap.EPS:
+        return pieces
+    at = None if payoff_s is None else _on_timeline(pieces, payoff_s)
+    end = room if at is None else min(total, max(room, at + PAYOFF_TAIL_S))
+    return _slice(pieces, end - room, end, fps)
+
+
+def _late(payoff_s: float | None, duration: float) -> bool:
+    """Payoffen finns och ligger så sent att den kan visas först: en payoff i början är redan en hook."""
+    return payoff_s is not None and timemap.HOOK_EARLIEST_S <= payoff_s < duration
+
+
+def _teaser(raw: Raw, words: list[dict], payoff_s: float | None) -> Piece | None:
+    """Biten som visas först: från ordet som sägs i payoffen och högst timemap.HOOK_MAX_S framåt, till slutet av
+    ett helt ord. None: ingen payoff, eller den ligger redan i början (timemap.HOOK_EARLIEST_S)."""
+    if not _late(payoff_s, raw.duration):
+        return None
+    start = min([w["start"] for w in words if w["start"] <= payoff_s < w["end"]], default=payoff_s)
+    limit = min(start + timemap.HOOK_MAX_S, raw.duration)
+    shortest = start + timemap.HOOK_MIN_S - timemap.EPS
+    end = max([w["end"] for w in words if w["start"] >= start and shortest <= w["end"] <= limit + timemap.EPS],
+              default=limit)
+    if end < shortest:
+        return None
+    return timemap._frame(start, raw.fps), timemap._frame(end, raw.fps)
+
+
+def timeline(raw: Raw, words: list[dict], payoff_s: float | None, mall: Mall) -> dict:
+    """Bitarna av råklippet som blir det färdiga klippet, som en plan i timemap (pieces, cold_open) plus
+    payoff_s: payoffens tid i det färdiga klippet (None när den inte är med).
+
+    Tystnad och utfyllnadsord tas bort som i timemap.plan. Ett klipp över mallens längsta längd kortas. Med
+    cold_open visas payoffen först, och resten kortas så att allt ryms. Ett klipp under den kortaste längden
+    blir inte längre: det renderas som det är."""
+    low, high = (float(x) for x in mall.length_s)
+    cut = timemap.plan(raw.duration, raw.fps, words, list(raw.silences), None, low, high,
+                       cut_fillers=raw.cut_fillers)
+    main = cut["pieces"] if cut else [(0.0, timemap._frame(raw.duration, raw.fps))]
+    teaser = _teaser(raw, words, payoff_s) if mall.cold_open else None
+    lead = teaser[1] - teaser[0] if teaser else 0.0
+    if high - lead < low:  # resten skulle bli kortare än formatet tillåter: ingen payoff först
+        teaser, lead = None, 0.0
+    main = _window(main, high - lead, payoff_s, raw.fps)
+    at = None if payoff_s is None else _on_timeline(main, payoff_s)
+    return {"pieces": [teaser, *main] if teaser else main, "cold_open": teaser is not None,
+            "cold_open_s": round(lead, 3), "payoff_s": None if at is None else round(lead + at, 3),
+            "silence_cut_s": cut["silence_cut_s"] if cut else 0.0, "fillers_cut": cut["fillers_cut"] if cut else 0}
+
+
+# ---------- undertexten ----------
+
+
+def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
+    """Undertextens bitar {start, end, text}: captions.words_per_chunk ord i taget, i versaler med captions.caps.
+    En paus börjar en ny bit och ingen text visas under den (som clipsmiths undertext). Tecken som fonten
+    saknar tas bort. words_per_chunk 0: ingen undertext."""
+    captions = _part(mall, "captions")
+    if int(captions["words_per_chunk"]) <= 0:
+        return []
+    spoken = [Word(float(w["start"]), float(w["end"]), text, 1.0) for w in words
+              if (text := finish.hook_clean(str(w["word"]))[:WORD_CHARS])]
+    groups = karaoke._split_lines(spoken, int(captions["words_per_chunk"]), max_chars=10**6)
+    chunks = []
+    for i, group in enumerate(groups):
+        end = karaoke._spoken_end(group[-1]) + karaoke._HOLD
+        if i + 1 < len(groups):
+            end = min(end, groups[i + 1][0].start)
+        text = " ".join(w.word for w in group)
+        chunks.append({"start": max(0.0, group[0].start), "end": end,
+                       "text": text.upper() if captions["caps"] else text})
+    return chunks
+
+
+def _moved_chunks(words: list[dict], plan: dict, mall: Mall) -> list[dict]:
+    """Bitarna på det färdiga klippets tidslinje. Orden i payoffen först får egna bitar som slutar med den."""
+    moved = timemap.move_words(words, plan)
+    lead = plan["cold_open_s"]
+    first = [{**c, "end": min(c["end"], lead)} for c in caption_chunks([w for w in moved if w["start"] < lead], mall)]
+    return first + caption_chunks([w for w in moved if w["start"] >= lead], mall)
+
+
+def _balance(text: str, px: Callable[[str], float], limit: int, max_lines: int) -> list[str]:
+    """Raderna som finish._wrap bryter dem i limit pixlar, men ungefär lika breda: bredden krymper så länge
+    raderna är lika många och ingen text delas eller försvinner. Så står inte ett ensamt ord på sista raden."""
+    lines = finish._wrap(text, lambda line: px(line) <= limit, max_lines)
+    for narrow in range(limit - BALANCE_STEP, 0, -BALANCE_STEP):
+        tried = finish._wrap(text, lambda line, narrow=narrow: px(line) <= narrow, max_lines)
+        if len(tried) != len(lines) or " ".join(tried) != " ".join(lines):
+            break
+        lines = tried
+    return lines
+
+
+def _fit(text: str, size: int) -> tuple[list[str], int]:
+    """Bitens rader och storlek: högst CAPTION_MAX_LINES rader som ryms i CAPTION_LINE_PX. Ryms den inte krymper
+    texten, men inte under CAPTION_MIN_PX."""
+    while True:
+
+        def px(line: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
+            return finish._line_px(line, [CAPTION_FONT.name]) * scale
+
+        lines = _balance(text, px, CAPTION_LINE_PX, len(text))
+        fits = len(lines) <= CAPTION_MAX_LINES and all(px(word) <= CAPTION_LINE_PX for word in text.split())
+        if fits or size <= CAPTION_MIN_PX:
+            return lines, size
+        size = max(CAPTION_MIN_PX, int(size * 0.9))
+
+
+@dataclass(frozen=True)
+class _Room:
+    """Var text får stå i bilden. top och bottom: den säkra zonens kanter, innanför kampanjens text.
+    middle: mitten för undertext i mitten. hook: rubrikens block (första och sista raden i bilden) eller None,
+    och hook_s: så länge den syns."""
+
+    top: int
+    bottom: int
+    middle: int
+    hook: tuple[int, int] | None
+    hook_s: float
+
+
+def _caption_top(position: str, height: int, start: float, room: _Room) -> int:
+    """Blockets första rad i bilden. En bit som visas samtidigt som rubriken och skulle röra den står under
+    rubriken, eller över den om den inte ryms under."""
+    if position == "top":
+        top = room.top + CAPTION_PAD
+    elif position == "middle":
+        top = room.middle - height // 2
+    else:
+        top = room.bottom - CAPTION_PAD - height
+    top = max(room.top, min(top, room.bottom - height))
+    if room.hook and start < room.hook_s:
+        first, last = room.hook[0] - CAPTION_GAP, room.hook[1] + CAPTION_GAP
+        if top < last and top + height > first:
+            top = last if last + height <= room.bottom else first - height
+    return top
+
+
+def _caption_draws(chunks: list[dict], mall: Mall, room: _Room) -> list[str]:
+    """Ett drawtext per rad och bit. Raden ställs på sin baslinje (y_align), så att texten inte hoppar i höjd
+    mellan bitar med och utan höga tecken."""
+    captions = _part(mall, "captions")
+    draws = []
+    for chunk in chunks:
+        lines, size = _fit(chunk["text"], round(captions["size_px"] / CAPTION_MEASURED[bool(captions["caps"])]))
+        line_h = int(size * CAPTION_LINE)
+        height = int(size * (CAPTION_ASCENT + CAPTION_DESCENT)) + (len(lines) - 1) * line_h
+        top = _caption_top(captions["position"], height, chunk["start"], room)
+        shown = f"enable='gte(t,{chunk['start']:.3f})*lt(t,{chunk['end']:.3f})'"
+        draws += [
+            f"drawtext=fontfile='{finish._esc(str(CAPTION_FONT))}':expansion=none:text={finish._hook_esc(line)}:"
+            f"x=(w-text_w)/2:y={top + int(size * CAPTION_ASCENT) + i * line_h}:y_align=baseline:fontsize={size}:"
+            f"fontcolor=white:borderw={max(4, size // 12)}:bordercolor=black:{shown}"
+            for i, line in enumerate(lines)
+        ]
+    return draws
+
+
+# ---------- rubriken ----------
+
+
+def hook_seconds(mall: Mall, profile: Profile) -> float:
+    """Så länge rubriken visas. 0: ingen rubrik. Kampanjen går före mallen: säger den nej till rubriken
+    (hook_text av, eller dess egen text krävs) visas ingen. Kräver den rubriken (on_screen_text.hook_text: true
+    i kampanjens YAML) visas den också när mallen har 0 sekunder, och då i finish.HOOK_SECONDS. Annars
+    bestämmer mallen."""
+    if not profile.hook_text:
+        return 0.0
+    seconds = float(_part(mall, "hook")["seconds"])
+    required = (profile.raw.get("on_screen_text") or {}).get("hook_text") is True
+    return float(finish.HOOK_SECONDS) if required and seconds <= 0 else max(seconds, 0.0)
+
+
+def hook_text(mall: Mall, profile: Profile, headline: str) -> str:
+    """Rubriken som den står i bilden: rensad som i finish och högst hook.max_words ord. En avkortad rubrik
+    slutar med "…". Tom: ingen rubrik, eller den visas inte (hook_seconds 0)."""
+    most = int(_part(mall, "hook")["max_words"]) if hook_seconds(mall, profile) > 0 else 0
+    words = finish.hook_clean(headline).split()
+    if not words[: max(0, most)]:
+        return ""
+    return " ".join(words) if len(words) <= most else " ".join(words[:most]).rstrip(",;:.") + "…"
+
+
+@dataclass(frozen=True)
+class _Shot:
+    """Ett råklipp som ska bli ett klipp: mallen, kampanjen, råklippet (media.probe), hur clipsmith har lagt
+    bilden (reframe) och kampanjens overlay, om den finns."""
+
+    mall: Mall
+    profile: Profile
+    info: dict
+    reframe: ReframeConfig
+    overlay: Path | None
+
+    @property
+    def frame(self) -> str:
+        """Bildläget klippet får. Ett liggande råklipp får mallens. Ett stående är redan lagt i sitt bildläge
+        av clipsmith (reframe.mode i ordfilen) och behåller det."""
+        if self.info["height"] <= self.info["width"]:
+            return self.mall.layout
+        return self.reframe.mode if self.reframe.mode in LAYOUTS else "center"
+
+    @property
+    def text_on_top(self) -> bool:
+        return finish._text_on_top(self.profile, self.overlay is not None)
+
+
+def _hook(shot: _Shot, headline: str) -> tuple[list[str], int]:
+    """Rubrikens rader och första radens läge i bilden. Uppe står den som i finish (i zoom på det svarta över
+    bilden), annars med mitten på HOOK_MIDDLE. Stilen serif skrivs i versaler, som i finish."""
+    hook = _part(shot.mall, "hook")
+    text = hook_text(shot.mall, shot.profile, headline)
+    if not text:
+        return [], 0
+    serif = hook["style"] == "serif"
+    font = finish.HOOK_FONTS["serif" if serif else "sans"].name
+    frame = shot.frame if hook["position"] == "top" else ""
+    most = finish._max_lines(finish._hook_start(shot.profile, shot.text_on_top), frame)
+    lines = _balance(text.upper() if serif else text, lambda line: finish._line_px(line, [font]),
+                     finish.HOOK_LINE_PX, most)
+    if hook["position"] == "top":
+        return lines, finish._hook_top(shot.profile, shot.text_on_top, len(lines), frame)
+    return lines, int(HEIGHT * HOOK_MIDDLE) - len(lines) * finish.HOOK_LINE_H // 2
+
+
+def _hook_draws(shot: _Shot, lines: list[str], top: int) -> list[str]:
+    """Rubriken vit med svart kant, centrerad, under hook_seconds."""
+    font = finish.HOOK_FONTS["serif" if _part(shot.mall, "hook")["style"] == "serif" else "sans"]
+    shown = f"enable='lt(t,{hook_seconds(shot.mall, shot.profile):.3f})'"
+    return [
+        f"drawtext=fontfile='{finish._esc(str(font))}':expansion=none:text={finish._hook_esc(line)}:"
+        f"x=(w-text_w)/2:y={top + i * finish.HOOK_LINE_H}:fontsize={finish.HOOK_FONT_SIZE}:fontcolor=white:"
+        f"borderw={HOOK_BORDER}:bordercolor=black@0.9:{shown}"
+        for i, line in enumerate(lines)
+    ]
+
+
+# ---------- bilden ----------
+
+
+def _panels(shot: _Shot) -> list[tuple[Box, int, int]]:
+    """Bildens delar uppifrån och ned: (rutan i råklippet, bredd och höjd i klippet). I ett stående råklipp är
+    delarna de som clipsmith redan har lagt där, så att inzoomningen går mot varje dels mitt."""
+    frame, reframe, width, height = shot.frame, shot.reframe, shot.info["width"], shot.info["height"]
+    if frame not in LAYOUTS:
+        raise ValueError(f"Okänt bildläge i mallen: {frame!r}. Välj {', '.join(LAYOUTS)}.")
+    whole, tall = (0, 0, width, height), height > width
+    if frame == "center":
+        return [(whole, WIDTH, HEIGHT)]
+    if frame == "zoom":
+        picture = (0, ZOOM_TOP * height // HEIGHT, width, ZOOM_H * height // HEIGHT) if tall else whole
+        return [(picture, WIDTH, ZOOM_H)]
+    top = int(HEIGHT * reframe.split_ratio) // 2 * 2
+    if tall:
+        seam = top * height // HEIGHT
+        return [((0, 0, width, seam), WIDTH, top), ((0, seam, width, height - seam), WIDTH, HEIGHT - top)]
+    camera, game = tuple(reframe.webcam_rect or whole), tuple(reframe.gameplay_rect or whole)
+    return [(camera, WIDTH, top), (game, WIDTH, HEIGHT - top)]
+
+
+def _cover(box: Box, out_w: int, out_h: int, zoom: float) -> str:
+    """Den största biten mitt i rutan med målets form, zoom gånger mindre, skalad till målet. Bilden dras
+    aldrig ut."""
+    x, y, w, h = box
+    crop_w = min(w, h * out_w / out_h) / zoom
+    cw, ch = (max(2, int(side) // 2 * 2) for side in (crop_w, crop_w * out_h / out_w))
+    return f"crop={cw}:{ch}:{x + (w - cw) // 2}:{y + (h - ch) // 2},scale={out_w}:{out_h}:flags=lanczos"
+
+
+def _layout(src: str, panels: list[tuple[Box, int, int]], zoom: float, out: str) -> list[str]:
+    """Delarna ur [src] satta under varandra till [out]. En ensam del som inte fyller höjden ställs på svart."""
+    if len(panels) == 1:
+        box, w, h = panels[0]
+        pad = f",pad={WIDTH}:{HEIGHT}:0:{ZOOM_TOP}:black" if h < HEIGHT else ""
+        return [f"[{src}]{_cover(box, w, h, zoom)}{pad}[{out}]"]
+    names = [f"{out}{i}" for i in range(len(panels))]
+    parts = [f"[{src}]split={len(names)}" + "".join(f"[{name}in]" for name in names)]
+    parts += [f"[{name}in]{_cover(box, w, h, zoom)}[{name}]" for name, (box, w, h) in zip(names, panels)]
+    return [*parts, "".join(f"[{name}]" for name in names) + f"vstack=inputs={len(names)}[{out}]"]
+
+
+def _picture(src: str, panels: list[tuple[Box, int, int]], zoom: tuple[float, float, float] | None) -> list[str]:
+    """Bilden i mallens bildläge till [pic]. zoom (från, till, skala): under den tiden visas en inzoomad kopia,
+    som ett klipp in i bilden. Varje del zoomas mot sin egen mitt, så att text och svarta fält står stilla."""
+    if zoom is None:
+        return _layout(src, panels, 1.0, "pic")
+    start, end, scale = zoom
+    return [f"[{src}]split[plainin][punchin]", *_layout("plainin", panels, 1.0, "plain"),
+            *_layout("punchin", panels, scale, "punch"),
+            f"[plain][punch]overlay=enable='between(t,{start:.3f},{end:.3f})'[pic]"]
+
+
+def _zoom(mall: Mall, plan: dict) -> tuple[float, float, float] | None:
+    """Inzoomningen (från, till, skala) i det färdiga klippets tid, när mallen har den och payoffen är med."""
+    zoom = _part(mall, "zoom")
+    at = plan["payoff_s"]
+    scale = float(zoom["scale"]) if zoom["on_payoff"] else 1.0
+    if at is None or scale <= 1.0:
+        return None
+    return at, min(at + ZOOM_HOLD_S, _length(plan["pieces"])), scale
+
+
+def _campaign(profile: Profile, last: str, overlay_input: int | None, font: str | None) -> tuple[list[str], str]:
+    """Kampanjens overlay och vita text ovanpå [last], som finish.build_filter. Overlayen har redan kanalens
+    text, så texten ritas bara utan overlay."""
+    if overlay_input is not None:
+        size, position = (f"{WIDTH}:{HEIGHT}", "0:0") if profile.overlay_mode == "full" else \
+            (f"{WIDTH}:-1", "0:0" if profile.overlay_mode == "top" else "0:H-h")
+        return [f"[{overlay_input}:v]scale={size}[ov]", f"[{last}][ov]overlay={position}[withov]"], "withov"
+    if not profile.text:
+        return [], last
+    y = str(int(HEIGHT * profile.safe_top)) if profile.text_position == "top" else \
+        f"h-text_h-{int(HEIGHT * profile.safe_bottom)}"
+    font_part = f"fontfile='{finish._esc(font)}':" if font else ""
+    return [f"[{last}]drawtext={font_part}text='{finish._esc(profile.text)}':fontsize={profile.text_font_size}:"
+            f"fontcolor=white:borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y={y}[withtext]"], "withtext"
+
+
+def _room(shot: _Shot, hook: tuple[list[str], int]) -> _Room:
+    lines, hook_top = hook
+    profile = shot.profile
+    text_below = bool(profile.text) and shot.overlay is None and not shot.text_on_top
+    bottom = int(HEIGHT * (1 - profile.safe_bottom)) - (int(profile.text_font_size * 1.6) if text_below else 0)
+    low, high = CAPTION_MIDDLE_BAND
+    seam = min(max(shot.reframe.split_ratio, low), high)
+    middle = int(HEIGHT * (seam if shot.frame == "stacked" else CAPTION_MIDDLE))
+    block = (hook_top, hook_top + len(lines) * finish.HOOK_LINE_H) if lines else None
+    return _Room(finish._hook_start(profile, shot.text_on_top), bottom, middle, block,
+                 hook_seconds(shot.mall, shot.profile))
+
+
+def _build_filter(shot: _Shot, plan: dict, words: list[dict], headline: str) -> str:
+    """Filtergrafen. Ingång 0 är råklippet, sedan payoffen först (plan["cold_open"]) och kampanjens overlay om
+    de finns. Ordning: bitarna sätts ihop, bildläget och inzoomningen, undertexten, kampanjens overlay och
+    text, och sist rubriken."""
+    mall, profile, has_audio = shot.mall, shot.profile, shot.info["has_audio"]
+    hook = _hook(shot, headline)
+    parts = finish._pieces(plan["pieces"], has_audio, plan["cold_open"])
+    parts += _picture("cv", _panels(shot), _zoom(mall, plan))
+    chunks = _moved_chunks(words, plan, mall)
+    parts.append("[pic]" + ",".join(["setsar=1", *_caption_draws(chunks, mall, _room(shot, hook))]) + "[base]")
+    overlay_input = None if shot.overlay is None else 1 + int(plan["cold_open"])
+    layers, last = _campaign(profile, "base", overlay_input, find_font(profile.text_font_file))
+    final = ",".join([*_hook_draws(shot, *hook), "format=yuv420p"])
+    parts += [*layers, f"[{last}]{final}[vout]"]
+    if has_audio:
+        parts.append(f"[ca]loudnorm=I={profile.lufs}:TP=-1.5:LRA=11[aout]")
+    return ";".join(parts)
+
+
+def _inputs(raw: Path, plan: dict, overlay: Path | None) -> list[str]:
+    """ffmpegs ingångar: råklippet, payoffen först (samma fil från payoffens start) och kampanjens overlay."""
+    args = ["-i", str(raw)]
+    if plan["cold_open"]:
+        start, end = plan["pieces"][0]
+        args += ["-ss", f"{start:.6f}", "-t", f"{end - start:.6f}", "-i", str(raw)]
+    return args + (["-i", str(overlay)] if overlay is not None else [])
+
+
+# ---------- klippet ----------
+
+
+@dataclass(frozen=True)
+class Clip:
+    """Det som hör till ett enda klipp. words: ord med tider ({word, start, end}) från råklippets start.
+    payoff_s: payoffens tid i råklippet, eller None. headline: rubriken. profile: kampanjen.
+
+    root: projektmappen där kampanjens overlay ligger (KLIPP_ROOT eller mappen kommandot körs i).
+    reframe: clipsmiths reframe. För ett liggande råklipp ger den webcam_rect, gameplay_rect och split_ratio
+    till bildläget stacked (utan rutor tas mitten av bilden). För ett stående säger mode vilket bildläge
+    råklippet redan har."""
+
+    words: list[dict]
+    payoff_s: float | None
+    headline: str
+    profile: Profile
+    root: Path | None = None
+    reframe: ReframeConfig | None = None
+    encoder: str = "libx264"
+
+
+def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
+    """Rendera klippet och ge ett manifest med samma nycklar som finish.finish_clip (regelkontrollen läser
+    overlay_applied och text_applied), plus format, length_s, payoff_s, zoom_applied och warnings: det i mallen
+    som klippet inte kunde följa."""
+    words, headline, profile = clip.words, clip.headline, clip.profile
+    info = probe(raw)
+    overlay = finish._overlay_used(profile, Path(clip.root or os.environ.get("KLIPP_ROOT") or Path.cwd()), None)
+    shot = _Shot(mall, profile, info, clip.reframe or ReframeConfig(), overlay)
+    found = timemap.silences(raw) if profile.cut_silence and info["has_audio"] else []
+    plan = timeline(Raw(info["duration"], info["fps"], found, profile.cut_fillers), words, clip.payoff_s, mall)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    run([need("ffmpeg"), "-y", "-v", "error", *_inputs(raw, plan, overlay),
+         "-filter_complex", _build_filter(shot, plan, words, headline), "-map", "[vout]",
+         *finish._output_args(info["has_audio"], clip.encoder, 1.0), "-movflags", "+faststart", str(out)])
+    return {
+        "source": str(raw),
+        "file": str(out),
+        "format": mall.name,
+        "length_s": round(_length(plan["pieces"]), 3),
+        "payoff_s": plan["payoff_s"],
+        "zoom_applied": _zoom(mall, plan) is not None,
+        "overlay_applied": overlay is not None,
+        "subtitles_applied": bool(_moved_chunks(words, plan, mall)),
+        "silence_cut_s": plan["silence_cut_s"],
+        "fillers_cut": plan["fillers_cut"],
+        "cold_open_s": plan["cold_open_s"],
+        "text_applied": bool(profile.text),
+        "text": profile.text,
+        "hook_text": hook_text(mall, profile, headline) or None,
+        "warnings": [] if shot.frame == mall.layout else [
+            f"The raw clip already has the layout {shot.frame}, but the format {mall.name} has {mall.layout}. "
+            f"The clip keeps {shot.frame}. Cut the raw clip wide (make_cut) to follow the format."],
+    }
+
+
+def render(raw: Path, out: Path, mall: Mall, **clip) -> Path:
+    """Gör ett färdigt 9:16-klipp av råklippet i mallens format och ge filen:
+    render(raw, out, mall, *, words, payoff_s, headline, profile). Nyckelorden är fälten i Clip, så root,
+    reframe och encoder går också att ge."""
+    render_clip(raw, out, mall, Clip(**clip))
+    return out
+
+
+# ---------- finish= och cut= till campaign.efterlikna.run ----------
+
+
+@dataclass(frozen=True)
+class Run:
+    """Körningen som klippen hör till: samma vod_id, profile, settings, log och game som efterlikna.run får."""
+
+    vod_id: str
+    profile: Profile
+    settings: Settings
+    log: ClipLog | None = None  # None: klipploggen i projektmappen, samma som efterlikna.run öppnar
+    game: str | None = None  # spelets namn, till captionens hashtag
+
+
+def _skipped(src: Path, out: Path, pick: dict, job: Run) -> str | None:
+    """Varför klippet inte görs, med samma ord som workflow.finish_vod (appen visar dem): det finns redan i
+    klipploggen, eller samma del av VOD:en är redan klippt."""
+    if {str(src), str(out)} & {clip["file"] for clip in job.log.list()}:
+        return "already in the clip log"
+    span = (pick.get("start"), pick.get("end"))
+    if None not in span and job.log.overlaps(job.vod_id, *span):
+        return "the same part of the VOD is already clipped"
+    return None
+
+
+def _log_fields(pick: dict, title: str, mall: Mall, job: Run) -> dict:
+    """Klippets rad i klipploggen, som i workflow.finish_vod. viral_format är mallens namn, för Statistik per
+    format."""
+    return dict(
+        vod_id=job.vod_id, profile=job.profile.name, title=title,
+        headline=finish.hook_clean(pick.get("headline") or ""), start_s=pick.get("start"), end_s=pick.get("end"),
+        clip_format=pick.get("format"), signals=pick.get("signals"), score=pick.get("score"),
+        reason=pick.get("reason", ""), subscores=pick.get("subscores"), viral_format=mall.name,
+    )
+
+
+def candidate_payoff(path: Path, start: float | None, end: float | None) -> float | None:
+    """Payoffen i ett råklipp som är start–end i VOD:en, i sekunder från råklippets start: mitten (t_center; för
+    ett Twitch-klipp är det klippets mitt) av den kandidat i candidates.json som har högst poäng och ligger i
+    klippet. None: filen saknas, eller ingen kandidat ligger i klippet."""
+    if None in (start, end) or not path.exists():
+        return None
+    inside = [c for c in load_candidates(path) if start <= c.t_center <= end]
+    return max(inside, key=lambda c: c.score).t_center - start if inside else None
+
+
+def _clipsmith(job: Run):
+    """clipsmiths inställningar för kampanjen, eller None när kampanjen inte har några."""
+    try:
+        return clipsmith_config(job.profile, job.settings)
+    except ValueError:
+        return None
+
+
+def _wide_reframe(src: Path, seconds: float, job: Run) -> ReframeConfig:
+    """Rutorna för ett liggande råklipp: kampanjens kamera, spel och delning ur clipsmiths inställningar. Med
+    flera kameralägen väljs det där ansiktet syns, som clipsmith gör (utan OpenCV: det första)."""
+    config = _clipsmith(job)
+    if config is None:
+        return ReframeConfig()
+    rects = config.reframe.webcam_rects or []
+    if len(rects) < 2:
+        return config.reframe
+    try:
+        rect, _ = detect.choose_webcam_rect(src, 0.0, seconds, rects)
+    except (ImportError, RuntimeError):
+        rect = list(rects[0])
+    return config.reframe.model_copy(update={"webcam_rect": rect})
+
+
+def _clip(src: Path, pick: dict, job: Run) -> Clip:
+    """Det render_clip behöver för ett råklipp i körningens mapp. Orden kommer ur ordfilen, som finns när
+    råklippet är skuret utan undertext. Payoffen är Claudes (ordfilens hook), annars den bästa kandidaten i
+    klippet. Ett liggande råklipp (make_cut) får kampanjens rutor. Ett stående har redan ett bildläge, som
+    står i ordfilen."""
+    data = load_words(src, src) or {}
+    hook = data.get("hook")
+    candidates = job.settings.work_dir / job.vod_id / "candidates.json"
+    payoff = hook[0] if hook else candidate_payoff(candidates, pick.get("start"), pick.get("end"))
+    info = probe(src)
+    if info["height"] <= info["width"]:
+        reframe = _wide_reframe(src, info["duration"], job)
+    else:
+        reframe = ReframeConfig(**data["reframe"]) if data else None
+    return Clip(words=data.get("words", []), payoff_s=payoff, headline=headline_text(pick), profile=job.profile,
+                root=job.settings.root, reframe=reframe, encoder=job.settings.encoder)
+
+
+def _finish_one(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
+    """Ett råklipp till ett färdigt klipp i klara/, med caption, regelkontroll och en rad i klipploggen.
+    payoff_s i resultatet är payoffens tid i råklippet."""
+    out = src.parent / "klara" / src.name
+    skipped = _skipped(src, out, pick, job)
+    if skipped:
+        return {"file": src.name, "skipped": skipped}
+    # Platshållaren "Moment h:mm:ss" byts inte mot repliken, som workflow.finish_vod gör för källan viral:
+    # efterlikna satte den för att repliken var förebildens titel. Regelkontrollen underkänner captionen.
+    title = pick.get("title") or title_from_name(src)
+    clip = _clip(src, pick, job)
+    manifest = render_clip(src, out, mall, clip)
+    caption = build_caption(title, job.profile, job.game)
+    out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
+    problems, warnings = check_clip(probe(out), manifest, job.profile, caption, pick.get("format"), None)
+    warnings += manifest["warnings"]
+    clip_id = job.log.add(**_log_fields(pick, title, mall, job), file=str(out), caption=caption,
+                          status="underkand" if problems else "renderad", problems=problems, warnings=warnings,
+                          review=None)
+    return {"id": clip_id, "file": out.name, "title": title, "caption": caption, "problems": problems,
+            "warnings": warnings, "payoff_s": clip.payoff_s}
+
+
+def make_finish(mall: Mall, run: Run) -> Callable[[str], list[dict]]:
+    """Funktionen som skickas som finish= till campaign.efterlikna.run (efterlikna.Finish): den tar körningens
+    mapp under out/<VOD>/ och ger ett resultat per råklipp, som workflow.finish_vod.
+
+    Varje clip_NN_*.mp4 renderas i mallens format till klara/, får sin caption, går igenom regelkontrollen och
+    läggs i klipploggen, där det väntar i Att granska. Ingen bildgranskning körs, ett klipp som redan finns i
+    klipploggen görs inte om, och titeln är valets titel som den är."""
+
+    def finish_in_format(subdir: str) -> list[dict]:
+        job = replace(run, log=run.log or ClipLog(run.settings.data_dir / "klipp.db"))
+        _, files, picks = _raw_clips(job.vod_id, job.settings, subdir)
+        results = []
+        for src in files:
+            index = int(re.match(r"clip_(\d+)", src.name).group(1))  # clip_03_*.mp4 är rad 3 i picks.json
+            results.append(_finish_one(src, picks[index - 1] if 0 < index <= len(picks) else {}, mall, job))
+        return results
+
+    return finish_in_format
+
+
+def _cut_raw(vod: Path, span: Piece, raw: Path, encoder: str) -> None:
+    """Skär span ur VOD:en med ny kodning, så att råklippet börjar på rätt bildruta (med -c copy börjar det på
+    en nyckelbild, och då glider orden). Bilden ändras inte."""
+    start, end = span
+    run([need("ffmpeg"), "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", str(vod), "-t", f"{end - start:.3f}",
+         *finish.ENCODER_ARGS.get(encoder, finish.ENCODER_ARGS["libx264"]), "-c:a", "aac", "-b:a", "160k",
+         "-movflags", "+faststart", str(raw)])
+
+
+def make_cut(mall: Mall, run: Run) -> Callable[[list[PickResult], Path], None]:
+    """Funktionen som skickas som cut= till campaign.efterlikna.run (efterlikna.Cut): den skär varje val ur
+    VOD:en (work/<VOD>/<VOD>.mp4) till clip_NN_*.mp4 i körningens mapp, liggande och utan bildläge, så att
+    make_finish lägger på mallens. Orden sparas i ordfilen bredvid, som pipeline.cut_picks gör. Utan cut= skär
+    efterlikna råklippen i kampanjens bildläge, och då behåller klippet det. mall används inte än: alla
+    bildlägen görs av samma liggande råklipp."""
+
+    def cut_wide(picks: list[PickResult], clip_dir: Path) -> None:
+        vod = run.settings.work_dir / run.vod_id / f"{run.vod_id}.mp4"
+        if not vod.exists():
+            raise SystemExit(f"VOD:en saknas: {vod}. Hämta den först.")
+        transcript = Transcript.from_json((vod.parent / "transcript.json").read_text(encoding="utf-8"))
+        config = _clipsmith(run)
+        caption = config.caption if config else CaptionConfig()
+        reframe = ReframeConfig(mode="none", split_ratio=config.reframe.split_ratio if config else 0.4)
+        clip_dir.mkdir(parents=True, exist_ok=True)
+        for index, result in enumerate(picks, 1):
+            span = (result.pick.start_offset_s, result.pick.end_offset_s)
+            raw = clip_dir / f"clip_{index:02d}_{_title_slug(result.pick.title)}.mp4"
+            _cut_raw(vod, span, raw, run.settings.encoder)
+            save_words(raw, pick_words(transcript, *span), caption, reframe, hook=timemap.hook_span(result.pick))
+
+    return cut_wide
