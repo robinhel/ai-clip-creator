@@ -380,6 +380,16 @@ def hook_seconds(mall: Mall, profile: Profile) -> float:
     return float(finish.HOOK_SECONDS) if required and seconds <= 0 else max(seconds, 0.0)
 
 
+def blocked(mall: Mall, profile: Profile) -> str | None:
+    """Varför formatet inte går att göra för kampanjen, på svenska, eller None när det går. Ett format som bygger
+    på en rubrik (hook.seconds över 0) är spärrat för en kampanj som inte visar rubrik (hook_text av,
+    uttryckligen eller för att kampanjens egen text krävs): klippet skulle sakna det som är formatet."""
+    if float(mall.hook["seconds"]) <= 0 or profile.hook_text:
+        return None
+    return (f"Formatet {mall.title} bygger på en rubrik i bilden, men kampanjen {profile.name} visar ingen rubrik. "
+            "Välj ett format utan rubrik.")
+
+
 def hook_text(mall: Mall, profile: Profile, headline: str) -> str:
     """Rubriken som den står i bilden: rensad som i finish och högst hook.max_words ord. En avkortad rubrik
     slutar med "…". Stilen serif skrivs i versaler, som i finish. Tom: ingen rubrik, eller den visas inte
