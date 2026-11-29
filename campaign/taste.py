@@ -16,6 +16,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -99,8 +100,9 @@ def pick(m: dict) -> dict:
     }
 
 
-def measure(video_path: Path | str) -> dict:
-    """Kör measure.py på en lokal video. Arbetsmappen (som fetch.py gör den) raderas efteråt."""
+def measure(video_path: Path | str, picker: Callable[[dict], dict] | None = None) -> dict:
+    """Kör measure.py på en lokal video. Arbetsmappen (som fetch.py gör den) raderas efteråt.
+    picker väljer fälten ur measures.json. Utan picker används pick."""
     video = Path(video_path).resolve()
     with tempfile.TemporaryDirectory(prefix="smak-") as tmp:
         wd = Path(tmp)
@@ -129,7 +131,7 @@ def measure(video_path: Path | str) -> dict:
             raise RuntimeError(
                 f"measure.py misslyckades: {(result.stderr or result.stdout)[-600:]}"
             )
-        return pick(json.loads(raw.read_text(encoding="utf-8")))
+        return (picker or pick)(json.loads(raw.read_text(encoding="utf-8")))
 
 
 def _payoff(location: dict | None, work_dir: Path) -> float | None:
