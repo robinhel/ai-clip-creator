@@ -352,8 +352,8 @@ def test_a_too_long_clip_is_shortened_and_starts_with_the_payoff(brighter: Path,
 def test_the_campaign_overlay_is_applied_and_the_manifest_says_so(black: Path, tmp_path: Path) -> None:
     make_overlay(tmp_path / "overlays" / "prov.png")
     profile = _profile(overlay_file="overlays/prov.png", text="twitch.tv/prov", text_required=True)
-    manifest = formatrender.render_clip(black, tmp_path / "out.mp4", _mall(), words=[], payoff_s=None, headline="",
-                                        profile=profile, root=tmp_path)
+    clip = formatrender.Clip(words=[], payoff_s=None, headline="", profile=profile, root=tmp_path)
+    manifest = formatrender.render_clip(black, tmp_path / "out.mp4", _mall(), clip)
     assert manifest["file"] == str(tmp_path / "out.mp4")
     assert manifest["format"] == "prov"
     assert manifest["overlay_applied"] is True and manifest["text_applied"] is True
@@ -409,7 +409,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
     log = FormatLog(settings.data_dir / "klipp.db")
     mall = _mall(name="payoff-forst", layout="stacked", captions={"position": "middle"})
 
-    finish = formatrender.make_finish(mall, "123", profile, settings, log)
+    finish = formatrender.make_finish(mall, "123", profile, settings, log=log)
     result, = finish(SUBDIR)
 
     assert re.match(r"clip_(\d+)", result["file"]).group(1) == "01"  # så hittar efterlikna.run förebilden
@@ -438,7 +438,7 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     log = ClipLog(settings.data_dir / "klipp.db")  # klipploggen utan viral_format
 
-    finish = formatrender.make_finish(_mall(layout="zoom"), "123", profile, settings, log)
+    finish = formatrender.make_finish(_mall(layout="zoom"), "123", profile, settings, log=log)
     result, = finish(SUBDIR)
 
     # repliken var förebildens titel, så efterlikna satte platshållaren: den byts inte mot repliken igen

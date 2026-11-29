@@ -18,7 +18,7 @@ import inspect
 import os
 import re
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, is_dataclass
+from dataclasses import asdict, dataclass, is_dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -462,26 +462,39 @@ def _inputs(raw: Path, plan: dict, overlay: Path | None) -> list[str]:
 # ---------- klippet ----------
 
 
-def render_clip(raw: Path, out: Path, mall: Mall, *, words: list[dict], payoff_s: float | None, headline: str,
-                profile: Profile, root: Path | None = None, reframe: ReframeConfig | None = None,
-                encoder: str = "libx264") -> dict:
-    """Rendera klippet och ge ett manifest med samma nycklar som finish.finish_clip (regelkontrollen läser
-    overlay_applied och text_applied), plus format, length_s, payoff_s, zoom_applied och warnings: det i mallen
-    som klippet inte kunde följa.
+@dataclass(frozen=True)
+class Clip:
+    """Det som hör till ett enda klipp. words: ord med tider ({word, start, end}) från råklippets start.
+    payoff_s: payoffens tid i råklippet, eller None. headline: rubriken. profile: kampanjen.
 
     root: projektmappen där kampanjens overlay ligger (KLIPP_ROOT eller mappen kommandot körs i).
     reframe: clipsmiths reframe. För ett liggande råklipp ger den webcam_rect, gameplay_rect och split_ratio
     till bildläget stacked (utan rutor tas mitten av bilden). För ett stående säger mode vilket bildläge
     råklippet redan har."""
+
+    words: list[dict]
+    payoff_s: float | None
+    headline: str
+    profile: Profile
+    root: Path | None = None
+    reframe: ReframeConfig | None = None
+    encoder: str = "libx264"
+
+
+def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
+    """Rendera klippet och ge ett manifest med samma nycklar som finish.finish_clip (regelkontrollen läser
+    overlay_applied och text_applied), plus format, length_s, payoff_s, zoom_applied och warnings: det i mallen
+    som klippet inte kunde följa."""
+    words, headline, profile = clip.words, clip.headline, clip.profile
     info = probe(raw)
-    overlay = finish._overlay_used(profile, Path(root or os.environ.get("KLIPP_ROOT") or Path.cwd()), None)
-    shot = _Shot(mall, profile, info, reframe or ReframeConfig(), overlay)
+    overlay = finish._overlay_used(profile, Path(clip.root or os.environ.get("KLIPP_ROOT") or Path.cwd()), None)
+    shot = _Shot(mall, profile, info, clip.reframe or ReframeConfig(), overlay)
     found = timemap.silences(raw) if profile.cut_silence and info["has_audio"] else []
-    plan = timeline(Raw(info["duration"], info["fps"], found, profile.cut_fillers), words, payoff_s, mall)
+    plan = timeline(Raw(info["duration"], info["fps"], found, profile.cut_fillers), words, clip.payoff_s, mall)
     out.parent.mkdir(parents=True, exist_ok=True)
     run([need("ffmpeg"), "-y", "-v", "error", *_inputs(raw, plan, overlay),
          "-filter_complex", _build_filter(shot, plan, words, headline), "-map", "[vout]",
-         *finish._output_args(info["has_audio"], encoder, 1.0), "-movflags", "+faststart", str(out)])
+         *finish._output_args(info["has_audio"], clip.encoder, 1.0), "-movflags", "+faststart", str(out)])
     return {
         "source": str(raw),
         "file": str(out),
@@ -505,10 +518,9 @@ def render_clip(raw: Path, out: Path, mall: Mall, *, words: list[dict], payoff_s
 
 def render(raw: Path, out: Path, mall: Mall, **clip) -> Path:
     """Gör ett färdigt 9:16-klipp av råklippet i mallens format och ge filen:
-    render(raw, out, mall, *, words, payoff_s, headline, profile). words: ord med tider ({word, start, end})
-    från råklippets start. payoff_s: payoffens tid i råklippet, eller None. Samma argument som render_clip,
-    också root, reframe och encoder."""
-    render_clip(raw, out, mall, **clip)
+    render(raw, out, mall, *, words, payoff_s, headline, profile). Nyckelorden är fälten i Clip, så root,
+    reframe och encoder går också att ge."""
+    render_clip(raw, out, mall, Clip(**clip))
     return out
 
 
@@ -523,8 +535,8 @@ class _Run:
     vod_id: str
     profile: Profile
     settings: Settings
-    log: ClipLog
-    game: str | None
+    log: ClipLog | None = None  # None: klipploggen i projektmappen, samma som efterlikna.run öppnar
+    game: str | None = None  # spelets namn, till captionens hashtag
 
 
 def _title(src: Path, pick: dict, job: _Run) -> str:
@@ -580,10 +592,10 @@ def _finish_one(src: Path, pick: dict, job: _Run) -> dict:
     # Ordfilen finns när appen skar råklippet utan undertext. hook är payoffen ur Claudes val, om den finns.
     data = load_words(src, src) or {}
     payoff = data.get("hook")
-    manifest = render_clip(
-        src, out, job.mall, words=data.get("words", []), payoff_s=payoff[0] if payoff else None,
-        headline=headline_text(pick), profile=job.profile, root=job.settings.root,
-        reframe=ReframeConfig(**data["reframe"]) if data else None, encoder=job.settings.encoder)
+    manifest = render_clip(src, out, job.mall, Clip(
+        words=data.get("words", []), payoff_s=payoff[0] if payoff else None, headline=headline_text(pick),
+        profile=job.profile, root=job.settings.root, reframe=ReframeConfig(**data["reframe"]) if data else None,
+        encoder=job.settings.encoder))
     caption = build_caption(title, job.profile, job.game)
     out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
     problems, warnings = check_clip(probe(out), manifest, job.profile, caption, pick.get("format"), None)
@@ -594,17 +606,19 @@ def _finish_one(src: Path, pick: dict, job: _Run) -> dict:
             "warnings": warnings}
 
 
-def make_finish(mall: Mall, vod_id: str, profile: Profile, settings: Settings, log: ClipLog | None = None, *,
-                game: str | None = None) -> Callable[[str], list[dict]]:
+def make_finish(mall: Mall, vod_id: str, profile: Profile, settings: Settings, **run) -> Callable[[str], list[dict]]:
     """Funktionen som skickas som finish= till campaign.efterlikna.run (efterlikna.Finish): den tar körningens
     mapp under out/<VOD>/ och ger ett resultat per råklipp, som workflow.finish_vod.
+    make_finish(mall, vod_id, profile, settings, *, log=None, game=None): skicka samma log och game som till
+    efterlikna.run.
 
     Varje clip_NN_*.mp4 renderas i mallens format till klara/, får sin caption, går igenom regelkontrollen och
-    läggs i klipploggen, där det väntar i Att granska. Skicka samma log som till efterlikna.run. Ingen
-    bildgranskning körs, och ett klipp som redan finns i klipploggen görs inte om."""
+    läggs i klipploggen, där det väntar i Att granska. Ingen bildgranskning körs, och ett klipp som redan finns
+    i klipploggen görs inte om."""
+    base = _Run(mall, vod_id, profile, settings, **run)
 
     def finish_in_format(subdir: str) -> list[dict]:
-        job = _Run(mall, vod_id, profile, settings, log or ClipLog(settings.data_dir / "klipp.db"), game)
+        job = replace(base, log=base.log or ClipLog(settings.data_dir / "klipp.db"))
         _, files, picks = _raw_clips(vod_id, settings, subdir)
         results = []
         for src in files:
