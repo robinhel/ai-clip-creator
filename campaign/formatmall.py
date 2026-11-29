@@ -8,7 +8,7 @@ measure_url laddar ner en video från Content Rewards CDN, mäter den och radera
 laddas ner, och bara siffrorna blir kvar.
 
 Tal som betyder att delen saknas: hook.seconds 0 är ingen hook-text, och captions.words_per_chunk 0
-är ingen undertext. captions.size_px är versalhöjden vid 1080 px bredd, som measure.py mäter den
+är ingen undertext. hook.seconds lika med length_s[1] betyder att hooken står kvar hela klippet. captions.size_px är versalhöjden vid 1080 px bredd, som measure.py mäter den
 (approx_cap_height_px_at_1080w). Det är inte typsnittets storlek: ett typsnitt på 64 px mäts till cirka 45.
 """
 
@@ -34,6 +34,7 @@ NAME = re.compile(r"[a-z0-9_-]+")
 MISSING = object()
 
 COLD_OPEN_S = 3.0  # ett typiskt första klipp före detta är en cold open
+WHOLE_CLIP = 0.9  # en hook som syns minst så stor del av klippet står kvar hela klippet
 TITLE_HOLD_S = 5.0  # text som hålls så här länge är en rubrik som står still, inte undertext som följer talet
 APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
 APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
@@ -169,10 +170,16 @@ def _common(values: list, default):
     return Counter(values).most_common(1)[0][0] if values else default
 
 
+def _starts_cold(measure: dict) -> bool:
+    """cold_open i mätningen (sett i bildrutorna) om det finns. Annars: första klippet kommer tidigt."""
+    if measure.get("cold_open") is not None:
+        return bool(measure["cold_open"])
+    cut = measure.get("first_cut_s")
+    return cut is not None and cut <= COLD_OPEN_S
+
+
 def _cold_open(measures: list[dict]) -> bool:
-    """Det typiska klippet har sitt första klipp tidigt. Ett klipp utan klipp räknas som sent."""
-    first = [m.get("first_cut_s") for m in measures]
-    return statistics.median(math.inf if cut is None else cut for cut in first) <= COLD_OPEN_S
+    return _most([m for m in measures if _starts_cold(m)], measures)
 
 
 def _layout(measures: list[dict]) -> str:
@@ -201,13 +208,23 @@ def _hook_seconds(measure: dict) -> float | None:
     return APP_HOOK["seconds"] if measure.get("hook_text") else None
 
 
+def _whole_clip(measure: dict) -> bool:
+    """Hooken står kvar (nästan) hela klippet."""
+    length = measure.get("length_s")
+    return bool(length) and _hook_seconds(measure) >= WHOLE_CLIP * length
+
+
 def _hook(measures: list[dict]) -> dict:
     own = [m for m in measures if _hook_seconds(m) is not None]
     if not _most(own, measures):
         return dict(NO_HOOK)
     position = _common(_values(own, "hook_position"), APP_HOOK["position"])
+    if _most([m for m in own if _whole_clip(m)], own):
+        seconds = math.ceil(max(_values(measures, "length_s")))  # samma tal som length_s[1]: hela klippet
+    else:
+        seconds = round(statistics.median(_hook_seconds(m) for m in own), 1)
     return {
-        "seconds": round(statistics.median(_hook_seconds(m) for m in own), 1),
+        "seconds": seconds,
         "position": "top" if position == "top" else "middle",  # kontraktet har bara top och middle
         "max_words": max(_values(own, "hook_words"), default=APP_HOOK["max_words"]),
         "style": APP_HOOK["style"],  # sans eller serif går inte att mäta: rätta för hand efter bildrutorna
@@ -237,8 +254,8 @@ def _zoom(measures: list[dict]) -> dict:
 def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     """En mall ur mätningarna av klippen i ett format. measures har fälten från campaign.formatprov.pick.
     Fälten efter de åtta första (hook_seconds, hook_words, hook_position, caption_caps, caption_size_px) får
-    saknas. Det får också tre fält som pick inte ger än: caption_hold_s (hold_median_s i measures.json),
-    punch_zoom (zoomens skala i klipp som zoomar in) och layout (bildläget, sett i bildrutorna).
+    saknas. Det får också fyra fält som pick inte ger än: caption_hold_s (hold_median_s i measures.json),
+    punch_zoom (zoomens skala i klipp som zoomar in), och layout och cold_open (sedda i bildrutorna).
     En del finns i mallen när fler än hälften av klippen har den. Undertext som hålls minst TITLE_HOLD_S
     sekunder räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från."""
     _path(name, REPO)  # samma krav på namnet som när mallen sparas
