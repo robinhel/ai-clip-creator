@@ -8,22 +8,12 @@ igen tills betyget är högt. Ingen video laddas ner och inget AI-anrop görs.
 
 from __future__ import annotations
 
-import json
-import os
-import shutil
 import statistics
-import subprocess
-import sys
-import tempfile
 from pathlib import Path
 
+from . import taste
 from .formatmall import Mall, title_as_hook
 
-MEASURE = Path(__file__).resolve().parent / "vendor" / "reverse_video" / "measure.py"
-TIMEOUT_S = 3600
-WHISPER_MODEL = "small"  # samma standard som local_whisper_model i dev
-HOOK_S = 3.0  # text på bilden före så här många sekunder räknas som hook-text
-HOOK_KINDS = ("title", "caption", "text")
 OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan vara en hook
 HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
 # Hookens rader: minst så stor del av den största radens höjd, och högst så många radhöjder från nästa rad
@@ -49,20 +39,6 @@ HOOK_SECONDS_SHARE = HOOK_WORDS_SHARE = 0.25
 CAPTION_SHARES = {"words": 0.6, "caps": 0.2, "size": 0.2}
 
 
-def _position(y_pct: float | None) -> str | None:
-    if y_pct is None:
-        return None
-    return "top" if y_pct < 40 else "middle" if y_pct < 60 else "bottom"
-
-
-def _hook_text(events: list[dict]) -> bool:
-    return any(e.get("kind") in HOOK_KINDS and e.get("start", HOOK_S) < HOOK_S for e in events)
-
-
-def _has_face(faces: dict | None) -> bool | None:
-    return None if faces is None else faces.get("on_screen_pct", 0) >= 10
-
-
 def _centre(event: dict) -> float:
     return (event["box"]["y0"] + event["box"]["y1"]) / 2
 
@@ -82,7 +58,7 @@ def _rows(events: list[dict]) -> list[list[dict]]:
 
 def _hook_events(events: list[dict]) -> list[dict]:
     """Text som inte är undertext och börjar före 3 s."""
-    return [e for e in events if e.get("kind") in OWN_KINDS and e.get("start", HOOK_S) < HOOK_S]
+    return [e for e in events if e.get("kind") in OWN_KINDS and e.get("start", taste.HOOK_S) < taste.HOOK_S]
 
 
 def _row_words(row: list[dict]) -> int:
@@ -131,7 +107,7 @@ def _own_hook(events: list[dict]) -> dict:
     shown = [event for row in rows for event in row]
     return {
         "hook_seconds": round(max(e["end"] for e in shown) - min(e["start"] for e in shown), 2),
-        "hook_position": _position(statistics.mean(_centre(row[0]) for row in rows) * 100),
+        "hook_position": taste._position(statistics.mean(_centre(row[0]) for row in rows) * 100),
         "hook_words": sum(_row_words(row) for row in rows),
     }
 
@@ -141,71 +117,30 @@ def _caps(all_caps_pct: float | None) -> bool | None:
 
 
 def pick(raw: dict) -> dict:
-    """Urvalet ur measures.json: samma fält som campaign/taste.py sparar per klipp, och efter dem hooken
-    som egen text (hook_seconds, hook_position, hook_words), om undertexten är i versaler, dess
-    versalhöjd i pixlar vid 1080 bredd och hur länge en bit undertext hålls (caption_hold_s, medianen).
-    Samma fältnamn som i campaign/formatmall.py (del F)."""
-    shots = raw.get("shots") or {}
+    """Urvalet ur measures.json: fälten som campaign/taste.py sparar per klipp, och efter dem hooken som
+    egen text (hook_seconds, hook_position, hook_words), om undertexten är i versaler, dess versalhöjd i
+    pixlar vid 1080 bredd och hur länge en bit undertext hålls (caption_hold_s, medianen)."""
     captions = (raw.get("text") or {}).get("captions") or {}
-    events = raw.get("text_events") or []
     return {
-        "length_s": (raw.get("format") or {}).get("duration"),
-        "first_cut_s": shots.get("first_cut_at"),
-        "cuts_per_min": shots.get("cuts_per_min"),
-        "caption_words": captions.get("words_per_caption_median"),
-        "caption_position": _position(captions.get("y_centre_pct")),
-        "hook_text": _hook_text(events),
-        "has_face": _has_face(raw.get("faces")),
-        "words_per_min": (raw.get("speech") or {}).get("wpm_overall"),
-        **_own_hook(events),
+        **taste.pick(raw),
+        **_own_hook(raw.get("text_events") or []),
         "caption_caps": _caps(captions.get("all_caps_pct")),
         "caption_size_px": captions.get("approx_cap_height_px_at_1080w"),
         "caption_hold_s": captions.get("hold_median_s"),
     }
 
 
-def _prepare(video: Path, workdir: Path) -> None:
-    """Lägg videon som video.mp4 med en liten meta.json i arbetsmappen, som measure.py vill ha den."""
-    try:
-        os.link(video, workdir / "video.mp4")
-    except OSError:  # annan disk eller ett filsystem utan hårda länkar
-        shutil.copy2(video, workdir / "video.mp4")
-    meta = {"source": str(video), "platform": "file", "title": video.stem}
-    (workdir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-
-
-def _run(workdir: Path, model: str) -> subprocess.CompletedProcess:
-    """Kör measure.py på arbetsmappen. Kastar RuntimeError vid tidsgräns eller när den inte startar."""
-    cmd = [sys.executable, "-I", str(MEASURE), str(workdir), "--stems", "off", "--model", model]
-    try:
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=TIMEOUT_S)
-    except subprocess.TimeoutExpired as error:
-        raise RuntimeError(f"measure.py gick över tidsgränsen {TIMEOUT_S} s och stoppades.") from error
-    except OSError as error:
-        raise RuntimeError(f"measure.py gick inte att starta: {error}") from error
-
-
-def _read(workdir: Path, result: subprocess.CompletedProcess) -> dict:
-    """measures.json som measure.py skrev. Kastar RuntimeError när körningen misslyckades."""
-    raw = workdir / "measures.json"
-    if result.returncode or not raw.exists():
-        raise RuntimeError(f"measure.py misslyckades: {(result.stderr or result.stdout)[-600:]}")
-    try:
-        return json.loads(raw.read_text(encoding="utf-8"))
-    except ValueError as error:
-        raise RuntimeError(f"measures.json gick inte att läsa: {error}") from error
-
-
-def measure(video: Path | str, model: str = WHISPER_MODEL) -> dict:
-    """Mät en lokal video med measure.py (utan stems). Arbetsmappen raderas efteråt.
-    Kastar RuntimeError när videon saknas, mätningen går över tidsgränsen eller misslyckas."""
-    video = Path(video).resolve()
+def measure(video: Path | str) -> dict:
+    """Mät en lokal video med measure.py, som campaign.taste.measure kör den (utan stems, och arbetsmappen
+    raderas efteråt), och behåll fälten i pick. Kastar RuntimeError när videon saknas eller mätningen
+    inte går."""
+    video = Path(video)
     if not video.is_file():
         raise RuntimeError(f"Videon finns inte: {video}")
-    with tempfile.TemporaryDirectory(prefix="formatprov-") as tmp:
-        workdir = Path(tmp)
-        _prepare(video, workdir)
-        return pick(_read(workdir, _run(workdir, model)))
+    try:
+        return taste.measure(video, picker=pick)
+    except (OSError, ValueError) as error:
+        raise RuntimeError(f"measure.py gick inte att köra på {video.name}: {error}") from error
 
 
 def _mall_hook(mall: Mall) -> dict | None:
