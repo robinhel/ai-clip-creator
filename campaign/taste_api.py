@@ -5,6 +5,10 @@ campaign/viral.py och campaign/taste.py importeras inne i funktionerna.
 
 En egen länk och analysen tar minuter (nedladdning, measure.py, whisper) och körs som bakgrundsjobb: svaret är 202,
 och GET /taste visar running och error tills jobbet är klart. Ett jobb per kampanj i taget; läget finns bara i minnet.
+
+Efterlikna i ett format (POST /efterlikna) är samma slags bakgrundsjobb: de mest visade virala momenten i VOD:en
+görs om till egna klipp i en formatmall (campaign/formatrender.py). GET /taste visar hur det gick under
+"efterlikna", och GET /formats ger mallarna att välja bland. Klippen väntar sedan i Att granska; inget postas.
 """
 
 from __future__ import annotations
@@ -30,11 +34,19 @@ log = logging.getLogger(__name__)
 JOBS: dict[str, dict] = {}  # kampanjens namn -> {"running": bool, "error": str | None}
 _jobs_lock = threading.Lock()
 IDLE = {"running": False, "error": None}
+# kampanjens namn -> det senaste efterlikna-jobbet: vod_id, format, state (running | done | error), made och uncut
+EFTERLIKNA: dict[str, dict] = {}
 
 
 class ViralLink(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     views: int | None = Field(default=None, ge=0)
+
+
+class Efterlikna(BaseModel):
+    vod_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")  # mappens namn i work/: ett Twitch-id eller en egen fil
+    format: str = Field(min_length=1, max_length=80)  # namnet på en mall i format/
+    max: int = Field(default=5, ge=1, le=20)  # högst så många klipp, flest visningar först
 
 
 def _load(profile_id: str, settings: Settings) -> Profile:
@@ -54,7 +66,7 @@ def _state(profile: Profile, settings: Settings) -> dict:
     from . import taste
 
     return {**_data(profile), "text": taste.taste_text(profile, settings.data_dir),
-            **JOBS.get(profile.name, IDLE)}
+            **JOBS.get(profile.name, IDLE), "efterlikna": EFTERLIKNA.get(profile.name)}
 
 
 def _start(profile: Profile, tasks: BackgroundTasks, work: Callable[[], object]) -> dict:
@@ -133,3 +145,87 @@ def analyse_taste(profile_id: str, tasks: BackgroundTasks, settings: Settings = 
     if not brain.available:
         raise HTTPException(400, "The Claude key is missing. Add it under Settings, then analyse again.")
     return _start(profile, tasks, lambda: taste.analyse(profile, brain=brain))
+
+
+# ---------- efterlikna i ett format ----------
+
+
+def _mall(name: str):
+    """Mallen i format/<name>.yaml. 400 med formaten som finns när den saknas."""
+    from . import formatmall
+
+    try:
+        return formatmall.load(name)
+    except ValueError:
+        names = ", ".join(mall.name for mall in formatmall.all_malls()) or "none"
+        raise HTTPException(400, f"There is no format named {name!r}. The formats are: {names}.") from None
+
+
+def _vod_problem(vod_id: str, settings: Settings) -> str | None:
+    """Det som saknas för att efterlikna ur VOD:en, annars None."""
+    folder = settings.work_dir / vod_id
+    needs = {f"{vod_id}.mp4": "Download the VOD first.", "transcript.json": "Transcribe the VOD first.",
+             "viral/facit.yaml": f"Run first: python -m campaign viral vod {vod_id} <sources>"}
+    for name, fix in needs.items():
+        if not (folder / name).is_file():
+            return f"work/{vod_id}/{name} is missing. {fix}"
+    return None
+
+
+def _efterlikna(status: dict, job, run: Callable[[Callable], object], finish: Callable[[str], list[dict]]) -> None:
+    """Kör efterlikna och skriv hur det gick i status. run får finish-steget, som också räknar klippen."""
+
+    def counted(subdir: str) -> list[dict]:
+        results = finish(subdir)
+        status["made"] = sum("id" in result for result in results)  # övriga hoppades över och finns inte i loggen
+        return results
+
+    try:
+        run(counted)
+        status["state"] = "done"
+    except SystemExit as stop:  # efterlikna stannar så, med en text, till exempel när VOD:en saknas
+        raise RuntimeError(str(stop.code)) from None
+    finally:
+        status["uncut"] = job.uncut
+        if status["state"] != "done":
+            status["state"] = "error"
+
+
+@router.get("/profiles/{profile_id}/formats", summary="The viral formats, and whether the campaign allows each one")
+def list_formats(profile_id: str, settings: Settings = Depends(get_settings)) -> list[dict]:
+    from . import formatmall, formatrender
+
+    profile = _load(profile_id, settings)
+    return [{"name": mall.name, "title": mall.title, "blocked": formatrender.blocked(mall, profile) is not None}
+            for mall in formatmall.all_malls()]
+
+
+@router.post("/profiles/{profile_id}/efterlikna", status_code=202,
+             summary="Make own clips of the VOD's viral moments in a viral format",
+             dependencies=[Depends(verify_api_key)])
+def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
+                     settings: Settings = Depends(get_settings)) -> dict:
+    from . import efterlikna, formatrender
+    from .cliplog import ClipLog
+
+    profile = _load(profile_id, settings)
+    mall = _mall(body.format)
+    if formatrender.blocked(mall, profile):
+        raise HTTPException(400, f"The format {mall.name} needs a headline, and this campaign does not allow one. "
+                                 "Pick another format.")
+    problem = _vod_problem(body.vod_id, settings)
+    if problem:
+        raise HTTPException(400, problem)
+    clips = ClipLog(settings.data_dir / "klipp.db")
+    job = formatrender.Run(body.vod_id, profile, settings, clips)
+    cut, finish = formatrender.make_cut(mall, job), formatrender.make_finish(mall, job)
+    brain = Brain(settings, budget_from_settings(settings))  # utan nyckel blir en replik ur transkriptet titeln
+    status = {"vod_id": body.vod_id, "format": mall.name, "state": "running", "made": 0, "uncut": 0}
+
+    def run(counted: Callable) -> object:
+        return efterlikna.run(body.vod_id, profile, settings, log=clips, brain=brain, max_n=body.max,
+                              cut=cut, finish=counted)
+
+    started = _start(profile, tasks, lambda: _efterlikna(status, job, run, finish))
+    EFTERLIKNA[profile.name] = status  # efter _start: ett nekat jobb (409) skriver inte över det som körs
+    return started

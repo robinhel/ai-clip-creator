@@ -7,6 +7,7 @@ fixturen `steps` (raising=False), med samma kontrakt: blocked(mall, profile) ger
 
 from __future__ import annotations
 
+from copy import deepcopy
 from types import SimpleNamespace
 
 import pytest
@@ -39,7 +40,7 @@ def steps(settings, vod, monkeypatch) -> SimpleNamespace:
 
     def run(vod_id, profile, settings, **how) -> int:
         seen.run = {"vod_id": vod_id, "profile": profile.name, **how}
-        seen.during = taste_api.get_taste(profile.name, settings)
+        seen.during = deepcopy(taste_api.get_taste(profile.name, settings))  # läget just nu, inte en referens
         if seen.stop:
             raise seen.stop
         object.__setattr__(seen.cut[1], "uncut", seen.uncut)  # som make_cut räknar valen som inte gick att skära

@@ -64,6 +64,7 @@ def client(settings, fake, monkeypatch) -> TestClient:
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     monkeypatch.delenv("CLIPSMITH_API_KEY", raising=False)
     monkeypatch.setattr(taste_api, "JOBS", {}, raising=False)
+    monkeypatch.setattr(taste_api, "EFTERLIKNA", {}, raising=False)
     app = FastAPI()
     app.include_router(profiles_api.router)
     app.dependency_overrides[api.get_settings] = lambda: settings
