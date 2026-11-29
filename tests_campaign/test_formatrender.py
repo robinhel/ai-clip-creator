@@ -728,7 +728,10 @@ def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(s
 def test_make_cut_removes_a_broken_raw_clip_and_cuts_the_next(settings: Settings, vod: Path) -> None:
     profile = _timmy(settings)
     _work(settings, vod)
-    picks = [_pick(50.0, "After the end"), _pick(2.0, "No way he did that")]  # VOD:en är 12 s: första valet är tomt
+    no_times = ClipPick(include=True, start_offset_s=None, end_offset_s=None, title="No times")
+    # VOD:en är 12 s: det första valet är tomt. Det tredje saknar tider.
+    picks = [_pick(50.0, "After the end"), _pick(2.0, "No way he did that"),
+             PickResult(candidate=CandidateMoment(0.0, 1.0, ["viral"], []), pick=no_times)]
     clip_dir = settings.out_dir / "123" / SUBDIR
     clip_dir.mkdir(parents=True)
     save_picks(picks, clip_dir / "picks.json")
@@ -739,7 +742,7 @@ def test_make_cut_removes_a_broken_raw_clip_and_cuts_the_next(settings: Settings
     # det tomma råklippet och dess ordfil finns inte kvar
     left = sorted(file.name for file in clip_dir.glob("clip_*"))
     assert left == ["clip_02_no_way_he_did_that.mp4", "clip_02_no_way_he_did_that.words.json"]
-    assert job.uncut == 1  # efterlikna.run får inget resultat från cut=, så här står hur många val som föll bort
+    assert job.uncut == 2  # efterlikna.run får inget resultat från cut=, så här står hur många val som föll bort
     result, = formatrender.make_finish(_mall(layout="stacked"), job)(SUBDIR)
     assert (result["file"], result["problems"]) == ("clip_02_no_way_he_did_that.mp4", [])
 
