@@ -1,0 +1,172 @@
+"""Efterlikna i ett format från appen: listan med format, starten som bakgrundsjobb och läget efteråt.
+efterlikna.run och formatrenders steg är låtsasfunktioner här, så inget klipps och inget går mot nätet eller Claude.
+
+formatrender.blocked och Run.uncut kommer i en senare ändring av formatrender. Tills den finns läggs de dit av
+fixturen `steps` (raising=False), med samma kontrakt: blocked(mall, profile) ger ett skäl eller None, och uncut
+är antalet val som inte gick att skära."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from campaign import efterlikna, formatmall, formatrender, taste_api
+
+from .test_viral_api import BASE, client, fake  # noqa: F401  (fixtures)
+
+VOD = "123456789"
+FORMAT = "rubrik-over-bilden"  # en av mallarna i format/
+MADE = [{"id": 1, "file": "clip_01_a.mp4", "problems": []},
+        {"id": 2, "file": "clip_02_b.mp4", "problems": ["The caption lacks the hashtag."]},
+        {"file": "clip_03_c.mp4", "skipped": "already in the clip log"}]
+
+
+@pytest.fixture
+def vod(settings) -> None:
+    """VOD:en finns på disken, med transkript och virala moment."""
+    folder = settings.work_dir / VOD
+    (folder / "viral").mkdir(parents=True)
+    for name in (f"{VOD}.mp4", "transcript.json", "viral/facit.yaml"):
+        (folder / name).write_text("", encoding="utf-8")
+
+
+@pytest.fixture
+def steps(settings, vod, monkeypatch) -> SimpleNamespace:
+    """Låtsas-efterlikna. `run` är det efterlikna.run fick, `cut` och `finish` mallen och körningen som stegen
+    byggdes med, och `during` appens läge medan jobbet körs. `uncut`, `blocked` och `stop` styr hur det går."""
+    seen = SimpleNamespace(run=None, cut=None, finish=None, during=None, uncut=1, blocked=None, stop=None)
+
+    def run(vod_id, profile, settings, **how) -> int:
+        seen.run = {"vod_id": vod_id, "profile": profile.name, **how}
+        seen.during = taste_api.get_taste(profile.name, settings)
+        if seen.stop:
+            raise seen.stop
+        object.__setattr__(seen.cut[1], "uncut", seen.uncut)  # som make_cut räknar valen som inte gick att skära
+        how["finish"]("123456789/efterlikna")
+        return 0
+
+    def make_cut(mall, job):
+        seen.cut = (mall, job)
+        return "cut"
+
+    def make_finish(mall, job):
+        seen.finish = (mall, job)
+        return lambda subdir: MADE
+
+    monkeypatch.setattr(efterlikna, "run", run)
+    monkeypatch.setattr(formatrender, "make_cut", make_cut)
+    monkeypatch.setattr(formatrender, "make_finish", make_finish)
+    monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: seen.blocked, raising=False)
+    monkeypatch.setattr(formatrender.Run, "uncut", 0, raising=False)
+    return seen
+
+
+def start(client, **body):  # noqa: F811
+    return client.post(f"{BASE}/efterlikna", json={"vod_id": VOD, "format": FORMAT, **body})
+
+
+def test_the_formats_are_listed_for_the_campaign(client, steps) -> None:  # noqa: F811
+    steps.blocked = "Kampanjen tillåter ingen rubrik."
+    formats = client.get(f"{BASE}/formats").json()
+    assert [f["name"] for f in formats] == [mall.name for mall in formatmall.all_malls()]
+    assert FORMAT in [f["name"] for f in formats]
+    assert all(f["title"] and f["blocked"] is True for f in formats)
+
+    steps.blocked = None
+    assert [f["blocked"] for f in client.get(f"{BASE}/formats").json()] == [False] * len(formats)
+
+
+def test_start_runs_efterlikna_in_the_format_as_a_background_job(client, steps) -> None:  # noqa: F811
+    response = start(client)
+    assert response.status_code == 202 and response.json()["running"] is True
+
+    run = steps.run
+    assert (run["vod_id"], run["profile"], run["max_n"], run["cut"]) == (VOD, "skiimasktimmy", 5, "cut")
+    assert run["brain"] is not None and "dry_run" not in run
+    for mall, job in (steps.cut, steps.finish):
+        assert mall == formatmall.load(FORMAT)
+        assert (job.vod_id, job.profile.name) == (VOD, "skiimasktimmy")
+        assert job.log is run["log"]  # klippen hamnar i samma klipplogg som efterlikna.run skriver förebilden i
+
+
+def test_the_status_says_running_and_then_done_with_made_and_uncut(client, steps) -> None:  # noqa: F811
+    assert client.get(f"{BASE}/taste").json()["efterlikna"] is None  # inget jobb har körts
+    start(client)
+
+    during = steps.during
+    assert during["running"] is True
+    assert during["efterlikna"] == {"vod_id": VOD, "format": FORMAT, "state": "running", "made": 0, "uncut": 0}
+    after = client.get(f"{BASE}/taste").json()
+    assert (after["running"], after["error"]) == (False, None)
+    # två av tre råklipp blev klipp i klipploggen, och ett val gick inte att skära
+    assert after["efterlikna"] == {"vod_id": VOD, "format": FORMAT, "state": "done", "made": 2, "uncut": 1}
+
+
+def test_max_clips_is_passed_on_and_must_be_at_least_one(client, steps) -> None:  # noqa: F811
+    assert start(client, max=2).status_code == 202
+    assert steps.run["max_n"] == 2
+    steps.run = None
+    assert start(client, max=0).status_code == 422
+    assert steps.run is None
+
+
+def test_a_second_start_while_a_job_runs_is_409(client, steps) -> None:  # noqa: F811
+    taste_api.JOBS["skiimasktimmy"] = {"running": True, "error": None}
+    response = start(client)
+    assert response.status_code == 409 and "already running" in response.json()["detail"]
+    assert steps.run is None
+
+
+@pytest.mark.parametrize("name", ["finns-inte", "../hemlig"])
+def test_an_unknown_format_is_400_and_lists_the_formats(client, steps, name) -> None:  # noqa: F811
+    response = start(client, format=name)
+    assert response.status_code == 400
+    detail = response.json()["detail"]
+    assert name in detail
+    for mall in formatmall.all_malls():
+        assert mall.name in detail
+    assert steps.run is None and taste_api.JOBS == {}
+
+
+def test_a_blocked_format_is_400_before_the_job_starts(client, steps) -> None:  # noqa: F811
+    steps.blocked = "Mallen kräver en rubrik, och kampanjen tillåter ingen."
+    response = start(client)
+    assert response.status_code == 400
+    assert FORMAT in response.json()["detail"] and "headline" in response.json()["detail"]
+    assert steps.run is None and taste_api.JOBS == {}
+    assert client.get(f"{BASE}/taste").json()["efterlikna"] is None
+
+
+@pytest.mark.parametrize("missing", ["viral/facit.yaml", "transcript.json", f"{VOD}.mp4"])
+def test_a_vod_that_is_not_ready_is_400_and_starts_no_job(client, steps, settings, missing) -> None:  # noqa: F811
+    (settings.work_dir / VOD / missing).unlink()
+    response = start(client)
+    assert response.status_code == 400 and missing.split("/")[-1] in response.json()["detail"]
+    assert steps.run is None and taste_api.JOBS == {}
+
+
+@pytest.mark.parametrize("vod_id", ["", "../123", "a b", "1" * 81])
+def test_a_vod_id_that_is_not_a_plain_name_is_refused(client, steps, vod_id) -> None:  # noqa: F811
+    assert start(client, vod_id=vod_id).status_code == 422
+    assert steps.run is None
+
+
+@pytest.mark.parametrize("stop", [SystemExit("work/123456789/transcript.json saknas."), RuntimeError("ffmpeg dog")])
+def test_a_job_that_stops_is_an_error_and_not_left_running(client, steps, stop) -> None:  # noqa: F811
+    steps.stop = stop
+    assert start(client).status_code == 202
+    after = client.get(f"{BASE}/taste").json()
+    assert after["running"] is False and str(stop) in after["error"]
+    assert after["efterlikna"] == {"vod_id": VOD, "format": FORMAT, "state": "error", "made": 0, "uncut": 0}
+    assert start(client, max=1).status_code == 202  # ett nytt jobb får starta efter felet
+
+
+def test_starting_needs_the_api_key_and_the_campaign(client, steps, monkeypatch) -> None:  # noqa: F811
+    assert client.post("/campaign/profiles/finns_inte/efterlikna",
+                       json={"vod_id": VOD, "format": FORMAT}).status_code == 404
+    assert client.get("/campaign/profiles/finns_inte/formats").status_code == 404
+    monkeypatch.setenv("CLIPSMITH_API_KEY", "nyckel")
+    assert start(client).status_code == 401
+    assert client.get(f"{BASE}/formats").status_code == 200
+    assert steps.run is None

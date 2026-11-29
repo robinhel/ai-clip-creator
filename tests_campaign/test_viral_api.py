@@ -78,7 +78,7 @@ LINK = "https://www.tiktok.com/@a/video/1"
 
 
 TEXT = "Viral clips taste: open on the payoff."
-IDLE = {"taste": TASTE, "clips": [CLIP], "text": TEXT, "running": False, "error": None}
+IDLE = {"taste": TASTE, "clips": [CLIP], "text": TEXT, "running": False, "error": None, "efterlikna": None}
 
 
 def test_get_taste_gives_the_taste_the_clips_the_text_and_the_job(client, fake) -> None:
