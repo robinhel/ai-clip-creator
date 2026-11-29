@@ -14,6 +14,7 @@ import pytest
 from campaign import efterlikna, formatmall, formatrender, taste_api
 
 from .test_viral_api import BASE, client, fake  # noqa: F401  (fixtures)
+from .test_viralformat import broken_mall  # noqa: F401  (fixture)
 
 VOD = "123456789"
 FORMAT = "rubrik-over-bilden"  # en av mallarna i format/
@@ -153,6 +154,12 @@ def test_an_unknown_format_is_400_and_lists_the_formats(client, steps, name) -> 
     for mall in formatmall.all_malls():
         assert mall.name in detail
     assert steps.run is None and taste_api.JOBS == {}
+
+
+def test_an_unknown_format_is_400_also_when_another_mall_is_broken(client, steps, broken_mall) -> None:  # noqa: F811
+    response = start(client, format="finns-inte")
+    assert response.status_code == 400  # inte 500 från den trasiga mallen
+    assert FORMAT in response.json()["detail"]
 
 
 def test_a_blocked_format_is_400_before_the_job_starts(client, steps) -> None:  # noqa: F811

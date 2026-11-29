@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from campaign import cli, efterlikna, formatmall, formatrender
+from campaign import cli, editor, efterlikna, formatmall, formatrender
 from campaign.cliplog import ClipLog
 
 from .conftest import needs_subtitles
@@ -318,17 +318,40 @@ def test_a_clip_in_the_api_says_its_format(client, settings) -> None:  # noqa: F
 # ---------- en ny version ärver formatets namn ----------
 
 
+# ---------- ett formatklipp kan inte redigeras än ----------
+# Editorn och Ny version renderar om klippet med finish_clip, som inte kan formatet: klippet skulle tappa det.
+
+NOT_YET = "A clip made in a viral format cannot be edited yet."
+
+
+@pytest.mark.parametrize("status", ["renderad", "underkand", "godkand", "nekad"])
+def test_a_format_clip_cannot_be_edited(tmp_path, status: str) -> None:
+    raw = tmp_path / "clip_01_a.mp4"
+    raw.write_bytes(b"mp4")  # råklippet finns: det är formatet som stoppar
+
+    assert editor.why_not({"status": status, "viral_format": "payoff-first"}, raw) == NOT_YET
+
+
+@pytest.mark.parametrize("no_format", [None, "", "  "])
+def test_a_clip_without_a_format_can_still_be_edited(tmp_path, no_format) -> None:
+    raw = tmp_path / "clip_01_a.mp4"
+    raw.write_bytes(b"mp4")
+
+    assert editor.why_not({"status": "renderad", "viral_format": no_format}, raw) is None
+    assert editor.why_not({"status": "renderad"}, raw) is None  # en rad från en äldre klipplogg
+
+
 @needs_subtitles
-def test_a_new_version_inherits_the_formats_name(vclip) -> None:  # noqa: F811
+def test_a_format_clip_gets_no_new_version(vclip) -> None:  # noqa: F811
     api_client, log, clip_id = vclip
     with sqlite3.connect(log.db_path) as db:  # originalet gjordes i ett format
         db.execute("UPDATE clips SET viral_format = 'payoff-first' WHERE id = ?", (clip_id,))
+    clips = len(log.list())
 
-    answer = _make(api_client, clip_id, start_cut_s=1.2)
+    answer = _make(api_client, clip_id, start_cut_s=1.2)  # utan formatet ger samma anrop en version (201)
 
-    assert answer.status_code == 201, answer.text
-    version = log.get(answer.json()["id"])
-    assert (version["version_of"], version["viral_format"]) == (clip_id, "payoff-first")
+    assert (answer.status_code, answer.json()["detail"]) == (400, NOT_YET)
+    assert len(log.list()) == clips  # ingen version gjordes
 
 
 # ---------- python -m campaign efterlikna --format ----------
@@ -452,3 +475,26 @@ def test_a_format_the_campaign_does_not_allow_stops_with_the_reason(steps, monke
     assert stopped.value.code == reason  # en text: Python skriver den på stderr och avslutar med kod 1
     assert asked == [(FORMAT, "skiimasktimmy")]
     assert steps == {}  # inget klipps
+
+
+@pytest.fixture
+def broken_mall(tmp_path, monkeypatch) -> None:
+    """En av mallarna i format/ går inte att läsa: all_malls kastar då samma fel som för en trasig fil."""
+    folder = tmp_path / formatmall.FOLDER
+    folder.mkdir()
+    (folder / "trasig.yaml").write_text("title: [", encoding="utf-8")
+    real = formatmall.all_malls
+    with pytest.raises(ValueError):
+        real(tmp_path)
+    monkeypatch.setattr(formatmall, "all_malls", lambda *args: real(tmp_path))
+
+
+def test_an_unknown_format_lists_the_names_also_when_another_mall_is_broken(steps, broken_mall) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["efterlikna", "123", "--format", "finns-inte"])
+
+    message = stopped.value.code  # en text och kod 1, inte en traceback från den trasiga mallen
+    assert isinstance(message, str) and "finns-inte" in message
+    names = sorted(path.stem for path in (formatmall.REPO / formatmall.FOLDER).glob("*.yaml"))
+    assert FORMAT in names and ", ".join(names) in message
+
