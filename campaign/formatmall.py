@@ -190,7 +190,7 @@ def _layout(measures: list[dict]) -> str:
     return "stacked" if _most([m for m in measures if m.get("has_face")], measures) else "center"
 
 
-def _title_as_hook(measure: dict) -> dict:
+def title_as_hook(measure: dict) -> dict:
     """measure.py läser en rubrik som står still i bild som undertext som hålls länge (caption_hold_s). Här blir
     den klippets hook, och klippet har ingen undertext. Utan caption_hold_s ändras inget."""
     hold = measure.get("caption_hold_s")
@@ -261,7 +261,7 @@ def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     _path(name, REPO)  # samma krav på namnet som när mallen sparas
     if not measures:
         raise ValueError("En mall behöver minst ett mätt klipp.")
-    measures = [_title_as_hook(m) for m in measures]
+    measures = [title_as_hook(m) for m in measures]
     lengths = _values(measures, "length_s")
     return Mall(
         name=name,

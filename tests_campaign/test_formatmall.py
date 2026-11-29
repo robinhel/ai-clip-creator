@@ -261,6 +261,16 @@ def test_from_measures_when_the_clips_disagree_evenly_the_first_clip_decides() -
     assert (captions["position"], captions["caps"]) == ("bottom", False)
 
 
+def test_title_as_hook_moves_a_standing_title_from_captions_to_the_hook() -> None:
+    """Provloopen (campaign/formatprov.py) kan köra samma regel på ett mätt klipp före jämförelsen med mallen."""
+    standing = _measure(caption_words=6.0, caption_hold_s=22.4, caption_position="top")
+    moved = formatmall.title_as_hook(standing)
+    assert (moved["hook_seconds"], moved["hook_words"], moved["hook_position"]) == (22.4, 6, "top")
+    assert (moved["caption_words"], moved["caption_position"]) == (None, None)
+    spoken = _measure(caption_words=2.0, caption_hold_s=0.5, caption_position="bottom")
+    assert formatmall.title_as_hook(spoken) == spoken
+
+
 def test_from_measures_no_captions_when_most_clips_lack_them() -> None:
     measures = [_measure(caption_words=3.0, caption_position="bottom"), _measure(), _measure()]
     assert formatmall.from_measures("a", measures, []).captions["words_per_chunk"] == 0
