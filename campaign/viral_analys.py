@@ -188,11 +188,19 @@ def _seconds(value: float) -> str:
     return f"{value:.0f} s" if value == int(value) else f"{value:.1f} s".replace(".", ",")
 
 
-def _count(values: list[str]) -> str:
-    counts: dict[str, int] = {}
-    for v in values:
-        counts[v] = counts.get(v, 0) + 1
-    return ", ".join(f"{k} {n}" for k, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+def _count(values: list) -> str:
+    """"topp 4, ingen 1". Listor och annat än text räknas som sin text, så att ett udda svar inte kraschar."""
+    counts = Counter(str(v) for v in values)
+    return ", ".join(f"{k} {n}" for k, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))
+
+
+PLACES = {"topp": "top", "mitt": "middle", "botten": "bottom"}  # bara de här lägena namnges i förslaget
+
+
+def _has_headline(bild: dict) -> bool:
+    """Klippet har en rubrik: en icke-tom text och ett läge. Samma villkor i sammanställningen och förslaget."""
+    text = bild.get("rubrik")
+    return isinstance(text, str) and bool(text.strip()) and bild.get("rubrik_lage") not in (None, "", "ingen")
 
 
 def _weighted(rows: list[dict], hits: list[dict]) -> str:
@@ -201,14 +209,20 @@ def _weighted(rows: list[dict], hits: list[dict]) -> str:
     return " (counted by clips)" if share is None else f" ({100 * share:.0f} % of their views)"
 
 
+def _side(part: float, whole: float) -> int:
+    """1 över hälften, -1 under hälften, 0 exakt hälften."""
+    return (2 * part > whole) - (2 * part < whole)
+
+
 def _verdict(rows: list[dict], hits: list[dict]) -> bool | None:
-    """True när minst hälften av klippen träffar, False när färre gör det. När alla har visningar måste den vägda
-    andelen peka åt samma håll; annars None, och då föreslås ingen rad."""
-    by_count = 2 * len(hits) >= len(rows)
-    share = _by_views(rows, hits)
-    if share is not None and (share >= 0.5) != by_count:
+    """True när över hälften av klippen träffar, False när under hälften gör det. Bland klippen med kända visningar
+    måste andelen av visningarna peka åt samma håll. Exakt hälften, eller antal och visningar som pekar olika,
+    ger None, och då föreslås ingen rad."""
+    by_count = _side(len(hits), len(rows))
+    known = [r for r in rows if r["views"]]
+    if known and _side(sum(r["views"] or 0 for r in hits), sum(r["views"] for r in known)) != by_count:
         return None
-    return by_count
+    return None if by_count == 0 else by_count > 0
 
 
 def _proposals(rows: list[dict]) -> list[str]:
@@ -237,17 +251,15 @@ def _proposals(rows: list[dict]) -> list[str]:
                 f"- Get to the payoff fast: only {len(yes)} of {len(judged)} viral clips start before it"
                 f"{_weighted(judged, yes)}."
             )
-    with_headline = [r for r in seen if r["bild"].get("rubrik_lage") not in (None, "ingen") and r["bild"].get("rubrik")]
+    with_headline = [r for r in seen if _has_headline(r["bild"])]
     if len(seen) >= MIN_CLIPS and _verdict(seen, with_headline):
-        weighted = _by_views(seen, with_headline) is not None
-        places: Counter[str] = Counter()
-        for r in with_headline:  # samma vikt som andelen: visningar när alla har det, annars ett per klipp
-            places[str(r["bild"]["rubrik_lage"])] += r["views"] if weighted else 1
-        place, weight = places.most_common(1)[0]
+        places = Counter(str(r["bild"]["rubrik_lage"]) for r in with_headline)
+        place = sorted(places.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]  # fast ordning vid lika
+        same = [r for r in with_headline if str(r["bild"]["rubrik_lage"]) == place]
         where = (
-            f"at the {dict(topp='top', mitt='middle', botten='bottom').get(place, place)} of the frame"
-            if 2 * weight > sum(places.values())
-            else "on screen"  # inget läge har majoritet
+            f"at the {PLACES[place]} of the frame"
+            if place in PLACES and _verdict(with_headline, same)  # över hälften i klipp och i kända visningar
+            else "on screen"
         )
         lines.append(
             f"- Put the headline {where}; {len(with_headline)} of {len(seen)} viral clips have one"
@@ -288,9 +300,9 @@ def _report(vod_id: str, rows: list[dict]) -> str:
             "",
             f"## Bilderna ({len(seen)} klipp)",
             "",
-            f"Rubrik: {_share(seen, lambda r: r['bild'].get('rubrik') and r['bild'].get('rubrik_lage') != 'ingen')}",
-            f"Rubrikens läge: {_count([x.get('rubrik_lage', 'ingen') for x in b])}",
-            f"Layout: {_count([x.get('layout', 'annat') for x in b])}",
+            f"Rubrik: {_share(seen, lambda r: _has_headline(r['bild']))}",
+            f"Rubrikens läge: {_count([x.get('rubrik_lage') or 'ingen' for x in b])}",
+            f"Layout: {_count([x.get('layout') or 'annat' for x in b])}",
             f"Facecam: {_share(seen, lambda r: r['bild'].get('facecam'))}",
             f"Undertext: {_share(seen, lambda r: r['bild'].get('undertext'))}",
             f"Zoom eller effekter: {_share(seen, lambda r: r['bild'].get('effekter'))}",
@@ -311,7 +323,7 @@ def _report(vod_id: str, rows: list[dict]) -> str:
         length = f"{_seconds(t['langd'])}, " if t["langd"] else ""
         line = f"- {r['title'] or r['name']}{views}: {length}{where}."
         if r["bild"]:
-            headline = viral._clean(r["bild"].get("rubrik")).strip()
+            headline = viral._clean(r["bild"]["rubrik"]).strip() if _has_headline(r["bild"]) else ""
             line += (f" Rubrik: {headline}." if headline else "") + f" {viral._clean(r['bild'].get('varfor')).strip()}"
         out.append(line.rstrip())
     out += [
