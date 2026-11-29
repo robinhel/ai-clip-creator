@@ -520,3 +520,21 @@ def test_the_picture_analysis_is_reused_from_another_vod_and_the_times_are_its_o
     assert len(brain.calls) == 1  # samma video: ingen ny bildanalys
     assert read(folder)["bild"] == read(setup["viral"] / "cr-a")["bild"]
     assert read(folder)["tider"]["bitar"] == 0  # tiderna räknas mot 901:s transkript
+
+
+def set_url(folder: Path, url: str | None) -> None:
+    meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
+    meta["url"] = url
+    (folder / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+
+
+def test_the_same_video_from_tiktok_and_content_rewards_is_counted_once(setup) -> None:
+    url = "https://www.tiktok.com/@laurenhamdenclipzx/video/7710484911202880789"
+    # TikTok-raden kommer först i ordningen, men Content Rewards-raden har bild och behålls
+    set_url(add_clip(setup["viral"], "a-tiktok", "TikTok", "Från TikTok", 1000, VOD[20:32]), f" {url}/?lang=sv ")
+    set_url(add_clip(setup["viral"], "cr-b", "contentrewards", "Från CR", 1000, VOD[20:32]), url)
+    for name in ("utan-1", "utan-2"):  # rader utan url är aldrig dubbletter
+        set_url(add_clip(setup["viral"], name, "TikTok", name, 500, VOD[40:52]), None)
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Klipp: 3 (1 med bilder analyserade" in text
+    assert "- Från CR, 1 000 visningar" in text and "Från TikTok" not in text
