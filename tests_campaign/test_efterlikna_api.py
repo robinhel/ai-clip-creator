@@ -159,7 +159,8 @@ def test_a_blocked_format_is_400_before_the_job_starts(client, steps) -> None:  
     steps.blocked = "Mallen kräver en rubrik, och kampanjen tillåter ingen."
     response = start(client)
     assert response.status_code == 400
-    assert FORMAT in response.json()["detail"] and "headline" in response.json()["detail"]
+    # formatet heter som i listan (titeln), inte som filen
+    assert f"The format {TITLE} " in response.json()["detail"] and "headline" in response.json()["detail"]
     assert steps.run is None and taste_api.JOBS == {}
     assert client.get(f"{BASE}/taste").json()["efterlikna"] is None
 

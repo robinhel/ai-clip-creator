@@ -213,7 +213,7 @@ def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
     profile = _load(profile_id, settings)
     mall = _mall(body.format)
     if formatrender.blocked(mall, profile):
-        raise HTTPException(400, f"The format {mall.name} is built on a headline in the picture, and this campaign "
+        raise HTTPException(400, f"The format {mall.title} is built on a headline in the picture, and this campaign "
                                  "shows no headline. Pick another format.")
     problem = _vod_problem(body.vod_id, settings)
     if problem:
