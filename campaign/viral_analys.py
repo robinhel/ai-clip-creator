@@ -132,6 +132,21 @@ def _ask(brain, meta: dict, tider: dict, frames: list[Path]) -> dict:
     )
 
 
+def _other_picture(folder: Path) -> dict | None:
+    """Bilden ur en annan VOD:s analys.json för samma klippmapp (work/*/viral/<namn>/), eller None.
+    Bildanalysen beskriver videons bild och inte var den finns i VOD:en, så den gäller för alla VOD:er."""
+    for other in sorted(folder.parents[2].glob(f"*/viral/{folder.name}/analys.json")):
+        if other.parent == folder:
+            continue
+        try:
+            saved = json.loads(other.read_text(encoding="utf-8"))
+        except ValueError:  # trasig fil: prova nästa
+            continue
+        if isinstance(saved, dict) and saved.get("version") == VERSION and isinstance(saved.get("bild"), dict):
+            return saved["bild"]
+    return None
+
+
 def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
     """analys.json för ett klipp. Misslyckas Haiku-anropet sparas inget, så nästa körning försöker igen."""
     cache = folder / "analys.json"
@@ -163,8 +178,10 @@ def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
             log.warning("Viral analys: hoppar över %s: videon gick inte att läsa", folder.name)
             return {"version": VERSION, "tider": tider, "bild": None, "ofullstandig": True}
         try:
-            frames = grab_frames(mp4, folder / "bilder", count=FRAMES, width=WIDTH)
-            bild = _ask(brain, meta, tider, frames)
+            bild = _other_picture(folder)
+            if bild is None:
+                frames = grab_frames(mp4, folder / "bilder", count=FRAMES, width=WIDTH)
+                bild = _ask(brain, meta, tider, frames)
         except Exception as error:  # budgeten, nätverket, ffmpeg: klippet hoppas över
             log.warning("Viral analys: hoppar över %s: %s: %s", folder.name, type(error).__name__, error)
             return {"version": VERSION, "tider": tider, "bild": None, "ofullstandig": True}
