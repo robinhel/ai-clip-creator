@@ -90,7 +90,7 @@ def test_the_viral_line_reaches_claude_among_the_20() -> None:
     assert len(top) == 20 and _has_viral(top)
     lifted = next(c for c in top if repliker.SOURCE in c.sources)
     assert lifted.t_center == 4512.0  # repliken ligger efter 4486: mitten flyttas, så reaktionen efter 4516 finns med
-    assert "They know what I'm wearing" in lifted.reasons[-1]
+    assert "at 4512s" in lifted.reasons[-1] and "They know what I'm wearing" not in lifted.reasons[-1]
     assert lifted.t_center - 60 <= 4512 <= lifted.t_center + 30  # repliken är i Claudes fönster
     assert len(merged) == 132  # kandidaten vid 4486 lyftes, ingen ny lades till
     assert [c.t_center for c in candidates if c.score == 32.8] == [4486.0]  # originalet är orört
@@ -112,7 +112,7 @@ def test_at_most_slots_lines_and_the_signals_top_15_stay() -> None:
     assert len(added) == 5 and all(repliker.SOURCE in c.sources for c in added)
     assert any(
         repliker.SOURCE in c.sources for c in top if (c.t_center, c.score) in kept
-    )  # 8400 fick citatet
+    )  # 8400 fick ledtråden
 
 
 def test_a_line_far_from_every_candidate_becomes_a_new_candidate() -> None:
@@ -125,7 +125,7 @@ def test_a_line_far_from_every_candidate_becomes_a_new_candidate() -> None:
     assert new[0] in _top(merged)
 
 
-def test_a_line_inside_a_top_candidates_window_only_adds_the_quote() -> None:
+def test_a_line_inside_a_top_candidates_window_only_adds_the_hint() -> None:
     candidates = [
         CandidateMoment(t, 100.0 - t / 100, ["chat_density"], ["x"]) for t in range(0, 6000, 200)
     ]
@@ -133,6 +133,32 @@ def test_a_line_inside_a_top_candidates_window_only_adds_the_quote() -> None:
     hit = next(c for c in merged if c.t_center == 400)
     assert repliker.SOURCE in hit.sources and len(merged) == len(candidates)
     assert [c.t_center for c in _top(merged)] == [c.t_center for c in _top(candidates)]
+
+
+def test_the_hint_gives_the_time_but_none_of_the_quotes_words() -> None:
+    """Mätt på 2932652958: Claude klippte repliken i citatet 40 s efter momentet med flest visningar (4510 s),
+    fast fönstret hade momentet. Citatet var det enda citatet bland skälen, så det styrde valet."""
+    quote = "Zebra pyjamas ruined everything, obviously"
+    words = [w.lower() for w in re.findall(r"[A-Za-z']+", quote)]
+
+    def hints(candidates: list[CandidateMoment], t: float) -> list[str]:
+        merged = repliker.merge(candidates, [_line(t, quote)], GAP)
+        marked = [c for c in merged if repliker.SOURCE in c.sources]
+        assert len(marked) == 1
+        assert not any(w in r.lower() for r in marked[0].reasons for w in words)
+        return [r for r in marked[0].reasons if "Haiku" in r]
+
+    even = [CandidateMoment(t, 100.0 - t / 100, ["chat_density"], ["x"]) for t in range(0, 6000, 200)]
+    cases = {
+        "lyft kandidat": (_run47(), 4512),
+        "ny kandidat": (even, 9000),
+        "i en toppkandidats fönster": (even, 410),
+    }
+    for name, (candidates, t) in cases.items():
+        (hint,) = hints(candidates, t)
+        assert f"at {t}s" in hint, name  # tiden står kvar, så Claude hittar repliken i transkriptet
+        assert "funny line" in hint, name
+        assert "viewers' signals may point at a different moment" in hint and "stronger" in hint, name
 
 
 # ---------- find_lines ----------
@@ -182,7 +208,8 @@ def test_the_real_moment_reaches_claude_among_the_20_with_run_47() -> None:
     lines = repliker.find_lines(_long_stream(), FakeBrain(_like_haiku))
     top = _top(repliker.merge(_run47(), lines, GAP))
     assert len(top) == 20 and _has_viral(top)
-    assert any("They know what I'm wearing" in r for c in top for r in c.reasons)
+    assert any("at 4512s" in r for c in top if repliker.SOURCE in c.sources for r in c.reasons)
+    assert not any("They know what I'm wearing" in r for c in top for r in c.reasons)
 
 
 def test_a_line_outside_its_part_is_dropped() -> None:
@@ -314,10 +341,8 @@ def test_the_run_sends_haikus_line_to_claude_and_saves_it(settings, vod, monkeyp
     vod.picker = Picker()
     _make(settings, vod)
     assert len(brain.calls) == 1
-    assert any(
-        repliker.SOURCE in c.sources and "I'm not even mad" in c.reasons[-1]
-        for c in vod.picker.seen
-    )
+    assert any(repliker.SOURCE in c.sources and "at 250s" in c.reasons[-1] for c in vod.picker.seen)
+    assert not any("I'm not even mad" in r for c in vod.picker.seen for r in c.reasons)  # Claude får inte citatet
     assert (vod.mp4.parent / "repliker.json").exists()
 
     vod.picker = Picker()
@@ -385,7 +410,8 @@ def test_the_campaigns_max_candidates_decides_how_many_claude_sees(settings, vod
     _make(settings, vod)
     assert len(vod.picker.seen) == 30
     saved = json.loads((vod.mp4.parent / "candidates.valda.json").read_text(encoding="utf-8"))
-    line = [c for c in saved if repliker.SOURCE in c["sources"] and "I'm not even mad" in c["reasons"][-1]]
+    line = [c for c in saved if repliker.SOURCE in c["sources"] and "at 3333s" in c["reasons"][-1]]
+    assert not any("I'm not even mad" in r for c in saved for r in c["reasons"])
     assert [c["score"] for c in line] == [60.0 - 24]  # golvet är signalernas 25:e (30 - 5), inte 15:e (20 - 5)
     assert not any(repliker.SOURCE in c["sources"] for c in json.loads(
         (vod.mp4.parent / "candidates.json").read_text(encoding="utf-8")))  # candidates.json är orörd
@@ -408,7 +434,7 @@ def test_a_lifted_candidate_whose_window_has_the_line_keeps_its_center() -> None
     merged = repliker.merge(candidates + [covers], [_line(1000)], GAP)
     lifted = next(c for c in merged if repliker.SOURCE in c.sources)
     assert lifted.t_center == 1040.0 and lifted.score == 100.0 - 5800 / 100  # golvet som förut
-    assert "They know what I'm wearing" in lifted.reasons[-1]
+    assert "at 1000s" in lifted.reasons[-1] and "They know what I'm wearing" not in lifted.reasons[-1]
 
     far = CandidateMoment(1080.0, 1.0, ["audio_energy"], ["loud"])  # fönstret 1020-1110 saknar 1000
     merged = repliker.merge(candidates + [far], [_line(1000)], GAP)
