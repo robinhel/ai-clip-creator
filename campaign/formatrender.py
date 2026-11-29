@@ -718,16 +718,19 @@ def render(raw: Path, out: Path, mall: Mall, **clip) -> Path:
 # ---------- finish= och cut= till campaign.efterlikna.run ----------
 
 
-@dataclass(frozen=True)
+@dataclass
 class Run:
     """Körningen som klippen hör till: samma vod_id, profile, settings, log och game som efterlikna.run får.
-    log är samma klipplogg som ges till efterlikna.run (log=), som skriver förebildens länk på klippen i den."""
+    log är samma klipplogg som ges till efterlikna.run (log=), som skriver förebildens länk på klippen i den.
+    uncut räknas upp av make_cut: så många val gick inte att skära. efterlikna.run får inget resultat från cut=,
+    så den som startade körningen läser det här."""
 
     vod_id: str
     profile: Profile
     settings: Settings
     log: ClipLog
     game: str | None = None  # spelets namn, till captionens hashtag
+    uncut: int = 0
 
 
 def _skipped(src: Path, out: Path, pick: dict, job: Run) -> str | None:
@@ -900,11 +903,14 @@ def _vod(job: Run) -> _Vod:
     return _Vod(path, transcript, config.caption if config else CaptionConfig(), reframe)
 
 
-def _cut_one(vod: _Vod, pick: ClipPick, raw: Path, encoder: str) -> None:
-    """Ett val till ett liggande råklipp med ordfil. Ett råklipp som inte går att skära eller läsa tas bort med
-    sin ordfil, så att make_finish inte får ett trasigt råklipp, och nästa val skärs ändå."""
+def _cut_one(vod: _Vod, pick: ClipPick, raw: Path, encoder: str) -> bool:
+    """Ett val till ett liggande råklipp med ordfil. False: valet gick inte att skära, för att det saknar tider,
+    ligger utanför VOD:en eller för att ffmpeg misslyckades. Råklippet och ordfilen tas då bort, så att
+    make_finish inte får ett trasigt råklipp, och nästa val skärs ändå."""
     span = (pick.start_offset_s, pick.end_offset_s)
     try:
+        if None in span:
+            raise ValueError("the pick has no times")
         _cut_raw(vod.path, span, raw, encoder)
         probe(raw)  # ett val efter VOD:ens slut ger en fil utan bild, utan att ffmpeg säger ifrån
         save_words(raw, pick_words(vod.transcript, *span), vod.caption, vod.reframe, hook=timemap.hook_span(pick))
@@ -912,6 +918,8 @@ def _cut_one(vod: _Vod, pick: ClipPick, raw: Path, encoder: str) -> None:
         raw.unlink(missing_ok=True)
         words_path(raw).unlink(missing_ok=True)
         logger.warning("formatrender: %s could not be cut and is skipped: %s", raw.name, _one_line(error))
+        return False
+    return True
 
 
 def make_cut(mall: Mall, job: Run) -> Callable[[list[PickResult], Path], None]:
@@ -919,13 +927,14 @@ def make_cut(mall: Mall, job: Run) -> Callable[[list[PickResult], Path], None]:
     VOD:en (work/<VOD>/<VOD>.mp4) till clip_NN_*.mp4 i körningens mapp, liggande och utan bildläge, så att
     make_finish lägger på mallens. Orden sparas i ordfilen bredvid, som pipeline.cut_picks gör. Utan cut= skär
     efterlikna råklippen i kampanjens bildläge, och då behåller klippet det. Ett val som inte går att skära
-    hoppas över. mall används inte än: alla bildlägen görs av samma liggande råklipp."""
+    hoppas över och räknas i job.uncut. mall används inte än: alla bildlägen görs av samma liggande råklipp."""
 
     def cut_wide(picks: list[PickResult], clip_dir: Path) -> None:
         vod = _vod(job)
         clip_dir.mkdir(parents=True, exist_ok=True)
         for index, result in enumerate(picks, 1):
             raw = clip_dir / f"clip_{index:02d}_{_slug(result.pick.title)}.mp4"
-            _cut_one(vod, result.pick, raw, job.settings.encoder)
+            if not _cut_one(vod, result.pick, raw, job.settings.encoder):
+                job.uncut += 1
 
     return cut_wide
