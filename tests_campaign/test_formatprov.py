@@ -448,6 +448,61 @@ def test_check_passes_the_profile_on_to_distance(video, monkeypatch) -> None:
     assert result["score"] == 100
 
 
+ONLY_HOOK = {"captions": {"words_per_chunk": 0}}  # rubriken är mallens enda text
+NO_TEXT = {**GOOD, **NO_HOOK, "caption_words": None, "caption_position": None, "caption_caps": None,
+           "caption_size_px": None, "caption_hold_s": None}
+
+
+def test_a_format_the_campaign_blocks_scores_0_with_the_reason_as_the_only_note() -> None:
+    """formatrender.blocked: ett format där rubriken är den enda texten går inte att göra för en kampanj
+    som inte visar rubrik. Utan spärren bedöms ingen textdel, och ett klipp utan text får 100."""
+    no_hook = Profile(name="prov", streamer="x", hook_text=False)
+    result = formatprov.distance(NO_TEXT, make_mall(**ONLY_HOOK), no_hook)
+    assert result["score"] == 0
+    assert result["notes"] == ["Formatet Prov bygger på en rubrik i bilden, men kampanjen prov visar ingen rubrik."]
+    assert result["parts"] == {"length": 0.0, "hook": None, "captions": 0.0, "position": None}
+    assert formatprov.distance(GOOD, make_mall(**ONLY_HOOK), no_hook)["score"] == 0  # också med text i klippet
+    assert formatprov.distance(NO_TEXT, make_mall(), no_hook)["score"] > 0  # mallen har undertext: går att göra
+    allowed = Profile(name="prov", streamer="x")
+    with_hook = {**NO_TEXT, **{key: GOOD[key] for key in NO_HOOK}}
+    assert formatprov.distance(with_hook, make_mall(**ONLY_HOOK), allowed)["score"] == 100
+    assert formatprov.distance(with_hook, make_mall(**ONLY_HOOK))["score"] == 100  # utan kampanj: ingen spärr
+
+
+def test_a_landscape_clip_of_a_blocked_format_gets_both_reasons() -> None:
+    no_hook = Profile(name="prov", streamer="x", hook_text=False)
+    result = formatprov.distance({**NO_TEXT, "width": 1920, "height": 1080}, make_mall(**ONLY_HOOK), no_hook)
+    assert result["score"] == 0
+    assert result["notes"] == [
+        "Klippet är liggande (1920x1080). Mallarna gäller stående klipp.",
+        "Formatet Prov bygger på en rubrik i bilden, men kampanjen prov visar ingen rubrik.",
+    ]
+
+
+def test_check_gives_0_for_a_blocked_format(video, monkeypatch) -> None:
+    monkeypatch.setattr(subprocess, "run", fake_measure({**RAW, "text": {}, "text_events": []}))
+    result = formatprov.check(video, make_mall(**ONLY_HOOK), Profile(name="prov", streamer="x", hook_text=False))
+    assert result["score"] == 0
+    assert result["notes"] == ["Formatet Prov bygger på en rubrik i bilden, men kampanjen prov visar ingen rubrik."]
+
+
+@pytest.mark.parametrize(
+    ("name", "blocked"),
+    [("rubrik-over-bilden", True), ("text-pa-bilden", True), ("rubrik-och-ordtext", False), ("ett-ord-i-taget", False)],
+)
+def test_a_timmy_clip_without_text_scores_0_against_the_formats_timmy_cannot_make(name, blocked) -> None:
+    """Kampanjen skiimasktimmy visar ingen rubrik. De två format där rubriken är den enda texten gav 100
+    för ett klipp utan text, fast formatet inte går att göra för kampanjen."""
+    from campaign import formatmall
+    from campaign.profile import load_profile
+
+    mall = formatmall.load(name)
+    timmy = load_profile("skiimasktimmy", FORMAT.parent / "profiles")
+    result = formatprov.distance({**NO_TEXT, "length_s": sum(mall.length_s) / 2}, mall, timmy)
+    reason = f"Formatet {mall.title} bygger på en rubrik i bilden, men kampanjen skiimasktimmy visar ingen rubrik."
+    assert (result["score"] == 0, result["notes"] == [reason]) == (blocked, blocked)
+
+
 def test_a_landscape_clip_scores_0_and_a_portrait_clip_is_judged_as_usual() -> None:
     """Mallarna är stående klipp. Ett liggande klipp fick 90 mot rubrik-over-bilden (klipp 1 i
     matningar.json), eftersom delarna inte ser bildens form. Vikterna och delarna ändras inte."""
