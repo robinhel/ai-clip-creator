@@ -1,4 +1,4 @@
-import type { CampaignClip, CampaignSummary } from "./types";
+import type { CampaignClip, CampaignSummary, FormatStats } from "./types";
 
 // Bara för serverkomponenter: samma bas och nyckel som proxyn i app/api/[...path]/route.ts.
 const API_BASE =
@@ -21,4 +21,7 @@ export const serverApi = {
   summary: () => serverGet<CampaignSummary>("/campaign/summary"),
   /** postedOff: också postade klipp från avstängda kampanjer, för Statistik. */
   clips: (postedOff = false) => serverGet<CampaignClip[]>(`/campaign/clips${postedOff ? "?posted_off=true" : ""}`),
+  /** profile: bara den kampanjens klipp, som ?kampanj= i Statistik. */
+  viralFormats: (profile?: string) =>
+    serverGet<FormatStats[]>(`/campaign/viral-formats${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`),
 };

@@ -14,11 +14,17 @@ type Props = { searchParams: Promise<{ status?: Query; kampanj?: Query }> };
 const one = (value: Query) => (typeof value === "string" ? value : undefined);
 
 export default async function LogPage({ searchParams }: Props) {
-  const [summary, clips, { status, kampanj }] = await Promise.all([serverApi.summary(), serverApi.clips(true), searchParams]);
+  const { status, kampanj } = await searchParams;
+  const [summary, clips, formats] = await Promise.all([
+    serverApi.summary(),
+    serverApi.clips(true),
+    serverApi.viralFormats(one(kampanj)),
+  ]);
   return (
     <ClipLogClient
       initialSummary={summary}
       initialClips={clips}
+      initialFormats={formats}
       initialFilter={parseFilter(one(status))}
       initialCampaign={one(kampanj) ?? ""}
       now={Date.now()}

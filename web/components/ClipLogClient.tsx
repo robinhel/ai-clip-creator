@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Progress } from "@/components/ui/progress";
 import { CampaignStatusBadge, PLATFORM_LABEL, STATUS_LABEL, STATUS_ORDER } from "@/components/CampaignStatusBadge";
+import { FormatTable } from "@/components/FormatTable";
 import { api } from "@/lib/api";
 import { campaignLabel, hasCampaign } from "@/lib/campaignName";
 import {
@@ -40,7 +41,7 @@ import {
   type TodoItem,
 } from "@/lib/statistik";
 import { cn, serverTime, SUMMARY_CHANGED } from "@/lib/utils";
-import type { CampaignClip, CampaignRunInfo, CampaignStatus, CampaignSummary, ClipPostPatch } from "@/lib/types";
+import type { CampaignClip, CampaignRunInfo, CampaignStatus, CampaignSummary, ClipPostPatch, FormatStats } from "@/lib/types";
 
 const usd = new Intl.NumberFormat("sv-SE", { style: "currency", currency: "USD" });
 const count = new Intl.NumberFormat("sv-SE");
@@ -1027,6 +1028,8 @@ function MoneySection({ summary }: { summary: CampaignSummary | null }) {
 interface Props {
   initialSummary?: CampaignSummary | null;
   initialClips?: CampaignClip[] | null;
+  /** Siffrorna per viralt format för initialCampaign. null: hämtas i webbläsaren. */
+  initialFormats?: FormatStats[] | null;
   /** ?status= och ?kampanj= ur adressen, lästa på servern så att rätt lista syns direkt. */
   initialFilter?: Filter;
   initialCampaign?: string;
@@ -1070,6 +1073,7 @@ export function ClipLogClient(props: Props) {
         <>
           <TodoCard items={todoItems(clips, now)} campaigns={campaigns} now={now} onGo={go} />
           <LengthTable rows={rows.filter((r) => inScope(r, f.campaign, ""))} />
+          <FormatTable campaign={f.campaign} clips={log.clips} initial={props.initialFormats} />
           <LogList
             clips={clips}
             rows={rows}

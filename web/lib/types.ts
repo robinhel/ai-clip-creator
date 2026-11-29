@@ -247,6 +247,8 @@ export interface CampaignClip {
   audience_countries?: string | null;
   /** Kampanjen är avstängd (active: false). Statistik visar då bara klippet om det är postat. Saknas hos äldre servrar. */
   campaign_off?: boolean;
+  /** Namnet på formatmallen klippet gjordes i. null eller "": ingen mall. Inte kampanjens format. Saknas hos äldre servrar. */
+  viral_format?: string | null;
 }
 
 export type StickerPosition = "top_left" | "top_right" | "center" | "bottom_left" | "bottom_right";
@@ -446,6 +448,22 @@ export interface CampaignSummary {
   };
   /** connected är false när work/ eller out/ är en länk till en SSD som inte sitter i. Saknas hos äldre servrar. */
   disk?: { free_gb: number; total_gb: number; connected?: boolean; problem?: string | null };
+}
+
+/** Postade klipp i ett viralt format (GET /campaign/viral-formats). Ett klipps visningar är summan av dess inlägg. */
+export interface FormatStats {
+  /** Formatmallens namn. null: klippen utan format. */
+  viral_format: string | null;
+  posted: number;
+  /** Klipp med visningar ifyllda. Median, snitt och andel gäller dem; null när inget klipp har visningar. */
+  with_views: number;
+  median_views: number | null;
+  avg_views: number | null;
+  /** Klipp med minst 2 000 visningar. */
+  reached: number;
+  reached_pct: number | null;
+  /** Alla gilla, kommentarer och delningar i procent av alla visningar. null utan visningar. */
+  engagement: number | null;
 }
 
 /** Ett kopplat TikTok-konto. connected false: inloggningen har gått ut. */
