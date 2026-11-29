@@ -157,9 +157,9 @@ export function CampaignTaste({ id }: { id: string }) {
       </section>
       <JobStatus {...tasteStatus(data, error)} />
 
-      <section className="max-w-[760px] space-y-3">
+      <section className="space-y-3">
         <h2 className="text-[13px] text-muted-foreground">Recreate viral moments</h2>
-        <p className="text-sm text-muted-foreground">
+        <p className="max-w-[760px] text-sm text-muted-foreground">
           Makes your own clips of the most viewed viral moments in a VOD, in a viral format. The VOD must be downloaded
           and transcribed, and its viral clips found. Nothing is posted: the clips wait in To review.
         </p>
