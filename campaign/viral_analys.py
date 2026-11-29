@@ -143,7 +143,7 @@ def _other_picture(folder: Path) -> dict | None:
             continue
         try:
             saved = json.loads(other.read_text(encoding="utf-8"))
-        except ValueError:  # trasig fil: prova nästa
+        except (OSError, ValueError):  # trasig eller oläslig fil: prova nästa
             continue
         if isinstance(saved, dict) and saved.get("version") == VERSION and isinstance(saved.get("bild"), dict):
             return saved["bild"]
