@@ -749,8 +749,8 @@ def test_make_cut_removes_a_broken_raw_clip_and_cuts_the_next(settings: Settings
 
 @pytest.fixture(scope="module")
 def long_vod(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """En liggande VOD på 60 s som går från svart till vitt. Liten bild, så att den går fort att skära."""
-    return _raw(tmp_path_factory.mktemp("vod") / "long.mp4", "color=c=white:s=640x360:r=30,fade=t=in:st=0:d=60",
+    """En liggande VOD (1920x1080, som kampanjens rutor är mätta i) på 60 s som går från svart till vitt."""
+    return _raw(tmp_path_factory.mktemp("vod") / "long.mp4", "color=c=white:s=1920x1080:r=30,fade=t=in:st=0:d=60",
                 seconds=60)
 
 
