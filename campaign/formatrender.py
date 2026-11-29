@@ -1,8 +1,9 @@
 """Rendera ett råklipp i ett viralt format (campaign.formatmall.Mall), i ett enda ffmpeg-pass.
 
-Mallen bestämmer bildläget (layout), rubriken de första sekunderna (hook), undertexten några ord i taget
-(captions), inzoomningen i payoffen (zoom), längden (length_s) och om payoffen visas först (cold_open).
-Kampanjens overlay och text läggs på som i finish.finish_clip, så att regelkontrollen blir grön.
+Mallen bestämmer bildläget (layout), rubriken i början eller hela klippet, med eller utan vit ruta (hook),
+undertexten några ord i taget, med eller utan ett färgat nyckelord (captions), inzoomningen i payoffen (zoom),
+längden (length_s) och om payoffen visas först (cold_open). Kampanjens overlay och text läggs på som i
+finish.finish_clip, så att regelkontrollen blir grön.
 
 Tider: words och payoff_s räknas från råklippets start. timeline gör om dem till det färdiga klippets tid.
 Text ritas med drawtext och samma fonter och breddtabell som rubriken i finish, så att storleken är i pixlar
@@ -12,8 +13,8 @@ make_finish ger funktionen som campaign.efterlikna.run tar som finish=: den rend
 mallens format, kör regelkontrollen och lägger klippen i klipploggen (Att granska). make_cut ger funktionen
 till cut=: den skär råklippen liggande, så att mallens bildläge går att lägga på.
 
-Kampanjens regler går före mallen: kampanjen bestämmer om rubriken får visas (hook_seconds), och dess overlay
-och text läggs alltid på.
+Kampanjens regler går före mallen: kampanjen bestämmer om rubriken får visas (hook_seconds) och hur kort och
+långt klippet får vara (length_s), och dess overlay och text läggs alltid på.
 """
 
 from __future__ import annotations
