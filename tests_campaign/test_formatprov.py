@@ -194,6 +194,23 @@ def test_a_smaller_line_next_to_the_hook_is_not_part_of_it() -> None:
     assert (measures["hook_seconds"], measures["hook_words"]) == (3.0, 3)
 
 
+def test_small_text_is_not_a_hook_when_the_clip_has_no_large_text() -> None:
+    """Prov 2026-11-29 (klipp R1): utan egen rubrik blev streamens chatt den största texten och räknades
+    som en hook på 11 ord i 26 s. Chatten var 2,5 % av bildens höjd, en hook på 64 px är 4 %."""
+    chat = [
+        {"kind": "text", "start": 0.0, "end": 26.0, "text": "xqcfan22 no way he did that",
+         "box": {"y0": 0.3906, "y1": 0.4167}},
+        {"kind": "text", "start": 0.0, "end": 26.0, "text": "mod_anna clip it clip it",
+         "box": {"y0": 0.4177, "y1": 0.4427}},
+    ]
+    measures = formatprov.pick({**RAW, "text_events": chat})
+    assert (measures["hook_seconds"], measures["hook_position"], measures["hook_words"]) == (
+        None, None, None)
+    large_enough = [{"kind": "text", "start": 0.0, "end": 3.0, "text": "wait for it",
+                     "box": {"y0": 0.130, "y1": 0.162}}]
+    assert formatprov.pick({**RAW, "text_events": large_enough + chat})["hook_words"] == 3
+
+
 def test_measure_raises_runtime_error_on_timeout(video, monkeypatch) -> None:
     def run(cmd, **kwargs):
         raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
