@@ -197,7 +197,7 @@ def merge(
 
     Så sätts poängen: signalernas topp `max_n - slots` efter spridningen (samma _spread_candidates) är skyddad,
     och golvet är den lägsta poängen bland dem. En replik som redan finns i Claudes fönster för en skyddad
-    kandidat (`pre_s` före, 30 s efter mitten, som Claude får det) lägger bara citatet på den kandidaten. Annars
+    kandidat (`pre_s` före, 30 s efter mitten, som Claude får det) lägger bara ledtråden på den kandidaten. Annars
     lyfts närmaste kandidat inom `gap_s` från repliken (eller en ny läggs till) och poängen blir minst golvet.
     Har den lyftas fönster redan repliken och ligger dess mitt minst `gap_s` från alla tagna, behåller den sin
     mitt: chatten och replikerna kommer efter händelsen, och fönstret före mitten har situationen. Annars flyttas
