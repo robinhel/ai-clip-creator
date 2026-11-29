@@ -18,7 +18,8 @@ from campaign.config import Settings
 from campaign.formatrender import Raw
 from campaign.media import probe
 from campaign.profile import Profile, load_profile
-from campaign.subtitles import save_words
+from campaign.subtitles import load_words, save_words
+from clipsmith.candidates.builder import save_candidates
 from clipsmith.llm.base import ClipPick
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.pipeline import save_picks
@@ -178,14 +179,35 @@ def test_no_captions_when_the_format_has_zero_words_per_chunk() -> None:
 
 
 def test_a_headline_longer_than_the_format_allows_is_cut_and_says_so() -> None:
-    mall = _mall(hook={"max_words": 3})
-    assert formatrender.hook_text(mall, "He did not see that coming") == "He did not…"
-    assert formatrender.hook_text(mall, "No way, dude!") == "No way, dude!"
-    assert formatrender.hook_text(mall, "🔥  ") == ""
+    mall, profile = _mall(hook={"max_words": 3}), _profile()
+    assert formatrender.hook_text(mall, profile, "He did not see that coming") == "He did not…"
+    assert formatrender.hook_text(mall, profile, "No way, dude!") == "No way, dude!"
+    assert formatrender.hook_text(mall, profile, "🔥  ") == ""
 
 
-def test_no_hook_text_when_the_format_shows_it_for_zero_seconds() -> None:
-    assert formatrender.hook_text(_mall(hook={"seconds": 0}), "He did not see that coming") == ""
+def test_the_format_decides_the_hook_when_the_campaign_says_nothing() -> None:
+    profile = _profile()
+    shown, hidden = _mall(hook={"seconds": 2.0}), _mall(hook={"seconds": 0})
+    assert formatrender.hook_text(shown, profile, "No way") == "No way"
+    assert formatrender.hook_seconds(shown, profile) == 2.0
+    assert formatrender.hook_text(hidden, profile, "No way") == ""
+    assert formatrender.hook_seconds(hidden, profile) == 0.0
+
+
+def test_a_campaign_that_requires_the_hook_gets_it_even_when_the_format_has_none() -> None:
+    # on_screen_text.hook_text: true i kampanjens YAML
+    profile = _profile(hook_text=True, raw={"on_screen_text": {"hook_text": True}})
+    hidden = _mall(hook={"seconds": 0})
+    assert formatrender.hook_text(hidden, profile, "He did not see that coming") == "He did not see that coming"
+    assert formatrender.hook_seconds(hidden, profile) == 3.0  # mallen har ingen tid: 3 s
+    assert formatrender.hook_seconds(_mall(hook={"seconds": 2.0}), profile) == 2.0  # annars mallens tid
+
+
+@pytest.mark.parametrize("no", [{"hook_text": False}, {"text": "twitch.tv/prov", "text_required": True}])
+def test_a_campaign_that_says_no_to_the_hook_gets_none_whatever_the_format_says(no: dict) -> None:
+    profile = _profile(**no)  # rubriken är av, uttryckligen eller för att kampanjens egen text krävs
+    assert formatrender.hook_text(_mall(), profile, "He did not see that coming") == ""
+    assert formatrender.hook_seconds(_mall(), profile) == 0.0
 
 
 def test_the_parts_of_a_format_may_be_objects_instead_of_dicts() -> None:
@@ -292,6 +314,16 @@ def test_the_captions_stay_inside_the_picture_and_the_safe_zone(
 
 
 @needs_ffmpeg
+def test_the_capitals_of_the_captions_are_as_high_as_the_format_says(black: Path, tmp_path: Path) -> None:
+    mall = _mall(captions={"size_px": 60, "caps": True, "words_per_chunk": 1})
+    out = formatrender.render(black, tmp_path / "out.mp4", mall, words=[_w(0.5, 1.5, "hit")], payoff_s=None,
+                              headline="", profile=_profile())
+    y1, y2 = _box(out, 1.0)[1::2]
+    # size_px är versalhöjden som measure.py mäter den, inte typsnittets storlek (då hade höjden varit 42)
+    assert y2 - y1 + 1 == pytest.approx(60, abs=3)
+
+
+@needs_ffmpeg
 def test_the_hook_shows_only_during_its_seconds_and_the_captions_stand_below_it(black: Path, tmp_path: Path) -> None:
     mall = _mall(hook={"seconds": 2.0, "position": "top", "max_words": 3}, captions={"position": "top"})
     headline = "ONE TWO THREE four five six seven eight nine ten eleven twelve"
@@ -380,11 +412,16 @@ def _pick(start: float, title: str, headline: str = "") -> PickResult:
     )
 
 
+def _timmy(settings: Settings) -> Profile:
+    """Timmys kampanj med sin clipsmith-config och en overlay, så att regelkontrollen kan bli grön."""
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    make_overlay(settings.root / "overlays" / "skiimasktimmy.png")
+    return load_profile("skiimasktimmy", settings.profiles_dir)
+
+
 def _efterlikna(settings: Settings, tall: Path, pick: PickResult, mode: str) -> Path:
     """Det efterlikna.run lämnar till finish: råklippet med ordfil och picks.json i out/<VOD>/<subdir>/. mode:
     bildläget som clipsmith har lagt råklippet i."""
-    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
-    make_overlay(settings.root / "overlays" / "skiimasktimmy.png")
     raw = settings.out_dir / "123" / SUBDIR / "clip_01_no_way.mp4"
     raw.parent.mkdir(parents=True)
     shutil.copy(tall, raw)
@@ -404,8 +441,8 @@ class FormatLog(ClipLog):
 
 @needs_ffmpeg
 def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: Settings, tall: Path) -> None:
+    profile = _timmy(settings)
     raw = _efterlikna(settings, tall, _pick(100.0, "No way he did that", "He did not see that coming"), "stacked")
-    profile = load_profile("skiimasktimmy", settings.profiles_dir)
     log = FormatLog(settings.data_dir / "klipp.db")
     mall = _mall(name="payoff-forst", layout="stacked", captions={"position": "middle"})
 
@@ -422,20 +459,20 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
     assert (clip["start_s"], clip["end_s"]) == (100.0, 109.0)
     assert log.viral_format == "payoff-forst"
     assert out.with_suffix(".txt").read_text(encoding="utf-8").startswith("No way he did that")
-    hook, caption = _bands(out, 0.75)  # rubriken uppe, undertexten på skarven mellan kamera och spel (40 %)
-    assert SAFE_TOP <= hook[1] and hook[3] < H * 0.3
+    # Timmys kampanj kräver sin egen text, så rubriken är av: bara undertexten, på skarven mellan kamera och spel
+    caption, = _bands(out, 0.75)
     assert H * 0.4 - 60 < (caption[1] + caption[3]) / 2 < H * 0.4 + 60
 
 
 @needs_ffmpeg
 def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged(settings: Settings, tall: Path) -> None:
+    profile = _timmy(settings)
     _efterlikna(settings, tall, _pick(600.0, "Moment 0:10:00"), "stacked")
     said = {"segments": [{"start": 600.0, "end": 603.0, "text": "that title", "words": [
         {"word": "that", "start": 600.5, "end": 601.0, "probability": 1.0},
         {"word": "title", "start": 601.0, "end": 601.5, "probability": 1.0}]}]}
     (settings.work_dir / "123").mkdir(parents=True)
     (settings.work_dir / "123" / "transcript.json").write_text(json.dumps(said), encoding="utf-8")
-    profile = load_profile("skiimasktimmy", settings.profiles_dir)
     log = ClipLog(settings.data_dir / "klipp.db")  # klipploggen utan viral_format
 
     finish = formatrender.make_finish(_mall(layout="zoom"), formatrender.Run("123", profile, settings, log))
@@ -447,3 +484,58 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
     assert log.get(result["id"])["status"] == "underkand"
     assert any("bildläge" in warning for warning in result["warnings"])  # råklippet är stacked, mallen zoom
     assert finish(SUBDIR) == [{"file": "clip_01_no_way.mp4", "skipped": "finns redan i klipploggen"}]
+
+
+def test_the_payoff_is_the_best_candidate_inside_the_clip(tmp_path: Path) -> None:
+    path = tmp_path / "candidates.json"
+    save_candidates([CandidateMoment(105.0, 50.0, ["chat"], []), CandidateMoment(108.0, 90.0, ["clip"], []),
+                     CandidateMoment(300.0, 500.0, ["clip"], [])], path)
+    assert formatrender.candidate_payoff(path, 102.0, 111.0) == pytest.approx(6.0)  # från råklippets start
+    assert formatrender.candidate_payoff(path, 200.0, 209.0) is None  # ingen kandidat i klippet
+    assert formatrender.candidate_payoff(tmp_path / "saknas.json", 102.0, 111.0) is None
+
+
+# ---------- make_cut: cut= till campaign.efterlikna.run ----------
+
+
+@pytest.fixture(scope="module")
+def vod(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """En liggande VOD (1920x1080) som går från svart till vitt, så att ljusheten säger vilken sekund det är."""
+    return _raw(tmp_path_factory.mktemp("vod") / "vod.mp4", "color=c=white:s=1920x1080:r=30,fade=t=in:st=0:d=12",
+                seconds=12)
+
+
+@needs_ffmpeg
+def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(settings: Settings, vod: Path) -> None:
+    profile = _timmy(settings)
+    work = settings.work_dir / "123"
+    work.mkdir(parents=True)
+    shutil.copy(vod, work / "123.mp4")
+    said = {"video_id": "123", "language": "en", "segments": [{"start": 3.0, "end": 4.0, "text": "no way", "words": [
+        {"word": "no", "start": 3.0, "end": 3.5, "probability": 1.0},
+        {"word": "way", "start": 3.5, "end": 4.0, "probability": 1.0}]}]}
+    (work / "transcript.json").write_text(json.dumps(said), encoding="utf-8")
+    save_candidates([CandidateMoment(8.0, 90.0, ["chat"], [])], work / "candidates.json")
+    picks = [_pick(2.0, "No way he did that")]  # 2–11 s i VOD:en
+    clip_dir = settings.out_dir / "123" / SUBDIR
+    clip_dir.mkdir(parents=True)
+    save_picks(picks, clip_dir / "picks.json")  # efterlikna.run sparar valen före klippningen
+    mall = _mall(layout="stacked")
+    run = formatrender.Run("123", profile, settings, ClipLog(settings.data_dir / "klipp.db"))
+
+    formatrender.make_cut(mall, run)(picks, clip_dir)
+
+    raw, = clip_dir.glob("clip_01_*.mp4")
+    info = probe(raw)
+    assert (info["width"], info["height"]) == (1920, 1080)  # liggande, utan reframe
+    assert info["duration"] == pytest.approx(9.0, abs=0.1)
+    assert _luma(raw, 1.0) == pytest.approx(_luma(vod, 3.0), abs=4)  # råklippet börjar där klippet börjar i VOD:en
+    assert [(w["word"], w["start"]) for w in load_words(raw, raw)["words"]] == [("no", 1.0), ("way", 1.5)]
+
+    result, = formatrender.make_finish(mall, run)(SUBDIR)
+
+    assert result["problems"] == []
+    assert not any("bildläge" in warning for warning in result["warnings"])  # mallens bildläge gick att lägga på
+    assert result["payoff_s"] == pytest.approx(6.0)  # bästa kandidaten i klippet: 8 s i VOD:en
+    out = probe(clip_dir / "klara" / raw.name)
+    assert (out["width"], out["height"]) == (W, H)
