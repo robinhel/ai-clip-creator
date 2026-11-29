@@ -12,6 +12,8 @@ from campaign import formatprov
 from campaign.formatmall import Mall
 from campaign.profile import Profile
 
+from .conftest import needs_ffmpeg
+
 
 HOOK = {"seconds": 3, "position": "top", "max_words": 4, "style": "sans", "box": False}
 CAPTIONS = {"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 45, "highlight": False}
@@ -472,6 +474,112 @@ def test_check_counts_a_title_that_stands_still_as_the_hook(video, monkeypatch) 
     judged = result["measures"]  # mätvärdena som betyget räknades på
     assert (judged["hook_seconds"], judged["hook_words"], judged["hook_position"]) == (24.0, 11, "top")
     assert judged["caption_words"] is None
+
+
+# ---------------------------------------------------------------- kampanjens fasta text döljs före mätningen
+BLUE = 100  # ungefärligt ljus i testklippets blå bild; en dold ruta är svart
+
+
+def _plain_clip(path: Path) -> Path:
+    """En sekund enfärgad bild i 1080x1920, utan ljud."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", "1", "-i", "color=c=0x3f8fdf:s=1080x1920:r=10",
+         "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)], check=True)
+    return path
+
+
+def _overlay(path: Path, box: str) -> Path:
+    """En genomskinlig overlay i 1080x1920 med en täckande vit ruta (ffmpeg drawbox)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black@0.0:s=1080x1920,format=rgba",
+         "-vf", f"drawbox={box}:color=white@1.0:replace=1", "-frames:v", "1", str(path)], check=True)
+    return path
+
+
+def _light(video: Path, x: int, y: int) -> float:
+    """Medelljuset (0–255) i 16x16 px runt punkten i klippets första bild."""
+    raw = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(video), "-frames:v", "1",
+         "-vf", f"crop=16:16:{x - 8}:{y - 8},format=gray", "-f", "rawvideo", "-"],
+        capture_output=True, check=True).stdout
+    return sum(raw) / len(raw)
+
+
+@pytest.fixture
+def measured(monkeypatch, tmp_path) -> dict:
+    """check mäter inte på riktigt: sparar vilken fil som mättes och ljuset i några punkter i den."""
+    seen: dict = {"points": [], "light": {}}
+
+    def measure(path: Path) -> dict:
+        seen["path"] = Path(path)
+        seen["light"] = {point: _light(path, *point) for point in seen["points"]}
+        return GOOD
+
+    monkeypatch.setattr(formatprov, "measure", measure)
+    monkeypatch.setenv("KLIPP_ROOT", str(tmp_path))
+    return seen
+
+
+def _hidden_and_shown(seen: dict) -> tuple[list, list]:
+    hidden = [point for point, light in seen["light"].items() if light < 30]
+    shown = [point for point, light in seen["light"].items() if light > BLUE - 40]
+    assert len(hidden) + len(shown) == len(seen["points"])
+    return hidden, shown
+
+
+@needs_ffmpeg
+def test_check_hides_the_campaign_text_at_the_top_before_measuring(tmp_path, measured) -> None:
+    """Kampanjens vita text ritas på safe_top (134 px) och hooken börjar 73 px under den (finish.py).
+    Texten döljs på en kopia. Hookens och undertextens plats rörs inte, och inte originalet."""
+    video = _plain_clip(tmp_path / "klipp.mp4")
+    before = video.read_bytes()
+    profile = Profile(name="prov", streamer="x", text="twitch.tv/x", text_required=True)
+    measured["points"] = [(540, 160), (60, 160), (540, 100), (540, 225), (540, 1500)]
+    result = formatprov.check(video, make_mall(), profile)
+    assert _hidden_and_shown(measured) == ([(540, 160), (60, 160)], [(540, 100), (540, 225), (540, 1500)])
+    assert measured["path"] != video and not measured["path"].exists()  # kopian raderas
+    assert video.read_bytes() == before
+    assert result["measures"] == GOOD
+
+
+@needs_ffmpeg
+def test_check_hides_the_campaign_text_at_the_bottom(tmp_path, measured) -> None:
+    """Nere slutar texten vid safe_bottom: 1920 - 384 = 1536 px."""
+    profile = Profile(name="prov", streamer="x", text="twitch.tv/x", text_position="bottom")
+    measured["points"] = [(540, 1500), (540, 1440), (540, 1560), (540, 160)]
+    formatprov.check(_plain_clip(tmp_path / "klipp.mp4"), make_mall(), profile)
+    assert _hidden_and_shown(measured) == ([(540, 1500)], [(540, 1440), (540, 1560), (540, 160)])
+
+
+@needs_ffmpeg
+def test_check_hides_the_overlays_text_and_not_the_white_text_it_replaces(tmp_path, measured) -> None:
+    """Med en overlay ritas inte den vita texten (finish.py): overlayen har redan kanalens text. Då döljs
+    overlayens täckande del, här en remsa på rad 300–380 och kolumn 200–880."""
+    _overlay(tmp_path / "overlays" / "prov.png", "x=200:y=300:w=680:h=80:t=fill")
+    profile = Profile(name="prov", streamer="x", text="twitch.tv/x", overlay_file="overlays/prov.png")
+    measured["points"] = [(540, 340), (230, 340), (100, 340), (540, 260), (540, 420), (540, 160)]
+    formatprov.check(_plain_clip(tmp_path / "klipp.mp4"), make_mall(), profile)
+    assert _hidden_and_shown(measured) == (
+        [(540, 340), (230, 340)], [(100, 340), (540, 260), (540, 420), (540, 160)])
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("box", ["x=0:y=0:w=1080:h=1920:t=20", "x=0:y=0:w=1080:h=1:t=fill"],
+                         ids=["en ram runt hela bilden", "en nästan tom overlay"])
+def test_check_measures_the_clip_as_it_is_when_the_overlay_has_no_text_band(tmp_path, measured, box) -> None:
+    """En ram runt hela bilden är inget textband: att dölja den skulle dölja hela klippet."""
+    _overlay(tmp_path / "overlays" / "prov.png", box)
+    video = _plain_clip(tmp_path / "klipp.mp4")
+    formatprov.check(video, make_mall(), Profile(name="prov", streamer="x", overlay_file="overlays/prov.png"))
+    assert measured["path"] == video
+
+
+def test_check_measures_the_clip_as_it_is_without_campaign_text(video, measured) -> None:
+    formatprov.check(video, make_mall(), Profile(name="prov", streamer="x"))
+    assert measured["path"] == video
+    formatprov.check(video, make_mall())
+    assert measured["path"] == video
 
 
 # ---------------------------------------------------------------- källklippen mot de riktiga mallarna
