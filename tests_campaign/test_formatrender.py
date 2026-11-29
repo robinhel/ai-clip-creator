@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,7 +15,7 @@ import pytest
 from campaign import formatrender
 from campaign.cliplog import ClipLog
 from campaign.config import Settings
-from campaign.formatrender import Raw
+from campaign.formatmall import Mall, all_malls
 from campaign.media import probe
 from campaign.profile import Profile, load_profile
 from campaign.subtitles import load_words, save_words
@@ -33,28 +33,18 @@ SAFE_TOP, SAFE_BOTTOM = int(H * 0.07), int(H * 0.80)  # profilens säkra zon: 7 
 SIDE = 60  # så mycket luft ska texten minst ha till bildens kanter
 
 
-@dataclass(frozen=True)
-class Mall:
-    """Samma fält som campaign.formatmall.Mall (del F), som inte finns än."""
-
-    name: str = "prov"
-    title: str = "Prov"
-    why: str = ""
-    source_clips: tuple[str, ...] = ()
-    length_s: tuple[float, float] = (5.0, 60.0)
-    cold_open: bool = False
-    layout: str = "center"
-    hook: dict = field(default_factory=lambda: {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"})
-    captions: dict = field(
-        default_factory=lambda: {"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 80})
-    zoom: dict = field(default_factory=lambda: {"on_payoff": False, "scale": 1.15})
+BASE = Mall(
+    name="prov", title="Prov", why="", source_clips=[], length_s=[5.0, 60.0], cold_open=False, layout="center",
+    hook={"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"},
+    captions={"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 80},
+    zoom={"on_payoff": False, "scale": 1.15},
+)  # utan hook.box och captions.highlight: fälten är av när de saknas
 
 
 def _mall(**changes) -> Mall:
     """En mall där hook, captions och zoom ändras fält för fält: _mall(captions={"position": "top"})."""
-    base = Mall()
-    parts = {key: {**getattr(base, key), **changes.pop(key)} for key in ("hook", "captions", "zoom") if key in changes}
-    return replace(base, **parts, **changes)
+    parts = {key: {**getattr(BASE, key), **changes.pop(key)} for key in ("hook", "captions", "zoom") if key in changes}
+    return replace(BASE, **parts, **changes)
 
 
 def _w(start: float, end: float, word: str) -> dict:
@@ -65,6 +55,11 @@ def _profile(**changes) -> Profile:
     return Profile(name="prov", streamer="Prov", **changes)
 
 
+def _source(duration: float, fps: float, silences: list | tuple = (), **campaign) -> formatrender.Raw:
+    """Råklippet på tidslinjen, för en kampanj där bara det som står i campaign är ändrat."""
+    return formatrender.Raw(duration, fps, silences, _profile(**campaign))
+
+
 def _length(pieces: list[tuple[float, float]]) -> float:
     return sum(end - start for start, end in pieces)
 
@@ -73,20 +68,20 @@ def _length(pieces: list[tuple[float, float]]) -> float:
 
 
 def test_a_clip_inside_the_length_is_left_whole() -> None:
-    plan = formatrender.timeline(Raw(10.0, 30.0, []), [], 6.0, _mall(length_s=(5.0, 60.0)))
+    plan = formatrender.timeline(_source(10.0, 30.0, []), [], 6.0, _mall(length_s=(5.0, 60.0)))
     assert plan["pieces"] == [(0.0, 10.0)]
     assert plan["cold_open"] is False
     assert plan["payoff_s"] == pytest.approx(6.0)
 
 
 def test_a_too_long_clip_without_payoff_keeps_its_start() -> None:
-    plan = formatrender.timeline(Raw(40.0, 30.0, []), [], None, _mall(length_s=(5.0, 20.0)))
+    plan = formatrender.timeline(_source(40.0, 30.0, []), [], None, _mall(length_s=(5.0, 20.0)))
     assert plan["pieces"] == [(0.0, 20.0)]
     assert plan["payoff_s"] is None
 
 
 def test_a_too_long_clip_keeps_the_payoff_and_the_reaction_after_it() -> None:
-    plan = formatrender.timeline(Raw(40.0, 30.0, []), [], 35.0, _mall(length_s=(5.0, 20.0)))
+    plan = formatrender.timeline(_source(40.0, 30.0, []), [], 35.0, _mall(length_s=(5.0, 20.0)))
     (start, end), = plan["pieces"]
     assert end - start == pytest.approx(20.0)
     assert plan["payoff_s"] == pytest.approx(35.0 - start)
@@ -94,7 +89,7 @@ def test_a_too_long_clip_keeps_the_payoff_and_the_reaction_after_it() -> None:
 
 
 def test_cold_open_puts_the_payoff_first_and_stays_inside_the_length() -> None:
-    plan = formatrender.timeline(Raw(40.0, 30.0, []), [], 30.0, _mall(length_s=(5.0, 20.0), cold_open=True))
+    plan = formatrender.timeline(_source(40.0, 30.0, []), [], 30.0, _mall(length_s=(5.0, 20.0), cold_open=True))
     first, *main = plan["pieces"]
     assert plan["cold_open"] is True
     assert first[0] == pytest.approx(30.0)
@@ -107,39 +102,56 @@ def test_cold_open_puts_the_payoff_first_and_stays_inside_the_length() -> None:
 
 def test_the_teaser_ends_with_a_whole_word() -> None:
     words = [_w(30.0, 30.4, "no"), _w(30.5, 31.2, "way"), _w(31.3, 32.6, "dude"), _w(32.8, 33.5, "what")]
-    plan = formatrender.timeline(Raw(40.0, 100.0, []), words, 30.0, _mall(cold_open=True))
+    plan = formatrender.timeline(_source(40.0, 100.0, []), words, 30.0, _mall(cold_open=True))
     assert plan["pieces"][0] == (30.0, 32.6)  # "what" slutar efter tre sekunder och klipps inte mitt i
 
 
 def test_the_teaser_starts_with_the_word_that_is_being_said() -> None:
     words = [_w(29.8, 30.4, "no"), _w(30.5, 31.2, "way")]
-    plan = formatrender.timeline(Raw(40.0, 100.0, []), words, 30.0, _mall(cold_open=True))
+    plan = formatrender.timeline(_source(40.0, 100.0, []), words, 30.0, _mall(cold_open=True))
     assert plan["pieces"][0][0] == pytest.approx(29.8)
 
 
 @pytest.mark.parametrize("payoff", [None, 1.0])
 def test_no_teaser_without_a_payoff_or_when_the_payoff_already_is_the_start(payoff: float | None) -> None:
-    plan = formatrender.timeline(Raw(10.0, 30.0, []), [], payoff, _mall(cold_open=True))
+    plan = formatrender.timeline(_source(10.0, 30.0, []), [], payoff, _mall(cold_open=True))
     assert plan["cold_open"] is False
     assert plan["pieces"] == [(0.0, 10.0)]
 
 
 def test_no_teaser_when_the_rest_would_be_shorter_than_the_format_allows() -> None:
-    plan = formatrender.timeline(Raw(40.0, 30.0, []), [], 30.0, _mall(length_s=(6.0, 8.0), cold_open=True))
+    plan = formatrender.timeline(_source(40.0, 30.0, []), [], 30.0, _mall(length_s=(6.0, 8.0), cold_open=True))
     assert plan["cold_open"] is False
     assert _length(plan["pieces"]) == pytest.approx(8.0)
 
 
+def test_the_campaign_narrows_the_length_of_the_format() -> None:
+    # mallen tillåter 8–15 s, men regelkontrollen underkänner ett klipp utanför kampanjens gränser
+    mall, silences = _mall(length_s=[8.0, 15.0]), [(4.0, 7.0)]
+    loose = formatrender.timeline(_source(12.0, 100.0, silences), [], None, mall)
+    assert _length(loose["pieces"]) == pytest.approx(9.3)  # tystnaden är borta
+    strict = formatrender.timeline(_source(12.0, 100.0, silences, min_seconds=11.0), [], None, mall)
+    assert strict["pieces"] == [(0.0, 12.0)]  # kampanjen kräver minst 11 s: tystnaden är kvar
+    capped = formatrender.timeline(_source(40.0, 30.0, max_seconds=12.0), [], None, mall)
+    assert _length(capped["pieces"]) == pytest.approx(12.0)  # kampanjen tillåter högst 12 s
+
+
+def test_the_campaign_decides_the_length_when_it_and_the_format_do_not_meet() -> None:
+    campaign = {"min_seconds": 11.0, "max_seconds": 30.0}  # mallen har 8–10 s
+    plan = formatrender.timeline(_source(40.0, 30.0, **campaign), [], None, _mall(length_s=[8.0, 10.0]))
+    assert _length(plan["pieces"]) == pytest.approx(30.0)
+
+
 def test_silence_is_removed_and_the_payoff_moves_with_it() -> None:
-    plan = formatrender.timeline(Raw(10.0, 100.0, [(4.0, 6.0)]), [], 7.0, _mall())
+    plan = formatrender.timeline(_source(10.0, 100.0, [(4.0, 6.0)]), [], 7.0, _mall())
     assert plan["pieces"] == [(0.0, 4.15), (5.85, 10.0)]
     assert plan["payoff_s"] == pytest.approx(5.3)
 
 
 def test_filler_words_stay_when_the_campaign_turns_it_off() -> None:
     words = [_w(2.0, 2.4, "uh")]
-    assert formatrender.timeline(Raw(10.0, 100.0, []), words, None, _mall())["pieces"] == [(0.0, 2.0), (2.4, 10.0)]
-    kept = formatrender.timeline(Raw(10.0, 100.0, [], cut_fillers=False), words, None, _mall())
+    assert formatrender.timeline(_source(10.0, 100.0, []), words, None, _mall())["pieces"] == [(0.0, 2.0), (2.4, 10.0)]
+    kept = formatrender.timeline(_source(10.0, 100.0, cut_fillers=False), words, None, _mall())
     assert kept["pieces"] == [(0.0, 10.0)]
 
 
@@ -172,6 +184,24 @@ def test_emoji_leave_the_chunks_because_the_font_cannot_draw_them() -> None:
     words = [_w(0.0, 0.3, "nice🔥"), _w(0.3, 0.6, "🔥"), _w(0.6, 0.9, "shot")]
     chunks = formatrender.caption_chunks(words, _mall(captions={"words_per_chunk": 2}))
     assert [c["text"] for c in chunks] == ["NICE SHOT"]
+
+
+def test_the_longest_word_of_each_chunk_gets_the_colour() -> None:
+    words = [_w(0.0, 0.3, "no"), _w(0.3, 0.6, "way"), _w(0.6, 0.9, "wait"), _w(0.9, 1.2, "what"),
+             _w(3.0, 3.3, "uh"), _w(6.0, 6.5, "insane")]
+    chunks = formatrender.caption_chunks(words, _mall(captions={"words_per_chunk": 2, "highlight": True}))
+    # numret är ordets plats i biten. Vid lika långa ord det första. Ett ensamt kort ord får ingen färg.
+    assert [(c["text"], c["highlight"]) for c in chunks] == [
+        ("NO WAY", 1), ("WAIT WHAT", 0), ("UH", None), ("INSANE", 0)]
+
+
+def test_no_word_gets_the_colour_when_the_format_does_not_ask_for_it() -> None:
+    assert [c["highlight"] for c in formatrender.caption_chunks(FIVE, _mall())] == [None, None, None]
+
+
+def test_a_serif_hook_is_written_in_capitals_and_a_sans_hook_as_it_is() -> None:
+    assert formatrender.hook_text(_mall(hook={"style": "serif"}), _profile(), "No way, dude!") == "NO WAY, DUDE!"
+    assert formatrender.hook_text(_mall(hook={"style": "sans"}), _profile(), "No way, dude!") == "No way, dude!"
 
 
 def test_no_captions_when_the_format_has_zero_words_per_chunk() -> None:
@@ -210,11 +240,6 @@ def test_a_campaign_that_says_no_to_the_hook_gets_none_whatever_the_format_says(
     assert formatrender.hook_seconds(_mall(), profile) == 0.0
 
 
-def test_the_parts_of_a_format_may_be_objects_instead_of_dicts() -> None:
-    mall = replace(Mall(), captions=SimpleNamespace(words_per_chunk=3, position="top", caps=False, size_px=70))
-    assert [c["text"] for c in formatrender.caption_chunks(FIVE, mall)] == ["one two three", "four five"]
-
-
 # ---------- det färdiga klippet, mätt i bildrutor ----------
 
 
@@ -247,29 +272,34 @@ def brighter(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 "color=c=black:s=1280x720:r=30,format=gray,geq=lum='16+18*T'", seconds=12)
 
 
-def _gray(video: Path, t: float, w: int = W, h: int = H) -> bytes:
-    """Bildrutan vid t som gråskala, en byte per pixel."""
-    return _ffmpeg("-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-vf", f"scale={w}:{h},format=gray",
+GRAY = "format=gray"
+RED, BLUE = ("format=gbrp,extractplanes=r", "format=gbrp,extractplanes=b")  # vitt är ljust i båda, gult bara i rött
+
+
+def _gray(video: Path, t: float, look: str = GRAY, size: str = f"{W}:{H}") -> bytes:
+    """Bildrutan vid t som gråskala, en byte per pixel. look: gråskalan, eller bara den röda eller blå färgen.
+    size: bredd:höjd, mindre när bara ljusheten ska mätas."""
+    return _ffmpeg("-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-vf", f"scale={size},{look}",
                    "-f", "rawvideo", "-")
 
 
 def _luma(video: Path, t: float) -> float:
-    frame = _gray(video, t, 54, 96)
+    frame = _gray(video, t, size="54:96")
     return sum(frame) / len(frame)
 
 
 def _apart(a: Path, b: Path, t: float) -> float:
     """Hur olika två klipp är vid t: medelskillnaden per pixel (0 = samma bild)."""
-    one, two = _gray(a, t, 108, 192), _gray(b, t, 108, 192)
+    one, two = _gray(a, t, size="108:192"), _gray(b, t, size="108:192")
     return sum(abs(x - y) for x, y in zip(one, two, strict=True)) / len(one)
 
 
 _LIGHT = bytes(1 if value > 128 else 0 for value in range(256))
 
 
-def _bands(video: Path, t: float) -> list[tuple[int, int, int, int]]:
+def _bands(video: Path, t: float, look: str = GRAY) -> list[tuple[int, int, int, int]]:
     """Den ljusa textens rader i bildrutan vid t: (x1, y1, x2, y2) per sammanhängande band av rader."""
-    frame = _gray(video, t).translate(_LIGHT)
+    frame = _gray(video, t, look=look).translate(_LIGHT)
     bands: list[list[int]] = []
     for y in range(H):
         row = frame[y * W:(y + 1) * W]
@@ -283,8 +313,8 @@ def _bands(video: Path, t: float) -> list[tuple[int, int, int, int]]:
     return [(x1, y1, x2, y2) for x1, y1, x2, y2 in bands]
 
 
-def _box(video: Path, t: float) -> tuple[int, int, int, int] | None:
-    bands = _bands(video, t)
+def _box(video: Path, t: float, look: str = GRAY) -> tuple[int, int, int, int] | None:
+    bands = _bands(video, t, look)
     if not bands:
         return None
     return min(b[0] for b in bands), bands[0][1], max(b[2] for b in bands), bands[-1][3]
@@ -348,6 +378,115 @@ def test_a_hook_in_the_middle_stands_in_the_middle(black: Path, tmp_path: Path) 
     assert SIDE <= x1 and x2 <= W - SIDE
 
 
+def _light_share(video: Path, t: float, box: tuple[int, int, int, int]) -> float:
+    """Andelen ljusa pixlar i rutan."""
+    x1, y1, x2, y2 = box
+    frame = _gray(video, t).translate(_LIGHT)
+    light = sum(frame[y * W + x1:y * W + x2 + 1].count(1) for y in range(y1, y2 + 1))
+    return light / ((x2 - x1 + 1) * (y2 - y1 + 1))
+
+
+def _mean(video: Path, t: float, box: tuple[int, int, int, int], look: str) -> float:
+    """Medelvärdet i rutan. Färgen mäts över en yta: kanterna på gula bokstäver får blått av videons
+    färgsampling, så enstaka pixlar säger inte vilken färg ordet har."""
+    x1, y1, x2, y2 = box
+    frame = _gray(video, t, look=look)
+    rows = [frame[y * W + x1:y * W + x2 + 1] for y in range(y1, y2 + 1)]
+    return sum(map(sum, rows)) / sum(map(len, rows))
+
+
+@needs_ffmpeg
+def test_a_hook_with_a_box_is_dark_text_in_a_white_box(black: Path, tmp_path: Path) -> None:
+    def render(name: str, box: bool) -> Path:
+        return formatrender.render(black, tmp_path / name, _mall(hook={"seconds": 2.0, "box": box}), words=[],
+                                   payoff_s=None, headline="He did not see that coming", profile=_profile())
+
+    boxed, plain = render("boxed.mp4", True), render("plain.mp4", False)
+    box = _box(boxed, 1.0)
+    assert 0.6 < _light_share(boxed, 1.0, box) < 0.97  # mest vitt, med mörk text i
+    assert _light_share(plain, 1.0, _box(plain, 1.0)) < 0.5  # utan ruta: vit text med luft emellan
+    assert SAFE_TOP <= box[1] and SIDE <= box[0] and box[2] <= W - SIDE
+    assert _box(boxed, 2.5) is None  # rutan försvinner med rubriken
+
+
+SIXTEEN = "He peeked the corner with one bullet left and nobody on his team saw it coming"
+
+
+@needs_ffmpeg
+def test_a_long_hook_shrinks_to_fit_above_the_picture_and_stays_the_whole_clip(black: Path, tmp_path: Path) -> None:
+    # hook.seconds lika med length_s[1] betyder att rubriken står kvar hela klippet
+    mall = _mall(layout="zoom", length_s=[5.0, 8.0], hook={"seconds": 8, "max_words": 16, "box": True})
+    out = tmp_path / "out.mp4"
+    clip = formatrender.Clip(words=[], payoff_s=None, headline=SIXTEEN, profile=_profile())
+    manifest = formatrender.render_clip(black, out, mall, clip)
+    assert manifest["hook_text"] == SIXTEEN
+    # raderna som de ritas: hela rubriken, utan "…". I typsnittets vanliga storlek ryms den inte över bilden
+    assert " ".join(manifest["hook_lines"]) == SIXTEEN
+    for t in (0.5, 7.8):  # också i klippets sista bildrutor
+        x1, y1, x2, y2 = _box(out, t)
+        assert SAFE_TOP <= y1 and y2 < 416  # ovanför bilden, som börjar på rad 416 i bildläget zoom
+        assert SIDE <= x1 and x2 <= W - SIDE
+
+
+TWENTY = "POV you told the squad you had it under control and then the whole lobby heard what happened next"
+
+
+@needs_ffmpeg
+def test_a_long_hook_in_the_middle_keeps_every_word_and_stays_in_the_middle(black: Path, tmp_path: Path) -> None:
+    mall = _mall(layout="zoom", hook={"seconds": 2.0, "position": "middle", "max_words": 20})
+    clip = formatrender.Clip(words=[], payoff_s=None, headline=TWENTY, profile=_profile())
+    out = tmp_path / "out.mp4"
+    manifest = formatrender.render_clip(black, out, mall, clip)
+    assert " ".join(manifest["hook_lines"]) == TWENTY
+    x1, y1, x2, y2 = _box(out, 1.0)
+    assert H * 0.41 < (y1 + y2) / 2 < H * 0.59 and y2 - y1 < H * 0.25
+    assert SIDE <= x1 and x2 <= W - SIDE
+
+
+@needs_ffmpeg
+def test_no_hook_gives_no_lines_in_the_manifest(black: Path, tmp_path: Path) -> None:
+    clip = formatrender.Clip(words=[], payoff_s=None, headline="No way", profile=_profile())
+    manifest = formatrender.render_clip(black, tmp_path / "out.mp4", _mall(hook={"seconds": 0}), clip)
+    assert manifest["hook_lines"] == [] and manifest["hook_text"] is None
+
+
+@needs_ffmpeg
+def test_the_key_word_is_yellow_and_the_words_stand_as_without_the_colour(black: Path, tmp_path: Path) -> None:
+    def render(name: str, highlight: bool) -> Path:
+        mall = _mall(captions={"words_per_chunk": 2, "size_px": 40, "highlight": highlight})
+        return formatrender.render(black, tmp_path / name, mall, words=[_w(0.5, 1.0, "unbelievable"), _w(1.0, 1.5, "shot")],
+                                   payoff_s=None, headline="", profile=_profile())
+
+    coloured, plain = render("coloured.mp4", True), render("plain.mp4", False)
+    line = x1, y1, x2, y2 = _box(coloured, 1.0, RED)
+    width = x2 - x1
+    first, last = (x1, y1, x1 + int(0.65 * width), y2), (x2 - int(0.2 * width), y1, x2, y2)  # i vart sitt ord
+
+    def blue(video: Path, box: tuple[int, int, int, int]) -> float:
+        """Så mycket blått ytan har mot rött: nära 1 för vitt och nära 0 för gult."""
+        return _mean(video, 1.0, box, BLUE) / _mean(video, 1.0, box, RED)
+
+    assert blue(coloured, first) < 0.3  # UNBELIEVABLE är gult
+    assert blue(coloured, last) > 0.8  # SHOT är vitt
+    assert blue(plain, first) > 0.8  # utan färg är hela raden vit
+    assert line == pytest.approx(_box(plain, 1.0, RED), abs=10)  # samma plats och bredd som utan färg
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("mall", all_malls(), ids=lambda mall: mall.name)
+def test_every_format_in_the_format_folder_renders_inside_the_safe_zone(black: Path, tmp_path: Path, mall: Mall) -> None:
+    out = tmp_path / "out.mp4"
+    clip = formatrender.Clip(words=LONG, payoff_s=None, headline=SIXTEEN, profile=_profile())
+    manifest = formatrender.render_clip(black, out, mall, clip)
+    info = probe(out)
+    assert (info["width"], info["height"]) == (W, H)
+    assert (manifest["hook_text"] is not None) == (mall.hook["seconds"] > 0)
+    assert manifest["subtitles_applied"] == (mall.captions["words_per_chunk"] > 0)
+    x1, y1, x2, y2 = _box(out, 0.75)  # rubriken eller undertexten, eller båda
+    assert SIDE <= x1 and x2 <= W - SIDE
+    assert SAFE_TOP <= y1 and y2 <= SAFE_BOTTOM
+
+
 @needs_ffmpeg
 def test_the_lines_of_a_hook_are_about_equally_wide(black: Path, tmp_path: Path) -> None:
     out = formatrender.render(black, tmp_path / "out.mp4", _mall(hook={"max_words": 12}), words=[], payoff_s=None,
@@ -372,8 +511,9 @@ def test_the_picture_zooms_in_at_the_payoff_and_back_again(pattern: Path, tmp_pa
 @needs_ffmpeg
 def test_a_too_long_clip_is_shortened_and_starts_with_the_payoff(brighter: Path, tmp_path: Path) -> None:
     mall = _mall(length_s=[5.0, 8.0], cold_open=True)  # längden som lista, som i mallens YAML
+    # kampanjen tillåter korta klipp: med minst 7 s vore resten efter payoffen för kort, och den visades inte först
     out = formatrender.render(brighter, tmp_path / "out.mp4", mall, words=[], payoff_s=9.0, headline="",
-                              profile=_profile())
+                              profile=_profile(min_seconds=5.0))
     assert out == tmp_path / "out.mp4"
     info = probe(out)
     assert (info["width"], info["height"], info["has_audio"]) == (W, H, True)
@@ -421,22 +561,22 @@ def _timmy(settings: Settings) -> Profile:
     return load_profile("skiimasktimmy", settings.profiles_dir)
 
 
-def _efterlikna(settings: Settings, tall: Path, pick: PickResult, mode: str) -> Path:
-    """Det efterlikna.run lämnar till finish: råklippet med ordfil och picks.json i out/<VOD>/<subdir>/. mode:
-    bildläget som clipsmith har lagt råklippet i."""
-    raw = settings.out_dir / "123" / SUBDIR / "clip_01_no_way.mp4"
+def _efterlikna(settings: Settings, tall: Path, picks: list[PickResult], mode: str) -> Path:
+    """Det efterlikna.run lämnar till finish: picks.json med valen och råklippet med ordfil för det sista valet,
+    i out/<VOD>/<subdir>/. mode: bildläget som clipsmith har lagt råklippet i."""
+    raw = settings.out_dir / "123" / SUBDIR / f"clip_{len(picks):02d}_no_way.mp4"
     raw.parent.mkdir(parents=True)
     shutil.copy(tall, raw)
     save_words(raw, [_w(0.5, 1.0, "no"), _w(1.0, 1.5, "way")], CaptionConfig(),
                ReframeConfig(mode=mode, split_ratio=0.4))
-    save_picks([pick], raw.parent / "picks.json")
+    save_picks(picks, raw.parent / "picks.json")
     return raw
 
 
 @needs_ffmpeg
 def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: Settings, tall: Path) -> None:
     profile = _timmy(settings)
-    raw = _efterlikna(settings, tall, _pick(100.0, "No way he did that", "He did not see that coming"), "stacked")
+    raw = _efterlikna(settings, tall, [_pick(100.0, "No way he did that", "He did not see that coming")], "stacked")
     log = ClipLog(settings.data_dir / "klipp.db")
     mall = _mall(name="payoff-forst", layout="stacked", captions={"position": "middle"})
 
@@ -461,7 +601,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
 @needs_ffmpeg
 def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged(settings: Settings, tall: Path) -> None:
     profile = _timmy(settings)
-    _efterlikna(settings, tall, _pick(600.0, "Moment 0:10:00"), "stacked")
+    _efterlikna(settings, tall, [_pick(600.0, "Moment 0:10:00")], "stacked")
     said = {"segments": [{"start": 600.0, "end": 603.0, "text": "that title", "words": [
         {"word": "that", "start": 600.5, "end": 601.0, "probability": 1.0},
         {"word": "title", "start": 601.0, "end": 601.5, "probability": 1.0}]}]}
@@ -478,6 +618,24 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
     assert log.get(result["id"])["status"] == "underkand"
     assert any("layout" in warning for warning in result["warnings"])  # råklippet är stacked, mallen zoom
     assert finish(SUBDIR) == [{"file": "clip_01_no_way.mp4", "skipped": "already in the clip log"}]
+
+
+@needs_ffmpeg
+def test_make_finish_skips_a_broken_raw_clip_and_makes_the_next(settings: Settings, tall: Path) -> None:
+    profile = _timmy(settings)
+    picks = [_pick(50.0, "Broken"), _pick(100.0, "No way he did that")]
+    good = _efterlikna(settings, tall, picks, "stacked")  # råklippet för det andra valet
+    broken = good.with_name("clip_01_broken.mp4")
+    broken.write_bytes(b"not a video")
+    log = ClipLog(settings.data_dir / "klipp.db")
+
+    first, second = formatrender.make_finish(_mall(layout="stacked"), formatrender.Run("123", profile, settings, log))(SUBDIR)
+
+    assert first["file"] == "clip_01_broken.mp4"
+    assert first["skipped"].startswith("rendering failed: ")
+    assert not (good.parent / "klara" / broken.name).exists()
+    assert second["problems"] == []
+    assert [clip["file"] for clip in log.list()] == [str(good.parent / "klara" / good.name)]
 
 
 def test_the_payoff_is_the_best_candidate_inside_the_clip(tmp_path: Path) -> None:
@@ -539,6 +697,25 @@ def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(s
     assert result["payoff_s"] == pytest.approx(6.0)  # bästa kandidaten i klippet: 8 s i VOD:en
     out = probe(clip_dir / "klara" / raw.name)
     assert (out["width"], out["height"]) == (W, H)
+
+
+@needs_ffmpeg
+def test_make_cut_removes_a_broken_raw_clip_and_cuts_the_next(settings: Settings, vod: Path) -> None:
+    profile = _timmy(settings)
+    _work(settings, vod)
+    picks = [_pick(50.0, "After the end"), _pick(2.0, "No way he did that")]  # VOD:en är 12 s: första valet är tomt
+    clip_dir = settings.out_dir / "123" / SUBDIR
+    clip_dir.mkdir(parents=True)
+    save_picks(picks, clip_dir / "picks.json")
+    job = formatrender.Run("123", profile, settings, ClipLog(settings.data_dir / "klipp.db"))
+
+    formatrender.make_cut(_mall(layout="stacked"), job)(picks, clip_dir)
+
+    # det tomma råklippet och dess ordfil finns inte kvar
+    left = sorted(file.name for file in clip_dir.glob("clip_*"))
+    assert left == ["clip_02_no_way_he_did_that.mp4", "clip_02_no_way_he_did_that.words.json"]
+    result, = formatrender.make_finish(_mall(layout="stacked"), job)(SUBDIR)
+    assert (result["file"], result["problems"]) == ("clip_02_no_way_he_did_that.mp4", [])
 
 
 @needs_ffmpeg
