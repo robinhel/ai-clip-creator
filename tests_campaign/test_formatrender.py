@@ -276,20 +276,21 @@ GRAY = "format=gray"
 RED, BLUE = ("format=gbrp,extractplanes=r", "format=gbrp,extractplanes=b")  # vitt är ljust i båda, gult bara i rött
 
 
-def _gray(video: Path, t: float, w: int = W, h: int = H, look: str = GRAY) -> bytes:
-    """Bildrutan vid t som gråskala, en byte per pixel. look: gråskalan, eller bara den röda eller blå färgen."""
-    return _ffmpeg("-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-vf", f"scale={w}:{h},{look}",
+def _gray(video: Path, t: float, look: str = GRAY, size: str = f"{W}:{H}") -> bytes:
+    """Bildrutan vid t som gråskala, en byte per pixel. look: gråskalan, eller bara den röda eller blå färgen.
+    size: bredd:höjd, mindre när bara ljusheten ska mätas."""
+    return _ffmpeg("-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-vf", f"scale={size},{look}",
                    "-f", "rawvideo", "-")
 
 
 def _luma(video: Path, t: float) -> float:
-    frame = _gray(video, t, 54, 96)
+    frame = _gray(video, t, size="54:96")
     return sum(frame) / len(frame)
 
 
 def _apart(a: Path, b: Path, t: float) -> float:
     """Hur olika två klipp är vid t: medelskillnaden per pixel (0 = samma bild)."""
-    one, two = _gray(a, t, 108, 192), _gray(b, t, 108, 192)
+    one, two = _gray(a, t, size="108:192"), _gray(b, t, size="108:192")
     return sum(abs(x - y) for x, y in zip(one, two, strict=True)) / len(one)
 
 
@@ -560,22 +561,22 @@ def _timmy(settings: Settings) -> Profile:
     return load_profile("skiimasktimmy", settings.profiles_dir)
 
 
-def _efterlikna(settings: Settings, tall: Path, pick: PickResult, mode: str, index: int = 1) -> Path:
-    """Det efterlikna.run lämnar till finish: råklippet med ordfil och picks.json i out/<VOD>/<subdir>/. mode:
-    bildläget som clipsmith har lagt råklippet i. index: råklippets nummer, och så många val har picks.json."""
-    raw = settings.out_dir / "123" / SUBDIR / f"clip_{index:02d}_no_way.mp4"
+def _efterlikna(settings: Settings, tall: Path, picks: list[PickResult], mode: str) -> Path:
+    """Det efterlikna.run lämnar till finish: picks.json med valen och råklippet med ordfil för det sista valet,
+    i out/<VOD>/<subdir>/. mode: bildläget som clipsmith har lagt råklippet i."""
+    raw = settings.out_dir / "123" / SUBDIR / f"clip_{len(picks):02d}_no_way.mp4"
     raw.parent.mkdir(parents=True)
     shutil.copy(tall, raw)
     save_words(raw, [_w(0.5, 1.0, "no"), _w(1.0, 1.5, "way")], CaptionConfig(),
                ReframeConfig(mode=mode, split_ratio=0.4))
-    save_picks([pick] * index, raw.parent / "picks.json")
+    save_picks(picks, raw.parent / "picks.json")
     return raw
 
 
 @needs_ffmpeg
 def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: Settings, tall: Path) -> None:
     profile = _timmy(settings)
-    raw = _efterlikna(settings, tall, _pick(100.0, "No way he did that", "He did not see that coming"), "stacked")
+    raw = _efterlikna(settings, tall, [_pick(100.0, "No way he did that", "He did not see that coming")], "stacked")
     log = ClipLog(settings.data_dir / "klipp.db")
     mall = _mall(name="payoff-forst", layout="stacked", captions={"position": "middle"})
 
@@ -600,7 +601,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
 @needs_ffmpeg
 def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged(settings: Settings, tall: Path) -> None:
     profile = _timmy(settings)
-    _efterlikna(settings, tall, _pick(600.0, "Moment 0:10:00"), "stacked")
+    _efterlikna(settings, tall, [_pick(600.0, "Moment 0:10:00")], "stacked")
     said = {"segments": [{"start": 600.0, "end": 603.0, "text": "that title", "words": [
         {"word": "that", "start": 600.5, "end": 601.0, "probability": 1.0},
         {"word": "title", "start": 601.0, "end": 601.5, "probability": 1.0}]}]}
@@ -622,7 +623,8 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
 @needs_ffmpeg
 def test_make_finish_skips_a_broken_raw_clip_and_makes_the_next(settings: Settings, tall: Path) -> None:
     profile = _timmy(settings)
-    good = _efterlikna(settings, tall, _pick(100.0, "No way he did that"), "stacked", index=2)
+    picks = [_pick(50.0, "Broken"), _pick(100.0, "No way he did that")]
+    good = _efterlikna(settings, tall, picks, "stacked")  # råklippet för det andra valet
     broken = good.with_name("clip_01_broken.mp4")
     broken.write_bytes(b"not a video")
     log = ClipLog(settings.data_dir / "klipp.db")
