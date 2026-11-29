@@ -14,6 +14,7 @@ import logging
 from collections import Counter
 from pathlib import Path
 from statistics import median
+from urllib.parse import parse_qs, urlparse
 
 from clipsmith.models.transcript import Transcript
 
@@ -377,8 +378,12 @@ def _report(vod_id: str, rows: list[dict]) -> str:
 
 
 def _same_url(url) -> str:
-    """Länken utan mellanslag, ?query och avslutande /, så att samma video känns igen. Tom utan länk."""
-    return str(url or "").strip().split("?")[0].rstrip("/")
+    """Länken utan mellanslag, fragment, avslutande / och query utom v (YouTubes watch?v=<id>), så att samma
+    video känns igen. Tom utan länk."""
+    parts = urlparse(str(url or "").strip())
+    video = parse_qs(parts.query).get("v")
+    return parts._replace(path=parts.path.rstrip("/"), params="", query=f"v={video[0]}" if video else "",
+                          fragment="").geturl()
 
 
 def _without_duplicates(rows: list[dict]) -> list[dict]:
