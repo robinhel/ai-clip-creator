@@ -135,7 +135,9 @@ def _ask(brain, meta: dict, tider: dict, frames: list[Path]) -> dict:
 
 def _other_picture(folder: Path) -> dict | None:
     """Bilden ur en annan VOD:s analys.json för samma klippmapp (work/*/viral/<namn>/), eller None.
-    Bildanalysen beskriver videons bild och inte var den finns i VOD:en, så den gäller för alla VOD:er."""
+    Det mesta i bildanalysen beskriver videons bild och gäller för alla VOD:er. Men _ask skickar också med var
+    klippet låg i den VOD:en som analyserades först, så fore_poangen och varfor kan bygga på den VOD:ens tider.
+    Vi tar den risken för att slippa ett nytt Haiku-anrop för samma video."""
     for other in sorted(folder.parents[2].glob(f"*/viral/{folder.name}/analys.json")):
         if other.parent == folder:
             continue
