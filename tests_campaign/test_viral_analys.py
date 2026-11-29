@@ -20,10 +20,11 @@ GTA = "# GTA clips that spread\n\n- One moment per clip.\n"
 class FakeBrain:
     """Räknar anrop och svarar per titel. Titlar i `fail` ger BudgetExceeded, titlar i `nej` börjar på poängen."""
 
-    def __init__(self, fail: tuple[str, ...] = (), nej: tuple[str, ...] = ()):
+    def __init__(self, fail: tuple[str, ...] = (), nej: tuple[str, ...] = (), lage: str = "topp"):
         self.calls: list[dict] = []
         self.fail = fail
         self.nej = nej
+        self.lage = lage
 
     def ask(self, **kwargs) -> dict:
         self.calls.append(kwargs)
@@ -32,7 +33,7 @@ class FakeBrain:
             raise BudgetExceeded("taket är nått")
         return {
             "rubrik": "\"I can't even shoot\"",
-            "rubrik_lage": "topp",
+            "rubrik_lage": self.lage,
             "layout": "stacked",
             "facecam": True,
             "facecam_lage": "topp",
@@ -148,14 +149,16 @@ def test_monster_md_has_the_summary_and_a_proposal_and_gta_md_is_unchanged(setup
     assert out == setup["viral"] / "monster.md"
     text = out.read_text(encoding="utf-8")
     assert "Klipp: 6" in text and "Medianlängd: 12 s" in text
-    assert "Rubrik: 5 av 5" in text and "Cold open: 1 av 6" in text
+    assert "Rubrik: 5 av 5 (vägt med visningar 100 %)" in text
+    assert "Cold open: 1 av 6\n" in text  # F saknar visningar: ingen viktning
+    assert "Bortklippt mellan bitar, median: 71,5 s" in text  # bara klipp med fler än en bit
     assert "Börjar före poängen: 4 av 5 (vägt med visningar 67 %)" in text
     assert "huvudbiten" not in text
     lines = proposal(text)
     assert lines == [
-        "- Aim for about 12 s; the viral clips we studied run 12–12 s.",
+        "- Aim for about 12 s; most viral clips we studied run about 12 s.",
         "- Start with some build-up before the payoff: 4 of 5 viral clips do (67 % of their views).",
-        "- Put the headline at the top of the frame; 5 of 5 viral clips have one.",
+        "- Put the headline at the top of the frame; 5 of 5 viral clips have one (100 % of their views).",
     ]
     assert not any("0 s before" in line for line in lines)
     assert (setup["root"] / "smak" / "gta.md").read_text(encoding="utf-8") == GTA
@@ -190,3 +193,52 @@ def test_a_broken_analys_json_is_made_again(setup) -> None:
     brain = FakeBrain()
     run(setup, brain)
     assert len(brain.calls) == 1 and read(folder)["bild"]["layout"] == "stacked"
+
+
+def test_missing_views_give_counts_and_the_count_decides(setup) -> None:
+    for n, letter in enumerate("ABCDE"):
+        views = 5000 if letter == "E" else None
+        add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, views, VOD[10 * n : 10 * n + 8])
+    text = run(setup, FakeBrain(nej=("E",))).read_text(encoding="utf-8")
+    assert "vägt med visningar" not in text and "% of their views" not in text
+    assert "Börjar före poängen: 4 av 5 (oklart: 0)" in text
+    lines = proposal(text)
+    assert "- Start with some build-up before the payoff: 4 of 5 viral clips do (counted by clips)." in lines
+    assert not any("payoff fast" in line or "only" in line for line in lines)
+    assert "- Put the headline at the top of the frame; 5 of 5 viral clips have one (counted by clips)." in lines
+
+
+def test_each_proposal_needs_five_clips_in_its_own_group(setup) -> None:
+    for n, letter in enumerate("ABCD"):
+        add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, 1000, VOD[10 * n : 10 * n + 8])
+    for n, letter in enumerate("EF", 4):
+        add_clip(setup["viral"], f"tiktok-{letter}", "TikTok", letter, 1000, VOD[10 * n : 10 * n + 8])
+    lines = proposal(run(setup, FakeBrain()).read_text(encoding="utf-8"))
+    assert lines == ["- Aim for about 12 s; most viral clips we studied run about 12 s."]
+
+
+def test_an_unknown_headline_place_does_not_break_the_proposal(setup) -> None:
+    for n, letter in enumerate("ABCDE"):
+        add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, 1000, VOD[10 * n : 10 * n + 8])
+    lines = proposal(run(setup, FakeBrain(lage="top")).read_text(encoding="utf-8"))
+    assert any(line.startswith("- Put the headline at the top of the frame;") for line in lines)
+
+
+def test_a_broken_meta_or_transcript_is_skipped_and_the_others_are_read(setup) -> None:
+    good = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    bad_meta = add_clip(setup["viral"], "cr-b", "contentrewards", "B", 1000, VOD[40:52])
+    (bad_meta / "meta.json").write_text("{trasig", encoding="utf-8")
+    bad_transcript = add_clip(setup["viral"], "cr-c", "contentrewards", "C", 1000, VOD[50:60])
+    (bad_transcript / "transcript.json").write_text('{"video_id": "c"}', encoding="utf-8")
+    brain = FakeBrain()
+    text = run(setup, brain).read_text(encoding="utf-8")
+    assert len(brain.calls) == 1 and read(good)["bild"] is not None
+    assert "Klipp: 1 " in text
+
+
+def test_an_old_version_of_analys_json_is_made_again(setup) -> None:
+    folder = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    (folder / "analys.json").write_text(json.dumps({"version": 0, "tider": {}, "bild": None}), encoding="utf-8")
+    brain = FakeBrain()
+    run(setup, brain)
+    assert len(brain.calls) == 1 and read(folder)["version"] == viral_analys.VERSION
