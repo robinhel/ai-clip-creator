@@ -433,19 +433,11 @@ def _efterlikna(settings: Settings, tall: Path, pick: PickResult, mode: str) -> 
     return raw
 
 
-class FormatLog(ClipLog):
-    """Klipploggen som del I bygger den: add tar också viral_format."""
-
-    def add(self, *, viral_format: str | None = None, **fields) -> int:
-        self.viral_format = viral_format
-        return super().add(**fields)
-
-
 @needs_ffmpeg
 def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: Settings, tall: Path) -> None:
     profile = _timmy(settings)
     raw = _efterlikna(settings, tall, _pick(100.0, "No way he did that", "He did not see that coming"), "stacked")
-    log = FormatLog(settings.data_dir / "klipp.db")
+    log = ClipLog(settings.data_dir / "klipp.db")
     mall = _mall(name="payoff-forst", layout="stacked", captions={"position": "middle"})
 
     finish = formatrender.make_finish(mall, formatrender.Run("123", profile, settings, log))
@@ -459,7 +451,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
     assert (clip["status"], clip["file"]) == ("renderad", str(out))
     assert (clip["title"], clip["headline"]) == ("No way he did that", "He did not see that coming")
     assert (clip["start_s"], clip["end_s"]) == (100.0, 109.0)
-    assert log.viral_format == "payoff-forst"
+    assert clip["viral_format"] == "payoff-forst"  # mallens namn, för Statistik per format
     assert out.with_suffix(".txt").read_text(encoding="utf-8").startswith("No way he did that")
     # Timmys kampanj kräver sin egen text, så rubriken är av: bara undertexten, strax under skarven (40 %)
     caption, = _bands(out, 0.75)
@@ -475,7 +467,7 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
         {"word": "title", "start": 601.0, "end": 601.5, "probability": 1.0}]}]}
     (settings.work_dir / "123").mkdir(parents=True)
     (settings.work_dir / "123" / "transcript.json").write_text(json.dumps(said), encoding="utf-8")
-    log = ClipLog(settings.data_dir / "klipp.db")  # klipploggen utan viral_format
+    log = ClipLog(settings.data_dir / "klipp.db")
 
     finish = formatrender.make_finish(_mall(layout="zoom"), formatrender.Run("123", profile, settings, log))
     result, = finish(SUBDIR)

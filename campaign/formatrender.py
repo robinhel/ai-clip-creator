@@ -18,7 +18,6 @@ och text läggs alltid på.
 
 from __future__ import annotations
 
-import inspect
 import os
 import re
 from collections.abc import Callable
@@ -577,17 +576,14 @@ def _skipped(src: Path, out: Path, pick: dict, job: Run) -> str | None:
 
 
 def _log_fields(pick: dict, title: str, mall: Mall, job: Run) -> dict:
-    """Klippets rad i klipploggen, som i workflow.finish_vod. Formatets namn sparas när klipploggen har
-    kolumnen viral_format (del I)."""
-    fields = dict(
+    """Klippets rad i klipploggen, som i workflow.finish_vod. viral_format är mallens namn, för Statistik per
+    format."""
+    return dict(
         vod_id=job.vod_id, profile=job.profile.name, title=title,
         headline=finish.hook_clean(pick.get("headline") or ""), start_s=pick.get("start"), end_s=pick.get("end"),
         clip_format=pick.get("format"), signals=pick.get("signals"), score=pick.get("score"),
-        reason=pick.get("reason", ""), subscores=pick.get("subscores"),
+        reason=pick.get("reason", ""), subscores=pick.get("subscores"), viral_format=mall.name,
     )
-    if "viral_format" in inspect.signature(job.log.add).parameters:
-        fields["viral_format"] = mall.name
-    return fields
 
 
 def candidate_payoff(path: Path, start: float | None, end: float | None) -> float | None:
