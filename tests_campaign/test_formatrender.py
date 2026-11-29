@@ -15,7 +15,8 @@ import pytest
 from campaign import formatrender
 from campaign.cliplog import ClipLog
 from campaign.config import Settings
-from campaign.formatmall import Mall, all_malls
+from campaign.efterlikna import own_span
+from campaign.formatmall import Mall, all_malls, load
 from campaign.media import probe
 from campaign.profile import Profile, load_profile
 from campaign.subtitles import load_words, save_words
@@ -142,6 +143,17 @@ def test_the_campaign_decides_the_length_when_it_and_the_format_do_not_meet() ->
     assert _length(plan["pieces"]) == pytest.approx(30.0)
 
 
+def test_a_moment_shorter_than_the_format_gets_its_build_up_and_keeps_its_end() -> None:
+    mall = _mall(length_s=[22.0, 44.0])
+    own = own_span(30.0, 45.0, 7.0, 60.0, 600.0)  # förebilden är 15 s: efterlikna ger 28,0–46,5 s
+    assert formatrender.cut_span(own, mall, _profile()) == (24.5, 46.5)  # 22 s: början tidigare, slutet orört
+    assert formatrender.cut_span((2.0, 20.5), mall, _profile()) == (0.0, 20.5)  # VOD:en börjar: slutet flyttas inte
+    assert formatrender.cut_span((100.0, 130.0), mall, _profile()) == (100.0, 130.0)  # långt nog som det är
+    # kampanjens gränser går före mallens: minst 30 s, och högst 20 s gör att mallens 22 s inte gäller
+    assert formatrender.cut_span(own, mall, _profile(min_seconds=30.0)) == (16.5, 46.5)
+    assert formatrender.cut_span(own, mall, _profile(max_seconds=20.0)) == own
+
+
 def test_silence_is_removed_and_the_payoff_moves_with_it() -> None:
     plan = formatrender.timeline(_source(10.0, 100.0, [(4.0, 6.0)]), [], 7.0, _mall())
     assert plan["pieces"] == [(0.0, 4.15), (5.85, 10.0)]
@@ -238,6 +250,16 @@ def test_a_campaign_that_says_no_to_the_hook_gets_none_whatever_the_format_says(
     profile = _profile(**no)  # rubriken är av, uttryckligen eller för att kampanjens egen text krävs
     assert formatrender.hook_text(_mall(), profile, "He did not see that coming") == ""
     assert formatrender.hook_seconds(_mall(), profile) == 0.0
+
+
+def test_a_format_built_on_a_hook_is_blocked_for_a_campaign_without_hook(settings: Settings) -> None:
+    timmy = _timmy(settings)  # kampanjen kräver sin egen text, så rubriken är av
+    for name in ("rubrik-over-bilden", "text-pa-bilden"):
+        reason = formatrender.blocked(load(name), timmy)
+        assert load(name).title in reason and "rubrik" in reason
+    assert formatrender.blocked(load("ett-ord-i-taget"), timmy) is None  # formatet har ingen rubrik
+    assert formatrender.blocked(load("rubrik-over-bilden"), _profile()) is None  # kampanjen tillåter rubrik
+    assert formatrender.blocked(_mall(hook={"seconds": 0}), _profile(hook_text=False)) is None
 
 
 # ---------- det färdiga klippet, mätt i bildrutor ----------
@@ -545,12 +567,12 @@ def tall(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _raw(tmp_path_factory.mktemp("raw") / "tall.mp4", "color=c=black:s=1080x1920:r=30", seconds=9)
 
 
-def _pick(start: float, title: str, headline: str = "") -> PickResult:
+def _pick(start: float, title: str, headline: str = "", seconds: float = 9.0) -> PickResult:
     """Ett val som campaign.efterlikna.run sparar det i picks.json."""
     return PickResult(
-        candidate=CandidateMoment(t_center=start + 4.5, score=5000.0, sources=["viral"], reasons=[]),
-        pick=ClipPick(include=True, start_offset_s=start, end_offset_s=start + 9.0, title=title, headline=headline,
-                      reason="Egen version av ett viralt klipp."),
+        candidate=CandidateMoment(t_center=start + seconds / 2, score=5000.0, sources=["viral"], reasons=[]),
+        pick=ClipPick(include=True, start_offset_s=start, end_offset_s=start + seconds, title=title,
+                      headline=headline, reason="Egen version av ett viralt klipp."),
     )
 
 
@@ -657,16 +679,18 @@ def vod(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 seconds=12)
 
 
-def _work(settings: Settings, vod: Path) -> Path:
-    """work/123/ som efter en vanlig körning: VOD:en, transkriptet ("no way" vid 3 s) och en kandidat vid 8 s."""
+def _work(settings: Settings, vod: Path, said: float = 3.0) -> Path:
+    """work/123/ som efter en vanlig körning: VOD:en, transkriptet ("no way" vid said, 3 s) och en kandidat 5 s
+    senare."""
     work = settings.work_dir / "123"
     work.mkdir(parents=True)
     shutil.copy(vod, work / "123.mp4")
-    said = {"video_id": "123", "language": "en", "segments": [{"start": 3.0, "end": 4.0, "text": "no way", "words": [
-        {"word": "no", "start": 3.0, "end": 3.5, "probability": 1.0},
-        {"word": "way", "start": 3.5, "end": 4.0, "probability": 1.0}]}]}
-    (work / "transcript.json").write_text(json.dumps(said), encoding="utf-8")
-    save_candidates([CandidateMoment(8.0, 90.0, ["chat"], [])], work / "candidates.json")
+    words = [{"word": "no", "start": said, "end": said + 0.5, "probability": 1.0},
+             {"word": "way", "start": said + 0.5, "end": said + 1.0, "probability": 1.0}]
+    segment = {"start": said, "end": said + 1.0, "text": "no way", "words": words}
+    (work / "transcript.json").write_text(json.dumps({"video_id": "123", "language": "en", "segments": [segment]}),
+                                          encoding="utf-8")
+    save_candidates([CandidateMoment(said + 5.0, 90.0, ["chat"], [])], work / "candidates.json")
     return work
 
 
@@ -689,6 +713,7 @@ def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(s
     assert info["duration"] == pytest.approx(9.0, abs=0.1)
     assert _luma(raw, 1.0) == pytest.approx(_luma(vod, 3.0), abs=4)  # råklippet börjar där klippet börjar i VOD:en
     assert [(w["word"], w["start"]) for w in load_words(raw, raw)["words"]] == [("no", 1.0), ("way", 1.5)]
+    assert run.uncut == 0
 
     result, = formatrender.make_finish(mall, run)(SUBDIR)
 
@@ -714,8 +739,46 @@ def test_make_cut_removes_a_broken_raw_clip_and_cuts_the_next(settings: Settings
     # det tomma råklippet och dess ordfil finns inte kvar
     left = sorted(file.name for file in clip_dir.glob("clip_*"))
     assert left == ["clip_02_no_way_he_did_that.mp4", "clip_02_no_way_he_did_that.words.json"]
+    assert job.uncut == 1  # efterlikna.run får inget resultat från cut=, så här står hur många val som föll bort
     result, = formatrender.make_finish(_mall(layout="stacked"), job)(SUBDIR)
     assert (result["file"], result["problems"]) == ("clip_02_no_way_he_did_that.mp4", [])
+
+
+@pytest.fixture(scope="module")
+def long_vod(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """En liggande VOD på 60 s som går från svart till vitt. Liten bild, så att den går fort att skära."""
+    return _raw(tmp_path_factory.mktemp("vod") / "long.mp4", "color=c=white:s=640x360:r=30,fade=t=in:st=0:d=60",
+                seconds=60)
+
+
+@needs_ffmpeg
+def test_a_short_moment_is_cut_from_earlier_so_that_the_clip_is_as_long_as_the_format(
+    settings: Settings, long_vod: Path,
+) -> None:
+    profile = _timmy(settings)  # kampanjen tillåter 7–60 s
+    _work(settings, long_vod, said=40.0)
+    start, end = own_span(30.0, 45.0, profile.min_seconds, profile.max_seconds, 60.0)  # förebilden är 15 s
+    picks = [_pick(start, "No way he did that", seconds=end - start)]
+    clip_dir = settings.out_dir / "123" / SUBDIR
+    clip_dir.mkdir(parents=True)
+    save_picks(picks, clip_dir / "picks.json")
+    mall = _mall(layout="stacked", length_s=[22.0, 44.0])
+    log = ClipLog(settings.data_dir / "klipp.db")
+    job = formatrender.Run("123", profile, settings, log)
+
+    formatrender.make_cut(mall, job)(picks, clip_dir)
+    result, = formatrender.make_finish(mall, job)(SUBDIR)
+
+    raw, = clip_dir.glob("clip_01_*.mp4")
+    assert probe(raw)["duration"] == pytest.approx(22.0, abs=0.1)
+    assert _luma(raw, 1.0) == pytest.approx(_luma(long_vod, 25.5), abs=4)  # råklippet börjar 24,5 s in i VOD:en
+    assert load_words(raw, raw)["words"][0]["start"] == pytest.approx(15.5)  # "no" sägs 40 s in i VOD:en
+    clip = log.get(result["id"])
+    assert clip["start_s"] == pytest.approx(24.5)  # början flyttas bakåt, till uppbyggnaden före momentet
+    assert clip["end_s"] == pytest.approx(45.0 + 1.5)  # slutet ligger kvar 1,5 s efter förebildens slut
+    assert result["problems"] == []
+    assert result["payoff_s"] == pytest.approx(20.5)  # kandidaten 45 s in i VOD:en, räknad från råklippets start
+    assert probe(Path(clip["file"]))["duration"] >= 22.0 - 0.05  # minst formatets kortaste längd
 
 
 @needs_ffmpeg
