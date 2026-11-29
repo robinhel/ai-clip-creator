@@ -73,15 +73,17 @@ def load_moments(vod_dir: Path) -> list[dict]:
     return moments
 
 
-def choose(moments: list[dict], max_n: int, min_s: float, max_s: float, vod_s: float) -> list[dict]:
+def choose(moments: list[dict], max_n: int, min_s: float, max_s: float, vod_s: float,
+           taken: Callable[[float, float], bool] | None = None) -> list[dict]:
     """Flest visningar först, med de egna tiderna i "own". Ett moment vars egna tider överlappar ett redan valt
-    blir samma moment, så att --max inte räknar ett klipp som finish_vod sedan hoppar över."""
+    blir samma moment, så att --max inte räknar ett klipp som finish_vod sedan hoppar över. taken(start, end)
+    säger om de egna tiderna redan är klippta: då kommer momentet med "taken": True och räknas inte i max_n."""
     chosen: list[dict] = []
     for m in sorted(moments, key=lambda m: -m["views"]):
         s, e = own_span(m["start"], m["end"], min_s, max_s, vod_s)
         if not any(s < c["own"][1] and c["own"][0] < e for c in chosen):
-            chosen.append({**m, "own": (s, e)})
-        if len(chosen) == max_n:
+            chosen.append({**m, "own": (s, e), "taken": taken is not None and taken(s, e)})
+        if sum(not c["taken"] for c in chosen) == max_n:
             break
     return chosen
 
@@ -184,13 +186,15 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
     transcript = vod_dir / "transcript.json"
     if not transcript.exists():
         raise SystemExit(f"{transcript} saknas. Transkribera VOD:en först.")
-    moments = choose(found, max_n, profile.min_seconds, profile.max_seconds, _vod_seconds(vod_dir, transcript))
+    taken = (lambda s, e: log.overlaps(vod_id, s, e)) if log is not None else None
+    moments = choose(found, max_n, profile.min_seconds, profile.max_seconds, _vod_seconds(vod_dir, transcript),
+                     taken)
     todo = []
     for n, m in enumerate(moments, 1):
         start, end = m["own"]
         print(f"{n}. {m['time']}  förebild {m['start']:.1f}–{m['end']:.1f} s, egen {start:.1f}–{end:.1f} s  "
               f"{m['title'] or 'Utan titel'}  {_model(m)}")
-        if log is not None and log.overlaps(vod_id, start, end):
+        if m["taken"]:
             print("   HOPPAR ÖVER: samma del av VOD:en är redan klippt")
             continue
         todo.append((m, start, end))
