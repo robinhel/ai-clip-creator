@@ -244,6 +244,12 @@ def test_from_measures_zoom_needs_a_punch_in_in_most_clips() -> None:
     assert formatmall.from_measures("a", seldom, []).zoom == {"on_payoff": False, "scale": 1.0}
 
 
+def test_from_measures_a_zoom_out_is_not_a_zoom_on_the_payoff() -> None:
+    """measure.py ger skalan 0,69 när bilden zoomar ut i ett klipp. Bara en inzoomning (över 1) räknas."""
+    measures = [_measure(punch_zoom=0.69), _measure(punch_zoom=0.8), _measure(punch_zoom=1.4)]
+    assert formatmall.from_measures("a", measures, []).zoom == {"on_payoff": False, "scale": 1.0}
+
+
 def test_from_measures_keeps_only_the_source_fields_of_the_contract_and_the_campaign() -> None:
     post = "https://www.tiktok.com/@ch1psu/video/1"
     sources = [{"url": post, "views": 17800, "title": "The cinematic trailers", "rank": 1, "campaign": "c21c887c"},
