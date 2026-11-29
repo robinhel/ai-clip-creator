@@ -1,3 +1,4 @@
+import { englishProblem, isOldCaptionProblem } from "./oldProblems";
 import type { CampaignClip, CampaignStatus } from "./types";
 
 /** Flikarna i Klippen, som de står i adressen (?tab=). */
@@ -56,10 +57,11 @@ export function bySubmitTime(now = Date.now()) {
   return (a: CampaignClip, b: CampaignClip) => key(a) - key(b) || 0;
 }
 
-// Texterna från serverns regelkontroll (rules.py och caption.py). Talen jämförs inte: gamla klipp har punkt, nya komma.
-const isCaption = (p: string) => p.startsWith("Captionen ");
-const isShort = (p: string) => p.includes("Kampanjen kräver minst");
-const LONG = /Profilens tak är ([\d.,]+) s/;
+// Texterna från serverns regelkontroll (rules.py och caption.py). Gamla klipp har svensk text: englishProblem
+// gör om den först, så de gamla mönstren finns bara i oldProblems.ts. Efter englishProblem har talen punkt.
+const isCaption = (p: string) => p.startsWith("Caption ") || isOldCaptionProblem(p);
+const isShort = (p: string) => englishProblem(p).includes("The campaign requires at least");
+const LONG = /The campaign allows at most ([\d.]+) s/;
 
 /** Hur Robin rättar ett underkänt klipp. caption: felet är bara i captionen. kort: klippet kan inte bli längre, för
  * Redigera kortar bara. lang: korta klippet med Redigera till högst max sekunder, och rätta captionen om caption.
@@ -69,8 +71,8 @@ export type ClipFix = { kind: "caption" | "kort" | "projekt" } | { kind: "lang";
 /** Längden, när den är det enda felet utöver captionen. */
 function lengthFix(others: string[], caption: boolean): ClipFix | undefined {
   if (others.length !== 1) return undefined;
-  const long = LONG.exec(others[0]);
-  if (long) return { kind: "lang", max: long[1].replace(".", ","), caption };
+  const long = LONG.exec(englishProblem(others[0]));
+  if (long) return { kind: "lang", max: long[1], caption };
   if (isShort(others[0])) return { kind: "kort" };
 }
 
@@ -81,20 +83,20 @@ export function rejectedFix(clip: Pick<CampaignClip, "status" | "vod_id" | "prob
   if (clip.problems.length > 0 && others.length === 0) return { kind: "caption" };
   const fix = lengthFix(others, others.length < clip.problems.length) ?? { kind: "projekt" };
   // En egen video har ingen projektsida. Är den för kort, säger felet från servern redan
-  // "Ladda upp en längre video eller tryck Nej." Redigera finns för den också.
+  // "Upload a longer video or press No." Redigera finns för den också.
   return clip.vod_id === "upload" && fix.kind !== "lang" ? null : fix;
 }
 
 /** Texten för ett fel som Robin rättar på raden. Taket kommer från felet, alltså från kampanjen. null: projektsidan. */
 export function fixHint(fix: ClipFix): string | null {
   if (fix.kind === "lang") {
-    const caption = fix.caption ? " Rätta sedan captionen med Ändra rubrik och caption." : "";
-    return `Klippet är för långt. Tryck Redigera och korta det till högst ${fix.max} s.${caption}`;
+    const caption = fix.caption ? " Then fix the caption with Edit headline and caption." : "";
+    return `The clip is too long. Press Edit and shorten it to at most ${fix.max} s.${caption}`;
   }
   return {
-    caption: "Felet är bara i captionen. Tryck Ändra rubrik och caption, rätta texten och spara.",
+    caption: "The error is only in the caption. Press Edit headline and caption, fix the text and save.",
     // Gör klippen kampanjklara igen gör inte klippet längre, och Redigera trimmar bara inom råklippet.
-    kort: "Klippet är för kort och kan inte bli längre här. Redigera kan bara korta det. Tryck Nej.",
+    kort: "The clip is too short and cannot get longer here. Edit can only shorten it. Press No.",
     projekt: null,
   }[fix.kind];
 }

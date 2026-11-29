@@ -18,7 +18,7 @@ from campaign.rules import NO_CAMPAIGN, check_clip
 from .conftest import PAKET
 
 KEY = {"X-Api-Key": "nyckel"}
-NO_CAMPAIGN_TEXT = "Klippet har ingen kampanj. Välj kampanj först."
+NO_CAMPAIGN_TEXT = "The clip has no campaign. Choose a campaign first."
 
 
 @pytest.fixture
@@ -101,7 +101,7 @@ def test_a_clip_without_a_campaign_cannot_be_uploaded(hidden) -> None:
         status="godkand",
     )
     for platform in ("youtube", "tiktok"):
-        with pytest.raises(schedule.ScheduleError, match="ingen kampanj"):
+        with pytest.raises(schedule.ScheduleError, match="no campaign"):
             schedule.clip_file(hidden, log.get(clip_id), platform)
 
 
@@ -140,7 +140,7 @@ def test_a_free_live_part_is_run_without_twitch_and_with_the_channel_name(
     _, why = pipeline.make_clips(
         part, profile, hidden, game=None, emit=lambda *e: None, run_id=7, local=True
     )
-    assert why == "Inga kandidater hittades."
+    assert why == "No candidates were found."
     video = seen["video"]
     assert (video.url, video.user_id, video.user_login) == ("", "", "ishowspeed")
     assert seen["skip_chat"] is True  # chatten från live-klipparen, inte Twitchs chattreplay
@@ -249,5 +249,5 @@ def test_a_project_cannot_be_started_for_the_hidden_campaign(client, hidden, mon
     monkeypatch.setattr(api, "_facts", lambda *a, **k: pytest.fail("ingen Twitch"))
     monkeypatch.setattr(api, "run_campaign_vod", lambda *a, **k: pytest.fail("ingen körning"))
     answer = client.post("/campaign/runs", json={"profile": NO_CAMPAIGN, "vod_id": "2925991945"}, headers=KEY)
-    assert (answer.status_code, answer.json()["detail"]) == (404, f"Kampanjen {NO_CAMPAIGN} finns inte.")
+    assert (answer.status_code, answer.json()["detail"]) == (404, f"The campaign {NO_CAMPAIGN} does not exist.")
     assert ClipLog(hidden.data_dir / "klipp.db").runs() == []
