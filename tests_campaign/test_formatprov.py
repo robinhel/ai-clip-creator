@@ -280,6 +280,23 @@ def test_a_hook_that_is_there_but_too_long_or_too_wordy_costs_at_most_half() -> 
     assert hook(hook_seconds=24.0, hook_words=9) == 0.5
 
 
+def test_a_hook_that_stays_the_whole_clip_is_compared_with_the_clips_own_length() -> None:
+    """hook.seconds lika med length_s[1] betyder att hooken står kvar hela klippet (del F). Ett klipp
+    på 22 s med hooken kvar i 22 s följer då mallen, fast mallen säger 44."""
+    mall = Mall(length_s=[22, 44], hook={"seconds": 44, "position": "top", "max_words": 16,
+                                         "style": "sans"})
+
+    def hook(length: float, shown: float) -> dict:
+        return formatprov.distance({**GOOD, "length_s": length, "hook_seconds": shown}, mall)
+
+    assert hook(22.4, 22.4)["parts"]["hook"] == 0.0
+    assert hook(43.2, 43.0)["parts"]["hook"] == 0.0
+    half = hook(40.0, 20.0)
+    assert half["parts"]["hook"] == 0.12  # en fjärdedel av (20 - 0,5) / 40
+    assert half["notes"] == ["Hooken visas 20 s, mallen vill ha hela klippet (40 s)."]
+    assert hook(40.0, 20.0)["parts"]["hook"] < hook(40.0, 4.0)["parts"]["hook"] <= 0.25
+
+
 def test_a_mall_without_hook_wants_no_hook_also_when_it_has_captions() -> None:
     mall = Mall(hook=None)
     with_hook = formatprov.distance(GOOD, mall)
