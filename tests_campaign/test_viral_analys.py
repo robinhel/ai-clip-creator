@@ -217,8 +217,9 @@ def test_missing_views_give_counts_and_the_count_decides(setup) -> None:
     assert "vägt med visningar" not in text and "% of their views" not in text
     assert "Börjar före poängen: 4 av 5 (oklart: 0)" in text
     lines = proposal(text)
-    # bara E har visningar och E svarar nej: antal och kända visningar pekar olika, så ingen rad om uppbyggnad
-    assert not any("payoff" in line or "only" in line for line in lines)
+    # bara E har visningar: för få klipp med kända visningar, så antalet avgör
+    assert "- Start with some build-up before the payoff: 4 of 5 viral clips do (counted by clips)." in lines
+    assert not any("payoff fast" in line or "only" in line for line in lines)
     assert "- Put the headline at the top of the frame; 5 of 5 viral clips have one (counted by clips)." in lines
 
 
@@ -284,8 +285,9 @@ def test_zero_views_are_unknown_and_the_clips_are_counted(setup) -> None:
     text = run(setup, FakeBrain(nej=("A", "B", "C", "D"))).read_text(encoding="utf-8")
     assert "Börjar före poängen: 1 av 5 (oklart: 0)" in text
     lines = proposal(text)
-    # 1 av 5 i antal men E har alla kända visningar: ingen rad åt något håll
-    assert not any("build-up" in line or "payoff" in line for line in lines)
+    # bara E har kända visningar: för få, så antalet avgör
+    assert not any("build-up" in line for line in lines)
+    assert "- Get to the payoff fast: only 1 of 5 viral clips start before it (counted by clips)." in lines
 
 
 def test_a_transcript_of_the_wrong_type_is_skipped(setup) -> None:
@@ -384,3 +386,57 @@ def test_a_cold_open_line_is_written_when_most_clips_use_one(setup) -> None:
         "- Aim for about 12 s; most viral clips we studied run about 12 s.",
         "- A cold open (payoff first, then the build-up) works: 3 of 5 viral clips use one (60 % of their views).",
     ]
+
+
+def test_the_length_line_needs_most_of_the_views_too(setup, monkeypatch) -> None:
+    lengths = {"cr-A": 10.0, "cr-B": 10.0, "cr-C": 10.0, "cr-D": 60.0, "cr-E": 60.0}
+    monkeypatch.setattr(viral_analys, "probe", lambda path: {"duration": lengths[path.parent.name]})
+    add_five(setup, {"A": 10, "B": 10, "C": 10, "D": 1_000_000, "E": 1_000_000})
+    lines = proposal(run(setup, FakeBrain()).read_text(encoding="utf-8"))
+    assert not any(line.startswith("- Aim for") for line in lines)  # 10 s i 3 av 5 klipp men nästan inga visningar
+
+
+def test_the_get_to_the_payoff_fast_line(setup) -> None:
+    add_five(setup, {letter: 1000 for letter in "ABCDE"})
+    lines = proposal(run(setup, FakeBrain(nej=("A", "B", "C", "D"))).read_text(encoding="utf-8"))
+    assert "- Get to the payoff fast: only 1 of 5 viral clips start before it (20 % of their views)." in lines
+
+
+def test_views_decide_only_when_enough_clips_have_views(setup) -> None:
+    letters = "ABCDEFGHIJ"
+    for n, letter in enumerate(letters):
+        views = 500 if letter == "J" else 0
+        add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, views, VOD[6 * n : 6 * n + 8])
+    lines = proposal(run(setup, FakeBrain(nej=("J",))).read_text(encoding="utf-8"))
+    assert "- Start with some build-up before the payoff: 9 of 10 viral clips do (counted by clips)." in lines
+
+
+def test_analys_json_with_tider_missing_keys_is_made_again(setup) -> None:
+    folder = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    old = {"version": viral_analys.VERSION, "tider": {}, "bild": None}
+    (folder / "analys.json").write_text(json.dumps(old), encoding="utf-8")
+    brain = FakeBrain()
+    text = run(setup, brain).read_text(encoding="utf-8")
+    assert len(brain.calls) == 1 and read(folder)["tider"]["bitar"] == 1 and "Klipp: 1 " in text
+
+
+def test_at_most_three_lines_when_all_four_apply(setup) -> None:
+    clips = [VOD[50:58] + VOD[12:22], VOD[40:48] + VOD[0:8], VOD[30:38] + VOD[20:28], VOD[10:18], VOD[44:52]]
+    for letter, tokens in zip("ABCDE", clips, strict=True):
+        add_clip(setup["viral"], f"cr-{letter}", "contentrewards", letter, 1000, tokens)
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Cold open: 3 av 5" in text
+    assert proposal(text) == [
+        "- Aim for about 12 s; most viral clips we studied run about 12 s.",
+        "- Start with some build-up before the payoff: 5 of 5 viral clips do (100 % of their views).",
+        "- Put the headline at the top of the frame; 5 of 5 viral clips have one (100 % of their views).",
+    ]
+
+
+def test_cold_open_in_the_summary_counts_only_clips_found_in_the_vod(setup) -> None:
+    add_clip(setup["viral"], "tiktok-a", "TikTok", "A", 1000, VOD[50:58] + VOD[12:22])
+    other = "helt andra ord som ingen sa i streamen alls någon gång".split()
+    add_clip(setup["viral"], "tiktok-b", "TikTok", "B", 1000, other)
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Hittade i VOD:en: 1 av 2" in text
+    assert "Cold open: 1 av 1 (vägt med visningar 100 %)" in text
