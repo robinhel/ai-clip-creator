@@ -388,10 +388,12 @@ def hook_seconds(mall: Mall, profile: Profile) -> float:
 
 
 def blocked(mall: Mall, profile: Profile) -> str | None:
-    """Varför formatet inte går att göra för kampanjen, på svenska, eller None när det går. Ett format som bygger
-    på en rubrik (hook.seconds över 0) är spärrat för en kampanj som inte visar rubrik (hook_text av,
-    uttryckligen eller för att kampanjens egen text krävs): klippet skulle sakna det som är formatet."""
-    if float(mall.hook["seconds"]) <= 0 or profile.hook_text:
+    """Varför formatet inte går att göra för kampanjen, på svenska, eller None när det går. Ett format där
+    rubriken är den enda texten (hook.seconds över 0 och ingen undertext) är spärrat för en kampanj som inte
+    visar rubrik (hook_text av, uttryckligen eller för att kampanjens egen text krävs): klippet skulle bli utan
+    text. Ett format med både rubrik och undertext går att göra, utan rubriken."""
+    only_hook = float(mall.hook["seconds"]) > 0 and int(mall.captions["words_per_chunk"]) <= 0
+    if profile.hook_text or not only_hook:
         return None
     return f"Formatet {mall.title} bygger på en rubrik i bilden, men kampanjen {profile.name} visar ingen rubrik."
 
@@ -619,8 +621,7 @@ def _room(shot: _Shot, head: _Headline) -> _Room:
     profile = shot.profile
     text_below = bool(profile.text) and shot.overlay is None and not shot.text_on_top
     bottom = int(HEIGHT * (1 - profile.safe_bottom)) - (int(profile.text_font_size * 1.6) if text_below else 0)
-    low, high = CAPTION_MIDDLE_BAND
-    seam = min(max(shot.reframe.split_ratio, low), high)
+    seam = min(max(shot.reframe.split_ratio, CAPTION_MIDDLE_BAND[0]), CAPTION_MIDDLE_BAND[1])
     middle = int(HEIGHT * (seam if shot.frame == "stacked" else CAPTION_MIDDLE))
     return _Room(finish._hook_start(profile, shot.text_on_top), bottom, middle, head.block,
                  hook_seconds(shot.mall, shot.profile))
