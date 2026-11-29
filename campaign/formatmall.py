@@ -34,6 +34,7 @@ NAME = re.compile(r"[a-z0-9_-]+")
 MISSING = object()
 
 COLD_OPEN_S = 3.0  # ett typiskt första klipp före detta är en cold open
+TITLE_WORDS = 8  # så många ord per bit är en rubrik som står still, inte undertext som följer talet
 APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
 APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
 NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans"}
@@ -182,6 +183,17 @@ def _layout(measures: list[dict]) -> str:
     return "stacked" if _most([m for m in measures if m.get("has_face")], measures) else "center"
 
 
+def _title_as_hook(measure: dict) -> dict:
+    """measure.py läser en rubrik som står still i bild som undertext med många ord per bit. Här blir den
+    klippets hook, som syns hela klippet, och klippet har ingen undertext."""
+    words = measure.get("caption_words")
+    if words is None or words < TITLE_WORDS:
+        return measure
+    title = {"hook_text": True, "hook_seconds": measure.get("length_s"), "hook_words": round(words),
+             "hook_position": measure.get("caption_position")}
+    return measure | title | {"caption_words": None, "caption_position": None}
+
+
 def _hook_seconds(measure: dict) -> float | None:
     """Så länge klippets egen hook syns. Utan mätt hook: appens tid när klippet har text i början."""
     if "hook_seconds" in measure:
@@ -226,10 +238,12 @@ def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     """En mall ur mätningarna av klippen i ett format. measures har fälten från campaign.formatprov.pick.
     Fälten efter de åtta första (hook_seconds, hook_words, hook_position, caption_caps, caption_size_px) får
     saknas, liksom punch_zoom (zoomens skala i klipp som zoomar in) och layout (bildläget, sett i bildrutorna).
-    En del finns i mallen när fler än hälften av klippen har den. sources är klippen mallen kommer från."""
+    En del finns i mallen när fler än hälften av klippen har den. Undertext med minst TITLE_WORDS ord per bit
+    räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från."""
     _path(name, REPO)  # samma krav på namnet som när mallen sparas
     if not measures:
         raise ValueError("En mall behöver minst ett mätt klipp.")
+    measures = [_title_as_hook(m) for m in measures]
     lengths = _values(measures, "length_s")
     return Mall(
         name=name,
