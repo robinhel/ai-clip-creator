@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from campaign import formatrender
+from campaign import formatjobb, formatrender
 from campaign.cliplog import ClipLog
 from campaign.config import Settings
 from campaign.efterlikna import own_span
@@ -146,12 +146,12 @@ def test_the_campaign_decides_the_length_when_it_and_the_format_do_not_meet() ->
 def test_a_moment_shorter_than_the_format_gets_its_build_up_and_keeps_its_end() -> None:
     mall = _mall(length_s=[22.0, 44.0])
     own = own_span(30.0, 45.0, 7.0, 60.0, 600.0)  # förebilden är 15 s: efterlikna ger 28,0–46,5 s
-    assert formatrender.cut_span(own, mall, _profile()) == (24.5, 46.5)  # 22 s: början tidigare, slutet orört
-    assert formatrender.cut_span((2.0, 20.5), mall, _profile()) == (0.0, 20.5)  # VOD:en börjar: slutet flyttas inte
-    assert formatrender.cut_span((100.0, 130.0), mall, _profile()) == (100.0, 130.0)  # långt nog som det är
+    assert formatjobb.cut_span(own, mall, _profile()) == (24.5, 46.5)  # 22 s: början tidigare, slutet orört
+    assert formatjobb.cut_span((2.0, 20.5), mall, _profile()) == (0.0, 20.5)  # VOD:en börjar: slutet flyttas inte
+    assert formatjobb.cut_span((100.0, 130.0), mall, _profile()) == (100.0, 130.0)  # långt nog som det är
     # kampanjens gränser går före mallens: minst 30 s, och högst 20 s gör att mallens 22 s inte gäller
-    assert formatrender.cut_span(own, mall, _profile(min_seconds=30.0)) == (16.5, 46.5)
-    assert formatrender.cut_span(own, mall, _profile(max_seconds=20.0)) == own
+    assert formatjobb.cut_span(own, mall, _profile(min_seconds=30.0)) == (16.5, 46.5)
+    assert formatjobb.cut_span(own, mall, _profile(max_seconds=20.0)) == own
 
 
 def test_silence_is_removed_and_the_payoff_moves_with_it() -> None:
@@ -646,7 +646,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
     log = ClipLog(settings.data_dir / "klipp.db")
     mall = _mall(name="payoff-forst", layout="stacked", captions={"position": "middle"})
 
-    finish = formatrender.make_finish(mall, formatrender.Run("123", profile, settings, log))
+    finish = formatjobb.make_finish(mall, formatjobb.Run("123", profile, settings, log))
     result, = finish(SUBDIR)
 
     assert re.match(r"clip_(\d+)", result["file"]).group(1) == "01"  # så hittar efterlikna.run förebilden
@@ -675,7 +675,7 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
     (settings.work_dir / "123" / "transcript.json").write_text(json.dumps(said), encoding="utf-8")
     log = ClipLog(settings.data_dir / "klipp.db")
 
-    finish = formatrender.make_finish(_mall(layout="zoom"), formatrender.Run("123", profile, settings, log))
+    finish = formatjobb.make_finish(_mall(layout="zoom"), formatjobb.Run("123", profile, settings, log))
     result, = finish(SUBDIR)
 
     # repliken var förebildens titel, så efterlikna satte platshållaren: den byts inte mot repliken igen
@@ -695,7 +695,7 @@ def test_make_finish_skips_a_broken_raw_clip_and_makes_the_next(settings: Settin
     broken.write_bytes(b"not a video")
     log = ClipLog(settings.data_dir / "klipp.db")
 
-    first, second = formatrender.make_finish(_mall(layout="stacked"), formatrender.Run("123", profile, settings, log))(SUBDIR)
+    first, second = formatjobb.make_finish(_mall(layout="stacked"), formatjobb.Run("123", profile, settings, log))(SUBDIR)
 
     assert first["file"] == "clip_01_broken.mp4"
     assert first["skipped"].startswith("rendering failed: ")
@@ -708,9 +708,9 @@ def test_the_payoff_is_the_best_candidate_inside_the_clip(tmp_path: Path) -> Non
     path = tmp_path / "candidates.json"
     save_candidates([CandidateMoment(105.0, 50.0, ["chat"], []), CandidateMoment(108.0, 90.0, ["clip"], []),
                      CandidateMoment(300.0, 500.0, ["clip"], [])], path)
-    assert formatrender.candidate_payoff(path, 102.0, 111.0) == pytest.approx(6.0)  # från råklippets start
-    assert formatrender.candidate_payoff(path, 200.0, 209.0) is None  # ingen kandidat i klippet
-    assert formatrender.candidate_payoff(tmp_path / "saknas.json", 102.0, 111.0) is None
+    assert formatjobb.candidate_payoff(path, 102.0, 111.0) == pytest.approx(6.0)  # från råklippets start
+    assert formatjobb.candidate_payoff(path, 200.0, 209.0) is None  # ingen kandidat i klippet
+    assert formatjobb.candidate_payoff(tmp_path / "saknas.json", 102.0, 111.0) is None
 
 
 # ---------- make_cut: cut= till campaign.efterlikna.run ----------
@@ -747,9 +747,9 @@ def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(s
     clip_dir.mkdir(parents=True)
     save_picks(picks, clip_dir / "picks.json")  # efterlikna.run sparar valen före klippningen
     mall = _mall(layout="stacked")
-    run = formatrender.Run("123", profile, settings, ClipLog(settings.data_dir / "klipp.db"))
+    run = formatjobb.Run("123", profile, settings, ClipLog(settings.data_dir / "klipp.db"))
 
-    formatrender.make_cut(mall, run)(picks, clip_dir)
+    formatjobb.make_cut(mall, run)(picks, clip_dir)
 
     raw, = clip_dir.glob("clip_01_*.mp4")
     info = probe(raw)
@@ -759,7 +759,7 @@ def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(s
     assert [(w["word"], w["start"]) for w in load_words(raw, raw)["words"]] == [("no", 1.0), ("way", 1.5)]
     assert run.uncut == 0
 
-    result, = formatrender.make_finish(mall, run)(SUBDIR)
+    result, = formatjobb.make_finish(mall, run)(SUBDIR)
 
     assert result["problems"] == []
     assert not any("layout" in warning for warning in result["warnings"])  # mallens bildläge gick att lägga på
@@ -779,15 +779,15 @@ def test_make_cut_removes_a_broken_raw_clip_and_cuts_the_next(settings: Settings
     clip_dir = settings.out_dir / "123" / SUBDIR
     clip_dir.mkdir(parents=True)
     save_picks(picks, clip_dir / "picks.json")
-    job = formatrender.Run("123", profile, settings, ClipLog(settings.data_dir / "klipp.db"))
+    job = formatjobb.Run("123", profile, settings, ClipLog(settings.data_dir / "klipp.db"))
 
-    formatrender.make_cut(_mall(layout="stacked"), job)(picks, clip_dir)
+    formatjobb.make_cut(_mall(layout="stacked"), job)(picks, clip_dir)
 
     # det tomma råklippet och dess ordfil finns inte kvar
     left = sorted(file.name for file in clip_dir.glob("clip_*"))
     assert left == ["clip_02_no_way_he_did_that.mp4", "clip_02_no_way_he_did_that.words.json"]
     assert job.uncut == 2  # efterlikna.run får inget resultat från cut=, så här står hur många val som föll bort
-    result, = formatrender.make_finish(_mall(layout="stacked"), job)(SUBDIR)
+    result, = formatjobb.make_finish(_mall(layout="stacked"), job)(SUBDIR)
     assert (result["file"], result["problems"]) == ("clip_02_no_way_he_did_that.mp4", [])
 
 
@@ -811,10 +811,10 @@ def test_a_short_moment_is_cut_from_earlier_so_that_the_clip_is_as_long_as_the_f
     save_picks(picks, clip_dir / "picks.json")
     mall = _mall(layout="stacked", length_s=[22.0, 44.0])
     log = ClipLog(settings.data_dir / "klipp.db")
-    job = formatrender.Run("123", profile, settings, log)
+    job = formatjobb.Run("123", profile, settings, log)
 
-    formatrender.make_cut(mall, job)(picks, clip_dir)
-    result, = formatrender.make_finish(mall, job)(SUBDIR)
+    formatjobb.make_cut(mall, job)(picks, clip_dir)
+    result, = formatjobb.make_finish(mall, job)(SUBDIR)
 
     raw, = clip_dir.glob("clip_01_*.mp4")
     assert probe(raw)["duration"] == pytest.approx(22.0, abs=0.1)
@@ -841,10 +841,10 @@ def test_efterlikna_run_makes_a_clip_in_the_format_with_make_cut_and_make_finish
     brain = SimpleNamespace(available=True, ask=lambda **_: {"headline": "He never saw it", "title": "No way he did"})
     log = ClipLog(settings.data_dir / "klipp.db")
     mall = _mall(layout="stacked")
-    run = formatrender.Run("123", profile, settings, log)
+    run = formatjobb.Run("123", profile, settings, log)
 
-    done = efterlikna.run("123", profile, settings, log=log, brain=brain, cut=formatrender.make_cut(mall, run),
-                          finish=formatrender.make_finish(mall, run))
+    done = efterlikna.run("123", profile, settings, log=log, brain=brain, cut=formatjobb.make_cut(mall, run),
+                          finish=formatjobb.make_finish(mall, run))
 
     assert done == 0
     clip, = log.list()
