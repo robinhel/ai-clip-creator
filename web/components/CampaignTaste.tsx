@@ -360,7 +360,7 @@ function EfterliknaStatus({ job, error }: { job: EfterliknaJob | null; error: st
       Done with {from}: {numbers}{" "}
       {job.made > 0 && (
         <Link href="/queue?tab=granska" className="underline underline-offset-4">
-          Show them in To review
+          Open To review
         </Link>
       )}
     </p>
