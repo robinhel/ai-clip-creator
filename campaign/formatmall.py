@@ -31,6 +31,7 @@ REPO = Path(__file__).resolve().parents[1]
 FOLDER = "format"
 CDN_HOST = "cdn.contentrewards.com"  # den enda värden som measure_url laddar ner från
 NAME = re.compile(r"[a-z0-9_-]+")
+MISSING = object()
 
 COLD_OPEN_S = 3.0  # ett typiskt första klipp före detta är en cold open
 APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
@@ -77,28 +78,36 @@ def _path(name: str, root: Path) -> Path:
     return Path(root) / FOLDER / f"{name}.yaml"
 
 
-def _get(data: dict, key: str):
-    """Värdet för layout eller hook.position. KeyError när det saknas."""
+def _get(data: object, key: str):
+    """Värdet för layout eller hook.position, eller MISSING."""
     for part in key.split("."):
-        if not isinstance(data, dict):
-            raise KeyError(key)
+        if not isinstance(data, dict) or part not in data:
+            return MISSING
         data = data[part]
     return data
+
+
+def _missing(data: dict) -> str | None:
+    wanted = [*FIELDS, *(f"{part}.{key}" for part, keys in PARTS.items() for key in keys)]
+    gone = [key for key in wanted if _get(data, key) is MISSING]
+    return f"fältet {gone[0]} saknas" if gone else None
+
+
+def _wrong_choice(data: dict) -> str | None:
+    wrong = [key for key, allowed in CHOICES.items() if _get(data, key) not in allowed]
+    if not wrong:
+        return None
+    key = wrong[0]
+    return f"{key} ska vara {', '.join(CHOICES[key])}, inte {_get(data, key)!r}"
 
 
 def _problem(data: object, name: str) -> str | None:
     """Det första felet i mallens data, eller None."""
     if not isinstance(data, dict):
         return "filen är inte en mall"
-    wanted = [*FIELDS, *(f"{part}.{key}" for part, keys in PARTS.items() for key in keys)]
-    for key in wanted:
-        try:
-            _get(data, key)
-        except KeyError:
-            return f"fältet {key} saknas"
-    for key, allowed in CHOICES.items():
-        if _get(data, key) not in allowed:
-            return f"{key} ska vara {', '.join(allowed)}, inte {_get(data, key)!r}"
+    problem = _missing(data) or _wrong_choice(data)
+    if problem:
+        return problem
     if data["name"] != name:
         return f"name ska vara {name}, som filen heter, inte {data['name']!r}"
     return _length_problem(data["length_s"])
