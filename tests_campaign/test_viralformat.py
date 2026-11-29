@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from campaign import cli, efterlikna, formatmall, formatrender
+from campaign import cli, efterlikna, formatjobb, formatmall, formatrender
 from campaign.cliplog import ClipLog
 
 from .conftest import needs_subtitles
@@ -339,7 +339,7 @@ FORMAT = "rubrik-over-bilden"  # en av mallarna i format/
 @pytest.fixture
 def steps(settings, monkeypatch) -> dict:
     """Kommandot efterlikna utan klippning: det som cmd_efterlikna ger efterlikna.run, och mallen och
-    körningen som formatrender fick när stegen byggdes."""
+    körningen som formatjobb fick när stegen byggdes."""
     seen: dict = {}
 
     def run(vod_id, profile, settings, **how) -> int:
@@ -355,8 +355,8 @@ def steps(settings, monkeypatch) -> dict:
 
     monkeypatch.setattr(cli, "load_settings", lambda: settings)
     monkeypatch.setattr(efterlikna, "run", run)
-    monkeypatch.setattr(formatrender, "make_cut", step("cut"))
-    monkeypatch.setattr(formatrender, "make_finish", step("finish"))
+    monkeypatch.setattr(formatjobb, "make_cut", step("cut"))
+    monkeypatch.setattr(formatjobb, "make_finish", step("finish"))
     # kampanjen tillåter mallen här, oavsett vad formatrender.blocked säger om Timmys profil
     monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: None)
     return seen
@@ -387,7 +387,7 @@ def test_efterlikna_with_a_format_cuts_and_finishes_in_that_format(steps) -> Non
 def test_efterlikna_without_a_format_runs_as_before(steps) -> None:
     assert cli.main(["efterlikna", "123", "--game", "Arc Raiders"]) == 0
 
-    assert set(steps) == {"run"}  # formatrender bygger inga steg
+    assert set(steps) == {"run"}  # formatjobb bygger inga steg
     assert set(steps["run"]) == {
         "vod_id",
         "profile",

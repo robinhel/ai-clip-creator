@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from campaign import efterlikna, formatmall, formatrender, taste_api
+from campaign import efterlikna, formatjobb, formatmall, formatrender, taste_api
 
 from .test_viral_api import BASE, client, fake  # noqa: F401  (fixtures)
 
@@ -58,8 +58,8 @@ def steps(settings, vod, monkeypatch) -> SimpleNamespace:
         return lambda subdir: MADE
 
     monkeypatch.setattr(efterlikna, "run", run)
-    monkeypatch.setattr(formatrender, "make_cut", make_cut)
-    monkeypatch.setattr(formatrender, "make_finish", make_finish)
+    monkeypatch.setattr(formatjobb, "make_cut", make_cut)
+    monkeypatch.setattr(formatjobb, "make_finish", make_finish)
     monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: seen.blocked)
     return seen
 

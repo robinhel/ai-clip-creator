@@ -7,7 +7,7 @@ En egen länk och analysen tar minuter (nedladdning, measure.py, whisper) och k�
 och GET /taste visar running och error tills jobbet är klart. Ett jobb per kampanj i taget; läget finns bara i minnet.
 
 Efterlikna i ett format (POST /efterlikna) är samma slags bakgrundsjobb: de mest visade virala momenten i VOD:en
-görs om till egna klipp i en formatmall (campaign/formatrender.py). GET /taste visar hur det gick under
+görs om till egna klipp i en formatmall (campaign/formatjobb.py). GET /taste visar hur det gick under
 "efterlikna", och GET /formats ger mallarna att välja bland. Klippen väntar sedan i Att granska; inget postas.
 """
 
@@ -207,7 +207,7 @@ def list_formats(profile_id: str, settings: Settings = Depends(get_settings)) ->
              dependencies=[Depends(verify_api_key)])
 def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
                      settings: Settings = Depends(get_settings)) -> dict:
-    from . import efterlikna, formatrender
+    from . import efterlikna, formatjobb, formatrender
     from .cliplog import ClipLog
 
     profile = _load(profile_id, settings)
@@ -220,8 +220,8 @@ def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
         raise HTTPException(400, problem)
     clips = ClipLog(settings.data_dir / "klipp.db")
     game = (body.game or "").strip() or None  # ett tomt fält är inget spel
-    job = formatrender.Run(body.vod_id, profile, settings, clips, game)
-    cut, finish = formatrender.make_cut(mall, job), formatrender.make_finish(mall, job)
+    job = formatjobb.Run(body.vod_id, profile, settings, clips, game)
+    cut, finish = formatjobb.make_cut(mall, job), formatjobb.make_finish(mall, job)
     brain = Brain(settings, budget_from_settings(settings))  # utan nyckel blir en replik ur transkriptet titeln
     status = {"vod_id": body.vod_id, "format": mall.name, "title": mall.title, "state": "running", "made": 0,
               "uncut": 0, "error": None}
