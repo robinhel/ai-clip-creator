@@ -162,6 +162,38 @@ def test_a_hook_line_that_ocr_reads_in_two_ways_is_counted_once() -> None:
         3.0, "top", 3)
 
 
+def test_the_hook_is_only_the_largest_text_and_not_the_streams_own_text() -> None:
+    """Fynd från del F 2026-11-29: streamens chatt och HUD räknades in i hooken (22 ord där rubriken har
+    7, och tiden blev hela klippet). Hooken är den största texten, med sina rader."""
+    events = [
+        {"kind": "title", "start": 0.2, "end": 4.5, "text": "HE DID NOT SEE",
+         "box": {"y0": 0.110, "y1": 0.150}},
+        {"kind": "title", "start": 0.2, "end": 4.5, "text": "THAT ONE COMING",
+         "box": {"y0": 0.155, "y1": 0.195}},
+        {"kind": "text", "start": 0.0, "end": 24.0, "text": "xqcfan22 no way he did that",
+         "box": {"y0": 0.400, "y1": 0.422}},
+        {"kind": "text", "start": 0.0, "end": 24.0, "text": "mod_anna clip it clip it",
+         "box": {"y0": 0.426, "y1": 0.448}},
+        {"kind": "text", "start": 0.0, "end": 24.0, "text": "AMMO 24 of 90",
+         "box": {"y0": 0.530, "y1": 0.552}},
+    ]
+    measures = formatprov.pick({**RAW, "text_events": events})
+    assert (measures["hook_seconds"], measures["hook_position"], measures["hook_words"]) == (
+        4.3, "top", 7)
+
+
+def test_a_smaller_line_next_to_the_hook_is_not_part_of_it() -> None:
+    """En rad som är mycket mindre än rubriken hör inte till den, också när den står precis under."""
+    events = [
+        {"kind": "title", "start": 0.0, "end": 3.0, "text": "WAIT FOR IT",
+         "box": {"y0": 0.130, "y1": 0.180}},
+        {"kind": "text", "start": 0.0, "end": 24.0, "text": "follow for more clips every day",
+         "box": {"y0": 0.190, "y1": 0.212}},
+    ]
+    measures = formatprov.pick({**RAW, "text_events": events})
+    assert (measures["hook_seconds"], measures["hook_words"]) == (3.0, 3)
+
+
 def test_measure_raises_runtime_error_on_timeout(video, monkeypatch) -> None:
     def run(cmd, **kwargs):
         raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
