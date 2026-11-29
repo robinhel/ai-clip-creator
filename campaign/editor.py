@@ -86,9 +86,15 @@ def limits(profile: Profile) -> tuple[float, float]:
     return profile.min_seconds, profile.max_seconds
 
 
+# Editorn och Ny version renderar om med finish_clip, som inte kan de virala formaten: klippet skulle tappa sitt.
+FORMAT_CLIP = "A clip made in a viral format cannot be edited yet."
+
+
 def why_not(clip: dict, raw: Path | None) -> str | None:
     if clip.get("version_of"):  # versionen delar råklipp med originalet
         return "A version cannot be edited. Make a new version of the original instead."
+    if (clip.get("viral_format") or "").strip():
+        return FORMAT_CLIP
     if clip["status"] in LOCKED:
         return "The clip is posted. It cannot be changed."
     if clip["status"] == "nekad":
