@@ -212,12 +212,17 @@ def _spoken_end(word: dict) -> float:
     return min(word["end"], word["start"] + CAPTION_MAX_WORD_S)
 
 
+def _starts_group(group: list[dict], word: dict, most: int) -> bool:
+    """Ordet börjar en ny grupp: gruppen är full, eller det är en paus (CAPTION_MAX_GAP_S) före ordet."""
+    pause = word["start"] - _spoken_end(group[-1]) > CAPTION_MAX_GAP_S
+    return pause or len(group) >= most
+
+
 def _groups(words: list[dict], most: int) -> list[list[dict]]:
-    """Orden i grupper om högst most ord. En paus (CAPTION_MAX_GAP_S) börjar en ny grupp."""
+    """Orden i grupper om högst most ord. En paus börjar en ny grupp."""
     groups: list[list[dict]] = []
     for word in words:
-        full = bool(groups) and len(groups[-1]) >= most
-        if not groups or full or word["start"] - _spoken_end(groups[-1][-1]) > CAPTION_MAX_GAP_S:
+        if not groups or _starts_group(groups[-1], word, most):
             groups.append([])
         groups[-1].append(word)
     return groups
