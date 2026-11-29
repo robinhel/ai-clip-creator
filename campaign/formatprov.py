@@ -242,21 +242,31 @@ def _length(measures: dict, mall) -> tuple[float | None, list[str]]:
     return value, [f"Längden är {seconds:g} s, mallen vill ha {low:g}–{high:g} s."]
 
 
+def _hook_time(measures: dict, mall, hook) -> tuple[float | None, str]:
+    """Så länge hooken ska synas och hur det skrivs. När mallens hook.seconds når length_s[1] står hooken
+    kvar hela klippet, och då gäller klippets egen längd."""
+    seconds, span = _get(hook, "seconds"), _get(mall, "length_s")
+    length = measures.get("length_s")
+    if seconds and span and length and seconds >= span[-1]:
+        return length, f"hela klippet ({length:g} s)"
+    return seconds, f"{seconds:g} s" if seconds else ""
+
+
 def _hook(measures: dict, mall) -> tuple[float | None, list[str]]:
-    """Mallen har en hook: klippet ska ha egen text före 3 s, lika länge som mallen säger och med högst
-    max_words ord. Mallen har ingen hook: klippet ska inte ha någon."""
+    """Mallen har en hook: klippet ska ha egen text före 3 s, lika länge som mallen säger (_hook_time)
+    och med högst max_words ord. Mallen har ingen hook: klippet ska inte ha någon."""
     hook, shown = _mall_hook(mall), measures.get("hook_seconds")
     if hook is None:
         return (0.0, []) if shown is None else (1.0, ["Klippet har en hook, mallen har ingen."])
     if shown is None:
         return 1.0, ["Hooken saknas: ingen egen text på bilden före 3 s."]
-    seconds, most = _get(hook, "seconds"), _get(hook, "max_words")
+    (seconds, wanted), most = _hook_time(measures, mall, hook), _get(hook, "max_words")
     words = measures.get("hook_words") or 0
     late = _share(abs(shown - seconds) - HOOK_SLACK_S, seconds) if seconds else 0.0
     wordy = _share(words - most, most) if most else 0.0
     notes = []
     if late:
-        notes.append(f"Hooken visas {shown:g} s, mallen vill ha {seconds:g} s.")
+        notes.append(f"Hooken visas {shown:g} s, mallen vill ha {wanted}.")
     if wordy:
         notes.append(f"Hooken har {words} ord, mallen vill ha högst {most}.")
     return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy, notes
