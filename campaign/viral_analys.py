@@ -210,10 +210,22 @@ def _has_headline(bild: dict) -> bool:
     return isinstance(text, str) and bool(text.strip()) and bild.get("rubrik_lage") not in (None, "", "ingen")
 
 
+def _enough_views(rows: list[dict]) -> bool:
+    """Har tillräckligt många klipp kända visningar för att visningarna ska prövas (VIEWS_MIN_SHARE, VIEWS_MIN_CLIPS)?"""
+    known = [r for r in rows if r["views"]]
+    return len(known) >= VIEWS_MIN_CLIPS and len(known) >= VIEWS_MIN_SHARE * len(rows)
+
+
 def _weighted(rows: list[dict], hits: list[dict]) -> str:
-    """" (67 % of their views)", eller " (counted by clips)" när något klipp saknar visningar."""
-    share = _by_views(rows, hits)
-    return " (counted by clips)" if share is None else f" ({100 * share:.0f} % of their views)"
+    """Märkningen efter en förslagsrad, med samma regel som _verdict: " (67 % of the known views)" när
+    visningarna prövats, annars " (counted by clips)", med en varning när de kända visningarna pekar åt andra hållet."""
+    total = sum(r["views"] or 0 for r in rows)
+    part = sum(r["views"] or 0 for r in hits)
+    if total and _enough_views(rows):
+        return f" ({100 * part / total:.0f} % of the known views)"
+    if total and _side(part, total) == -_side(len(hits), len(rows)) != 0:
+        return " (counted by clips; known views point the other way)"
+    return " (counted by clips)"
 
 
 def _side(part: float, whole: float) -> int:
@@ -226,9 +238,7 @@ def _verdict(rows: list[dict], hits: list[dict]) -> bool | None:
     kända visningar (VIEWS_MIN_SHARE, VIEWS_MIN_CLIPS) måste andelen av deras visningar peka åt samma håll.
     Exakt hälften, eller antal och visningar som pekar olika, ger None, och då föreslås ingen rad."""
     by_count = _side(len(hits), len(rows))
-    known = [r for r in rows if r["views"]]
-    enough = len(known) >= VIEWS_MIN_CLIPS and len(known) >= VIEWS_MIN_SHARE * len(rows)
-    if enough and _side(sum(r["views"] or 0 for r in hits), sum(r["views"] for r in known)) != by_count:
+    if _enough_views(rows) and _side(sum(r["views"] or 0 for r in hits), sum(r["views"] or 0 for r in rows)) != by_count:
         return None
     return None if by_count == 0 else by_count > 0
 
@@ -312,7 +322,7 @@ def _report(vod_id: str, rows: list[dict]) -> str:
             f"## Bilderna ({len(seen)} klipp)",
             "",
             f"Rubrik: {_share(seen, lambda r: _has_headline(r['bild']))}",
-            f"Rubrikens läge: {_count([x.get('rubrik_lage') or 'ingen' for x in b])}",
+            f"Rubrikens läge: {_count([x.get('rubrik_lage') if _has_headline(x) else 'ingen' for x in b])}",
             f"Layout: {_count([x.get('layout') or 'annat' for x in b])}",
             f"Facecam: {_share(seen, lambda r: r['bild'].get('facecam'))}",
             f"Undertext: {_share(seen, lambda r: r['bild'].get('undertext'))}",

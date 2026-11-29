@@ -10,6 +10,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from clipsmith.config.models import TranscribeConfig
 from clipsmith.models.transcript import Transcript
 
 from .brain import Brain
@@ -432,14 +433,17 @@ def _viral_vod(args, settings: Settings) -> int:
     vod_transcript = settings.work_dir / args.vod_id / "transcript.json"
 
     def transcribe(mp4: Path, out: Path):
+        language = viral.Transcript.from_json(vod_transcript.read_text(encoding="utf-8")).language  # som VOD:en
+        if settings.engine == "local":  # som pipeline.py: gratis på den här datorn, ingen budget
+            return transcribe_local(mp4, out.parent.name, out, TranscribeConfig(),
+                                    model=settings.local_whisper_model, language=language)
         if not settings.berget_api_key:
-            raise SystemExit("Fyll i BERGET_API_KEY i .env först.")
+            raise SystemExit(BERGET_MISSING)
         budget = _budget(settings)
         try:
             budget.check()
         except BudgetExceeded as error:
             raise SystemExit(str(error)) from None
-        language = viral.Transcript.from_json(vod_transcript.read_text(encoding="utf-8")).language  # som VOD:en
         return transcribe_vod(mp4, out.parent.name, out, post=berget_post(settings.berget_api_key),
                               model=settings.transcribe_model, language=language, budget=budget)
 
@@ -526,6 +530,12 @@ def cmd_viral(args, settings: Settings) -> int:
 
     if args.viral_command == "vod":
         return _viral_vod(args, settings)
+    if args.viral_command == "monster":
+        from . import viral_analys
+
+        path = viral_analys.analyse(args.vod_id, settings.work_dir, Brain(settings, _budget(settings)))
+        print(f"Wrote {path}")
+        return 0
     profile = _profile(settings, args.profile)
     try:
         if args.viral_command == "collect":
@@ -576,6 +586,8 @@ def _add_viral(sub) -> None:
     v.add_argument("vod_id", help="VOD-id, samma som mappnamnet i work/")
     v.add_argument("sources", nargs="+",
                    help="mp4-fil, mapp med mp4-filer, Content Rewards-kampanjlänk eller länk till TikTok, Instagram, YouTube")
+    v = viral.add_parser("monster", help="Find patterns in the VOD's viral clips and write viral/monster.md")
+    v.add_argument("vod_id", help="VOD-id; viral vod must have fetched and transcribed the clips first")
     p.set_defaults(func=cmd_viral)
 
 
@@ -682,12 +694,18 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-VIRAL_COMMANDS = ("collect", "link", "analyse", "skills", "vod")
+def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    return next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
+
+
+VIRAL_COMMANDS = tuple(_subcommands(_subcommands(build_parser())["viral"]))
 
 
 def _old_viral(argv: list[str]) -> list[str]:
-    """Den äldre formen `viral <VOD> <källor>` blir `viral vod <VOD> <källor>`."""
-    if argv[:1] == ["viral"] and len(argv) > 1 and argv[1] not in VIRAL_COMMANDS and not argv[1].startswith("-"):
+    """Den äldre formen `viral <VOD> <källor>` blir `viral vod <VOD> <källor>`. Bara när första ordet är ett
+    VOD-id (bara siffror) eller en fil, så att en felstavning ger argparses "invalid choice"."""
+    if (argv[:1] == ["viral"] and len(argv) > 1 and argv[1] not in VIRAL_COMMANDS
+            and (argv[1].isdigit() or Path(argv[1]).is_file())):
         return ["viral", "vod", *argv[1:]]
     return argv
 

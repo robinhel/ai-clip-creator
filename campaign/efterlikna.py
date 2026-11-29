@@ -1,6 +1,6 @@
 """Efterlikna virala klipp: gör en egen version av samma moment ur streamerns egen VOD.
 
-Underlaget är work/<VOD>/viral/facit.yaml från `python -m campaign viral`. Andras färdiga videor används aldrig:
+Underlaget är work/<VOD>/viral/facit.yaml från `python -m campaign viral vod`. Andras färdiga videor används aldrig:
 klippet skärs ur VOD:en, med andra start och slut och en egen rubrik, så att det inte blir en dubblett.
 Klippen går sedan igenom vanlig finish och hamnar i Att granska, med länk till förebilden i anteckningen.
 """
@@ -60,7 +60,7 @@ def load_moments(vod_dir: Path) -> list[dict]:
     """Momenten i facit.yaml med förebildens titel, visningar och länk utlästa ur note."""
     path = vod_dir / "viral" / "facit.yaml"
     if not path.exists():
-        raise SystemExit(f"{path} saknas. Kör först: python -m campaign viral {vod_dir.name} <källor>")
+        raise SystemExit(f"{path} saknas. Kör först: python -m campaign viral vod {vod_dir.name} <källor>")
     moments = []
     for m in (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("moments") or []:
         note = str(m.get("note") or "")
