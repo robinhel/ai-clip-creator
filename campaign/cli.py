@@ -435,6 +435,7 @@ def _viral_vod(args, settings: Settings) -> int:
     def transcribe(mp4: Path, out: Path):
         language = viral.Transcript.from_json(vod_transcript.read_text(encoding="utf-8")).language  # som VOD:en
         if settings.engine == "local":  # som pipeline.py: gratis på den här datorn, ingen budget
+            print(loading_message(settings.local_whisper_model), flush=True)  # första gången laddas modellen ner
             return transcribe_local(mp4, out.parent.name, out, TranscribeConfig(),
                                     model=settings.local_whisper_model, language=language)
         if not settings.berget_api_key:
@@ -530,14 +531,13 @@ def cmd_viral(args, settings: Settings) -> int:
 
     if args.viral_command == "vod":
         return _viral_vod(args, settings)
-    if args.viral_command == "monster":
-        from . import viral_analys
-
-        path = viral_analys.analyse(args.vod_id, settings.work_dir, Brain(settings, _budget(settings)))
-        print(f"Wrote {path}")
-        return 0
-    profile = _profile(settings, args.profile)
     try:
+        if args.viral_command == "monster":
+            from . import viral_analys
+
+            print(f"Wrote {viral_analys.analyse(args.vod_id, settings.work_dir, _viral_brain(settings))}")
+            return 0
+        profile = _profile(settings, args.profile)
         if args.viral_command == "collect":
             clips = viral.collect(profile)
             print(f"{len(clips)} viral {'clip' if len(clips) == 1 else 'clips'} for {profile.name}:")
@@ -703,9 +703,10 @@ VIRAL_COMMANDS = tuple(_subcommands(_subcommands(build_parser())["viral"]))
 
 def _old_viral(argv: list[str]) -> list[str]:
     """Den äldre formen `viral <VOD> <källor>` blir `viral vod <VOD> <källor>`. Bara när första ordet är ett
-    VOD-id (bara siffror) eller en fil, så att en felstavning ger argparses "invalid choice"."""
-    if (argv[:1] == ["viral"] and len(argv) > 1 and argv[1] not in VIRAL_COMMANDS
-            and (argv[1].isdigit() or Path(argv[1]).is_file())):
+    Twitch-id (bara siffror) eller en lokal VOD med en mapp i work/, så att en felstavning ger argparses
+    "invalid choice"."""
+    if (argv[:1] == ["viral"] and len(argv) > 1 and argv[1] not in VIRAL_COMMANDS and not argv[1].startswith("-")
+            and (argv[1].isdigit() or (load_settings().work_dir / argv[1]).is_dir())):
         return ["viral", "vod", *argv[1:]]
     return argv
 
