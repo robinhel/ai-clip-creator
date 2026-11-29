@@ -451,26 +451,31 @@ def _viral_vod(args, settings: Settings) -> int:
     return viral.run(args.vod_id, args.sources, settings.work_dir, transcribe)
 
 
+def _format_steps(args, profile: Profile, settings: Settings, log: ClipLog | None) -> tuple[object, dict]:
+    """Körningen och stegen (cut, finish) som gör klippen i formatet --format. Stannar med en text när formatet
+    saknas, eller när det kräver en rubrik som kampanjen inte tillåter."""
+    from . import formatmall, formatrender
+
+    try:
+        mall = formatmall.load(args.format)
+    except ValueError as error:
+        names = ", ".join(m.name for m in formatmall.all_malls()) or "inga"
+        raise SystemExit(f"{error}. Formaten som finns: {names}.") from None
+    reason = formatrender.blocked(mall, profile)
+    if reason:
+        raise SystemExit(reason)
+    job = formatrender.Run(args.vod_id, profile, settings, log, args.game)
+    return job, {"cut": formatrender.make_cut(mall, job), "finish": formatrender.make_finish(mall, job)}
+
+
 def cmd_efterlikna(args, settings: Settings) -> int:
     from . import efterlikna
 
     profile = _profile(settings, args.profile)
     db = settings.data_dir / "klipp.db"
     log = None if args.dry_run and not db.exists() else ClipLog(db)  # provkörningen skapar ingen klipplogg
-    job, steps = None, {}  # utan --format skär och gör efterlikna klart klippen själv, som kampanjens vanliga klipp
-    if args.format:
-        from . import formatmall, formatrender
-
-        try:
-            mall = formatmall.load(args.format)
-        except ValueError as error:
-            names = ", ".join(m.name for m in formatmall.all_malls()) or "inga"
-            raise SystemExit(f"{error}. Formaten som finns: {names}.") from None
-        reason = formatrender.blocked(mall, profile)  # mallen kräver en rubrik som kampanjen inte tillåter
-        if reason:
-            raise SystemExit(reason)
-        job = formatrender.Run(args.vod_id, profile, settings, log, args.game)
-        steps = {"cut": formatrender.make_cut(mall, job), "finish": formatrender.make_finish(mall, job)}
+    # utan --format skär och gör efterlikna klart klippen själv, som kampanjens vanliga klipp
+    job, steps = _format_steps(args, profile, settings, log) if args.format else (None, {})
     if args.dry_run:  # inget anrop till Claude och inget skrivs i klipploggen
         return efterlikna.run(args.vod_id, profile, settings, log=log, max_n=args.max, dry_run=True, **steps)
     code = efterlikna.run(args.vod_id, profile, settings, log=log,
