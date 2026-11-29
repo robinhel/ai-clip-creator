@@ -310,7 +310,9 @@ def test_the_captions_stay_inside_the_picture_and_the_safe_zone(
         assert SAFE_TOP <= y1 and y2 <= SAFE_BOTTOM
     assert _box(out, 3.0) is None  # ingen text i pausen
     y1, y2 = _box(out, 4.5)[1::2]
-    assert {"top": y2 < H * 0.33, "middle": H * 0.33 < (y1 + y2) / 2 < H * 0.66, "bottom": y1 > H * 0.66}[position]
+    # measure.py räknar mitten som 40–60 % av höjden. I stacked ligger skarven på 40 %, så där står texten strax
+    # under den, med marginal till gränsen.
+    assert {"top": y2 < H * 0.33, "middle": H * 0.41 < (y1 + y2) / 2 < H * 0.59, "bottom": y1 > H * 0.66}[position]
 
 
 @needs_ffmpeg
@@ -459,9 +461,9 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
     assert (clip["start_s"], clip["end_s"]) == (100.0, 109.0)
     assert log.viral_format == "payoff-forst"
     assert out.with_suffix(".txt").read_text(encoding="utf-8").startswith("No way he did that")
-    # Timmys kampanj kräver sin egen text, så rubriken är av: bara undertexten, på skarven mellan kamera och spel
+    # Timmys kampanj kräver sin egen text, så rubriken är av: bara undertexten, strax under skarven (40 %)
     caption, = _bands(out, 0.75)
-    assert H * 0.4 - 60 < (caption[1] + caption[3]) / 2 < H * 0.4 + 60
+    assert H * 0.4 < (caption[1] + caption[3]) / 2 < H * 0.4 + 80
 
 
 @needs_ffmpeg
