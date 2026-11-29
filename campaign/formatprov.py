@@ -26,6 +26,9 @@ OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan v
 HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
 # Hookens rader: minst så stor del av den största radens höjd, och högst så många radhöjder från nästa rad
 HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
+# En hook är stor text: minst så stor del av bildens höjd. Appens hook på 64 px mäts till 0,04, och
+# streamens chatt och HUD till cirka 0,025 i provet.
+HOOK_MIN_HEIGHT = 0.03
 SIZE_SLACK, SIZE_WRONG = 0.1, 0.5  # undertextens storlek: 10 procent ifrån är rätt, 50 procent helt fel
 POSITIONS = ("top", "middle", "bottom")
 
@@ -98,8 +101,11 @@ def _belongs(row: list[dict], block: list[list[dict]], largest: float) -> bool:
 
 def _largest_block(rows: list[list[dict]]) -> list[list[dict]]:
     """Raden med störst text och raderna intill den som är ungefär lika stora. Streamens egen text
-    (chatt, HUD, skyltar) är mindre eller står på ett annat ställe, och hör inte till hooken."""
-    top = max(range(len(rows)), key=lambda i: _height(rows[i]))
+    (chatt, HUD, skyltar) är mindre eller står på ett annat ställe, och hör inte till hooken.
+    Tom lista när ingen text är stor nog för att vara en hook (HOOK_MIN_HEIGHT)."""
+    top = max(range(len(rows)), key=lambda i: _height(rows[i]), default=None)
+    if top is None or _height(rows[top]) < HOOK_MIN_HEIGHT:
+        return []
     largest, block = _height(rows[top]), [rows[top]]
     for row in rows[top + 1:]:  # raderna under, uppifrån
         if not _belongs(row, block, largest):
@@ -115,10 +121,9 @@ def _largest_block(rows: list[list[dict]]) -> list[list[dict]]:
 def _own_hook(events: list[dict]) -> dict:
     """Hooken som egen text: den största texten som inte är undertext och börjar före 3 s, med sina
     rader. En hook som ligger i undertextens band går inte att skilja från undertexten och syns inte här."""
-    own = _hook_events(events)
-    if not own:
+    rows = _largest_block(_rows(_hook_events(events)))
+    if not rows:
         return {"hook_seconds": None, "hook_position": None, "hook_words": None}
-    rows = _largest_block(_rows(own))
     shown = [event for row in rows for event in row]
     return {
         "hook_seconds": round(max(e["end"] for e in shown) - min(e["start"] for e in shown), 2),
