@@ -1,9 +1,8 @@
 """Efterlikna i ett format från appen: listan med format, starten som bakgrundsjobb och läget efteråt.
 efterlikna.run och formatrenders steg är låtsasfunktioner här, så inget klipps och inget går mot nätet eller Claude.
 
-formatrender.blocked och Run.uncut kommer i en senare ändring av formatrender. Tills den finns läggs de dit av
-fixturen `steps` (raising=False), med samma kontrakt: blocked(mall, profile) ger ett skäl eller None, och uncut
-är antalet val som inte gick att skära."""
+formatrender.blocked styrs av fixturen `steps`, så att testerna inte beror på vilka format kampanjen tillåter.
+Run.uncut sätts av låtsas-efterlikna, som make_cut gör när ett val inte går att skära."""
 
 from __future__ import annotations
 
@@ -21,7 +20,9 @@ FORMAT = "rubrik-over-bilden"  # en av mallarna i format/
 MADE = [{"id": 1, "file": "clip_01_a.mp4", "problems": []},
         {"id": 2, "file": "clip_02_b.mp4", "problems": ["The caption lacks the hashtag."]},
         {"file": "clip_03_c.mp4", "skipped": "already in the clip log"}]
-RUNNING = {"vod_id": VOD, "format": FORMAT, "state": "running", "made": 0, "uncut": 0, "error": None}
+TITLE = formatmall.load(FORMAT).title  # formatets namn som appen visar det, till exempel i listan
+RUNNING = {"vod_id": VOD, "format": FORMAT, "title": TITLE, "state": "running", "made": 0, "uncut": 0,
+           "error": None}
 
 
 @pytest.fixture
@@ -44,7 +45,7 @@ def steps(settings, vod, monkeypatch) -> SimpleNamespace:
         seen.during = deepcopy(taste_api.get_taste(profile.name, settings))  # läget just nu, inte en referens
         if seen.stop:
             raise seen.stop
-        object.__setattr__(seen.cut[1], "uncut", seen.uncut)  # som make_cut räknar valen som inte gick att skära
+        seen.cut[1].uncut = seen.uncut  # som make_cut räknar valen som inte gick att skära
         how["finish"]("123456789/efterlikna")
         return 0
 
@@ -59,8 +60,7 @@ def steps(settings, vod, monkeypatch) -> SimpleNamespace:
     monkeypatch.setattr(efterlikna, "run", run)
     monkeypatch.setattr(formatrender, "make_cut", make_cut)
     monkeypatch.setattr(formatrender, "make_finish", make_finish)
-    monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: seen.blocked, raising=False)
-    monkeypatch.setattr(formatrender.Run, "uncut", 0, raising=False)
+    monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: seen.blocked)
     return seen
 
 
@@ -105,6 +105,28 @@ def test_the_status_says_running_and_then_done_with_made_and_uncut(client, steps
     assert (after["running"], after["error"]) == (False, None)
     # två av tre råklipp blev klipp i klipploggen, och ett val gick inte att skära
     assert after["efterlikna"] == {**RUNNING, "state": "done", "made": 2, "uncut": 1}
+
+
+def test_the_status_has_the_title_the_list_shows_for_the_format(client, steps) -> None:  # noqa: F811
+    listed = {f["name"]: f["title"] for f in client.get(f"{BASE}/formats").json()}
+    assert listed[FORMAT] != FORMAT  # titeln är inte filens namn
+
+    assert start(client).json()["efterlikna"]["title"] == listed[FORMAT]
+    assert client.get(f"{BASE}/taste").json()["efterlikna"]["title"] == listed[FORMAT]
+
+
+@pytest.mark.parametrize(("sent", "game"), [({"game": "Arc Raiders"}, "Arc Raiders"), ({"game": "  Arc Raiders "}, "Arc Raiders"),
+                                            ({}, None), ({"game": None}, None), ({"game": "   "}, None)])
+def test_the_game_is_passed_on_like_game_in_the_terminal(client, steps, sent, game) -> None:  # noqa: F811
+    assert start(client, **sent).status_code == 202
+
+    assert steps.run["game"] == game  # till efterlikna.run, som --game
+    assert steps.cut[1].game == game and steps.finish[1].game == game  # och till körningen, för captionens hashtag
+
+
+def test_a_game_name_that_is_too_long_is_refused(client, steps) -> None:  # noqa: F811
+    assert start(client, game="x" * 81).status_code == 422
+    assert steps.run is None
 
 
 def test_max_clips_is_passed_on_and_must_be_at_least_one(client, steps) -> None:  # noqa: F811
