@@ -73,13 +73,17 @@ def load_moments(vod_dir: Path) -> list[dict]:
     return moments
 
 
-def choose(moments: list[dict], max_n: int) -> list[dict]:
-    """Flest visningar först. Ett moment som överlappar ett redan valt blir samma moment."""
+def choose(moments: list[dict], max_n: int, min_s: float, max_s: float, vod_s: float) -> list[dict]:
+    """Flest visningar först, med de egna tiderna i "own". Ett moment vars egna tider överlappar ett redan valt
+    blir samma moment, så att --max inte räknar ett klipp som finish_vod sedan hoppar över."""
     chosen: list[dict] = []
     for m in sorted(moments, key=lambda m: -m["views"]):
-        if not any(m["start"] < c["end"] and c["start"] < m["end"] for c in chosen):
-            chosen.append(m)
-    return chosen[:max_n]
+        s, e = own_span(m["start"], m["end"], min_s, max_s, vod_s)
+        if not any(s < c["own"][1] and c["own"][0] < e for c in chosen):
+            chosen.append({**m, "own": (s, e)})
+        if len(chosen) == max_n:
+            break
+    return chosen
 
 
 def own_span(start: float, end: float, min_s: float, max_s: float, vod_s: float) -> tuple[float, float]:
@@ -107,8 +111,10 @@ def _said(transcript: Path, start: float, end: float) -> str:
                     if start <= w["start"] < end and w["word"].strip())
 
 
-def _same(a: str, b: str) -> bool:
-    return bool(b) and re.sub(r"[^\w]", "", a.lower()) == re.sub(r"[^\w]", "", b.lower())
+def _same(text: str, title: str) -> bool:
+    """Förebildens titel, utan skiljetecken och versaler, är texten eller finns i den."""
+    norm = re.sub(r"[^\w]", "", title.lower())
+    return bool(norm) and norm in re.sub(r"[^\w]", "", text.lower())
 
 
 def headline(brain, profile: Profile, settings: Settings, transcript: Path, moment: dict,
@@ -119,8 +125,7 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
     if brain is not None and brain.available:
         taste = load_taste(profile.style, settings.root)
         system = SYSTEM + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
-        content = (f"Language: {profile.language}\nTheir title (do not reuse it): {moment['title'] or '-'}\n"
-                   f"Transcript of the clip:\n{_said(transcript, start, end)}")
+        content = f"Language: {profile.language}\nTranscript of the clip:\n{_said(transcript, start, end)}"
         try:
             answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content,
                                schema=SCHEMA, max_tokens=300)
@@ -132,7 +137,9 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
             reason = f"budgeten är slut ({error})"
         except Exception as error:  # nätverk, nyckel: klippet görs ändå
             reason = f"Haiku svarade inte ({type(error).__name__})"
-    line = spoken_title(transcript, start, end) or f"Moment {clock(start)}"
+    line = spoken_title(transcript, start, end)
+    if not line or _same(line, moment["title"]):
+        line = f"Moment {clock(start)}"
     log.warning("efterlikna: replik ur transkriptet som rubrik för %s: %s", moment["time"], reason)
     print(f"  {moment['time']}: repliken ur transkriptet blir rubrik, {reason}.")
     return "", line
@@ -170,15 +177,17 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
         cut: Cut | None = None, finish: Finish | None = None) -> int:
     """Gör egna versioner av de max_n mest visade momenten i facit.yaml. dry_run: bara listan, utan Claude,
     utan klippning och utan att skriva i klipploggen."""
+    for problem in profile.problems(settings.root):
+        print(f"VARNING: {problem}")
     vod_dir = settings.work_dir / vod_id
-    moments = choose(load_moments(vod_dir), max_n)
+    found = load_moments(vod_dir)
     transcript = vod_dir / "transcript.json"
     if not transcript.exists():
         raise SystemExit(f"{transcript} saknas. Transkribera VOD:en först.")
-    vod_s = _vod_seconds(vod_dir, transcript)
+    moments = choose(found, max_n, profile.min_seconds, profile.max_seconds, _vod_seconds(vod_dir, transcript))
     todo = []
     for n, m in enumerate(moments, 1):
-        start, end = own_span(m["start"], m["end"], profile.min_seconds, profile.max_seconds, vod_s)
+        start, end = m["own"]
         print(f"{n}. {m['time']}  förebild {m['start']:.1f}–{m['end']:.1f} s, egen {start:.1f}–{end:.1f} s  "
               f"{m['title'] or 'Utan titel'}  {_model(m)}")
         if log is not None and log.overlaps(vod_id, start, end):
@@ -204,9 +213,9 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
         ))
     subdir = f"{SUBDIR}/{datetime.now():%Y%m%d-%H%M%S}"  # en mapp per körning, så att gamla råklipp inte blandas in
     clip_dir = settings.out_dir / vod_id / subdir
-    (cut or _default_cut(vod_id, profile, settings))(picks, clip_dir)
     clip_dir.mkdir(parents=True, exist_ok=True)
-    save_picks(picks, clip_dir / "picks.json")
+    save_picks(picks, clip_dir / "picks.json")  # före klippningen: ett klipp som hann klippas före ett fel har sina val
+    (cut or _default_cut(vod_id, profile, settings))(picks, clip_dir)
     results = (finish or _default_finish(vod_id, profile, settings, log, brain, game))(subdir)
     for result in results:
         if "skipped" in result:
@@ -217,5 +226,7 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
         print(f"{'UNDERKÄND' if result['problems'] else 'KLAR'} #{result['id']} {result['file']}")
         for problem in result["problems"]:
             print(f"    problem: {problem}")
+        for warning in result.get("warnings", []):
+            print(f"    obs: {warning}")
     print(f"Råklippen ligger i {clip_dir}. Klara klipp väntar i Att granska.")
     return 0
