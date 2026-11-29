@@ -647,18 +647,13 @@ SOURCE_CLIPS = [
 ]
 OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
 MARGIN = 10  # och minst så mycket lägre mot varje annan mall
-# Källklipp som skiljer sig från sin egen mall i tre saker. Betyget säger det, och det är inte ett fel i
-# distance. Testet säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
+# Ett källklipp som skiljer sig från sin egen mall i tre saker. Betyget säger det, och det är inte ett fel
+# i distance. Testet säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
 BELOW_OWN_SCORE = {
     "https://www.youtube.com/watch?v=eFDqyeWubuQ": "rubrik-och-ordtext: rubriken står kvar hela klippet "
     "(mallen 4,3 s), ett ord per bit (mallen 2) och gemener (mallen versaler): betyg 75",
-    "https://www.youtube.com/watch?v=sB30hmQ9iuE": "ett-ord-i-taget: klippet har ett rubrikkort (mallen "
-    "ingen hook), gemener (mallen versaler) och undertext nere (mallen mitten): betyg 57",
 }
-CLOSER_TO_ANOTHER = {
-    "https://www.youtube.com/watch?v=sB30hmQ9iuE": "rubrikkort och undertext nere liknar "
-    "rubrik-och-ordtext mer (73) än den egna mallen ett-ord-i-taget (57)",
-}
+CLOSER_TO_ANOTHER: dict[str, str] = {}
 
 
 def _source_clips(known: dict[str, str]) -> list:

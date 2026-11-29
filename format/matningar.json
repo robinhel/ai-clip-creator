@@ -605,7 +605,7 @@
    "note": "Rubriken vid delningslinjen står kvar hela klippet. Mätningen tog den som undertext; undertexten ligger vid 74 procent av höjden."
   },
   {
-   "format": "ett-ord-i-taget",
+   "format": null,
    "campaign": "c21c887c-5a8a-4891-a5b9-c094f7f1a689",
    "platform": "youtube",
    "url": "https://www.youtube.com/watch?v=sB30hmQ9iuE",
@@ -638,7 +638,7 @@
     "hook_seconds",
     "hook_words"
    ],
-   "note": "Rubrikkortet syns 0 till 1,8 s och har 7 ord. Mätningen räknade också loggan på talarens tröja."
+   "note": "Rubrikkortet syns 0 till 1,8 s och har 7 ord. Mätningen räknade också loggan på talarens tröja. Hör inte till ett-ord-i-taget: klippet har ett rubrikkort, gemener och undertext nere, och mallen har ingen rubrik, versaler och undertext i mitten."
   },
   {
    "format": "rubrik-och-ordtext",
