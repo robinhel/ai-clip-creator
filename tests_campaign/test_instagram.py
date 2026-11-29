@@ -9,6 +9,7 @@ import httpx
 import pytest
 
 from campaign import instagram
+from campaign.cliplog import ClipLog
 from campaign.config import Settings
 
 TOKEN = "ig_test_token"
@@ -32,6 +33,7 @@ class FakeInstagram:
         self.error: dict | None = None  # Graph API:s felobjekt, svaras på alla anrop
         self.down = False
         self.upload_status = 200
+        self.upload_failure: str | None = None  # Metas debug_info.type vid en uppladdning som inte gick
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
@@ -41,6 +43,8 @@ class FakeInstagram:
             return httpx.Response(400, json={"error": self.error})
         path = request.url.path.removeprefix("/").removeprefix("v27.0/")
         if request.method == "POST" and (request.url.host, path) == ("rupload.facebook.com", UPLOAD):
+            if self.upload_failure:
+                return httpx.Response(200, json={"debug_info": {"retriable": False, "type": self.upload_failure}})
             return httpx.Response(self.upload_status, json={"success": self.upload_status == 200})
         if request.method == "POST" and path == f"{USER}/media":
             return httpx.Response(200, json={"id": "c1"})
@@ -175,6 +179,17 @@ def test_refused_file_stops_before_publish(settings, clip, video, posts):
     assert posts == []
 
 
+def test_upload_without_success_stops_before_publish(settings, clip, video, posts):
+    fake = FakeInstagram()
+    fake.upload_failure = "ProcessingFailedError"
+
+    with pytest.raises(instagram.InstagramError, match="ProcessingFailedError"):
+        client(settings, fake).publish(clip, video)
+
+    assert ("POST", f"{USER}/media_publish") not in fake.calls()
+    assert posts == []
+
+
 def test_empty_file_is_not_sent(settings, clip, video, posts):
     fake = FakeInstagram()
     video.write_bytes(b"")
@@ -218,3 +233,16 @@ def test_network_error_gives_the_unreachable_message(settings, clip, video, post
         client(settings, fake).publish(clip, video)
 
     assert posts == []
+
+
+def test_permalink_is_saved_as_a_post_in_the_clip_log(settings, video):
+    """Utan låtsad add_post: inlägget hamnar i klipploggen, och därifrån räknar appen ner 30 minuter för Whop."""
+    log = ClipLog(settings.data_dir / "klipp.db")
+    clip_id = log.add(vod_id="123", profile="skiimasktimmy", file=str(video), title="No way", caption=CAPTION,
+                      status="godkand", clip_format="funny", problems=[], start_s=1.0, end_s=21.0)
+
+    client(settings, FakeInstagram()).publish(log.get(clip_id), video)
+
+    (post,) = log.posts(clip_id)
+    assert (post["platform"], post["url"], post["account"], post["status"]) == ("instagram_reels", LINK, USER,
+                                                                                "postad")
