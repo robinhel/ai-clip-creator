@@ -239,7 +239,7 @@ def _captions(measures: list[dict]) -> dict:
     return {
         "words_per_chunk": max(1, round(statistics.median(_values(own, "caption_words")))),
         "position": _common(_values(own, "caption_position"), "bottom"),
-        "caps": _most([m for m in own if m.get("caption_caps")], own),
+        "caps": bool(_common(_values(own, "caption_caps"), False)),
         "size_px": round(statistics.median(sizes)) if sizes else APP_CAPTION_PX,
     }
 
