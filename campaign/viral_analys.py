@@ -160,13 +160,21 @@ def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
     return result
 
 
+def _by_views(rows: list[dict], hits: list[dict]) -> float | None:
+    """Andelen av visningarna som träffarna har. None när något klipp i gruppen saknar visningar: då räknas
+    antal klipp i stället, eftersom ett klipp utan visningar annars väger noll."""
+    total = sum(r["views"] or 0 for r in rows)
+    if not rows or not total or any(r["views"] is None for r in rows):
+        return None
+    return sum(r["views"] for r in hits) / total
+
+
 def _share(rows: list[dict], test) -> str:
-    """"2 av 3", och andelen vägd med visningar när minst ett klipp har visningar."""
+    """"2 av 3", och andelen vägd med visningar när alla klipp i gruppen har visningar."""
     hits = [r for r in rows if test(r)]
     text = f"{len(hits)} av {len(rows)}"
-    total = sum(r["views"] or 0 for r in rows)
-    if total:
-        text += f" (vägt med visningar {100 * sum(r['views'] or 0 for r in hits) / total:.0f} %)"
+    if (share := _by_views(rows, hits)) is not None:
+        text += f" (vägt med visningar {100 * share:.0f} %)"
     return text
 
 
@@ -182,9 +190,9 @@ def _count(values: list[str]) -> str:
 
 
 def _weighted(rows: list[dict], hits: list[dict]) -> str:
-    """" (67 % of their views)", eller inget när inget klipp har visningar."""
-    total = sum(r["views"] or 0 for r in rows)
-    return f" ({100 * sum(r['views'] or 0 for r in hits) / total:.0f} % of their views)" if total else ""
+    """" (67 % of their views)", eller " (counted by clips)" när något klipp saknar visningar."""
+    share = _by_views(rows, hits)
+    return " (counted by clips)" if share is None else f" ({100 * share:.0f} % of their views)"
 
 
 def _proposals(rows: list[dict]) -> list[str]:
@@ -193,34 +201,40 @@ def _proposals(rows: list[dict]) -> list[str]:
     lines: list[str] = []
     lengths = sorted(r["tider"]["langd"] for r in rows if r["tider"]["langd"])
     if len(lengths) >= MIN_CLIPS:
-        low, high = lengths[len(lengths) // 4], lengths[(3 * len(lengths)) // 4]
-        lines.append(
-            f"- Aim for about {median(lengths):.0f} s; the viral clips we studied run {low:.0f}–{high:.0f} s."
+        low, high = f"{lengths[len(lengths) // 4]:.0f}", f"{lengths[(3 * len(lengths)) // 4]:.0f}"
+        spread = f"most viral clips we studied run about {low} s" if low == high else (
+            f"the viral clips we studied run {low}–{high} s"
         )
+        lines.append(f"- Aim for about {median(lengths):.0f} s; {spread}.")
     seen = [r for r in rows if r["bild"]]
     judged = [r for r in seen if r["bild"].get("fore_poangen") in ("ja", "nej")]
     if len(judged) >= MIN_CLIPS:
         yes = [r for r in judged if r["bild"]["fore_poangen"] == "ja"]
-        total = sum(r["views"] or 0 for r in judged)
-        share = sum(r["views"] or 0 for r in yes) / total if total else len(yes) / len(judged)
+        share = _by_views(judged, yes)
+        if share is None:  # visningar saknas: antalet avgör
+            share = len(yes) / len(judged)
+        only = "only " if 2 * len(yes) < len(judged) else ""
         lines.append(
             f"- Start with some build-up before the payoff: {len(yes)} of {len(judged)} viral clips do"
             if share >= 0.5
-            else f"- Get to the payoff fast: only {len(yes)} of {len(judged)} viral clips start with build-up"
+            else f"- Get to the payoff fast: {only}{len(yes)} of {len(judged)} viral clips start with build-up"
         )
         lines[-1] += _weighted(judged, yes) + "."
-    with_headline = [b for b in (r["bild"] for r in seen) if b.get("rubrik_lage") not in (None, "ingen") and b.get("rubrik")]
-    found = [r["tider"] for r in rows if r["tider"]["bitar"]]
-    cold = [t for t in found if t["cold_open"]]
+    with_headline = [r for r in seen if r["bild"].get("rubrik_lage") not in (None, "ingen") and r["bild"].get("rubrik")]
+    found = [r for r in rows if r["tider"]["bitar"]]
+    cold = [r for r in found if r["tider"]["cold_open"]]
     if len(seen) >= MIN_CLIPS and with_headline and 2 * len(with_headline) >= len(seen):
-        places = [b["rubrik_lage"] for b in with_headline]
+        places = [str(r["bild"]["rubrik_lage"]) for r in with_headline]
         place = max(set(places), key=places.count)
         lines.append(
-            f"- Put the headline at the {dict(topp='top', mitt='middle', botten='bottom')[place]} of the frame; "
-            f"{len(with_headline)} of {len(seen)} viral clips have one."
+            f"- Put the headline at the {dict(topp='top', mitt='middle', botten='bottom').get(place, place)} of the "
+            f"frame; {len(with_headline)} of {len(seen)} viral clips have one{_weighted(seen, with_headline)}."
         )
     elif len(found) >= MIN_CLIPS and 10 * len(cold) >= 3 * len(found):
-        lines.append(f"- A cold open (payoff first, then the build-up) works: {len(cold)} of {len(found)} viral clips use one.")
+        lines.append(
+            f"- A cold open (payoff first, then the build-up) works: {len(cold)} of {len(found)} viral clips "
+            f"use one{_weighted(found, cold)}."
+        )
     return lines[:3]
 
 
@@ -237,12 +251,12 @@ def _report(vod_id: str, rows: list[dict]) -> str:
         out.append(f"Medianlängd: {_seconds(median(lengths))}")
     out.append(f"Hittade i VOD:en: {_share(rows, lambda r: r['tider']['bitar'])}")
     if found:
-        t = [r["tider"] for r in found]
         out += [
             f"Cold open: {_share(rows, lambda r: r['tider']['cold_open'])}",
             f"Mer än en bit: {_share(found, lambda r: r['tider']['bitar'] > 1)}",
-            f"Bortklippt mellan bitar, median: {_seconds(median(x['bortklippt'] for x in t))}",
         ]
+        if cuts := [r["tider"]["bortklippt"] for r in found if r["tider"]["bitar"] > 1]:
+            out.append(f"Bortklippt mellan bitar, median (klipp med fler än en bit): {_seconds(median(cuts))}")
     if seen:
         b = [r["bild"] for r in seen]
         out += [
@@ -301,8 +315,14 @@ def analyse(vod_id: str, work_dir: Path, brain) -> Path:
         folder = meta_path.parent
         if not (folder / "transcript.json").exists():
             continue
-        meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        result = _analyse_clip(folder, meta, vod, brain)
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            if not isinstance(meta, dict):
+                raise ValueError("meta.json är inget objekt")
+            result = _analyse_clip(folder, meta, vod, brain)
+        except (ValueError, KeyError) as error:  # trasig meta.json eller transcript.json
+            log.warning("Viral analys: hoppar över %s: %s: %s", folder.name, type(error).__name__, error)
+            continue
         rows.append(
             {
                 "name": folder.name,

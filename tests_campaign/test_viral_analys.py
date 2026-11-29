@@ -151,7 +151,7 @@ def test_monster_md_has_the_summary_and_a_proposal_and_gta_md_is_unchanged(setup
     assert "Klipp: 6" in text and "Medianlängd: 12 s" in text
     assert "Rubrik: 5 av 5 (vägt med visningar 100 %)" in text
     assert "Cold open: 1 av 6\n" in text  # F saknar visningar: ingen viktning
-    assert "Bortklippt mellan bitar, median: 71,5 s" in text  # bara klipp med fler än en bit
+    assert "Bortklippt mellan bitar, median (klipp med fler än en bit): 71,5 s" in text  # bara klipp med fler än en bit
     assert "Börjar före poängen: 4 av 5 (vägt med visningar 67 %)" in text
     assert "huvudbiten" not in text
     lines = proposal(text)
