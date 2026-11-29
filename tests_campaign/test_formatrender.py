@@ -510,8 +510,9 @@ def test_the_picture_zooms_in_at_the_payoff_and_back_again(pattern: Path, tmp_pa
 @needs_ffmpeg
 def test_a_too_long_clip_is_shortened_and_starts_with_the_payoff(brighter: Path, tmp_path: Path) -> None:
     mall = _mall(length_s=[5.0, 8.0], cold_open=True)  # längden som lista, som i mallens YAML
+    # kampanjen tillåter korta klipp: med minst 7 s vore resten efter payoffen för kort, och den visades inte först
     out = formatrender.render(brighter, tmp_path / "out.mp4", mall, words=[], payoff_s=9.0, headline="",
-                              profile=_profile())
+                              profile=_profile(min_seconds=5.0))
     assert out == tmp_path / "out.mp4"
     info = probe(out)
     assert (info["width"], info["height"], info["has_audio"]) == (W, H, True)
