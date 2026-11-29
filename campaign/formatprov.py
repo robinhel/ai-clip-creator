@@ -323,6 +323,10 @@ def distance(measures: dict, mall) -> dict:
 
 
 def check(video: Path | str, mall) -> dict:
-    """Mät videon och jämför med mallen: measures plus det distance ger."""
-    measures = measure(video)
+    """Mät videon och jämför med mallen: measures plus det distance ger. En rubrik som står still i bild
+    räknas som klippets hook, på samma sätt som när mallen byggdes (formatmall.title_as_hook). measures
+    är mätvärdena efter det, alltså de som betyget är räknat på."""
+    from .formatmall import title_as_hook
+
+    measures = title_as_hook(measure(video))
     return {"measures": measures, **distance(measures, mall)}
