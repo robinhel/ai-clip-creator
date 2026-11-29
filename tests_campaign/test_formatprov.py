@@ -471,3 +471,63 @@ def test_check_counts_a_title_that_stands_still_as_the_hook(video, monkeypatch) 
     judged = result["measures"]  # mätvärdena som betyget räknades på
     assert (judged["hook_seconds"], judged["hook_words"], judged["hook_position"]) == (24.0, 11, "top")
     assert judged["caption_words"] is None
+
+
+# ---------------------------------------------------------------- källklippen mot de riktiga mallarna
+FORMAT = Path(__file__).resolve().parent.parent / "format"
+SOURCE_CLIPS = [
+    clip
+    for clip in json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))["clips"]
+    if clip["format"]
+]
+OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
+MARGIN = 10  # och minst så mycket lägre mot varje annan mall
+# Källklipp som skiljer sig från sin egen mall i tre saker. Betyget säger det, och det är inte ett fel i
+# distance. Testet säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
+BELOW_OWN_SCORE = {
+    "https://www.youtube.com/watch?v=eFDqyeWubuQ": "rubrik-och-ordtext: rubriken står kvar hela klippet "
+    "(mallen 4,3 s), ett ord per bit (mallen 2) och gemener (mallen versaler): betyg 75",
+    "https://www.youtube.com/watch?v=sB30hmQ9iuE": "ett-ord-i-taget: klippet har ett rubrikkort (mallen "
+    "ingen hook), gemener (mallen versaler) och undertext nere (mallen mitten): betyg 57",
+}
+CLOSER_TO_ANOTHER = {
+    "https://www.youtube.com/watch?v=sB30hmQ9iuE": "rubrikkort och undertext nere liknar "
+    "rubrik-och-ordtext mer (73) än den egna mallen ett-ord-i-taget (57)",
+}
+
+
+def _source_clips(known: dict[str, str]) -> list:
+    return [
+        pytest.param(
+            clip,
+            id=f"{clip['format']}:{clip['url'].rstrip('/').rsplit('/', 1)[-1]}",
+            marks=[pytest.mark.xfail(strict=True, reason=known[clip["url"]])] if clip["url"] in known else [],
+        )
+        for clip in SOURCE_CLIPS
+    ]
+
+
+def _scores(clip: dict, video: Path, monkeypatch) -> dict[str, int]:
+    """Betyget mot varje mall i format/, som check räknar det. Mätningen kommer från matningar.json."""
+    from campaign import formatmall
+
+    monkeypatch.setattr(formatprov, "measure", lambda path: clip["measures"])
+    return {mall.name: formatprov.check(video, mall)["score"] for mall in formatmall.all_malls()}
+
+
+def test_the_fixture_has_source_clips_for_every_mall() -> None:
+    from campaign import formatmall
+
+    assert {clip["format"] for clip in SOURCE_CLIPS} == {mall.name for mall in formatmall.all_malls()}
+
+
+@pytest.mark.parametrize("clip", _source_clips(BELOW_OWN_SCORE))
+def test_a_source_clip_scores_high_against_its_own_mall(clip, video, monkeypatch) -> None:
+    assert _scores(clip, video, monkeypatch)[clip["format"]] >= OWN_SCORE
+
+
+@pytest.mark.parametrize("clip", _source_clips(CLOSER_TO_ANOTHER))
+def test_a_source_clip_scores_clearly_lower_against_the_other_malls(clip, video, monkeypatch) -> None:
+    scores = _scores(clip, video, monkeypatch)
+    own = scores.pop(clip["format"])
+    assert max(scores.values()) <= own - MARGIN
