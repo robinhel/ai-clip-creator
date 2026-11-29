@@ -17,6 +17,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from .formatmall import Mall, title_as_hook
+
 MEASURE = Path(__file__).resolve().parent / "vendor" / "reverse_video" / "measure.py"
 TIMEOUT_S = 3600
 WHISPER_MODEL = "small"  # samma standard som local_whisper_model i dev
@@ -206,27 +208,17 @@ def measure(video: Path | str, model: str = WHISPER_MODEL) -> dict:
         return pick(_read(workdir, _run(workdir, model)))
 
 
-def _get(obj, key: str):
-    """Ett fält ur mallen, som kan vara ett objekt eller en dict (YAML)."""
-    if obj is None:
-        return None
-    return obj.get(key) if isinstance(obj, dict) else getattr(obj, key, None)
+def _mall_hook(mall: Mall) -> dict | None:
+    """Mallens hook, eller None när mallen inte har någon (hook.seconds 0)."""
+    return mall.hook if mall.hook["seconds"] > 0 else None
 
 
-def _mall_hook(mall):
-    """Mallens hook, eller None när mallen inte har någon (ingen hook eller 0 sekunder)."""
-    hook = _get(mall, "hook")
-    seconds = _get(hook, "seconds")
-    return hook if hook and (seconds is None or seconds > 0) else None
+def _mall_captions(mall: Mall) -> dict | None:
+    """Mallens undertext, eller None när mallen inte har någon (captions.words_per_chunk 0)."""
+    return mall.captions if mall.captions["words_per_chunk"] else None
 
 
-def _mall_captions(mall):
-    """Mallens undertext, eller None när mallen inte har någon (ingen undertext eller 0 ord per bit)."""
-    captions = _get(mall, "captions")
-    return captions if captions and _get(captions, "words_per_chunk") != 0 else None
-
-
-def _share(over: float, base: float | None) -> float:
+def _share(over: float, base: float) -> float:
     """Hur stor del av base som over är, mellan 0 och 1."""
     return min(1.0, max(0.0, over) / base) if base else 0.0
 
@@ -236,12 +228,12 @@ def _steps(where: str, wanted: str) -> float:
     return abs(POSITIONS.index(where) - POSITIONS.index(wanted)) / 2
 
 
-def _length(measures: dict, mall) -> tuple[float | None, list[str]]:
+def _length(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
     """0 inom mallens spann. Utanför växer avståndet med gapet, och halva närmaste gränsen bort är 1."""
-    span, seconds = _get(mall, "length_s"), measures.get("length_s")
-    if not span or seconds is None:
+    seconds = measures.get("length_s")
+    if seconds is None:
         return None, []
-    low, high = float(span[0]), float(span[-1])
+    low, high = (float(bound) for bound in mall.length_s)
     if low <= seconds <= high:
         return 0.0, []
     bound = low if seconds < low else high
@@ -249,25 +241,16 @@ def _length(measures: dict, mall) -> tuple[float | None, list[str]]:
     return value, [f"Längden är {seconds:g} s, mallen vill ha {low:g}–{high:g} s."]
 
 
-def _whole_clip(mall, hook) -> bool:
-    """Mallens hook står kvar hela klippet: hook.seconds når length_s[1] (campaign/formatmall.py)."""
-    seconds, span = _get(hook, "seconds"), _get(mall, "length_s")
-    if not seconds or not span:
-        return False
-    return seconds >= span[-1]
-
-
-def _hook_time(measures: dict, mall, hook) -> tuple[float | None, str]:
-    """Så länge hooken ska synas och hur det skrivs. När mallens hook står kvar hela klippet gäller
-    klippets egen längd."""
-    length = measures.get("length_s")
-    if length and _whole_clip(mall, hook):
+def _hook_time(measures: dict, mall: Mall) -> tuple[float, str]:
+    """Så länge hooken ska synas och hur det skrivs. När mallens hook.seconds når length_s[1] står hooken
+    kvar hela klippet (campaign/formatmall.py), och då gäller klippets egen längd."""
+    seconds, length = mall.hook["seconds"], measures.get("length_s")
+    if length and seconds >= mall.length_s[1]:
         return length, f"hela klippet ({length:g} s)"
-    seconds = _get(hook, "seconds")
-    return seconds, f"{seconds:g} s" if seconds else ""
+    return seconds, f"{seconds:g} s"
 
 
-def _hook(measures: dict, mall) -> tuple[float | None, list[str]]:
+def _hook(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
     """Mallen har en hook: klippet ska ha egen text före 3 s, lika länge som mallen säger (_hook_time)
     och med högst max_words ord. Mallen har ingen hook: klippet ska inte ha någon."""
     hook, shown = _mall_hook(mall), measures.get("hook_seconds")
@@ -275,10 +258,10 @@ def _hook(measures: dict, mall) -> tuple[float | None, list[str]]:
         return (0.0, []) if shown is None else (1.0, ["Klippet har en hook, mallen har ingen."])
     if shown is None:
         return 1.0, ["Hooken saknas: ingen egen text på bilden före 3 s."]
-    (seconds, wanted), most = _hook_time(measures, mall, hook), _get(hook, "max_words")
+    (seconds, wanted), most = _hook_time(measures, mall), hook["max_words"]
     words = measures.get("hook_words") or 0
-    late = _share(abs(shown - seconds) - HOOK_SLACK_S, seconds) if seconds else 0.0
-    wordy = _share(words - most, most) if most else 0.0
+    late = _share(abs(shown - seconds) - HOOK_SLACK_S, seconds)
+    wordy = _share(words - most, most)
     notes = []
     if late:
         notes.append(f"Hooken visas {shown:g} s, mallen vill ha {wanted}.")
@@ -287,26 +270,24 @@ def _hook(measures: dict, mall) -> tuple[float | None, list[str]]:
     return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy, notes
 
 
-def _words_gap(measures: dict, captions) -> tuple[float, str] | None:
+def _words_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
     """Skillnaden i ord per bit, delad med mallens antal: dubbelt så många ord är helt fel."""
-    words, wanted = measures["caption_words"], _get(captions, "words_per_chunk")
-    if not wanted:
-        return None
+    words, wanted = measures["caption_words"], captions["words_per_chunk"]
     note = f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}."
     return _share(abs(words - wanted), wanted), note
 
 
-def _caps_gap(measures: dict, captions) -> tuple[float, str] | None:
-    caps, is_caps = _get(captions, "caps"), measures.get("caption_caps")
-    if None in (caps, is_caps):
+def _caps_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
+    caps, is_caps = captions["caps"], measures.get("caption_caps")
+    if is_caps is None:
         return None
     return float(caps != is_caps), f"Undertexten ska {'' if caps else 'inte '}vara i versaler."
 
 
-def _size_gap(measures: dict, captions) -> tuple[float, str] | None:
+def _size_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
     """Versalhöjden mot mallens. Bedöms inte när versalerna skiljer sig från mallen (se CAPTION_SHARES)."""
-    size, is_size = _get(captions, "size_px"), measures.get("caption_size_px")
-    if _get(captions, "caps") != measures.get("caption_caps"):
+    size, is_size = captions["size_px"], measures.get("caption_size_px")
+    if captions["caps"] != measures.get("caption_caps"):
         return None
     if not size or is_size is None:
         return None
@@ -317,16 +298,16 @@ def _size_gap(measures: dict, captions) -> tuple[float, str] | None:
 CAPTION_GAPS = {"words": _words_gap, "caps": _caps_gap, "size": _size_gap}
 
 
-def _caption_style(measures: dict, captions) -> tuple[float, list[str]]:
+def _caption_style(measures: dict, captions: dict) -> tuple[float, list[str]]:
     """Ord per bit, versaler och storlek, vägda med CAPTION_SHARES över det som går att bedöma."""
     found = {name: gap(measures, captions) for name, gap in CAPTION_GAPS.items()}
     judged = {name: pair for name, pair in found.items() if pair is not None}
     total = sum(CAPTION_SHARES[name] for name in judged)
     lost = sum(CAPTION_SHARES[name] * gap for name, (gap, _) in judged.items())
-    return (lost / total if total else 0.0), [note for gap, note in judged.values() if gap]
+    return lost / total, [note for gap, note in judged.values() if gap]
 
 
-def _captions(measures: dict, mall) -> tuple[float | None, list[str]]:
+def _captions(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
     """Mallen har undertext: klippet ska ha den i mallens stil. Mallen har ingen: klippet ska inte ha
     någon."""
     captions = _mall_captions(mall)
@@ -337,27 +318,27 @@ def _captions(measures: dict, mall) -> tuple[float | None, list[str]]:
     return _caption_style(measures, captions)
 
 
-def _place(measures: dict, mall) -> tuple[float | None, list[str]]:
+def _place(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
     """Medelvärdet av hur långt undertexten och hooken ligger från mallens plats. En text som saknas i
-    klippet har ingen plats och räknas inte här: den kostar redan i sin egen del."""
+    klippet eller i mallen har ingen plats och räknas inte här: den kostar redan i sin egen del."""
     pairs = {
-        "Undertexten": (_get(_mall_captions(mall), "position"), measures.get("caption_position")),
-        "Hooken": (_get(_mall_hook(mall), "position"), measures.get("hook_position")),
+        "Undertexten": (_mall_captions(mall), measures.get("caption_position")),
+        "Hooken": (_mall_hook(mall), measures.get("hook_position")),
     }
     steps, notes = [], []
-    for what, (wanted, where) in pairs.items():
-        if wanted not in POSITIONS or where not in POSITIONS:
+    for what, (part, where) in pairs.items():
+        if part is None or where is None:
             continue
-        steps.append(_steps(where, wanted))
+        steps.append(_steps(where, part["position"]))
         if steps[-1]:
-            notes.append(f"{what} ligger {where}, mallen vill ha {wanted}.")
+            notes.append(f"{what} ligger {where}, mallen vill ha {part['position']}.")
     return (statistics.mean(steps), notes) if steps else (None, [])
 
 
 PARTS = {"length": _length, "hook": _hook, "captions": _captions, "position": _place}
 
 
-def distance(measures: dict, mall) -> dict:
+def distance(measures: dict, mall: Mall) -> dict:
     """Avståndet mellan ett mätt klipp och en mall: parts har 0 (stämmer) till 1 (helt fel) per del, eller
     None när mallen inte säger något om delen. score är 0–100, där 100 betyder att klippet stämmer med
     mallen. notes säger på svenska vad som skiljer."""
@@ -376,11 +357,9 @@ def distance(measures: dict, mall) -> dict:
     }
 
 
-def check(video: Path | str, mall) -> dict:
+def check(video: Path | str, mall: Mall) -> dict:
     """Mät videon och jämför med mallen: measures plus det distance ger. En rubrik som står still i bild
     räknas som klippets hook, på samma sätt som när mallen byggdes (formatmall.title_as_hook). measures
     är mätvärdena efter det, alltså de som betyget är räknat på."""
-    from .formatmall import title_as_hook
-
     measures = title_as_hook(measure(video))
     return {"measures": measures, **distance(measures, mall)}
