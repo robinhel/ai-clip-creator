@@ -112,7 +112,7 @@ def test_save_writes_the_contract_fields_and_load_gives_the_same_mall_back(tmp_p
     ("changes", "word"),
     [
         ({"layout": "split"}, "layout"),
-        ({"hook": {"seconds": 3, "position": "bottom", "max_words": 8, "style": "sans", "box": False}}, "hook.position"),
+        ({"hook": {"seconds": 3, "position": "bottom", "max_words": 8, "style": "sans"}}, "hook.position"),
         ({"hook": {"seconds": 3, "position": "top", "max_words": 8, "style": "comic"}}, "hook.style"),
         ({"hook": {"seconds": 3, "position": "top", "max_words": 8}}, "hook.style"),
         ({"captions": {"words_per_chunk": 3, "position": "left", "caps": True, "size_px": 58}}, "captions.position"),
