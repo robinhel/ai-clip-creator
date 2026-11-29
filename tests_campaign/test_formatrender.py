@@ -344,7 +344,7 @@ def test_a_hook_in_the_middle_stands_in_the_middle(black: Path, tmp_path: Path) 
     out = formatrender.render(black, tmp_path / "out.mp4", mall, words=[], payoff_s=None,
                               headline="He did not see that coming at all", profile=_profile())
     x1, y1, x2, y2 = _box(out, 1.0)
-    assert H * 0.3 < (y1 + y2) / 2 < H * 0.6
+    assert H * 0.41 < (y1 + y2) / 2 < H * 0.59  # measure.py räknar mitten som 40–60 % av höjden
     assert SIDE <= x1 and x2 <= W - SIDE
 
 
