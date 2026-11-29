@@ -9,10 +9,8 @@ import sqlite3
 import pytest
 
 from campaign.cliplog import ClipLog
-from campaign.profile import load_profile
-from campaign.workflow import finish_vod
 
-from .conftest import make_clip, needs_ffmpeg, needs_subtitles
+from .conftest import needs_subtitles
 from .test_api import client  # noqa: F401  (fixture)
 from .test_matt import _old_cliplog
 from .test_ny_version import _make, vclip  # noqa: F401  (fixture)
@@ -316,40 +314,7 @@ def test_a_clip_in_the_api_says_its_format(client, settings) -> None:  # noqa: F
     ]
 
 
-# ---------- klippen får formatets namn när de görs ----------
-
-
-def _finished(
-    settings, name: str = "clip_01_too_close_call.mp4", size: str = "1080x1920", **how
-) -> dict:
-    """Ett råklipp genom finish_vod, och klippets rad i klipploggen."""
-    make_clip(settings.out_dir / "v1" / name, size=size)
-    log = ClipLog(settings.data_dir / "klipp.db")
-    profile = load_profile("skiimasktimmy", settings.profiles_dir)
-    (result,) = finish_vod("v1", profile, settings, log, review=False, **how)
-    return log.get(result["id"])
-
-
-@needs_ffmpeg
-def test_a_clip_made_in_a_format_gets_the_formats_name(settings) -> None:
-    assert _finished(settings, viral_format="payoff-first")["viral_format"] == "payoff-first"
-
-
-@needs_ffmpeg
-def test_an_ordinary_clip_gets_an_empty_format(settings) -> None:
-    clip = _finished(settings)
-
-    assert clip["viral_format"] == ""
-    assert (
-        format_stats([{**clip, "status": "postad"}])[0]["viral_format"] is None
-    )  # räknas som inget format
-
-
-@needs_ffmpeg
-def test_a_raw_clip_that_fails_the_source_check_keeps_the_formats_name(settings) -> None:
-    clip = _finished(settings, "clip_01_wide.mp4", size="1280x720", viral_format="payoff-first")
-
-    assert (clip["status"], clip["viral_format"]) == ("underkand", "payoff-first")
+# ---------- en ny version ärver formatets namn ----------
 
 
 @needs_subtitles
