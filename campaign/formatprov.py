@@ -132,7 +132,8 @@ def _caps(all_caps_pct: float | None) -> bool | None:
 def pick(raw: dict) -> dict:
     """Urvalet ur measures.json: fälten som campaign/taste.py sparar per klipp, och efter dem hooken som
     egen text (hook_seconds, hook_position, hook_words), om undertexten är i versaler, dess versalhöjd i
-    pixlar vid 1080 bredd och hur länge en bit undertext hålls (caption_hold_s, medianen)."""
+    pixlar vid 1080 bredd, hur länge en bit undertext hålls (caption_hold_s, medianen) och bildens
+    bredd och höjd i pixlar."""
     captions = (raw.get("text") or {}).get("captions") or {}
     return {
         **taste.pick(raw),
@@ -140,6 +141,8 @@ def pick(raw: dict) -> dict:
         "caption_caps": _caps(captions.get("all_caps_pct")),
         "caption_size_px": captions.get("approx_cap_height_px_at_1080w"),
         "caption_hold_s": captions.get("hold_median_s"),
+        "width": (raw.get("format") or {}).get("width"),
+        "height": (raw.get("format") or {}).get("height"),
     }
 
 
@@ -286,6 +289,15 @@ def _place(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
 PARTS = {"length": _length, "hook": _hook, "captions": _captions, "position": _place}
 
 
+def _landscape(measures: dict) -> str | None:
+    """Skälet när klippet är liggande (bredare än högt), annars None. Utan mätt storlek: None."""
+    width = measures.get("width") or 0  # en omätt sida kan aldrig göra klippet liggande
+    height = measures.get("height") or float("inf")
+    if width <= height:
+        return None
+    return f"Klippet är liggande ({width}x{height}). Mallarna gäller stående klipp."
+
+
 def _campaign_decides(profile: Profile | None) -> set[str]:
     """Delarna som kampanjen bestämmer över mallen. Säger kampanjen nej till rubrik (hook_text av) renderas
     ingen, som i formatrender.hook_seconds, och då bedöms inte hooken."""
@@ -296,7 +308,8 @@ def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict
     """Avståndet mellan ett mätt klipp och en mall: parts har 0 (stämmer) till 1 (helt fel) per del, eller
     None när delen inte bedöms: mallen säger inget om den, eller kampanjen (profile) bestämmer över
     mallen. En del som inte bedöms räknas bort ur vikterna. score är 0–100, där 100 betyder att klippet
-    stämmer med mallen. notes säger på svenska vad som skiljer."""
+    stämmer med mallen. Mallarna är stående klipp: ett liggande klipp får score 0 mot alla mallar, och
+    skälet står då ensamt i notes. notes säger på svenska vad som skiljer."""
     skipped = _campaign_decides(profile)
     if "hook" in skipped:
         measures = measures | {"hook_position": None}  # hookens plats bedöms inte heller
@@ -308,10 +321,11 @@ def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict
         notes += why
     total = sum(WEIGHTS[name] for name in judged)
     lost = sum(WEIGHTS[name] * value for name, value in judged.items())
+    landscape = _landscape(measures)
     return {
-        "score": round(100 * (1 - lost / total)) if total else 0,
+        "score": round(100 * (1 - lost / total)) if total and not landscape else 0,
         "parts": {name: round(judged[name], 2) if name in judged else None for name in PARTS},
-        "notes": notes,
+        "notes": [landscape] if landscape else notes,
     }
 
 
