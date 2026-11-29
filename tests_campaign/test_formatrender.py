@@ -402,11 +402,35 @@ def test_a_long_hook_shrinks_to_fit_above_the_picture_and_stays_the_whole_clip(b
     out = tmp_path / "out.mp4"
     clip = formatrender.Clip(words=[], payoff_s=None, headline=SIXTEEN, profile=_profile())
     manifest = formatrender.render_clip(black, out, mall, clip)
-    assert manifest["hook_text"] == SIXTEEN  # hela rubriken står i bilden, utan "…"
+    assert manifest["hook_text"] == SIXTEEN
+    # raderna som de ritas: hela rubriken, utan "…". I typsnittets vanliga storlek ryms den inte över bilden
+    assert " ".join(manifest["hook_lines"]) == SIXTEEN
     for t in (0.5, 7.8):  # också i klippets sista bildrutor
         x1, y1, x2, y2 = _box(out, t)
         assert SAFE_TOP <= y1 and y2 < 416  # ovanför bilden, som börjar på rad 416 i bildläget zoom
         assert SIDE <= x1 and x2 <= W - SIDE
+
+
+TWENTY = "POV you told the squad you had it under control and then the whole lobby heard what happened next"
+
+
+@needs_ffmpeg
+def test_a_long_hook_in_the_middle_keeps_every_word_and_stays_in_the_middle(black: Path, tmp_path: Path) -> None:
+    mall = _mall(layout="zoom", hook={"seconds": 2.0, "position": "middle", "max_words": 20})
+    clip = formatrender.Clip(words=[], payoff_s=None, headline=TWENTY, profile=_profile())
+    out = tmp_path / "out.mp4"
+    manifest = formatrender.render_clip(black, out, mall, clip)
+    assert " ".join(manifest["hook_lines"]) == TWENTY
+    x1, y1, x2, y2 = _box(out, 1.0)
+    assert H * 0.41 < (y1 + y2) / 2 < H * 0.59 and y2 - y1 < H * 0.25
+    assert SIDE <= x1 and x2 <= W - SIDE
+
+
+@needs_ffmpeg
+def test_no_hook_gives_no_lines_in_the_manifest(black: Path, tmp_path: Path) -> None:
+    clip = formatrender.Clip(words=[], payoff_s=None, headline="No way", profile=_profile())
+    manifest = formatrender.render_clip(black, tmp_path / "out.mp4", _mall(hook={"seconds": 0}), clip)
+    assert manifest["hook_lines"] == [] and manifest["hook_text"] is None
 
 
 @needs_ffmpeg
