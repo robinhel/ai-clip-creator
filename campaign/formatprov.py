@@ -104,8 +104,9 @@ def _caps(all_caps_pct: float | None) -> bool | None:
 
 def pick(raw: dict) -> dict:
     """Urvalet ur measures.json: samma fält som campaign/taste.py sparar per klipp, och efter dem hooken
-    som egen text (hook_seconds, hook_position, hook_words), om undertexten är i versaler och dess
-    versalhöjd i pixlar vid 1080 bredd. Samma fältnamn som i campaign/formatmall.py (del F)."""
+    som egen text (hook_seconds, hook_position, hook_words), om undertexten är i versaler, dess
+    versalhöjd i pixlar vid 1080 bredd och hur länge en bit undertext hålls (caption_hold_s, medianen).
+    Samma fältnamn som i campaign/formatmall.py (del F)."""
     shots = raw.get("shots") or {}
     captions = (raw.get("text") or {}).get("captions") or {}
     events = raw.get("text_events") or []
@@ -121,6 +122,7 @@ def pick(raw: dict) -> dict:
         **_own_hook(events),
         "caption_caps": _caps(captions.get("all_caps_pct")),
         "caption_size_px": captions.get("approx_cap_height_px_at_1080w"),
+        "caption_hold_s": captions.get("hold_median_s"),
     }
 
 
