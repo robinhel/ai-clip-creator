@@ -293,10 +293,12 @@ def vod(settings, monkeypatch) -> Calls:
     return calls
 
 
-def test_viral_vod_transcribes_locally_when_the_engine_is_local(vod) -> None:
+def test_viral_vod_transcribes_locally_when_the_engine_is_local(vod, monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli, "loading_message", lambda model: f"Laddar Whisper {model}")
     vod.settings(transcribe_engine="local", berget_api_key="nyckel")
     assert cli.main(["viral", "vod", "777", "klipp.mp4"]) == 0
     assert vod == [("local", "a", "small", "en"), ("klar", "lokalt")]
+    assert "Laddar Whisper small" in capsys.readouterr().out  # som pipeline.py, före anropet
 
 
 def test_viral_vod_transcribes_with_berget_when_the_engine_is_berget(vod) -> None:
@@ -332,18 +334,27 @@ def test_viral_vod_with_berget_and_no_key_says_berget_missing(vod) -> None:
         ["status"],
     ],
 )
-def test_the_old_form_leaves_the_commands_help_and_misspellings_alone(argv) -> None:
+def test_the_old_form_leaves_the_commands_help_and_misspellings_alone(argv, settings, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
     assert cli._old_viral(argv) == argv
 
 
-def test_the_old_form_with_a_vod_id_or_a_file_becomes_viral_vod(tmp_path) -> None:
+def test_the_old_form_with_a_vod_id_or_a_local_vod_folder_becomes_viral_vod(settings, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
     assert cli._old_viral(["viral", "2925991945", "a.mp4"]) == ["viral", "vod", "2925991945", "a.mp4"]
+    (settings.work_dir / "min_stream").mkdir(parents=True)  # en lokal VOD från campaign local
+    assert cli._old_viral(["viral", "min_stream", "a.mp4"]) == ["viral", "vod", "min_stream", "a.mp4"]
+
+
+def test_a_video_file_is_not_taken_as_a_vod_id(settings, monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
     own = tmp_path / "trailer.mp4"
     own.write_bytes(b"mp4")
-    assert cli._old_viral(["viral", str(own), "a.mp4"]) == ["viral", "vod", str(own), "a.mp4"]
+    assert cli._old_viral(["viral", str(own), "a.mp4"]) == ["viral", str(own), "a.mp4"]
 
 
-def test_a_misspelled_viral_command_gives_invalid_choice(capsys) -> None:
+def test_a_misspelled_viral_command_gives_invalid_choice(capsys, settings, monkeypatch) -> None:
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
     with pytest.raises(SystemExit) as stopped:
         cli.main(["viral", "colect", "skiimasktimmy"])
     assert stopped.value.code == 2 and "invalid choice: 'colect'" in capsys.readouterr().err
@@ -366,6 +377,7 @@ def test_viral_monster_runs_the_analysis_and_prints_the_path(settings, monkeypat
     class FakeBrain:
         def __init__(self, settings_, budget):
             seen.append(("brain", budget is not None))
+            self.available = bool(settings_.anthropic_api_key)
 
         def ask(self, **kwargs):
             raise AssertionError("inget anrop till Claude")
@@ -383,3 +395,14 @@ def test_viral_monster_runs_the_analysis_and_prints_the_path(settings, monkeypat
     path = folder / "viral" / "monster.md"
     assert path.exists() and str(path) in capsys.readouterr().out
     assert seen == [("brain", True), ("900", settings.work_dir, "FakeBrain")]
+
+
+def test_viral_monster_without_a_claude_key_stops_with_a_clear_error(settings, monkeypatch, capsys) -> None:
+    from dataclasses import replace
+
+    from campaign import viral_analys
+
+    monkeypatch.setattr(cli, "load_settings", lambda: replace(settings, anthropic_api_key=""))
+    monkeypatch.setattr(viral_analys, "analyse", lambda *a: pytest.fail("analysen ska inte köras"))
+    assert cli.main(["viral", "monster", "900"]) == 1
+    assert "ERROR: ANTHROPIC_API_KEY is missing" in capsys.readouterr().out
