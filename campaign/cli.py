@@ -457,7 +457,7 @@ def cmd_efterlikna(args, settings: Settings) -> int:
     profile = _profile(settings, args.profile)
     db = settings.data_dir / "klipp.db"
     log = None if args.dry_run and not db.exists() else ClipLog(db)  # provkörningen skapar ingen klipplogg
-    steps = {}  # utan --format skär och gör efterlikna klart klippen själv, som kampanjens vanliga klipp
+    job, steps = None, {}  # utan --format skär och gör efterlikna klart klippen själv, som kampanjens vanliga klipp
     if args.format:
         from . import formatmall, formatrender
 
@@ -466,12 +466,18 @@ def cmd_efterlikna(args, settings: Settings) -> int:
         except ValueError as error:
             names = ", ".join(m.name for m in formatmall.all_malls()) or "inga"
             raise SystemExit(f"{error}. Formaten som finns: {names}.") from None
+        reason = formatrender.blocked(mall, profile)  # mallen kräver en rubrik som kampanjen inte tillåter
+        if reason:
+            raise SystemExit(reason)
         job = formatrender.Run(args.vod_id, profile, settings, log, args.game)
         steps = {"cut": formatrender.make_cut(mall, job), "finish": formatrender.make_finish(mall, job)}
     if args.dry_run:  # inget anrop till Claude och inget skrivs i klipploggen
         return efterlikna.run(args.vod_id, profile, settings, log=log, max_n=args.max, dry_run=True, **steps)
-    return efterlikna.run(args.vod_id, profile, settings, log=log,
+    code = efterlikna.run(args.vod_id, profile, settings, log=log,
                           brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max, **steps)
+    if job:  # formatrender räknar valen som inte gick att skära ur VOD:en
+        print(f"{job.uncut} klipp gick inte att skära.")
+    return code
 
 
 def cmd_repliker(args, settings: Settings) -> int:
