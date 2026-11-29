@@ -2,6 +2,7 @@ import type {
   CampaignClip,
   CampaignClipPatch,
   CampaignExamples,
+  CampaignTaste,
   CampaignProfile,
   CampaignProfileCreate,
   CampaignProfileDetail,
@@ -26,6 +27,7 @@ import type {
   ClipTranscript,
   Platform,
   Preferences,
+  TranscriptionSetting,
   Rect,
   ReframeInfo,
   Run,
@@ -48,29 +50,34 @@ import type { CampaignChat, ChatSummary, MaterialItem } from "./types";
 import type { CampaignSettingsBody, ConnectedAccounts } from "./types";
 // Ta bort VOD-filen på ett projekt (projekt-ta-bort).
 import type { FreedSpace } from "./types";
+import type { Timeline } from "./timeline";
+// Demoläget (NEXT_PUBLIC_DEMO=1): påhittad data ur lib/demo i stället för API:t. Växlas bara här och i de andra fetch-hjälparna.
+import { DEMO, DEMO_OFF, demoFetch, picture } from "./demo";
 
 // JSON API calls go through the Next.js rewrite proxy (/api/* → FastAPI).
 // This avoids CORS and removes the need for NEXT_PUBLIC_API_BASE in the browser.
-const PROXY = "/api";
+// In the demo mode the server's paths (video_url, overlay.url and so on) point at files in public/, served from the root.
+const PROXY = DEMO ? "" : "/api";
 
 // Inloggningen på TikTok öppnas direkt mot servern, inte via proxyn: TikTok leder tillbaka till :8000.
 const DIRECT = process.env.NEXT_PUBLIC_API_BASE ?? "http://127.0.0.1:8000";
 
 const FIELD_LABEL: Record<string, string> = {
-  views: "visningar",
-  likes: "gilla",
-  comments: "kommentarer",
-  shares: "delningar",
-  url: "länken",
-  platform: "plattform",
-  caption: "captionen",
-  title: "titeln",
+  views: "views",
+  likes: "likes",
+  comments: "comments",
+  shares: "shares",
+  url: "the link",
+  platform: "platform",
+  caption: "the caption",
+  title: "the title",
 };
 
 // shortcut: läst en gång per sidladdning och delad av alla klipprader; en ändring i en annan flik syns först efter omladdning.
 let preferences: Promise<Preferences> | null = null;
 
 async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (DEMO) return demoFetch<T>(path, init); // proxyn och servern används aldrig i demoläget
   const res = await fetch(`${PROXY}${path}`, {
     ...init,
     headers: {
@@ -89,17 +96,17 @@ async function apiFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
       detail = undefined;
     }
     if (res.status === 503 && detail === "Backend unavailable") {
-      throw new Error("Appens server är inte igång. Starta den och tryck Försök igen.");
+      throw new Error("The app server is not running. Start it and press Try again.");
     }
     if (typeof detail === "string") throw Object.assign(new Error(detail), { status: res.status });
     // FastAPI:s valideringsfel (422) har detail som en lista med fält och meddelande.
     if (Array.isArray(detail)) {
       const fields = detail.map((d) => d?.loc?.at?.(-1)).filter(Boolean).map((f) => FIELD_LABEL[f] ?? f);
       throw new Error(
-        `Servern godtog inte värdet${fields.length ? ` i ${fields.join(", ")}` : ""}. Kontrollera fälten och försök igen.`
+        `The server did not accept the value${fields.length ? ` in ${fields.join(", ")}` : ""}. Check the fields and try again.`
       );
     }
-    throw new Error(`Servern svarade med fel ${res.status}. Försök igen.`);
+    throw new Error(`The server answered with error ${res.status}. Try again.`);
   }
   if (res.status === 204) return undefined as T;
   return res.json() as Promise<T>;
@@ -135,11 +142,20 @@ export const api = {
           body: JSON.stringify({ yaml }),
         }),
       examples: (id: string) => apiFetch<CampaignExamples>(`/campaign/profiles/${id}/examples`),
+      // Smaken från virala klipp: alla vägar svarar med smaken och klippen.
+      taste: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/taste`),
+      collectViral: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/viral/collect`, { method: "POST" }),
+      addViralLink: (id: string, url: string, views?: number) =>
+        apiFetch<CampaignTaste>(`/campaign/profiles/${id}/viral/link`, {
+          method: "POST",
+          body: JSON.stringify({ url, views: views ?? null }),
+        }),
+      analyseTaste: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/taste/analyse`, { method: "POST" }),
       reframe: (id: string) => apiFetch<ReframeInfo>(`/campaign/profiles/${id}/reframe`),
       saveReframe: (id: string, body: { webcam_rects: Rect[]; gameplay_rect: Rect; split_ratio: number }) =>
         apiFetch<ReframeInfo>(`/campaign/profiles/${id}/reframe`, { method: "PUT", body: JSON.stringify(body) }),
       frameUrl: (id: string, vodId?: string) =>
-        `${PROXY}/campaign/profiles/${id}/frame${vodId ? `?vod_id=${vodId}` : ""}`,
+        DEMO ? picture(0, "Sample frame") : `${PROXY}/campaign/profiles/${id}/frame${vodId ? `?vod_id=${vodId}` : ""}`,
     },
     vod: (vodId: string) => apiFetch<VodInfo>(`/campaign/vod/${vodId}`),
     streams: () => apiFetch<StreamInfo[]>("/campaign/streams"),
@@ -158,6 +174,8 @@ export const api = {
         apiFetch<{ id: number }>(`/campaign/runs/${runId}/retry`, { method: "POST" }),
       finish: (runId: number) =>
         apiFetch<{ started: boolean }>(`/campaign/runs/${runId}/finish`, { method: "POST" }),
+      /** Signalerna i VOD:en och AI:ns val. 404 med text när kandidaterna inte är sparade än. */
+      timeline: (runId: number) => apiFetch<Timeline>(`/campaign/runs/${runId}/timeline`),
     },
     // Inlägg per plattform. Svaret är hela klippet med alla dess inlägg.
     posts: {
@@ -225,7 +243,7 @@ export const api = {
       disconnect: (channelId: string) =>
         apiFetch<unknown>(`/campaign/youtube/accounts/${encodeURIComponent(channelId)}/disconnect`, { method: "POST" }),
       // Direkt mot servern som TikTok: Google leder tillbaka till :8000.
-      connectUrl: `${DIRECT}/campaign/youtube/connect`,
+      connectUrl: DEMO ? "#" : `${DIRECT}/campaign/youtube/connect`,
     },
     tiktok: {
       status: () => apiFetch<TikTokStatus>("/campaign/tiktok/status"),
@@ -234,7 +252,7 @@ export const api = {
         apiFetch<TikTokCreatorInfo>(`/campaign/tiktok/accounts/${encodeURIComponent(openId)}/creator_info`),
       disconnectAccount: (openId: string) =>
         apiFetch<unknown>(`/campaign/tiktok/accounts/${encodeURIComponent(openId)}/disconnect`, { method: "POST" }),
-      connectUrl: `${DIRECT}/campaign/tiktok/connect`,
+      connectUrl: DEMO ? "#" : `${DIRECT}/campaign/tiktok/connect`,
     },
     schedule: {
       list: () => apiFetch<ScheduledPost[]>("/campaign/schedule"),
@@ -267,6 +285,11 @@ export const api = {
         }),
     },
     setup: () => apiFetch<{ checks: SetupCheck[] }>("/campaign/setup"),
+    transcription: {
+      get: () => apiFetch<TranscriptionSetting>("/campaign/transcription"),
+      save: (body: Partial<Pick<TranscriptionSetting, "engine" | "model">>) =>
+        apiFetch<TranscriptionSetting>("/campaign/transcription", { method: "PUT", body: JSON.stringify(body) }),
+    },
     keys: {
       list: () => apiFetch<{ groups: KeyGroup[] }>("/campaign/keys"),
       // Värdena skickas bara i den här kroppen och sparas inte i webbläsaren.
@@ -279,12 +302,11 @@ export const api = {
     videoUrl: (clip: CampaignClip) => `${PROXY}${clip.video_url}`,
     posterUrl: (clip: CampaignClip) => (clip.poster_url ? `${PROXY}${clip.poster_url}` : undefined),
     // video_url kan redan ha en fråga (?v=… efter en redigering).
-    downloadUrl: (clip: CampaignClip) =>
-      `${PROXY}${clip.video_url}${clip.video_url.includes("?") ? "&" : "?"}download=1`,
+    downloadUrl: (clip: CampaignClip) => `${PROXY}${clip.video_url}${clip.video_url.includes("?") ? "&" : "?"}download=1`,
     // --- Kampanjen som nav (kontrakt-chatt.md): material, kampanjens klipp och chatten. ---
     material: (id: string) => apiFetch<MaterialItem[]>(`/campaign/profiles/${id}/material`),
     /** Källans video med Range-stöd, för att spela en träff. */
-    materialVideoUrl: (vodId: string) => `${PROXY}/campaign/material/${encodeURIComponent(vodId)}/video`,
+    materialVideoUrl: (vodId: string) => DEMO ? "/demo/clip.mp4" : `${PROXY}/campaign/material/${encodeURIComponent(vodId)}/video`,
     profileClips: (id: string) => apiFetch<CampaignClip[]>(`/campaign/clips?profile=${encodeURIComponent(id)}`),
     chats: {
       list: (id: string) => apiFetch<ChatSummary[]>(`/campaign/profiles/${id}/chats`),
@@ -320,6 +342,7 @@ export const cancelRun = (runId: number) =>
 
 /** Samma som api.campaign.upload, men med förloppet för uppladdningen i procent (fetch kan inte visa det). */
 export function uploadWithProgress(form: FormData, onProgress: (percent: number) => void): Promise<CampaignClip> {
+  if (DEMO) return Promise.reject(new Error(DEMO_OFF));
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", `${PROXY}/campaign/uploads`);
@@ -332,10 +355,10 @@ export function uploadWithProgress(form: FormData, onProgress: (percent: number)
       } catch {
         detail = undefined;
       }
-      if (xhr.status === 503 && detail === "Backend unavailable") return reject(new Error("Appens server svarar inte."));
-      reject(new Error(typeof detail === "string" ? detail : `Servern svarade med fel ${xhr.status}. Försök igen.`));
+      if (xhr.status === 503 && detail === "Backend unavailable") return reject(new Error("The app server is not responding."));
+      reject(new Error(typeof detail === "string" ? detail : `The server answered with error ${xhr.status}. Try again.`));
     };
-    xhr.onerror = () => reject(new Error("Appens server svarar inte."));
+    xhr.onerror = () => reject(new Error("The app server is not responding."));
     xhr.send(form);
   });
 }

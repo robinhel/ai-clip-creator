@@ -65,7 +65,7 @@ def test_a_file_that_is_already_run_becomes_a_done_project_with_its_clips(blizza
     # Filen hamnar i kampanjens enda projekt för egna filer.
     [project] = _runs(blizzard, "/campaign/projects")
     assert run["project_id"] == project["id"] and run["origin"] is None
-    assert project["title"] == "Egna filer för Blizzard Entertainment"
+    assert project["title"] == "Own files for Blizzard Entertainment"
     assert [(f["run_id"], f["vod_id"]) for f in project["files"]] == [(run["run_id"], STEM)]
 
 
@@ -109,5 +109,5 @@ def test_make_clips_for_a_local_file_does_not_download_or_ask_twitch(blizzard, m
     monkeypatch.setattr(pipeline, "process_vod", process_vod)
     profile = load_profile("blizzard_nordics", blizzard.profiles_dir)
     _, why = pipeline.make_clips(STEM, profile, blizzard, game=None, emit=lambda *e: None, local=True)
-    assert why == "Inga kandidater hittades."
+    assert why == "No candidates were found."
     assert seen["video"].url == "" and seen["video"].user_id == ""

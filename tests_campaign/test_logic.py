@@ -103,8 +103,8 @@ def test_profile_reports_missing_overlay(settings):
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     assert any("Overlay" in p for p in profile.problems(settings.root))
     # Appen visar texten och länkar till fliken Overlay, där bilden laddas upp.
-    missing = next(p for p in profile.problems(settings.root) if p.startswith("Overlay-bilden saknas"))
-    assert "Ladda upp den under Overlay" in missing
+    missing = next(p for p in profile.problems(settings.root) if p.startswith("The overlay image is missing"))
+    assert "Upload it under Overlay" in missing
     overlay = settings.root / "overlays" / "skiimasktimmy.png"
     overlay.parent.mkdir()
     overlay.write_bytes(b"png")
@@ -143,12 +143,12 @@ def test_good_clip_passes_rules(settings):
 @pytest.mark.parametrize(
     "info, manifest, clip_format, expected",
     [
-        ({**GOOD_INFO, "duration": 4.0}, GOOD_MANIFEST, "clutch", "minst 7"),
+        ({**GOOD_INFO, "duration": 4.0}, GOOD_MANIFEST, "clutch", "at least 7"),
         ({**GOOD_INFO, "width": 1920, "height": 1080}, GOOD_MANIFEST, "clutch", "1080×1920"),
-        ({**GOOD_INFO, "has_audio": False}, GOOD_MANIFEST, "clutch", "saknar ljud"),
-        (GOOD_INFO, {"text_applied": False, "overlay_applied": True}, "clutch", "Texten"),
-        (GOOD_INFO, {"text_applied": True, "overlay_applied": False}, "clutch", "Overlayen"),
-        (GOOD_INFO, GOOD_MANIFEST, "podcast", "kampanjens lista"),
+        ({**GOOD_INFO, "has_audio": False}, GOOD_MANIFEST, "clutch", "no sound"),
+        (GOOD_INFO, {"text_applied": False, "overlay_applied": True}, "clutch", "on-screen text"),
+        (GOOD_INFO, {"text_applied": True, "overlay_applied": False}, "clutch", "overlay is missing"),
+        (GOOD_INFO, GOOD_MANIFEST, "podcast", "campaign's list"),
     ],
 )
 def test_rule_breaks_are_caught(settings, info, manifest, clip_format, expected):
@@ -175,11 +175,11 @@ def test_cliplog_follows_a_clip_to_payment(settings):
                       caption="c", start_s=100.0, end_s=130.0, signals=["audio_energy"])
     assert log.get(clip_id)["status"] == "renderad"
     log.update(clip_id, status="godkand", format="clutch")
-    assert "posta klippet" in log.todo()[0]
+    assert "post the clip" in log.todo()[0]
     log.update(clip_id, status="postad", url="https://example.com/1")
-    assert "skicka in länken" in log.todo()[0]
+    assert "submit the link" in log.todo()[0]
     log.update(clip_id, status="inskickad", views=2500, likes=40, comments=5)
-    assert "skärminspelningen" in log.todo()[0]
+    assert "screen recording" in log.todo()[0]
     assert log.engagement(log.get(clip_id)) == pytest.approx(1.8)
     log.update(clip_id, status="betald")
     assert log.todo() == []
@@ -237,5 +237,20 @@ def test_the_white_text_is_drawn_only_when_there_is_no_overlay(settings):
 def test_the_signals_mode_placeholder_title_must_be_replaced(settings):
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     placeholder = build_caption("Moment 0:36:35", profile, game="Bodycam")
-    assert any(p.startswith("Captionen har kvar platshållaren Moment 0:36:35") for p in check_caption(placeholder, profile))
+    assert any(p.startswith("Caption still has the placeholder Moment 0:36:35") for p in check_caption(placeholder, profile))
     assert check_caption(build_caption("Moment of truth at 0:36", profile, game="Bodycam"), profile) == []
+
+
+def test_a_new_failing_clip_gets_english_problems(settings):
+    """Problemen sparas i klipp.db och visas i appen. Nya klipp får engelsk text."""
+    from campaign.drafts import with_advice
+
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    info = {**GOOD_INFO, "duration": 4.0, "has_audio": False}
+    problems, warnings = check_clip(info, {"text_applied": False, "overlay_applied": False}, profile, "Close call")
+    assert "The clip is 4.0 s. The campaign requires at least 7 s." in problems
+    assert "The clip has no sound. The stream's sound must be heard." in problems
+    assert any(p.startswith("Caption is missing the hashtag #") for p in problems)
+    assert with_advice(problems)[0].endswith("Upload a longer video or press No.")
+    swedish = [text for text in problems + warnings + with_advice(problems) if set(text) & set("åäöÅÄÖ")]
+    assert swedish == []

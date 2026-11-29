@@ -21,16 +21,6 @@ export function previewCaption(template: string, mustInclude: string[], hashtags
   return `${text} ${tags.join(" ")}`.trim();
 }
 
-/** Ett tal som Robin skrev, med komma eller punkt. Tomt blir null, fel blir NaN. */
-export function parseNumber(value: string): number | null {
-  const text = value.trim().replace(/\s/g, "").replace(",", ".");
-  if (!text) return null;
-  return /^\d+(\.\d+)?$/.test(text) ? Number(text) : NaN;
-}
-
-/** Talet med svenskt decimalkomma, för ett fält. */
-export const numberText = (value: number | null | undefined) => (value == null ? "" : String(value).replace(".", ","));
-
 /** Länken till kampanjen i Content Rewards: samma kontroll som servern. */
 export function contentRewardsProblem(url: string): string | null {
   const text = url.trim();
@@ -41,7 +31,7 @@ export function contentRewardsProblem(url: string): string | null {
   } catch {
     // inte en adress
   }
-  return "Länken ska börja med https://contentrewards.com/. Kopiera den från kampanjsidan.";
+  return "The link must start with https://contentrewards.com/. Copy it from the campaign page.";
 }
 
 export function httpsProblem(url: string): string | null {
@@ -52,7 +42,7 @@ export function httpsProblem(url: string): string | null {
   } catch {
     // inte en adress
   }
-  return "Skriv hela adressen. Den börjar med https://.";
+  return "Enter the full address. It starts with https://.";
 }
 
 export function Field({ label, hint, error, children, className }: {
@@ -115,7 +105,7 @@ export function Chips({ label, values, onChange, prefix = "", placeholder }: {
         {values.map((v) => (
           <span key={v} className="inline-flex items-center gap-1 rounded-full bg-line py-0.5 pr-1 pl-2.5 text-xs">
             {v}
-            <button type="button" aria-label={`Ta bort ${v}`} onClick={() => onChange(values.filter((x) => x !== v))} className="rounded-full p-0.5 text-muted-foreground hover:text-foreground">
+            <button type="button" aria-label={`Remove ${v}`} onClick={() => onChange(values.filter((x) => x !== v))} className="rounded-full p-0.5 text-muted-foreground hover:text-foreground">
               <X className="size-3" aria-hidden />
             </button>
           </span>
@@ -155,21 +145,21 @@ export function FormatList({ formats, onChange }: { formats: FormatRow[]; onChan
         {formats.map((f, i) => (
           <li key={i} className="grid items-start gap-2 sm:grid-cols-[220px_minmax(0,1fr)_auto]">
             <input
-              aria-label={`Format ${i + 1}, namn`}
+              aria-label={`Format ${i + 1}, name`}
               value={f.name}
               onChange={(e) => onChange(formats.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
-              placeholder="Namn"
+              placeholder="Name"
               aria-invalid={!f.name.trim() || undefined}
               className={field}
             />
             <input
-              aria-label={`Format ${i + 1}, beskrivning`}
+              aria-label={`Format ${i + 1}, description`}
               value={f.description}
               onChange={(e) => onChange(formats.map((x, j) => (j === i ? { ...x, description: e.target.value } : x)))}
-              placeholder="Vad som gör ett bra klipp i formatet"
+              placeholder="What makes a good clip in the format"
               className={field}
             />
-            <Button type="button" variant="ghost" className="h-9 text-muted-foreground" aria-label={`Ta bort format ${i + 1}`} onClick={() => onChange(formats.filter((_, j) => j !== i))}>
+            <Button type="button" variant="ghost" className="h-9 text-muted-foreground" aria-label={`Remove format ${i + 1}`} onClick={() => onChange(formats.filter((_, j) => j !== i))}>
               <Trash2 aria-hidden />
             </Button>
           </li>
@@ -177,7 +167,7 @@ export function FormatList({ formats, onChange }: { formats: FormatRow[]; onChan
       </ul>
       <Button type="button" variant="outline" className="h-9" onClick={() => onChange([...formats, { name: "", description: "" }])}>
         <Plus aria-hidden />
-        Lägg till format
+        Add format
       </Button>
     </>
   );

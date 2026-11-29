@@ -138,6 +138,27 @@ def test_signals_mode_title_is_the_first_words_said_in_the_clip(settings) -> Non
     assert not [p for p in clip["problems"] if "platshållaren" in p]
 
 
+@needs_ffmpeg
+def test_an_own_version_of_a_viral_moment_keeps_its_placeholder(settings) -> None:
+    """efterlikna ger platshållaren när repliken är förebildens titel. Repliken får inte komma tillbaka här."""
+    from campaign.profile import load_profile
+    from campaign.workflow import finish_vod
+
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    make_clip(settings.out_dir / "123" / "clip_01_moment.mp4")
+    work = settings.work_dir / "123"
+    work.mkdir(parents=True)
+    (work / "picks.json").write_text(json.dumps([{"candidate": {"sources": ["viral"]}, "pick": {
+        "start_offset_s": 10, "end_offset_s": 30, "title": "Moment 0:00:20", "reason": "Egen version."}}]))
+    words = [{"start": 10.5 + i, "end": 10.7 + i, "word": f" {w}", "probability": 1.0}
+             for i, w in enumerate("I can't even shoot a gun".split())]
+    (work / "transcript.json").write_text(json.dumps({"video_id": "123", "language": "en", "segments": [
+        {"start": 10.5, "end": 16.0, "text": " I can't even shoot a gun", "words": words}]}))
+    log = ClipLog(settings.data_dir / "klipp.db")
+    finish_vod("123", load_profile("skiimasktimmy", settings.profiles_dir), settings, log, review=False)
+    assert log.list()[0]["title"] == "Moment 0:00:20"
+
+
 # ---------- leta efter och längd ----------
 
 
@@ -248,7 +269,7 @@ def test_new_run_checks_channel_length_and_disk(client, settings, fake_twitch, s
     monkeypatch.setattr(estimate, "disk_gb", lambda path: (9.7, 228.0))
     full = client.post("/campaign/runs", json=body)
     assert full.status_code == 400
-    assert "Disken" in full.json()["detail"]
+    assert "disk" in full.json()["detail"]
     assert started == []
 
     mp4 = settings.work_dir / VOD / f"{VOD}.mp4"
@@ -317,7 +338,7 @@ def test_run_detail_shows_steps_from_clipsmiths_events(client, settings) -> None
     assert [s["status"] for s in run["steps"]] == ["done", "done", "running", "waiting", "waiting", "waiting"]
     assert steps["download"]["finished_at"] == steps["transcribe"]["started_at"]
     assert steps["select"]["started_at"] is None
-    assert steps["select"]["label"] == "Claude väljer och betygsätter"
+    assert steps["select"]["label"] == "Claude chooses and rates"
     assert all(isinstance(s["estimate_s"], int) for s in run["steps"])
     assert run["eta_s"] > 0
     assert run["cost_estimate_usd"] > 0
@@ -446,7 +467,7 @@ def test_new_caption_and_a_new_status_in_one_patch_is_refused(client, settings) 
     response = client.patch(f"/campaign/clips/{clip_id}", json={
         "caption": CAPTION + " #new", "status": "postad", "url": "https://www.tiktok.com/@me/video/1", "platform": "tiktok"})
     assert response.status_code == 400
-    assert response.json()["detail"] == "Spara captionen först. Sedan behövs ett nytt ja."
+    assert response.json()["detail"] == "Save the caption first. Then a new yes is needed."
     assert ClipLog(settings.data_dir / "klipp.db").get(clip_id)["caption"] == CAPTION
     assert client.patch(f"/campaign/clips/{clip_id}", json={"caption": "x", "status": "nekad"}).status_code == 200
 
@@ -482,7 +503,7 @@ def test_vod_without_owner_matches_no_campaign(client, settings, fake_twitch, st
     assert vod["campaigns"] == []
     response = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "vod_id": "333333333"})
     assert response.status_code == 400
-    assert "kanal" in response.json()["detail"]
+    assert "channel" in response.json()["detail"]
     assert started == []
 
 
@@ -704,7 +725,7 @@ def test_retry_of_a_run_from_an_own_file_that_is_gone_says_why(client, settings,
     run_id = _run_with_events(settings, ["download"], "failed", vod=OWN_FILE)
     response = client.post(f"/campaign/runs/{run_id}/retry")
     assert response.status_code == 409
-    assert "Källfilen" in response.json()["detail"]
+    assert "source file" in response.json()["detail"]
     assert started == []
     assert client.get(f"/campaign/runs/{run_id}").json()["retry_problem"] == response.json()["detail"]
     twitch = _run_with_events(settings, ["download"], "failed")
