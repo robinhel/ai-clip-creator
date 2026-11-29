@@ -182,6 +182,31 @@ def test_dry_run_calls_no_brain_and_writes_nothing(settings, vod, capsys) -> Non
     assert not (settings.out_dir / VOD).exists()
 
 
+def already_cut(log: ClipLog) -> None:
+    """b (flest visningar) är redan klippt: samma egna tider som efterlikna ger b."""
+    log.add(vod_id=VOD, profile="skiimasktimmy", file="gammalt.mp4", title="Gammalt", caption="",
+            start_s=298.0, end_s=311.5)
+
+
+def test_max_counts_only_moments_that_are_not_already_cut(settings, vod, capsys) -> None:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    already_cut(log)
+    run(settings, FakeBrain({"headline": "Egen rubrik", "title": "Egen titel"}), log, max_n=2)
+    new = [c for c in log.list() if c["file"] != "gammalt.mp4"]
+    assert sorted(c["start_s"] for c in new) == [98.0, 698.0]  # d och a, inte bara d
+    shown = capsys.readouterr().out
+    assert "video/b" in shown and "HOPPAR ÖVER: samma del av VOD:en är redan klippt" in shown
+
+
+def test_dry_run_counts_the_same_way(settings, vod, capsys) -> None:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    already_cut(log)
+    run(settings, FakeBrain({"headline": "x", "title": "y"}), log, max_n=2, dry_run=True)
+    shown = capsys.readouterr().out
+    assert "HOPPAR ÖVER" in shown and "video/a" in shown and "video/c" not in shown
+    assert "Provkörning: 2 klipp skulle göras." in shown
+
+
 def test_without_facit_the_error_says_to_run_viral_first(settings) -> None:
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     with pytest.raises(SystemExit, match=f"python -m campaign viral vod {VOD} <källor>"):
