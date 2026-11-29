@@ -423,12 +423,33 @@ class _Shot:
     overlay: Path | None
 
     @property
+    def tall(self) -> bool:
+        return self.info["height"] > self.info["width"]
+
+    @property
     def frame(self) -> str:
-        """Bildläget klippet får. Ett liggande råklipp får mallens. Ett stående är redan lagt i sitt bildläge
-        av clipsmith (reframe.mode i ordfilen) och behåller det."""
-        if self.info["height"] <= self.info["width"]:
-            return self.mall.layout
-        return self.reframe.mode if self.reframe.mode in LAYOUTS else "center"
+        """Bildläget klippet får. Ett stående råklipp är redan lagt i sitt bildläge av clipsmith (reframe.mode i
+        ordfilen) och behåller det. Ett liggande får mallens, utom när kameran avgör: stacked utan kameraruta
+        (reframe.webcam_rect) blir center, eftersom båda delarna annars visar samma bild, och center blir stacked
+        när kampanjen kräver facecam och rutan finns, eftersom center skär bort kameran."""
+        if self.tall:
+            return self.reframe.mode if self.reframe.mode in LAYOUTS else "center"
+        layout, camera = self.mall.layout, bool(self.reframe.webcam_rect)
+        if layout == "stacked" and not camera:
+            return "center"
+        cut_away = camera and layout == "center"
+        return "stacked" if cut_away and self.profile.facecam_required else layout
+
+    @property
+    def warnings(self) -> list[str]:
+        """Det i mallen som klippet inte kunde följa, till appen: bildläget, och varför det blev ett annat."""
+        if self.frame == self.mall.layout:
+            return []
+        why = {"center": "the campaign has no camera box, so stacked would show the same picture twice.",
+               "stacked": "the campaign requires the facecam, and center would cut the camera away."}
+        kept = "the raw clip already has that layout. Cut the raw clip wide (make_cut) to follow the format."
+        return [f"The format {self.mall.name} has the layout {self.mall.layout}, but the clip has {self.frame}: "
+                + (kept if self.tall else why[self.frame])]
 
     @property
     def text_on_top(self) -> bool:
@@ -546,7 +567,7 @@ def _panels(shot: _Shot) -> list[tuple[Box, int, int]]:
     frame, reframe, width, height = shot.frame, shot.reframe, shot.info["width"], shot.info["height"]
     if frame not in LAYOUTS:
         raise ValueError(f"Okänt bildläge i mallen: {frame!r}. Välj {', '.join(LAYOUTS)}.")
-    whole, tall = (0, 0, width, height), height > width
+    whole, tall = (0, 0, width, height), shot.tall
     if frame == "center":
         return [(whole, WIDTH, HEIGHT)]
     if frame == "zoom":
@@ -556,7 +577,7 @@ def _panels(shot: _Shot) -> list[tuple[Box, int, int]]:
     if tall:
         seam = top * height // HEIGHT
         return [((0, 0, width, seam), WIDTH, top), ((0, seam, width, height - seam), WIDTH, HEIGHT - top)]
-    camera, game = tuple(reframe.webcam_rect or whole), tuple(reframe.gameplay_rect or whole)
+    camera, game = tuple(reframe.webcam_rect), tuple(reframe.gameplay_rect or whole)  # frame: rutan finns
     return [(camera, WIDTH, top), (game, WIDTH, HEIGHT - top)]
 
 
@@ -664,7 +685,7 @@ class Clip:
 
     root: projektmappen där kampanjens overlay ligger (KLIPP_ROOT eller mappen kommandot körs i).
     reframe: clipsmiths reframe. För ett liggande råklipp ger den webcam_rect, gameplay_rect och split_ratio
-    till bildläget stacked (utan rutor tas mitten av bilden). För ett stående säger mode vilket bildläge
+    till bildläget stacked (utan webcam_rect blir stacked center). För ett stående säger mode vilket bildläge
     råklippet redan har."""
 
     words: list[dict]
@@ -679,7 +700,8 @@ class Clip:
 def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
     """Rendera klippet och ge ett manifest med samma nycklar som finish.finish_clip (regelkontrollen läser
     overlay_applied och text_applied), plus format, length_s, payoff_s, zoom_applied, hook_lines (rubrikens
-    rader som de står i bilden) och warnings: det i mallen som klippet inte kunde följa."""
+    rader som de står i bilden), layout (bildläget klippet fick) och warnings: det i mallen som klippet inte
+    kunde följa."""
     words, headline, profile = clip.words, clip.headline, clip.profile
     info = probe(raw)
     overlay = finish._overlay_used(profile, Path(clip.root or os.environ.get("KLIPP_ROOT") or Path.cwd()), None)
@@ -698,9 +720,7 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
         "silence_cut_s": plan["silence_cut_s"], "fillers_cut": plan["fillers_cut"], "cold_open_s": plan["cold_open_s"],
         "text_applied": bool(profile.text), "text": profile.text,
         "hook_text": hook_text(mall, profile, headline) or None, "hook_lines": head.lines,
-        "warnings": [] if shot.frame == mall.layout else [
-            f"The raw clip already has the layout {shot.frame}, but the format {mall.name} has {mall.layout}. "
-            f"The clip keeps {shot.frame}. Cut the raw clip wide (make_cut) to follow the format."],
+        "layout": shot.frame, "warnings": shot.warnings,
     }
 
 
