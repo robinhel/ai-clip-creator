@@ -184,5 +184,5 @@ def test_dry_run_calls_no_brain_and_writes_nothing(settings, vod, capsys) -> Non
 
 def test_without_facit_the_error_says_to_run_viral_first(settings) -> None:
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
-    with pytest.raises(SystemExit, match="python -m campaign viral"):
+    with pytest.raises(SystemExit, match=f"python -m campaign viral vod {VOD} <källor>"):
         efterlikna.run(VOD, profile, settings, dry_run=True)

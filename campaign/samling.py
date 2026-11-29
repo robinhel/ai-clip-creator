@@ -1,7 +1,7 @@
 """Samlingen: virala klipp från Content Rewards, Robins egna länkar och Apify, mätta två gånger.
 
 Andras klipp mäts bara (visningar och datum). Inget laddas ner, postas eller renderas härifrån. Inlägg som växer mycket
-snabbare än jämförbara inlägg skrivs till utvalda.txt, som går direkt in i python -m campaign viral.
+snabbare än jämförbara inlägg skrivs till utvalda.txt, som går direkt in i python -m campaign viral vod.
 
 Fart = nya visningar per timme mellan senaste mätningen och den senaste mätningen minst MIN_GAP_H timmar före.
 Kvot = farten delad med medianfarten för kontots andra inlägg i ungefär samma ålder (hälften till dubbla åldern),
@@ -412,5 +412,5 @@ def lista(con: sqlite3.Connection, out: Path, now: datetime, min_ratio: float) -
         )
     lines.append(f"{len(chosen)} inlägg med kvot minst {min_ratio:g} sparade i {out}.")
     if chosen:
-        lines.append(f"Hitta dem i en VOD: python -m campaign viral <VOD-id> {out}")
+        lines.append(f"Hitta dem i en VOD: python -m campaign viral vod <VOD-id> {out}")
     return lines

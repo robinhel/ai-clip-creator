@@ -72,6 +72,7 @@ def test_a_post_growing_five_times_faster_than_its_account_is_picked(con, tmp_pa
         "https://tiktok.com/@a/video/2",
         "https://tiktok.com/@a/video/star",
     ]
+    assert f"Hitta dem i en VOD: python -m campaign viral vod <VOD-id> {out}" in lines
 
 
 def test_an_account_with_one_post_is_compared_with_the_whole_collection(con, tmp_path) -> None:
