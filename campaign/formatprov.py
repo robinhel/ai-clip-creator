@@ -35,7 +35,9 @@ POSITIONS = ("top", "middle", "bottom")
 WEIGHTS = {"length": 25, "hook": 25, "captions": 30, "position": 20}
 # Inom en del: en hook som finns kostar högst hälften (en fjärdedel för fel tid, en för för många ord),
 # en hook som saknas kostar allt. I undertexten är ord per bit tre femtedelar, versaler en och
-# storleken en. Det som mallen eller mätningen inte säger något om räknas som rätt.
+# storleken en. Det som mallen eller mätningen inte säger något om räknas inte, och dess andel delas
+# på resten. Storleken räknas bara när versalerna följer mallen: measure.py mäter versalhöjden på ett
+# sätt för versaler och ett annat för gemener (typsnitt 64 px gav 45 px och 62 px i provet).
 HOOK_SECONDS_SHARE = HOOK_WORDS_SHARE = 0.25
 CAPTION_SHARES = {"words": 0.6, "caps": 0.2, "size": 0.2}
 
@@ -235,7 +237,7 @@ def _caption_gaps(measures: dict, captions) -> dict[str, tuple[float, str]]:
             float(caps != is_caps),
             f"Undertexten ska {'vara i versaler' if caps else 'inte vara i versaler'}.",
         )
-    if size and is_size is not None:
+    if size and is_size is not None and caps == is_caps:
         gaps["size"] = (
             _share(abs(is_size - size) / size - SIZE_SLACK, SIZE_WRONG - SIZE_SLACK),
             f"Undertextens versalhöjd är {is_size:g} px, mallen vill ha {size:g} px.",
@@ -244,15 +246,18 @@ def _caption_gaps(measures: dict, captions) -> dict[str, tuple[float, str]]:
 
 
 def _captions(measures: dict, mall) -> tuple[float | None, list[str]]:
-    """Ord per bit (dubbelt så många ord som mallen är helt fel), versaler och storlek."""
+    """Ord per bit (dubbelt så många ord som mallen är helt fel), versaler och storlek, vägda med
+    CAPTION_SHARES över det som går att bedöma."""
     captions = _mall_captions(mall)
     if measures.get("caption_words") is None:
         return (1.0, ["Undertexten saknas."]) if captions else (0.0, [])
     if not captions:
         return 1.0, ["Klippet har undertext, mallen har ingen."]
     gaps = _caption_gaps(measures, captions)
-    value = sum(CAPTION_SHARES[name] * gap for name, (gap, _) in gaps.items())
-    return value, [note for gap, note in gaps.values() if gap]
+    if not gaps:
+        return 0.0, []
+    lost = sum(CAPTION_SHARES[name] * gap for name, (gap, _) in gaps.items())
+    return lost / sum(CAPTION_SHARES[name] for name in gaps), [n for gap, n in gaps.values() if gap]
 
 
 def _place(measures: dict, mall) -> tuple[float | None, list[str]]:
