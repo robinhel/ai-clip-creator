@@ -27,6 +27,11 @@ MODEL = "claude-haiku-5-5"  # samma Haiku som repliker.py
 FRAMES = 6
 WIDTH = 360
 MIN_CLIPS = 5  # så många klipp krävs i en grupp innan monster.md föreslår en rad till smakfilen
+# Visningarna får avgöra en förslagsrad bara när så här många klipp har kända visningar; annars räknas klippen.
+# Robin kan ändra.
+VIEWS_MIN_SHARE = 0.5
+VIEWS_MIN_CLIPS = 3
+TIDER_KEYS = {"langd", "bitar", "cold_open", "start", "slut", "bortklippt"}  # en sparad analys utan dem görs om
 
 SYSTEM = (
     "You study short vertical clips (TikTok, Reels, Shorts) cut from a streamer's Twitch streams. "
@@ -139,6 +144,8 @@ def _analyse_clip(folder: Path, meta: dict, vod: list, brain) -> dict:
             isinstance(saved, dict)
             and saved.get("version") == VERSION
             and isinstance(saved.get("tider"), dict)
+            and TIDER_KEYS <= saved["tider"].keys()
+            and (saved["tider"]["langd"] is None or isinstance(saved["tider"]["langd"], int | float))
             and (saved.get("bild") is None or isinstance(saved.get("bild"), dict))
         ):
             return saved
@@ -215,12 +222,13 @@ def _side(part: float, whole: float) -> int:
 
 
 def _verdict(rows: list[dict], hits: list[dict]) -> bool | None:
-    """True när över hälften av klippen träffar, False när under hälften gör det. Bland klippen med kända visningar
-    måste andelen av visningarna peka åt samma håll. Exakt hälften, eller antal och visningar som pekar olika,
-    ger None, och då föreslås ingen rad."""
+    """True när över hälften av klippen träffar, False när under hälften gör det. När tillräckligt många klipp har
+    kända visningar (VIEWS_MIN_SHARE, VIEWS_MIN_CLIPS) måste andelen av deras visningar peka åt samma håll.
+    Exakt hälften, eller antal och visningar som pekar olika, ger None, och då föreslås ingen rad."""
     by_count = _side(len(hits), len(rows))
     known = [r for r in rows if r["views"]]
-    if known and _side(sum(r["views"] or 0 for r in hits), sum(r["views"] for r in known)) != by_count:
+    enough = len(known) >= VIEWS_MIN_CLIPS and len(known) >= VIEWS_MIN_SHARE * len(rows)
+    if enough and _side(sum(r["views"] or 0 for r in hits), sum(r["views"] for r in known)) != by_count:
         return None
     return None if by_count == 0 else by_count > 0
 
@@ -229,13 +237,16 @@ def _proposals(rows: list[dict]) -> list[str]:
     """Högst tre rader till smak/gta.md, räknade ur datan. Engelska, som smakfilen. Varje rad kräver minst
     MIN_CLIPS klipp i sin egen grupp, och att antal klipp och andel av visningarna pekar åt samma håll."""
     lines: list[str] = []
-    lengths = sorted(r["tider"]["langd"] for r in rows if r["tider"]["langd"])
-    if len(lengths) >= MIN_CLIPS:
-        low, high = f"{lengths[len(lengths) // 4]:.0f}", f"{lengths[(3 * len(lengths)) // 4]:.0f}"
-        spread = f"most viral clips we studied run about {low} s" if low == high else (
-            f"the viral clips we studied run {low}–{high} s"
-        )
-        lines.append(f"- Aim for about {median(lengths):.0f} s; {spread}.")
+    timed = sorted((r for r in rows if r["tider"]["langd"]), key=lambda r: r["tider"]["langd"])
+    if len(timed) >= MIN_CLIPS:
+        lengths = [r["tider"]["langd"] for r in timed]
+        k = len(lengths) // 2 + 1  # det kortaste spannet som rymmer över hälften av klippen
+        i = min(range(len(lengths) - k + 1), key=lambda i: lengths[i + k - 1] - lengths[i])
+        low, high = lengths[i], lengths[i + k - 1]
+        inside = [r for r in timed if low <= r["tider"]["langd"] <= high]
+        if _verdict(timed, inside):  # över hälften av klippen och, när det går, av visningarna
+            spread = f"about {low:.0f} s" if f"{low:.0f}" == f"{high:.0f}" else f"{low:.0f}–{high:.0f} s"
+            lines.append(f"- Aim for about {median(lengths):.0f} s; most viral clips we studied run {spread}.")
     seen = [r for r in rows if r["bild"]]
     judged = [r for r in seen if r["bild"].get("fore_poangen") in ("ja", "nej")]
     if len(judged) >= MIN_CLIPS:
@@ -289,7 +300,7 @@ def _report(vod_id: str, rows: list[dict]) -> str:
     out.append(f"Hittade i VOD:en: {_share(rows, lambda r: r['tider']['bitar'])}")
     if found:
         out += [
-            f"Cold open: {_share(rows, lambda r: r['tider']['cold_open'])}",
+            f"Cold open: {_share(found, lambda r: r['tider']['cold_open'])}",
             f"Mer än en bit: {_share(found, lambda r: r['tider']['bitar'] > 1)}",
         ]
         if cuts := [r["tider"]["bortklippt"] for r in found if r["tider"]["bitar"] > 1]:
