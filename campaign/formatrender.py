@@ -18,6 +18,7 @@ och text läggs alltid på.
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 from collections.abc import Callable
@@ -40,15 +41,22 @@ from .media import find_font, need, probe, run
 from .pipeline import clipsmith_config
 from .profile import Profile
 from .rules import check_clip
-from .subtitles import WORD_CHARS, load_words, pick_words, save_words
+from .subtitles import WORD_CHARS, load_words, pick_words, save_words, words_path
 from .workflow import _raw_clips, title_from_name
 
 if TYPE_CHECKING:
+    from clipsmith.llm.base import ClipPick
     from clipsmith.selection.selector import PickResult
 
     from .formatmall import Mall
 
+logger = logging.getLogger(__name__)
+
 WIDTH, HEIGHT = finish.WIDTH, finish.HEIGHT
+# Det som gör att ett enda klipp inte går att göra: ffmpeg eller ffprobe misslyckades (media.run och probe ger
+# RuntimeError), filen gick inte att läsa eller skriva, eller ordfilen eller mallen har ett värde som inte går
+# att använda. Körningen fortsätter med nästa klipp.
+FAILED = (RuntimeError, OSError, ValueError)
 LAYOUTS = ("stacked", "zoom", "center")
 ZOOM_H = 1000  # zoom: bildens höjd på det svarta, som clipsmiths bildläge zoom (clipper._video_filter)
 PAYOFF_TAIL_S = 3.0  # ett för långt klipp kortas så att reaktionen efter payoffen är kvar
@@ -772,6 +780,22 @@ def _clip(src: Path, pick: dict, job: Run) -> Clip:
                 root=job.settings.root, reframe=reframe, encoder=job.settings.encoder)
 
 
+def _one_line(error: Exception) -> str:
+    """Felet på en rad, så att det går att visa i appen: slutet av ffmpegs utskrift säger vad som gick fel."""
+    return " ".join(str(error).split())[-300:]
+
+
+def _finish_safely(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
+    """_finish_one, men ett råklipp som inte går att rendera stoppar inte körningen: det hoppas över med skälet,
+    och ett halvfärdigt klipp i klara/ tas bort. Klippet är då inte i klipploggen: _finish_one lägger det där
+    sist, och ett klipp som redan är loggat renderas aldrig om."""
+    try:
+        return _finish_one(src, pick, mall, job)
+    except FAILED as error:
+        (src.parent / "klara" / src.name).unlink(missing_ok=True)
+        return {"file": src.name, "skipped": f"rendering failed: {_one_line(error)}"}
+
+
 def _finish_one(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
     """Ett råklipp till ett färdigt klipp i klara/, med caption, regelkontroll och en rad i klipploggen.
     payoff_s i resultatet är payoffens tid i råklippet."""
@@ -801,7 +825,8 @@ def make_finish(mall: Mall, run: Run) -> Callable[[str], list[dict]]:
 
     Varje clip_NN_*.mp4 renderas i mallens format till klara/, får sin caption, går igenom regelkontrollen och
     läggs i klipploggen, där det väntar i Att granska. Ingen bildgranskning körs, ett klipp som redan finns i
-    klipploggen görs inte om, och titeln är valets titel som den är."""
+    klipploggen görs inte om, och titeln är valets titel som den är. Ett råklipp som inte går att rendera ger
+    {file, skipped: "rendering failed: …"}, och nästa klipp görs ändå."""
 
     def finish_in_format(subdir: str) -> list[dict]:
         job = replace(run, log=run.log or ClipLog(run.settings.data_dir / "klipp.db"))
@@ -809,7 +834,7 @@ def make_finish(mall: Mall, run: Run) -> Callable[[str], list[dict]]:
         results = []
         for src in files:
             index = int(re.match(r"clip_(\d+)", src.name).group(1))  # clip_03_*.mp4 är rad 3 i picks.json
-            results.append(_finish_one(src, picks[index - 1] if 0 < index <= len(picks) else {}, mall, job))
+            results.append(_finish_safely(src, picks[index - 1] if 0 < index <= len(picks) else {}, mall, job))
         return results
 
     return finish_in_format
@@ -824,26 +849,52 @@ def _cut_raw(vod: Path, span: Piece, raw: Path, encoder: str) -> None:
          "-movflags", "+faststart", str(raw)])
 
 
+@dataclass(frozen=True)
+class _Vod:
+    """VOD:en som råklippen skärs ur, och det ordfilen behöver: transkriptet och clipsmiths inställningar."""
+
+    path: Path
+    transcript: Transcript
+    caption: CaptionConfig
+    reframe: ReframeConfig
+
+
+def _vod(job: Run) -> _Vod:
+    path = job.settings.work_dir / job.vod_id / f"{job.vod_id}.mp4"
+    if not path.exists():
+        raise SystemExit(f"VOD:en saknas: {path}. Hämta den först.")
+    transcript = Transcript.from_json((path.parent / "transcript.json").read_text(encoding="utf-8"))
+    config = _clipsmith(job)
+    reframe = ReframeConfig(mode="none", split_ratio=config.reframe.split_ratio if config else 0.4)
+    return _Vod(path, transcript, config.caption if config else CaptionConfig(), reframe)
+
+
+def _cut_one(vod: _Vod, pick: ClipPick, raw: Path, encoder: str) -> None:
+    """Ett val till ett liggande råklipp med ordfil. Ett råklipp som inte går att skära eller läsa tas bort med
+    sin ordfil, så att make_finish inte får ett trasigt råklipp, och nästa val skärs ändå."""
+    span = (pick.start_offset_s, pick.end_offset_s)
+    try:
+        _cut_raw(vod.path, span, raw, encoder)
+        probe(raw)  # ett val efter VOD:ens slut ger en fil utan bild, utan att ffmpeg säger ifrån
+        save_words(raw, pick_words(vod.transcript, *span), vod.caption, vod.reframe, hook=timemap.hook_span(pick))
+    except FAILED as error:
+        raw.unlink(missing_ok=True)
+        words_path(raw).unlink(missing_ok=True)
+        logger.warning("formatrender: %s could not be cut and is skipped: %s", raw.name, _one_line(error))
+
+
 def make_cut(mall: Mall, run: Run) -> Callable[[list[PickResult], Path], None]:
     """Funktionen som skickas som cut= till campaign.efterlikna.run (efterlikna.Cut): den skär varje val ur
     VOD:en (work/<VOD>/<VOD>.mp4) till clip_NN_*.mp4 i körningens mapp, liggande och utan bildläge, så att
     make_finish lägger på mallens. Orden sparas i ordfilen bredvid, som pipeline.cut_picks gör. Utan cut= skär
-    efterlikna råklippen i kampanjens bildläge, och då behåller klippet det. mall används inte än: alla
-    bildlägen görs av samma liggande råklipp."""
+    efterlikna råklippen i kampanjens bildläge, och då behåller klippet det. Ett val som inte går att skära
+    hoppas över. mall används inte än: alla bildlägen görs av samma liggande råklipp."""
 
     def cut_wide(picks: list[PickResult], clip_dir: Path) -> None:
-        vod = run.settings.work_dir / run.vod_id / f"{run.vod_id}.mp4"
-        if not vod.exists():
-            raise SystemExit(f"VOD:en saknas: {vod}. Hämta den först.")
-        transcript = Transcript.from_json((vod.parent / "transcript.json").read_text(encoding="utf-8"))
-        config = _clipsmith(run)
-        caption = config.caption if config else CaptionConfig()
-        reframe = ReframeConfig(mode="none", split_ratio=config.reframe.split_ratio if config else 0.4)
+        vod = _vod(run)
         clip_dir.mkdir(parents=True, exist_ok=True)
         for index, result in enumerate(picks, 1):
-            span = (result.pick.start_offset_s, result.pick.end_offset_s)
             raw = clip_dir / f"clip_{index:02d}_{_title_slug(result.pick.title)}.mp4"
-            _cut_raw(vod, span, raw, run.settings.encoder)
-            save_words(raw, pick_words(transcript, *span), caption, reframe, hook=timemap.hook_span(result.pick))
+            _cut_one(vod, result.pick, raw, run.settings.encoder)
 
     return cut_wide
