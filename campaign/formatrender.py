@@ -11,7 +11,8 @@ och inget hamnar utanför bilden.
 
 make_finish ger funktionen som campaign.efterlikna.run tar som finish=: den renderar körningens råklipp i
 mallens format, kör regelkontrollen och lägger klippen i klipploggen (Att granska). make_cut ger funktionen
-till cut=: den skär råklippen liggande, så att mallens bildläge går att lägga på.
+till cut=: den skär råklippen liggande, så att mallens bildläge går att lägga på, och från tidigare när
+momentet är kortare än mallens kortaste längd. blocked säger om kampanjen alls kan göra formatet.
 
 Kampanjens regler går före mallen: kampanjen bestämmer om rubriken får visas (hook_seconds) och hur kort och
 långt klippet får vara (length_s), och dess overlay och text läggs alltid på.
@@ -30,6 +31,7 @@ from typing import TYPE_CHECKING
 
 from clipsmith.candidates.builder import load_candidates
 from clipsmith.models.transcript import Transcript
+from clipsmith.pipeline import save_picks
 from clipsmith.rendering import detect
 from clipsmith.rendering.clipper import ZOOM_TOP
 from clipsmith.settings import CaptionConfig, ReframeConfig
@@ -172,6 +174,15 @@ def length_s(mall: Mall, profile: Profile) -> Piece:
     underkänner ett klipp utanför dem. Går de inte ihop gäller kampanjens."""
     low, high = max(float(mall.length_s[0]), profile.min_seconds), min(float(mall.length_s[1]), profile.max_seconds)
     return (low, high) if low <= high else (profile.min_seconds, profile.max_seconds)
+
+
+def cut_span(span: Piece, mall: Mall, profile: Profile) -> Piece:
+    """Tiderna i VOD:en som ett val skärs på. Ett val som är kortare än klippets kortaste längd (length_s) börjar
+    tidigare, så att uppbyggnaden före momentet kommer med, men inte före VOD:ens början. Slutet flyttas aldrig:
+    efterlikna har redan lagt det 1,5 s efter förebildens slut (efterlikna.AFTER_S)."""
+    start, end = span
+    low, _ = length_s(mall, profile)
+    return max(0.0, min(start, round(end - low, 3))), end
 
 
 def timeline(raw: Raw, words: list[dict], payoff_s: float | None, mall: Mall) -> dict:
@@ -922,16 +933,30 @@ def _cut_one(vod: _Vod, pick: ClipPick, raw: Path, encoder: str) -> bool:
     return True
 
 
+def _widened(result: PickResult, mall: Mall, profile: Profile) -> PickResult:
+    """Valet med tiderna det skärs på (cut_span). Ett val utan tider lämnas: _cut_one räknar det som oskuret."""
+    pick = result.pick
+    if None in (pick.start_offset_s, pick.end_offset_s):
+        return result
+    start, end = cut_span((pick.start_offset_s, pick.end_offset_s), mall, profile)
+    return replace(result, pick=replace(pick, start_offset_s=start, end_offset_s=end))
+
+
 def make_cut(mall: Mall, job: Run) -> Callable[[list[PickResult], Path], None]:
     """Funktionen som skickas som cut= till campaign.efterlikna.run (efterlikna.Cut): den skär varje val ur
     VOD:en (work/<VOD>/<VOD>.mp4) till clip_NN_*.mp4 i körningens mapp, liggande och utan bildläge, så att
     make_finish lägger på mallens. Orden sparas i ordfilen bredvid, som pipeline.cut_picks gör. Utan cut= skär
-    efterlikna råklippen i kampanjens bildläge, och då behåller klippet det. Ett val som inte går att skära
-    hoppas över och räknas i job.uncut. mall används inte än: alla bildlägen görs av samma liggande råklipp."""
+    efterlikna råklippen i kampanjens bildläge, och då behåller klippet det.
+
+    Ett val som är kortare än mallens kortaste längd skärs från tidigare (cut_span). picks.json i körningens
+    mapp skrivs om med tiderna som skärs, så att make_finish räknar payoffen från råklippets start och
+    klipploggen får klippets verkliga tider. Ett val som inte går att skära hoppas över och räknas i job.uncut."""
 
     def cut_wide(picks: list[PickResult], clip_dir: Path) -> None:
         vod = _vod(job)
         clip_dir.mkdir(parents=True, exist_ok=True)
+        picks = [_widened(result, mall, job.profile) for result in picks]
+        save_picks(picks, clip_dir / "picks.json")  # före klippningen, som efterlikna.run gör
         for index, result in enumerate(picks, 1):
             raw = clip_dir / f"clip_{index:02d}_{_slug(result.pick.title)}.mp4"
             if not _cut_one(vod, result.pick, raw, job.settings.encoder):
