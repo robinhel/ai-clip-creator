@@ -546,3 +546,11 @@ def test_two_youtube_videos_are_not_duplicates(setup) -> None:
             "https://www.youtube.com/watch?v=bbb&t=12#x")
     text = run(setup, FakeBrain()).read_text(encoding="utf-8")
     assert "Klipp: 2 " in text
+
+
+def test_an_unreadable_analys_json_in_another_vod_is_skipped(setup) -> None:
+    folder = add_clip(setup["viral"], "cr-a", "contentrewards", "A", 1000, VOD[20:32])
+    (setup["work"] / "901" / "viral" / "cr-a" / "analys.json").mkdir(parents=True)  # går inte att läsa som fil
+    brain = FakeBrain()
+    run(setup, brain)
+    assert len(brain.calls) == 1 and read(folder)["bild"] is not None
