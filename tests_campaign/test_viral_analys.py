@@ -538,3 +538,11 @@ def test_the_same_video_from_tiktok_and_content_rewards_is_counted_once(setup) -
     text = run(setup, FakeBrain()).read_text(encoding="utf-8")
     assert "Klipp: 3 (1 med bilder analyserade" in text
     assert "- Från CR, 1 000 visningar" in text and "Från TikTok" not in text
+
+
+def test_two_youtube_videos_are_not_duplicates(setup) -> None:
+    set_url(add_clip(setup["viral"], "yt-a", "YouTube", "A", 1000, VOD[20:32]), "https://www.youtube.com/watch?v=aaa")
+    set_url(add_clip(setup["viral"], "yt-b", "YouTube", "B", 1000, VOD[40:52]),
+            "https://www.youtube.com/watch?v=bbb&t=12#x")
+    text = run(setup, FakeBrain()).read_text(encoding="utf-8")
+    assert "Klipp: 2 " in text
