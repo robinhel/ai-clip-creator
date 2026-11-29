@@ -312,12 +312,8 @@ class _Room:
 def _caption_top(position: str, height: int, start: float, room: _Room) -> int:
     """Blockets första rad i bilden. En bit som visas samtidigt som rubriken och skulle röra den står under
     rubriken, eller över den om den inte ryms under."""
-    if position == "top":
-        top = room.top + CAPTION_PAD
-    elif position == "middle":
-        top = room.middle - height // 2
-    else:
-        top = room.bottom - CAPTION_PAD - height
+    tops = {"top": room.top + CAPTION_PAD, "middle": room.middle - height // 2}
+    top = tops.get(position, room.bottom - CAPTION_PAD - height)  # annars nere
     top = max(room.top, min(top, room.bottom - height))
     if room.hook and start < room.hook_s:
         first, last = room.hook[0] - CAPTION_GAP, room.hook[1] + CAPTION_GAP
@@ -397,8 +393,7 @@ def blocked(mall: Mall, profile: Profile) -> str | None:
     uttryckligen eller för att kampanjens egen text krävs): klippet skulle sakna det som är formatet."""
     if float(mall.hook["seconds"]) <= 0 or profile.hook_text:
         return None
-    return (f"Formatet {mall.title} bygger på en rubrik i bilden, men kampanjen {profile.name} visar ingen rubrik. "
-            "Välj ett format utan rubrik.")
+    return f"Formatet {mall.title} bygger på en rubrik i bilden, men kampanjen {profile.name} visar ingen rubrik."
 
 
 def hook_text(mall: Mall, profile: Profile, headline: str) -> str:
@@ -597,9 +592,8 @@ def _picture(src: str, panels: list[tuple[Box, int, int]], zoom: Zoom | None) ->
 
 def _zoom(mall: Mall, plan: dict) -> Zoom | None:
     """Inzoomningen (från, till, skala) i det färdiga klippets tid, när mallen har den och payoffen är med."""
-    zoom = mall.zoom
     at = plan["payoff_s"]
-    scale = float(zoom["scale"]) if zoom["on_payoff"] else 1.0
+    scale = float(mall.zoom["scale"]) if mall.zoom["on_payoff"] else 1.0
     if at is None or scale <= 1.0:
         return None
     return at, min(at + ZOOM_HOLD_S, _length(plan["pieces"])), scale
@@ -697,21 +691,12 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
     run([need("ffmpeg"), "-y", "-v", "error", *_inputs(raw, plan, overlay), "-filter_complex", graph, "-map", "[vout]",
          *finish._output_args(info["has_audio"], clip.encoder, 1.0), "-movflags", "+faststart", str(out)])
     return {
-        "source": str(raw),
-        "file": str(out),
-        "format": mall.name,
-        "length_s": round(_length(plan["pieces"]), 3),
-        "payoff_s": plan["payoff_s"],
-        "zoom_applied": zoom is not None,
-        "overlay_applied": overlay is not None,
-        "subtitles_applied": bool(chunks),
-        "silence_cut_s": plan["silence_cut_s"],
-        "fillers_cut": plan["fillers_cut"],
-        "cold_open_s": plan["cold_open_s"],
-        "text_applied": bool(profile.text),
-        "text": profile.text,
-        "hook_text": hook_text(mall, profile, headline) or None,
-        "hook_lines": head.lines,
+        "source": str(raw), "file": str(out), "format": mall.name,
+        "length_s": round(_length(plan["pieces"]), 3), "payoff_s": plan["payoff_s"], "zoom_applied": zoom is not None,
+        "overlay_applied": overlay is not None, "subtitles_applied": bool(chunks),
+        "silence_cut_s": plan["silence_cut_s"], "fillers_cut": plan["fillers_cut"], "cold_open_s": plan["cold_open_s"],
+        "text_applied": bool(profile.text), "text": profile.text,
+        "hook_text": hook_text(mall, profile, headline) or None, "hook_lines": head.lines,
         "warnings": [] if shot.frame == mall.layout else [
             f"The raw clip already has the layout {shot.frame}, but the format {mall.name} has {mall.layout}. "
             f"The clip keeps {shot.frame}. Cut the raw clip wide (make_cut) to follow the format."],
@@ -935,11 +920,11 @@ def _cut_one(vod: _Vod, pick: ClipPick, raw: Path, encoder: str) -> bool:
 
 def _widened(result: PickResult, mall: Mall, profile: Profile) -> PickResult:
     """Valet med tiderna det skärs på (cut_span). Ett val utan tider lämnas: _cut_one räknar det som oskuret."""
-    pick = result.pick
-    if None in (pick.start_offset_s, pick.end_offset_s):
+    span = (result.pick.start_offset_s, result.pick.end_offset_s)
+    if None in span:
         return result
-    start, end = cut_span((pick.start_offset_s, pick.end_offset_s), mall, profile)
-    return replace(result, pick=replace(pick, start_offset_s=start, end_offset_s=end))
+    start, end = cut_span(span, mall, profile)
+    return replace(result, pick=replace(result.pick, start_offset_s=start, end_offset_s=end))
 
 
 def make_cut(mall: Mall, job: Run) -> Callable[[list[PickResult], Path], None]:
