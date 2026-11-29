@@ -10,6 +10,7 @@ import shutil
 import sys
 from pathlib import Path
 
+from clipsmith.config.models import TranscribeConfig
 from clipsmith.models.transcript import Transcript
 
 from .brain import Brain
@@ -432,14 +433,18 @@ def _viral_vod(args, settings: Settings) -> int:
     vod_transcript = settings.work_dir / args.vod_id / "transcript.json"
 
     def transcribe(mp4: Path, out: Path):
+        language = viral.Transcript.from_json(vod_transcript.read_text(encoding="utf-8")).language  # som VOD:en
+        if settings.engine == "local":  # som pipeline.py: gratis på den här datorn, ingen budget
+            print(loading_message(settings.local_whisper_model), flush=True)  # första gången laddas modellen ner
+            return transcribe_local(mp4, out.parent.name, out, TranscribeConfig(),
+                                    model=settings.local_whisper_model, language=language)
         if not settings.berget_api_key:
-            raise SystemExit("Fyll i BERGET_API_KEY i .env först.")
+            raise SystemExit(BERGET_MISSING)
         budget = _budget(settings)
         try:
             budget.check()
         except BudgetExceeded as error:
             raise SystemExit(str(error)) from None
-        language = viral.Transcript.from_json(vod_transcript.read_text(encoding="utf-8")).language  # som VOD:en
         return transcribe_vod(mp4, out.parent.name, out, post=berget_post(settings.berget_api_key),
                               model=settings.transcribe_model, language=language, budget=budget)
 
@@ -450,12 +455,23 @@ def cmd_efterlikna(args, settings: Settings) -> int:
     from . import efterlikna
 
     profile = _profile(settings, args.profile)
+    db = settings.data_dir / "klipp.db"
+    log = None if args.dry_run and not db.exists() else ClipLog(db)  # provkörningen skapar ingen klipplogg
+    steps = {}  # utan --format skär och gör efterlikna klart klippen själv, som kampanjens vanliga klipp
+    if args.format:
+        from . import formatmall, formatrender
+
+        try:
+            mall = formatmall.load(args.format)
+        except ValueError as error:
+            names = ", ".join(m.name for m in formatmall.all_malls()) or "inga"
+            raise SystemExit(f"{error}. Formaten som finns: {names}.") from None
+        job = formatrender.Run(args.vod_id, profile, settings, log, args.game)
+        steps = {"cut": formatrender.make_cut(mall, job), "finish": formatrender.make_finish(mall, job)}
     if args.dry_run:  # inget anrop till Claude och inget skrivs i klipploggen
-        db = settings.data_dir / "klipp.db"
-        return efterlikna.run(args.vod_id, profile, settings, log=ClipLog(db) if db.exists() else None,
-                              max_n=args.max, dry_run=True)
-    return efterlikna.run(args.vod_id, profile, settings, log=_log(settings),
-                          brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max)
+        return efterlikna.run(args.vod_id, profile, settings, log=log, max_n=args.max, dry_run=True, **steps)
+    return efterlikna.run(args.vod_id, profile, settings, log=log,
+                          brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max, **steps)
 
 
 def cmd_repliker(args, settings: Settings) -> int:
@@ -526,8 +542,13 @@ def cmd_viral(args, settings: Settings) -> int:
 
     if args.viral_command == "vod":
         return _viral_vod(args, settings)
-    profile = _profile(settings, args.profile)
     try:
+        if args.viral_command == "monster":
+            from . import viral_analys
+
+            print(f"Wrote {viral_analys.analyse(args.vod_id, settings.work_dir, _viral_brain(settings))}")
+            return 0
+        profile = _profile(settings, args.profile)
         if args.viral_command == "collect":
             clips = viral.collect(profile)
             print(f"{len(clips)} viral {'clip' if len(clips) == 1 else 'clips'} for {profile.name}:")
@@ -576,6 +597,8 @@ def _add_viral(sub) -> None:
     v.add_argument("vod_id", help="VOD-id, samma som mappnamnet i work/")
     v.add_argument("sources", nargs="+",
                    help="mp4-fil, mapp med mp4-filer, Content Rewards-kampanjlänk eller länk till TikTok, Instagram, YouTube")
+    v = viral.add_parser("monster", help="Find patterns in the VOD's viral clips and write viral/monster.md")
+    v.add_argument("vod_id", help="VOD-id; viral vod must have fetched and transcribed the clips first")
     p.set_defaults(func=cmd_viral)
 
 
@@ -662,6 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--game", help="Spelets namn, blir en hashtag")
     p.add_argument("--max", type=int, default=5, help="högst så många klipp, flest visningar först (förval 5)")
     p.add_argument("--dry-run", action="store_true", help="Visa bara listan: ingen klippning och ingen Claude")
+    p.add_argument("--format", help="Gör klippen i ett viralt format: namnet på en mall i format/, utan .yaml")
     p.set_defaults(func=cmd_efterlikna)
 
     p = sub.add_parser("repliker", help="Prova bara Haikus roliga repliker på en VOD:s transkript")
@@ -682,12 +706,19 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-VIRAL_COMMANDS = ("collect", "link", "analyse", "skills", "vod")
+def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    return next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
+
+
+VIRAL_COMMANDS = tuple(_subcommands(_subcommands(build_parser())["viral"]))
 
 
 def _old_viral(argv: list[str]) -> list[str]:
-    """Den äldre formen `viral <VOD> <källor>` blir `viral vod <VOD> <källor>`."""
-    if argv[:1] == ["viral"] and len(argv) > 1 and argv[1] not in VIRAL_COMMANDS and not argv[1].startswith("-"):
+    """Den äldre formen `viral <VOD> <källor>` blir `viral vod <VOD> <källor>`. Bara när första ordet är ett
+    Twitch-id (bara siffror) eller en lokal VOD med en mapp i work/, så att en felstavning ger argparses
+    "invalid choice"."""
+    if (argv[:1] == ["viral"] and len(argv) > 1 and argv[1] not in VIRAL_COMMANDS and not argv[1].startswith("-")
+            and (argv[1].isdigit() or (load_settings().work_dir / argv[1]).is_dir())):
         return ["viral", "vod", *argv[1:]]
     return argv
 

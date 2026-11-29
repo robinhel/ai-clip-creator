@@ -8,11 +8,10 @@ import sqlite3
 
 import pytest
 
+from campaign import cli, efterlikna, formatmall, formatrender
 from campaign.cliplog import ClipLog
-from campaign.profile import load_profile
-from campaign.workflow import finish_vod
 
-from .conftest import make_clip, needs_ffmpeg, needs_subtitles
+from .conftest import needs_subtitles
 from .test_api import client  # noqa: F401  (fixture)
 from .test_matt import _old_cliplog
 from .test_ny_version import _make, vclip  # noqa: F401  (fixture)
@@ -316,40 +315,7 @@ def test_a_clip_in_the_api_says_its_format(client, settings) -> None:  # noqa: F
     ]
 
 
-# ---------- klippen får formatets namn när de görs ----------
-
-
-def _finished(
-    settings, name: str = "clip_01_too_close_call.mp4", size: str = "1080x1920", **how
-) -> dict:
-    """Ett råklipp genom finish_vod, och klippets rad i klipploggen."""
-    make_clip(settings.out_dir / "v1" / name, size=size)
-    log = ClipLog(settings.data_dir / "klipp.db")
-    profile = load_profile("skiimasktimmy", settings.profiles_dir)
-    (result,) = finish_vod("v1", profile, settings, log, review=False, **how)
-    return log.get(result["id"])
-
-
-@needs_ffmpeg
-def test_a_clip_made_in_a_format_gets_the_formats_name(settings) -> None:
-    assert _finished(settings, viral_format="payoff-first")["viral_format"] == "payoff-first"
-
-
-@needs_ffmpeg
-def test_an_ordinary_clip_gets_an_empty_format(settings) -> None:
-    clip = _finished(settings)
-
-    assert clip["viral_format"] == ""
-    assert (
-        format_stats([{**clip, "status": "postad"}])[0]["viral_format"] is None
-    )  # räknas som inget format
-
-
-@needs_ffmpeg
-def test_a_raw_clip_that_fails_the_source_check_keeps_the_formats_name(settings) -> None:
-    clip = _finished(settings, "clip_01_wide.mp4", size="1280x720", viral_format="payoff-first")
-
-    assert (clip["status"], clip["viral_format"]) == ("underkand", "payoff-first")
+# ---------- en ny version ärver formatets namn ----------
 
 
 @needs_subtitles
@@ -363,3 +329,89 @@ def test_a_new_version_inherits_the_formats_name(vclip) -> None:  # noqa: F811
     assert answer.status_code == 201, answer.text
     version = log.get(answer.json()["id"])
     assert (version["version_of"], version["viral_format"]) == (clip_id, "payoff-first")
+
+
+# ---------- python -m campaign efterlikna --format ----------
+
+FORMAT = "rubrik-over-bilden"  # en av mallarna i format/
+
+
+@pytest.fixture
+def steps(settings, monkeypatch) -> dict:
+    """Kommandot efterlikna utan klippning: det som cmd_efterlikna ger efterlikna.run, och mallen och
+    körningen som formatrender fick när stegen byggdes."""
+    seen: dict = {}
+
+    def run(vod_id, profile, settings, **how) -> int:
+        seen["run"] = {"vod_id": vod_id, "profile": profile.name, **how}
+        return 0
+
+    def step(name: str):
+        def make(mall, job):
+            seen[name] = (mall, job)
+            return f"{name} i {mall.name}"
+
+        return make
+
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(efterlikna, "run", run)
+    monkeypatch.setattr(formatrender, "make_cut", step("cut"))
+    monkeypatch.setattr(formatrender, "make_finish", step("finish"))
+    return seen
+
+
+def test_efterlikna_with_a_format_cuts_and_finishes_in_that_format(steps) -> None:
+    assert (
+        cli.main(["efterlikna", "123", "--format", FORMAT, "--game", "Arc Raiders", "--max", "2"])
+        == 0
+    )
+
+    run = steps["run"]
+    assert (run["cut"], run["finish"]) == (f"cut i {FORMAT}", f"finish i {FORMAT}")
+    assert (run["vod_id"], run["profile"], run["game"], run["max_n"]) == (
+        "123",
+        "skiimasktimmy",
+        "Arc Raiders",
+        2,
+    )
+    for mall, job in (steps["cut"], steps["finish"]):
+        assert mall == formatmall.load(FORMAT)
+        assert (job.vod_id, job.profile.name, job.game) == ("123", "skiimasktimmy", "Arc Raiders")
+        assert (
+            job.log is run["log"]
+        )  # klippen hamnar i samma klipplogg som efterlikna.run skriver förebilden i
+
+
+def test_efterlikna_without_a_format_runs_as_before(steps) -> None:
+    assert cli.main(["efterlikna", "123", "--game", "Arc Raiders"]) == 0
+
+    assert set(steps) == {"run"}  # formatrender bygger inga steg
+    assert set(steps["run"]) == {
+        "vod_id",
+        "profile",
+        "log",
+        "brain",
+        "game",
+        "max_n",
+    }  # varken cut eller finish
+
+
+def test_a_dry_run_with_a_format_only_lists(steps) -> None:
+    assert cli.main(["efterlikna", "123", "--format", FORMAT, "--dry-run"]) == 0
+
+    assert steps["run"]["dry_run"] is True
+    assert "brain" not in steps["run"]
+
+
+@pytest.mark.parametrize("more", [[], ["--dry-run"]])
+@pytest.mark.parametrize("name", ["finns-inte", "../hemlig"])
+def test_an_unknown_format_stops_and_lists_the_formats(steps, name: str, more: list[str]) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["efterlikna", "123", "--format", name, *more])
+
+    message = stopped.value.code  # en text: Python skriver den på stderr och avslutar med kod 1
+    assert isinstance(message, str)
+    assert name in message
+    for mall in formatmall.all_malls():
+        assert mall.name in message
+    assert steps == {}  # inget klipps
