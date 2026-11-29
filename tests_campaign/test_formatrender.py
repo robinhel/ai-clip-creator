@@ -369,6 +369,15 @@ def _light_share(video: Path, t: float, box: tuple[int, int, int, int]) -> float
     return light / ((x2 - x1 + 1) * (y2 - y1 + 1))
 
 
+def _mean(video: Path, t: float, box: tuple[int, int, int, int], look: str) -> float:
+    """Medelvärdet i rutan. Färgen mäts över en yta: kanterna på gula bokstäver får blått av videons
+    färgsampling, så enstaka pixlar säger inte vilken färg ordet har."""
+    x1, y1, x2, y2 = box
+    frame = _gray(video, t, look=look)
+    rows = [frame[y * W + x1:y * W + x2 + 1] for y in range(y1, y2 + 1)]
+    return sum(map(sum, rows)) / sum(map(len, rows))
+
+
 @needs_ffmpeg
 def test_a_hook_with_a_box_is_dark_text_in_a_white_box(black: Path, tmp_path: Path) -> None:
     def render(name: str, box: bool) -> Path:
@@ -408,10 +417,17 @@ def test_the_key_word_is_yellow_and_the_words_stand_as_without_the_colour(black:
                                    payoff_s=None, headline="", profile=_profile())
 
     coloured, plain = render("coloured.mp4", True), render("plain.mp4", False)
-    line, white = _box(coloured, 1.0, RED), _box(coloured, 1.0, BLUE)
-    assert white[0] - line[0] > 0.6 * (line[2] - line[0])  # UNBELIEVABLE är gult, bara SHOT är vitt
-    assert white[2] == pytest.approx(line[2], abs=3)
-    assert _box(plain, 1.0, BLUE) == pytest.approx(_box(plain, 1.0, RED), abs=3)  # utan färg är hela raden vit
+    line = x1, y1, x2, y2 = _box(coloured, 1.0, RED)
+    width = x2 - x1
+    first, last = (x1, y1, x1 + int(0.65 * width), y2), (x2 - int(0.2 * width), y1, x2, y2)  # i vart sitt ord
+
+    def blue(video: Path, box: tuple[int, int, int, int]) -> float:
+        """Så mycket blått ytan har mot rött: nära 1 för vitt och nära 0 för gult."""
+        return _mean(video, 1.0, box, BLUE) / _mean(video, 1.0, box, RED)
+
+    assert blue(coloured, first) < 0.3  # UNBELIEVABLE är gult
+    assert blue(coloured, last) > 0.8  # SHOT är vitt
+    assert blue(plain, first) > 0.8  # utan färg är hela raden vit
     assert line == pytest.approx(_box(plain, 1.0, RED), abs=10)  # samma plats och bredd som utan färg
 
 
