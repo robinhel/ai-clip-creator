@@ -28,11 +28,13 @@ hook:
   position: middle
   max_words: 20
   style: sans
+  box: false
 captions:
   words_per_chunk: 0
   position: bottom
   caps: false
   size_px: 0
+  highlight: false
 zoom:
   on_payoff: false
   scale: 1.0

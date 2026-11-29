@@ -1,5 +1,5 @@
 {
- "about": "Siffror ur measure.py (campaign/vendor/reverse_video) för de största klippen på sex publika kampanjsidor på Content Rewards och blizzard_nordics, hämtade 2026-11-29. Videorna är raderade. format säger vilken mall klippet hör till; null betyder att klippet inte passar någon mall, se note. corrected listar fälten som är rättade för hand efter bildrutorna. layout och cold_open är sedda i bildrutorna. views_per_day och outlier saknas, eftersom sidan inte ger klippens datum. Mallarna byggs med campaign.formatmall.from_measures av klippen i varje format, med flest visningar först.",
+ "about": "Siffror ur measure.py (campaign/vendor/reverse_video) för de största klippen på sex publika kampanjsidor på Content Rewards och blizzard_nordics, hämtade 2026-11-29. Videorna är raderade. format säger vilken mall klippet hör till; null betyder att klippet inte passar någon mall, se note. corrected listar fälten som är rättade för hand efter bildrutorna. layout, cold_open, hook_box (en ruta bakom rubriken), hook_style och caption_highlight (ett färgat nyckelord i undertexten) är sedda i bildrutorna, och null där klippet saknar delen eller inte hör till en mall. views_per_day och outlier saknas, eftersom sidan inte ger klippens datum. Mallarna byggs med campaign.formatmall.from_measures av klippen i varje format, med flest visningar först.",
  "clips": [
   {
    "format": null,
@@ -26,7 +26,10 @@
     "caption_hold_s": 0.46,
     "punch_zoom": null,
     "layout": null,
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": null,
+    "hook_style": null,
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Liggande, oredigerat streamklipp på X. Inget stående format."
@@ -56,7 +59,10 @@
     "caption_hold_s": null,
     "punch_zoom": null,
     "layout": null,
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": null,
+    "hook_style": null,
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Liggande, oredigerat streamklipp på X. Inget stående format."
@@ -86,7 +92,10 @@
     "caption_hold_s": 43.17,
     "punch_zoom": null,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": true,
+    "hook_style": "sans",
+    "caption_highlight": null
    },
    "corrected": [
     "hook_position",
@@ -120,7 +129,10 @@
     "caption_hold_s": 8.73,
     "punch_zoom": null,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": false,
+    "hook_style": "sans",
+    "caption_highlight": null
    },
    "corrected": [
     "hook_position",
@@ -154,7 +166,10 @@
     "caption_hold_s": 1.37,
     "punch_zoom": 1.3,
     "layout": null,
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": null,
+    "hook_style": null,
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Kvadratiskt klipp med berättarröst och hela meningar som text. Inget streamklipp."
@@ -184,7 +199,10 @@
     "caption_hold_s": 16.73,
     "punch_zoom": null,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": null,
+    "hook_style": null,
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Topplista med fem klipp och en lista som fylls på. Kontraktet kan inte beskriva den."
@@ -214,7 +232,10 @@
     "caption_hold_s": 22.37,
     "punch_zoom": null,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": true,
+    "hook_style": "sans",
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Rubriken i vit ruta står kvar hela klippet."
@@ -244,7 +265,10 @@
     "caption_hold_s": 0.35,
     "punch_zoom": null,
     "layout": "center",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": null,
+    "hook_style": null,
+    "caption_highlight": false
    },
    "corrected": [
     "hook_position",
@@ -278,7 +302,10 @@
     "caption_hold_s": 33.43,
     "punch_zoom": null,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": true,
+    "hook_style": "sans",
+    "caption_highlight": null
    },
    "corrected": [
     "hook_position",
@@ -312,7 +339,10 @@
     "caption_hold_s": 27.17,
     "punch_zoom": null,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": false,
+    "hook_style": "sans",
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Texten på bilden står kvar hela klippet."
@@ -342,7 +372,10 @@
     "caption_hold_s": 0.5,
     "punch_zoom": 1.43,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": true,
+    "hook_style": "serif",
+    "caption_highlight": true
    },
    "corrected": [
     "caption_caps",
@@ -381,7 +414,10 @@
     "caption_hold_s": 0.58,
     "punch_zoom": null,
     "layout": "stacked",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": null,
+    "hook_style": null,
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Delad bild med en rubrik som står kvar och ingen undertext. Bara ett klipp."
@@ -411,7 +447,10 @@
     "caption_hold_s": 0.47,
     "punch_zoom": null,
     "layout": "stacked",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": true,
+    "hook_style": "sans",
+    "caption_highlight": false
    },
    "corrected": [
     "caption_size_px",
@@ -445,7 +484,10 @@
     "caption_hold_s": 18.17,
     "punch_zoom": null,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": false,
+    "hook_style": "sans",
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Texten på bilden står kvar hela klippet."
@@ -475,7 +517,10 @@
     "caption_hold_s": 0.77,
     "punch_zoom": null,
     "layout": "stacked",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": true,
+    "hook_style": "sans",
+    "caption_highlight": true
    },
    "corrected": [
     "hook_position",
@@ -509,7 +554,10 @@
     "caption_hold_s": 0.77,
     "punch_zoom": null,
     "layout": "stacked",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": null,
+    "hook_style": null,
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Delad bild utan text, 96 s. Bara ett klipp."
@@ -539,7 +587,10 @@
     "caption_hold_s": 0.75,
     "punch_zoom": null,
     "layout": "stacked",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": false,
+    "hook_style": "sans",
+    "caption_highlight": true
    },
    "corrected": [
     "caption_caps",
@@ -578,7 +629,10 @@
     "caption_hold_s": 0.32,
     "punch_zoom": null,
     "layout": "center",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": true,
+    "hook_style": "sans",
+    "caption_highlight": false
    },
    "corrected": [
     "hook_seconds",
@@ -611,7 +665,10 @@
     "caption_hold_s": 0.5,
     "punch_zoom": null,
     "layout": "zoom",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": false,
+    "hook_style": "sans",
+    "caption_highlight": true
    },
    "corrected": [
     "caption_caps",
@@ -650,7 +707,10 @@
     "caption_hold_s": 1.85,
     "punch_zoom": null,
     "layout": "center",
-    "cold_open": false
+    "cold_open": false,
+    "hook_box": null,
+    "hook_style": null,
+    "caption_highlight": null
    },
    "corrected": [],
    "note": "Eget format: rubrik uppe i 3 s och inget tal. Bara ett klipp."
