@@ -251,6 +251,16 @@ def test_from_measures_does_not_guess_a_title_without_the_hold_time() -> None:
     assert mall.hook["seconds"] == 0
 
 
+def test_from_measures_when_the_clips_disagree_evenly_the_first_clip_decides() -> None:
+    """Klippen ges med flest visningar först. Vid lika följer mallen det första klippet."""
+    measures = [_measure(caption_words=1.0, caption_position="middle", caption_caps=True),
+                _measure(caption_words=1.0, caption_position="bottom", caption_caps=False)]
+    captions = formatmall.from_measures("a", measures, []).captions
+    assert (captions["position"], captions["caps"]) == ("middle", True)
+    captions = formatmall.from_measures("a", measures[::-1], []).captions
+    assert (captions["position"], captions["caps"]) == ("bottom", False)
+
+
 def test_from_measures_no_captions_when_most_clips_lack_them() -> None:
     measures = [_measure(caption_words=3.0, caption_position="bottom"), _measure(), _measure()]
     assert formatmall.from_measures("a", measures, []).captions["words_per_chunk"] == 0
