@@ -21,6 +21,7 @@ FORMAT = "rubrik-over-bilden"  # en av mallarna i format/
 MADE = [{"id": 1, "file": "clip_01_a.mp4", "problems": []},
         {"id": 2, "file": "clip_02_b.mp4", "problems": ["The caption lacks the hashtag."]},
         {"file": "clip_03_c.mp4", "skipped": "already in the clip log"}]
+RUNNING = {"vod_id": VOD, "format": FORMAT, "state": "running", "made": 0, "uncut": 0, "error": None}
 
 
 @pytest.fixture
@@ -82,7 +83,7 @@ def test_start_runs_efterlikna_in_the_format_as_a_background_job(client, steps) 
     response = start(client)
     assert response.status_code == 202 and response.json()["running"] is True
     # appen visar det nya jobbet direkt, inte det förra tills nästa GET
-    assert response.json()["efterlikna"] == {"vod_id": VOD, "format": FORMAT, "state": "running", "made": 0, "uncut": 0}
+    assert response.json()["efterlikna"] == RUNNING
 
     run = steps.run
     assert (run["vod_id"], run["profile"], run["max_n"], run["cut"]) == (VOD, "skiimasktimmy", 5, "cut")
@@ -99,11 +100,11 @@ def test_the_status_says_running_and_then_done_with_made_and_uncut(client, steps
 
     during = steps.during
     assert during["running"] is True
-    assert during["efterlikna"] == {"vod_id": VOD, "format": FORMAT, "state": "running", "made": 0, "uncut": 0}
+    assert during["efterlikna"] == RUNNING
     after = client.get(f"{BASE}/taste").json()
     assert (after["running"], after["error"]) == (False, None)
     # två av tre råklipp blev klipp i klipploggen, och ett val gick inte att skära
-    assert after["efterlikna"] == {"vod_id": VOD, "format": FORMAT, "state": "done", "made": 2, "uncut": 1}
+    assert after["efterlikna"] == {**RUNNING, "state": "done", "made": 2, "uncut": 1}
 
 
 def test_max_clips_is_passed_on_and_must_be_at_least_one(client, steps) -> None:  # noqa: F811
@@ -160,8 +161,9 @@ def test_a_job_that_stops_is_an_error_and_not_left_running(client, steps, stop) 
     steps.stop = stop
     assert start(client).status_code == 202
     after = client.get(f"{BASE}/taste").json()
-    assert after["running"] is False and str(stop) in after["error"]
-    assert after["efterlikna"] == {"vod_id": VOD, "format": FORMAT, "state": "error", "made": 0, "uncut": 0}
+    # felet står på efterlikna-jobbet, inte som smakjobbets fel: appen visar det under knappen det hör till
+    assert (after["running"], after["error"]) == (False, None)
+    assert after["efterlikna"] == {**RUNNING, "state": "error", "error": str(stop)}
     assert start(client, max=1).status_code == 202  # ett nytt jobb får starta efter felet
 
 

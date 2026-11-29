@@ -34,7 +34,7 @@ log = logging.getLogger(__name__)
 JOBS: dict[str, dict] = {}  # kampanjens namn -> {"running": bool, "error": str | None}
 _jobs_lock = threading.Lock()
 IDLE = {"running": False, "error": None}
-# kampanjens namn -> det senaste efterlikna-jobbet: vod_id, format, state (running | done | error), made och uncut
+# kampanjens namn -> det senaste efterlikna-jobbet: vod_id, format, state (running | done | error), made, uncut, error
 EFTERLIKNA: dict[str, dict] = {}
 
 
@@ -173,7 +173,8 @@ def _vod_problem(vod_id: str, settings: Settings) -> str | None:
 
 
 def _efterlikna(status: dict, job, run: Callable[[Callable], object], finish: Callable[[str], list[dict]]) -> None:
-    """Kör efterlikna och skriv hur det gick i status. run får finish-steget, som också räknar klippen."""
+    """Kör efterlikna och skriv hur det gick i status. run får finish-steget, som också räknar klippen.
+    Felet stannar i status: appen visar det under efterlikna, inte som smakjobbets fel."""
 
     def counted(subdir: str) -> list[dict]:
         results = finish(subdir)
@@ -183,12 +184,11 @@ def _efterlikna(status: dict, job, run: Callable[[Callable], object], finish: Ca
     try:
         run(counted)
         status["state"] = "done"
-    except SystemExit as stop:  # efterlikna stannar så, med en text, till exempel när VOD:en saknas
-        raise RuntimeError(str(stop.code)) from None
+    except (Exception, SystemExit) as error:  # SystemExit: så stannar efterlikna, med en text (VOD:en saknas)
+        log.warning("Efterlikna for VOD %s failed (%s)", status["vod_id"], type(error).__name__)
+        status.update(state="error", error=str(error) or type(error).__name__)
     finally:
         status["uncut"] = job.uncut
-        if status["state"] != "done":
-            status["state"] = "error"
 
 
 @router.get("/profiles/{profile_id}/formats", summary="The viral formats, and whether the campaign allows each one")
@@ -220,7 +220,7 @@ def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
     job = formatrender.Run(body.vod_id, profile, settings, clips)
     cut, finish = formatrender.make_cut(mall, job), formatrender.make_finish(mall, job)
     brain = Brain(settings, budget_from_settings(settings))  # utan nyckel blir en replik ur transkriptet titeln
-    status = {"vod_id": body.vod_id, "format": mall.name, "state": "running", "made": 0, "uncut": 0}
+    status = {"vod_id": body.vod_id, "format": mall.name, "state": "running", "made": 0, "uncut": 0, "error": None}
 
     def run(counted: Callable) -> object:
         return efterlikna.run(body.vod_id, profile, settings, log=clips, brain=brain, max_n=body.max,
