@@ -197,12 +197,12 @@ def test_from_measures_captions_follow_the_clips_with_captions() -> None:
     assert captions == {"words_per_chunk": 3, "position": "bottom", "caps": True, "size_px": 58}
 
 
-def test_from_measures_no_captions_when_fewer_than_half_the_clips_have_them() -> None:
+def test_from_measures_no_captions_when_most_clips_lack_them() -> None:
     measures = [_measure(caption_words=3.0, caption_position="bottom"), _measure(), _measure()]
     assert formatmall.from_measures("a", measures, []).captions["words_per_chunk"] == 0
 
 
-def test_from_measures_zoom_needs_a_punch_in_in_at_least_half_the_clips() -> None:
+def test_from_measures_zoom_needs_a_punch_in_in_most_clips() -> None:
     often = [_measure(punch_zoom=1.3), _measure(punch_zoom=1.1), _measure(punch_zoom=1.2), _measure()]
     seldom = [_measure(punch_zoom=1.3), _measure(), _measure()]
     assert formatmall.from_measures("a", often, []).zoom == {"on_payoff": True, "scale": 1.2}
@@ -254,7 +254,7 @@ def test_pick_keeps_the_contract_fields_and_the_extra_numbers() -> None:
         "length_s": 23.4, "first_cut_s": 2.1, "cuts_per_min": 17.9, "caption_words": 3.0,
         "caption_position": "bottom", "hook_text": True, "has_face": False, "words_per_min": 141,
         "hook_seconds": 23.4, "hook_words": 6, "hook_position": "top",
-        "caption_caps": True, "caption_size_px": 57, "punch_zoom": 1.2,
+        "caption_caps": True, "caption_size_px": 79, "punch_zoom": 1.2,  # 57 px versalhöjd / 0,72
     }
 
 
