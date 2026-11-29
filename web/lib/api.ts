@@ -13,6 +13,7 @@ import type {
   CampaignStatus,
   CaptionWord,
   ClipAccounts,
+  FormatStats,
   ClipVariant,
   VersionCreate,
   UploadOptions,
@@ -271,6 +272,9 @@ export const api = {
         }),
     },
     summary: () => apiFetch<CampaignSummary>("/campaign/summary"),
+    /** Siffrorna per viralt format. profile: bara den kampanjens klipp. */
+    viralFormats: (profile?: string) =>
+      apiFetch<FormatStats[]>(`/campaign/viral-formats${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`),
     scout: {
       status: () => apiFetch<ScoutStatus>("/campaign/scout"),
       refresh: () => apiFetch<unknown>("/campaign/scout/refresh", { method: "POST" }),

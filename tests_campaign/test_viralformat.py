@@ -1,0 +1,365 @@
+"""Virala format i klipploggen: varje klipp kan ha namnet på formatmallen det gjordes i (viral_format), och
+Statistik visar per format hur många klipp som är postade, visningarna, andelen som når 2 000 och engagemanget.
+Kampanjens format (format: clutch, funny) är en annan sak och står kvar som förut."""
+
+from __future__ import annotations
+
+import sqlite3
+
+import pytest
+
+from campaign.cliplog import ClipLog
+from campaign.profile import load_profile
+from campaign.workflow import finish_vod
+
+from .conftest import make_clip, needs_ffmpeg, needs_subtitles
+from .test_api import client  # noqa: F401  (fixture)
+from .test_matt import _old_cliplog
+from .test_ny_version import _make, vclip  # noqa: F401  (fixture)
+
+TIKTOK = "https://www.tiktok.com/@me/video/{n}"
+
+
+def format_stats(clips: list[dict], **limits) -> list[dict]:
+    # Hämtas här som i test_matt: campaign.metrics går inte att importera först av alla (cirkel via schedule).
+    from campaign.metrics import format_stats as stats
+
+    return stats(clips, **limits)
+
+
+def _add(
+    log: ClipLog, viral_format: str | None = None, profile: str = "skiimasktimmy", **fields
+) -> int:
+    return log.add(
+        vod_id="123",
+        profile=profile,
+        file="",
+        title="No way",
+        caption="x",
+        status="godkand",
+        viral_format=viral_format,
+        **fields,
+    )
+
+
+def _post(log: ClipLog, clip_id: int, n: int = 1, **stats) -> None:
+    """Ett inlägg på klippet. Klippets siffror räknas fram ur inläggen."""
+    post_id = log.add_post(
+        clip_id, "tiktok", TIKTOK.format(n=f"{clip_id}{n}"), account=f"konto-{n}"
+    )
+    if stats:
+        log.update_post(post_id, **stats)
+
+
+def _clip(viral_format: str | None, views: int | None, status: str = "postad", **stats) -> dict:
+    """Ett klipp som format_stats ser det: en rad ur ClipLog.list()."""
+    return {
+        "viral_format": viral_format,
+        "status": status,
+        "views": views,
+        "likes": None,
+        "comments": None,
+        "shares": None,
+        **stats,
+    }
+
+
+def _by_name(stats: list[dict]) -> dict:
+    return {row["viral_format"]: row for row in stats}
+
+
+# ---------- kolumnen ----------
+
+
+def test_an_old_cliplog_gets_the_column_and_keeps_every_row(tmp_path) -> None:
+    for version in (2, 3):
+        path = tmp_path / f"klipp{version}.db"
+        _old_cliplog(path, version)
+        with sqlite3.connect(path) as db:
+            old = db.execute("SELECT * FROM clips ORDER BY id").fetchall()
+            columns = [row[1] for row in db.execute("PRAGMA table_info(clips)")]
+        assert "viral_format" not in columns
+
+        log = ClipLog(path)
+
+        with sqlite3.connect(path) as db:
+            assert (
+                db.execute(f"SELECT {', '.join(columns)} FROM clips ORDER BY id").fetchall() == old
+            )  # noqa: S608
+            assert db.execute("SELECT viral_format FROM clips").fetchall() == [(None,), (None,)]
+        assert [clip["viral_format"] for clip in log.list()] == [None, None]
+        ClipLog(path)  # en gång till: inget ändras och inget fel
+        assert (
+            _by_name(format_stats(log.list()))[None]["posted"] == 2
+        )  # gamla klipp räknas som inget format
+
+
+def test_the_format_is_saved_with_a_new_clip_and_is_not_the_campaign_format(settings) -> None:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    with_both = _add(log, "payoff-forst", clip_format="funny")
+    without = _add(log, clip_format="clutch")
+
+    assert (log.get(with_both)["viral_format"], log.get(with_both)["format"]) == (
+        "payoff-forst",
+        "funny",
+    )
+    assert (log.get(without)["viral_format"], log.get(without)["format"]) == (None, "clutch")
+
+
+# ---------- siffrorna per format ----------
+
+
+def test_median_average_and_share_per_format_with_2000_as_reached() -> None:
+    clips = [
+        _clip("payoff-forst", 500),
+        _clip("payoff-forst", 3000),
+        _clip("payoff-forst", 10000),
+        # Jämnt antal: medianen är mitt emellan de två i mitten. 2 000 når gränsen, 1 999 gör det inte.
+        _clip("fraga-hook", 9001),
+        _clip("fraga-hook", 100),
+        _clip("fraga-hook", 2000),
+        _clip("fraga-hook", 1999),
+    ]
+
+    stats = _by_name(format_stats(clips))
+
+    assert stats["payoff-forst"] == {
+        "viral_format": "payoff-forst",
+        "posted": 3,
+        "with_views": 3,
+        "median_views": 3000,
+        "avg_views": 4500,
+        "reached": 2,
+        "reached_pct": pytest.approx(66.67, abs=0.01),
+        "engagement": 0.0,
+    }
+    fraga = stats["fraga-hook"]
+    assert (fraga["posted"], fraga["median_views"], fraga["avg_views"]) == (4, 1999.5, 3275)
+    assert (fraga["reached"], fraga["reached_pct"]) == (2, 50.0)
+
+
+def test_another_limit_than_2000_can_be_asked_for() -> None:
+    clips = [_clip("payoff-forst", 500), _clip("payoff-forst", 3000), _clip("payoff-forst", 10000)]
+
+    assert format_stats(clips, min_views=500)[0]["reached"] == 3
+    assert format_stats(clips, min_views=3001)[0]["reached"] == 1
+
+
+def test_clips_without_a_format_are_one_group_and_names_are_trimmed() -> None:
+    clips = [
+        _clip(None, 100),
+        _clip("", 300),
+        _clip("   ", 500),
+        _clip(" payoff-forst ", 700),
+        _clip("payoff-forst", 900),
+    ]
+
+    stats = _by_name(format_stats(clips))
+
+    assert set(stats) == {None, "payoff-forst"}
+    assert (stats[None]["posted"], stats[None]["median_views"]) == (3, 300)
+    assert (stats["payoff-forst"]["posted"], stats["payoff-forst"]["median_views"]) == (2, 800)
+
+
+def test_only_posted_clips_count() -> None:
+    clips = [
+        _clip("payoff-forst", 5000, status=status)
+        for status in ("renderad", "underkand", "godkand", "nekad", "postad_utan_lank")
+    ]
+    assert format_stats(clips) == []
+
+    posted = [
+        _clip("payoff-forst", 5000, status=status)
+        for status in ("postad", "inskickad", "analytics_inskickad", "betald")
+    ]
+    assert format_stats(clips + posted)[0]["posted"] == 4
+
+
+def test_a_posted_clip_without_views_counts_as_posted_but_not_in_the_numbers() -> None:
+    clips = [
+        _clip("payoff-forst", None),
+        _clip("payoff-forst", 4000),
+        _clip("payoff-forst", 0),
+        _clip("ny-mall", None),
+    ]
+
+    stats = _by_name(format_stats(clips))
+
+    # 0 visningar är ett känt tal, None är okänt.
+    assert stats["payoff-forst"] == {
+        "viral_format": "payoff-forst",
+        "posted": 3,
+        "with_views": 2,
+        "median_views": 2000,
+        "avg_views": 2000,
+        "reached": 1,
+        "reached_pct": 50.0,
+        "engagement": 0.0,
+    }
+    assert stats["ny-mall"] == {
+        "viral_format": "ny-mall",
+        "posted": 1,
+        "with_views": 0,
+        "median_views": None,
+        "avg_views": None,
+        "reached": 0,
+        "reached_pct": None,
+        "engagement": None,
+    }
+
+
+def test_engagement_is_all_reactions_over_all_views_in_the_format() -> None:
+    clips = [
+        _clip("payoff-forst", 100, likes=50),  # 50 % för sig
+        _clip("payoff-forst", 9900, likes=50, comments=30, shares=20),  # cirka 1 % för sig
+        _clip("payoff-forst", None, likes=7),  # utan visningar: räknas inte
+        _clip("noll", 0, likes=3),
+    ]
+
+    stats = _by_name(format_stats(clips))
+
+    assert stats["payoff-forst"]["engagement"] == pytest.approx(
+        1.5
+    )  # 150 av 10 000, inte snittet av 50 och 1
+    assert stats["noll"]["engagement"] is None  # inga visningar att dela med
+
+
+def test_the_best_format_comes_first_and_no_format_last() -> None:
+    clips = [
+        _clip(None, 90000),
+        _clip("svag", 300),
+        _clip("ny-mall", None),
+        _clip("stark", 8000),
+        _clip("alfa", 300),
+    ]
+
+    assert [row["viral_format"] for row in format_stats(clips)] == [
+        "stark",
+        "alfa",
+        "svag",
+        "ny-mall",
+        None,
+    ]
+
+
+# ---------- genom klipploggen och API:t ----------
+
+
+def test_the_api_gives_the_numbers_per_format_from_the_posts(client, settings) -> None:  # noqa: F811
+    log = ClipLog(settings.data_dir / "klipp.db")
+    two_posts = _add(log, "payoff-forst")
+    _post(log, two_posts, 1, views=1500, likes=30)
+    _post(
+        log, two_posts, 2, views=1000, likes=10, comments=5, shares=5
+    )  # klippet: 2 500 visningar, 50 reaktioner
+    low = _add(log, "payoff-forst")
+    _post(log, low, views=500)
+    _add(log, "payoff-forst")  # godkänt men inte postat
+    plain = _add(log)
+    _post(log, plain, views=7000, likes=70)
+
+    stats = client.get("/campaign/viral-formats").json()
+
+    assert stats == [
+        {
+            "viral_format": "payoff-forst",
+            "posted": 2,
+            "with_views": 2,
+            "median_views": 1500,
+            "avg_views": 1500,
+            "reached": 1,
+            "reached_pct": 50.0,
+            "engagement": pytest.approx(100 * 50 / 3000),
+        },
+        {
+            "viral_format": None,
+            "posted": 1,
+            "with_views": 1,
+            "median_views": 7000,
+            "avg_views": 7000,
+            "reached": 1,
+            "reached_pct": 100.0,
+            "engagement": 1.0,
+        },
+    ]
+
+
+def test_the_api_can_show_one_campaign(client, settings) -> None:  # noqa: F811
+    log = ClipLog(settings.data_dir / "klipp.db")
+    _post(log, _add(log, "payoff-forst"), views=3000)
+    _post(log, _add(log, "payoff-forst", profile="annan"), views=100)
+    _post(log, _add(log, "fraga-hook", profile="annan"), views=200)
+
+    timmy = client.get("/campaign/viral-formats", params={"profile": "skiimasktimmy"}).json()
+    other = client.get("/campaign/viral-formats", params={"profile": "annan"}).json()
+
+    assert [(row["viral_format"], row["posted"], row["median_views"]) for row in timmy] == [
+        ("payoff-forst", 1, 3000)
+    ]
+    assert [(row["viral_format"], row["median_views"]) for row in other] == [
+        ("fraga-hook", 200),
+        ("payoff-forst", 100),
+    ]
+    assert (
+        client.get("/campaign/viral-formats").json()[0]["posted"] == 2
+    )  # utan val: alla kampanjer
+
+
+def test_a_clip_in_the_api_says_its_format(client, settings) -> None:  # noqa: F811
+    log = ClipLog(settings.data_dir / "klipp.db")
+    _add(log, "payoff-forst")
+    _add(log)
+
+    assert [clip["viral_format"] for clip in client.get("/campaign/clips").json()] == [
+        "payoff-forst",
+        None,
+    ]
+
+
+# ---------- klippen får formatets namn när de görs ----------
+
+
+def _finished(
+    settings, name: str = "clip_01_too_close_call.mp4", size: str = "1080x1920", **how
+) -> dict:
+    """Ett råklipp genom finish_vod, och klippets rad i klipploggen."""
+    make_clip(settings.out_dir / "v1" / name, size=size)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    (result,) = finish_vod("v1", profile, settings, log, review=False, **how)
+    return log.get(result["id"])
+
+
+@needs_ffmpeg
+def test_a_clip_made_in_a_format_gets_the_formats_name(settings) -> None:
+    assert _finished(settings, viral_format="payoff-first")["viral_format"] == "payoff-first"
+
+
+@needs_ffmpeg
+def test_an_ordinary_clip_gets_an_empty_format(settings) -> None:
+    clip = _finished(settings)
+
+    assert clip["viral_format"] == ""
+    assert (
+        format_stats([{**clip, "status": "postad"}])[0]["viral_format"] is None
+    )  # räknas som inget format
+
+
+@needs_ffmpeg
+def test_a_raw_clip_that_fails_the_source_check_keeps_the_formats_name(settings) -> None:
+    clip = _finished(settings, "clip_01_wide.mp4", size="1280x720", viral_format="payoff-first")
+
+    assert (clip["status"], clip["viral_format"]) == ("underkand", "payoff-first")
+
+
+@needs_subtitles
+def test_a_new_version_inherits_the_formats_name(vclip) -> None:  # noqa: F811
+    api_client, log, clip_id = vclip
+    with sqlite3.connect(log.db_path) as db:  # originalet gjordes i ett format
+        db.execute("UPDATE clips SET viral_format = 'payoff-first' WHERE id = ?", (clip_id,))
+
+    answer = _make(api_client, clip_id, start_cut_s=1.2)
+
+    assert answer.status_code == 201, answer.text
+    version = log.get(answer.json()["id"])
+    assert (version["version_of"], version["viral_format"]) == (clip_id, "payoff-first")
