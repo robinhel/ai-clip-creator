@@ -198,28 +198,37 @@ def test_from_measures_captions_follow_the_clips_with_captions() -> None:
 
 
 def test_from_measures_a_title_that_stays_on_screen_is_the_hook_and_not_captions() -> None:
-    """measure.py läser en rubrik som står still i bild som undertext med många ord per bit (16 och 13 ord i
-    Jasons TikTok-klipp). Undertext som följer talet har 1 till 5 ord per bit."""
+    """measure.py läser en rubrik som står still i bild som undertext som hålls länge (43, 22 och 9 sekunder i
+    de mätta TikTok-klippen). Undertext som följer talet hålls 0,3 till 2 sekunder."""
     measures = [
-        _measure(length_s=43.2, caption_words=16.0, caption_position="top", caption_caps=False, caption_size_px=38),
-        _measure(length_s=20.4, caption_words=13.0, caption_position="top", caption_caps=False, caption_size_px=36),
+        _measure(length_s=43.2, caption_words=16.0, caption_hold_s=43.2, caption_position="top", caption_size_px=38),
+        _measure(length_s=22.4, caption_words=6.0, caption_hold_s=22.4, caption_position="top", caption_size_px=40),
+        _measure(length_s=20.4, caption_words=13.0, caption_hold_s=8.7, caption_position="bottom", caption_size_px=36),
     ]
     mall = formatmall.from_measures("a", measures, [])
     assert mall.captions["words_per_chunk"] == 0
-    assert mall.hook == {"seconds": 31.8, "position": "top", "max_words": 16, "style": "sans"}  # hela klippet
+    assert mall.hook == {"seconds": 22.4, "position": "top", "max_words": 16, "style": "sans"}
 
 
 def test_from_measures_a_title_goes_before_other_text_in_the_first_seconds() -> None:
     """En skylt i bilden kan läsas som egen text i början. Rubriken som står still är klippets hook."""
-    measures = [_measure(length_s=20.0, caption_words=13.0, caption_position="bottom", hook_text=True,
-                         hook_seconds=0.5, hook_words=3, hook_position="top")]
+    measures = [_measure(length_s=20.0, caption_words=13.0, caption_hold_s=8.7, caption_position="bottom",
+                         hook_text=True, hook_seconds=0.5, hook_words=3, hook_position="top")]
     assert formatmall.from_measures("a", measures, []).hook == {
-        "seconds": 20.0, "position": "middle", "max_words": 13, "style": "sans"}
+        "seconds": 8.7, "position": "middle", "max_words": 13, "style": "sans"}
 
 
-def test_from_measures_seven_words_per_chunk_is_still_captions() -> None:
-    mall = formatmall.from_measures("a", [_measure(caption_words=7.0, caption_position="bottom")], [])
-    assert mall.captions["words_per_chunk"] == 7
+def test_from_measures_long_sentences_that_follow_the_speech_are_still_captions() -> None:
+    """Hela meningar som undertext har många ord per bit men byts ofta (1,4 sekunder i det mätta klippet)."""
+    measures = [_measure(caption_words=9.0, caption_hold_s=1.37, caption_position="bottom")]
+    mall = formatmall.from_measures("a", measures, [])
+    assert mall.captions["words_per_chunk"] == 9
+    assert mall.hook["seconds"] == 0
+
+
+def test_from_measures_does_not_guess_a_title_without_the_hold_time() -> None:
+    mall = formatmall.from_measures("a", [_measure(caption_words=16.0, caption_position="top")], [])
+    assert mall.captions["words_per_chunk"] == 16
     assert mall.hook["seconds"] == 0
 
 

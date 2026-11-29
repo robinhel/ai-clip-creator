@@ -34,7 +34,7 @@ NAME = re.compile(r"[a-z0-9_-]+")
 MISSING = object()
 
 COLD_OPEN_S = 3.0  # ett typiskt första klipp före detta är en cold open
-TITLE_WORDS = 8  # så många ord per bit är en rubrik som står still, inte undertext som följer talet
+TITLE_HOLD_S = 5.0  # text som hålls så här länge är en rubrik som står still, inte undertext som följer talet
 APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
 APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
 NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans"}
@@ -184,12 +184,12 @@ def _layout(measures: list[dict]) -> str:
 
 
 def _title_as_hook(measure: dict) -> dict:
-    """measure.py läser en rubrik som står still i bild som undertext med många ord per bit. Här blir den
-    klippets hook, som syns hela klippet, och klippet har ingen undertext."""
-    words = measure.get("caption_words")
-    if words is None or words < TITLE_WORDS:
+    """measure.py läser en rubrik som står still i bild som undertext som hålls länge (caption_hold_s). Här blir
+    den klippets hook, och klippet har ingen undertext. Utan caption_hold_s ändras inget."""
+    hold = measure.get("caption_hold_s")
+    if hold is None or hold < TITLE_HOLD_S:
         return measure
-    title = {"hook_text": True, "hook_seconds": measure.get("length_s"), "hook_words": round(words),
+    title = {"hook_text": True, "hook_seconds": hold, "hook_words": round(measure.get("caption_words") or 0),
              "hook_position": measure.get("caption_position")}
     return measure | title | {"caption_words": None, "caption_position": None}
 
@@ -237,9 +237,10 @@ def _zoom(measures: list[dict]) -> dict:
 def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     """En mall ur mätningarna av klippen i ett format. measures har fälten från campaign.formatprov.pick.
     Fälten efter de åtta första (hook_seconds, hook_words, hook_position, caption_caps, caption_size_px) får
-    saknas, liksom punch_zoom (zoomens skala i klipp som zoomar in) och layout (bildläget, sett i bildrutorna).
-    En del finns i mallen när fler än hälften av klippen har den. Undertext med minst TITLE_WORDS ord per bit
-    räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från."""
+    saknas. Det får också tre fält som pick inte ger än: caption_hold_s (hold_median_s i measures.json),
+    punch_zoom (zoomens skala i klipp som zoomar in) och layout (bildläget, sett i bildrutorna).
+    En del finns i mallen när fler än hälften av klippen har den. Undertext som hålls minst TITLE_HOLD_S
+    sekunder räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från."""
     _path(name, REPO)  # samma krav på namnet som när mallen sparas
     if not measures:
         raise ValueError("En mall behöver minst ett mätt klipp.")
