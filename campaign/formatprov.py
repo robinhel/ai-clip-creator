@@ -54,17 +54,35 @@ def _has_face(faces: dict | None) -> bool | None:
     return None if faces is None else faces.get("on_screen_pct", 0) >= 10
 
 
+def _centre(event: dict) -> float:
+    return (event["box"]["y0"] + event["box"]["y1"]) / 2
+
+
+def _rows(events: list[dict]) -> list[list[dict]]:
+    """Texterna rad för rad uppifrån. OCR läser ibland samma rad på två sätt (WAIT FOR IT, WAITFOR IT):
+    texter vars mitt skiljer mindre än halva texthöjden är samma rad."""
+    rows: list[list[dict]] = []
+    for event in sorted(events, key=_centre):
+        height = event["box"]["y1"] - event["box"]["y0"]
+        if rows and _centre(event) - _centre(rows[-1][0]) < height / 2:
+            rows[-1].append(event)
+        else:
+            rows.append([event])
+    return rows
+
+
 def _own_hook(events: list[dict]) -> dict:
-    """Hooken som egen text: det som inte är undertext och börjar före 3 s. Flera rader räknas ihop.
+    """Hooken som egen text: det som inte är undertext och börjar före 3 s. Raderna räknas ihop, och en
+    rad som är läst flera gånger räknas en gång, med läsningen som har flest ord (OCR tappar mellanslag).
     En hook som ligger i undertextens band går inte att skilja från undertexten och syns inte här."""
     own = [e for e in events if e.get("kind") in OWN_KINDS and e.get("start", HOOK_S) < HOOK_S]
     if not own:
         return {"hook_seconds": None, "hook_position": None, "hook_words": None}
-    centres = [(e["box"]["y0"] + e["box"]["y1"]) / 2 * 100 for e in own if e.get("box")]
+    rows = _rows(own)
     return {
         "hook_seconds": round(max(e["end"] for e in own) - min(e["start"] for e in own), 2),
-        "hook_position": _position(statistics.mean(centres)) if centres else None,
-        "hook_words": sum(len(str(e.get("text", "")).split()) for e in own),
+        "hook_position": _position(statistics.mean(_centre(row[0]) for row in rows) * 100),
+        "hook_words": sum(max(len(e["text"].split()) for e in row) for row in rows),
     }
 
 
