@@ -1,5 +1,5 @@
 {
- "about": "Siffror ur measure.py (campaign/vendor/reverse_video) för de största klippen på sex publika kampanjsidor på Content Rewards och blizzard_nordics, hämtade 2026-11-29. Videorna är raderade. format säger vilken mall klippet hör till; null betyder att klippet inte passar någon mall, se note. corrected listar fälten som är rättade för hand efter bildrutorna. layout, cold_open, hook_box (en ruta bakom rubriken), hook_style och caption_highlight (ett färgat nyckelord i undertexten) är sedda i bildrutorna, och null där klippet saknar delen eller inte hör till en mall. views_per_day och outlier saknas, eftersom sidan inte ger klippens datum. Mallarna byggs med campaign.formatmall.from_measures av klippen i varje format, med flest visningar först.",
+ "about": "Siffror ur measure.py (campaign/vendor/reverse_video) för de största klippen på sex publika kampanjsidor på Content Rewards och blizzard_nordics, hämtade 2026-11-29. Videorna är raderade. format säger vilken mall klippet hör till; null betyder att klippet inte passar någon mall, se note. corrected listar fälten som är rättade för hand efter bildrutorna. layout, cold_open, hook_box (en ruta bakom rubriken), hook_style och caption_highlight (ett färgat nyckelord i undertexten) är sedda i bildrutorna, och null där klippet saknar delen eller inte hör till en mall. width och height finns bara på de två liggande klippen från X, satta för hand: campaign.formatprov ger ett liggande klipp betyget 0 mot alla mallar. views_per_day och outlier saknas, eftersom sidan inte ger klippens datum. Mallarna byggs med campaign.formatmall.from_measures av klippen i varje format, med flest visningar först.",
  "clips": [
   {
    "format": null,
@@ -29,10 +29,15 @@
     "cold_open": false,
     "hook_box": null,
     "hook_style": null,
-    "caption_highlight": null
+    "caption_highlight": null,
+    "width": 1920,
+    "height": 1080
    },
-   "corrected": [],
-   "note": "Liggande, oredigerat streamklipp på X. Inget stående format."
+   "corrected": [
+    "height",
+    "width"
+   ],
+   "note": "Liggande, oredigerat streamklipp på X. Inget stående format. width och height är satta för hand till 1920x1080: klippet är liggande, men den exakta storleken är inte mätt."
   },
   {
    "format": null,
@@ -62,10 +67,15 @@
     "cold_open": false,
     "hook_box": null,
     "hook_style": null,
-    "caption_highlight": null
+    "caption_highlight": null,
+    "width": 1920,
+    "height": 1080
    },
-   "corrected": [],
-   "note": "Liggande, oredigerat streamklipp på X. Inget stående format."
+   "corrected": [
+    "height",
+    "width"
+   ],
+   "note": "Liggande, oredigerat streamklipp på X. Inget stående format. width och height är satta för hand till 1920x1080: klippet är liggande, men den exakta storleken är inte mätt."
   },
   {
    "format": "rubrik-over-bilden",
