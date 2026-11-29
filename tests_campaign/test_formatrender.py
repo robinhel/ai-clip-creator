@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, field, replace
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,6 +15,7 @@ import pytest
 from campaign import formatrender
 from campaign.cliplog import ClipLog
 from campaign.config import Settings
+from campaign.formatmall import Mall, all_malls
 from campaign.formatrender import Raw
 from campaign.media import probe
 from campaign.profile import Profile, load_profile
@@ -33,28 +34,18 @@ SAFE_TOP, SAFE_BOTTOM = int(H * 0.07), int(H * 0.80)  # profilens säkra zon: 7 
 SIDE = 60  # så mycket luft ska texten minst ha till bildens kanter
 
 
-@dataclass(frozen=True)
-class Mall:
-    """Samma fält som campaign.formatmall.Mall (del F), som inte finns än."""
-
-    name: str = "prov"
-    title: str = "Prov"
-    why: str = ""
-    source_clips: tuple[str, ...] = ()
-    length_s: tuple[float, float] = (5.0, 60.0)
-    cold_open: bool = False
-    layout: str = "center"
-    hook: dict = field(default_factory=lambda: {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"})
-    captions: dict = field(
-        default_factory=lambda: {"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 80})
-    zoom: dict = field(default_factory=lambda: {"on_payoff": False, "scale": 1.15})
+BASE = Mall(
+    name="prov", title="Prov", why="", source_clips=[], length_s=[5.0, 60.0], cold_open=False, layout="center",
+    hook={"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"},
+    captions={"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 80},
+    zoom={"on_payoff": False, "scale": 1.15},
+)  # utan hook.box och captions.highlight: fälten är av när de saknas
 
 
 def _mall(**changes) -> Mall:
     """En mall där hook, captions och zoom ändras fält för fält: _mall(captions={"position": "top"})."""
-    base = Mall()
-    parts = {key: {**getattr(base, key), **changes.pop(key)} for key in ("hook", "captions", "zoom") if key in changes}
-    return replace(base, **parts, **changes)
+    parts = {key: {**getattr(BASE, key), **changes.pop(key)} for key in ("hook", "captions", "zoom") if key in changes}
+    return replace(BASE, **parts, **changes)
 
 
 def _w(start: float, end: float, word: str) -> dict:
@@ -211,7 +202,7 @@ def test_a_campaign_that_says_no_to_the_hook_gets_none_whatever_the_format_says(
 
 
 def test_the_parts_of_a_format_may_be_objects_instead_of_dicts() -> None:
-    mall = replace(Mall(), captions=SimpleNamespace(words_per_chunk=3, position="top", caps=False, size_px=70))
+    mall = replace(BASE, captions=SimpleNamespace(words_per_chunk=3, position="top", caps=False, size_px=70))
     assert [c["text"] for c in formatrender.caption_chunks(FIVE, mall)] == ["one two three", "four five"]
 
 
@@ -247,9 +238,13 @@ def brighter(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 "color=c=black:s=1280x720:r=30,format=gray,geq=lum='16+18*T'", seconds=12)
 
 
-def _gray(video: Path, t: float, w: int = W, h: int = H) -> bytes:
-    """Bildrutan vid t som gråskala, en byte per pixel."""
-    return _ffmpeg("-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-vf", f"scale={w}:{h},format=gray",
+GRAY = "format=gray"
+RED, BLUE = ("format=gbrp,extractplanes=r", "format=gbrp,extractplanes=b")  # vitt är ljust i båda, gult bara i rött
+
+
+def _gray(video: Path, t: float, w: int = W, h: int = H, look: str = GRAY) -> bytes:
+    """Bildrutan vid t som gråskala, en byte per pixel. look: gråskalan, eller bara den röda eller blå färgen."""
+    return _ffmpeg("-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1", "-vf", f"scale={w}:{h},{look}",
                    "-f", "rawvideo", "-")
 
 
@@ -267,9 +262,9 @@ def _apart(a: Path, b: Path, t: float) -> float:
 _LIGHT = bytes(1 if value > 128 else 0 for value in range(256))
 
 
-def _bands(video: Path, t: float) -> list[tuple[int, int, int, int]]:
+def _bands(video: Path, t: float, look: str = GRAY) -> list[tuple[int, int, int, int]]:
     """Den ljusa textens rader i bildrutan vid t: (x1, y1, x2, y2) per sammanhängande band av rader."""
-    frame = _gray(video, t).translate(_LIGHT)
+    frame = _gray(video, t, look=look).translate(_LIGHT)
     bands: list[list[int]] = []
     for y in range(H):
         row = frame[y * W:(y + 1) * W]
@@ -283,8 +278,8 @@ def _bands(video: Path, t: float) -> list[tuple[int, int, int, int]]:
     return [(x1, y1, x2, y2) for x1, y1, x2, y2 in bands]
 
 
-def _box(video: Path, t: float) -> tuple[int, int, int, int] | None:
-    bands = _bands(video, t)
+def _box(video: Path, t: float, look: str = GRAY) -> tuple[int, int, int, int] | None:
+    bands = _bands(video, t, look)
     if not bands:
         return None
     return min(b[0] for b in bands), bands[0][1], max(b[2] for b in bands), bands[-1][3]
@@ -346,6 +341,24 @@ def test_a_hook_in_the_middle_stands_in_the_middle(black: Path, tmp_path: Path) 
     x1, y1, x2, y2 = _box(out, 1.0)
     assert H * 0.41 < (y1 + y2) / 2 < H * 0.59  # measure.py räknar mitten som 40–60 % av höjden
     assert SIDE <= x1 and x2 <= W - SIDE
+
+
+SIXTEEN = "He peeked the corner with one bullet left and nobody on his team saw it coming"
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("mall", all_malls(), ids=lambda mall: mall.name)
+def test_every_format_in_the_format_folder_renders_inside_the_safe_zone(black: Path, tmp_path: Path, mall: Mall) -> None:
+    out = tmp_path / "out.mp4"
+    clip = formatrender.Clip(words=LONG, payoff_s=None, headline=SIXTEEN, profile=_profile())
+    manifest = formatrender.render_clip(black, out, mall, clip)
+    info = probe(out)
+    assert (info["width"], info["height"]) == (W, H)
+    assert (manifest["hook_text"] is not None) == (mall.hook["seconds"] > 0)
+    assert manifest["subtitles_applied"] == (mall.captions["words_per_chunk"] > 0)
+    x1, y1, x2, y2 = _box(out, 0.75)  # rubriken eller undertexten, eller båda
+    assert SIDE <= x1 and x2 <= W - SIDE
+    assert SAFE_TOP <= y1 and y2 <= SAFE_BOTTOM
 
 
 @needs_ffmpeg
