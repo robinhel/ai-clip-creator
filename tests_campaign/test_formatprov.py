@@ -425,8 +425,6 @@ def test_a_mall_without_captions_wants_no_captions_and_judges_only_the_hook_posi
 
 
 ONLY_HOOK = {"captions": {"words_per_chunk": 0}}  # rubriken är mallens enda text
-NO_CAPTIONS = {"caption_words": None, "caption_position": None, "caption_caps": None, "caption_size_px": None,
-               "caption_hold_s": None}
 NO_TEXT = {**GOOD, **NO_HOOK, **NO_CAPTIONS}
 
 
