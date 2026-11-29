@@ -10,6 +10,7 @@ import pytest
 
 from campaign import formatprov
 from campaign.formatmall import Mall
+from campaign.profile import Profile
 
 
 HOOK = {"seconds": 3, "position": "top", "max_words": 4, "style": "sans", "box": False}
@@ -412,6 +413,30 @@ def test_a_mall_without_captions_wants_no_captions_and_judges_only_the_hook_posi
     assert with_captions["parts"] == {"length": 0.0, "hook": 0.0, "captions": 1.0, "position": 0.0}
     assert with_captions["notes"] == ["Klippet har undertext, mallen har ingen."]
     assert with_captions["score"] == 100 - formatprov.WEIGHTS["captions"]
+
+
+def test_the_hook_is_not_judged_when_the_campaign_says_no_to_a_hook() -> None:
+    """Kampanjen går före mallen om rubriken (formatrender.hook_seconds): med hook_text av renderas ingen
+    rubrik, och då ska den inte kosta 25 poäng mot en mall som har en."""
+    no_hook = Profile(name="prov", streamer="x", hook_text=False)
+    measures = {**GOOD, **NO_HOOK}
+    result = formatprov.distance(measures, make_mall(), no_hook)
+    assert result["parts"] == {"length": 0.0, "hook": None, "captions": 0.0, "position": 0.0}
+    assert (result["score"], result["notes"]) == (100, [])
+    wrong_captions = {**measures, "caption_words": 7.0, "caption_caps": False}
+    assert formatprov.distance(wrong_captions, make_mall(), no_hook)["score"] == 60  # 30 av 75
+    assert formatprov.distance(GOOD, make_mall(), no_hook)["parts"]["hook"] is None  # inte heller en hook som finns
+    allowed = Profile(name="prov", streamer="x")
+    assert formatprov.distance(measures, make_mall(), allowed)["parts"]["hook"] == 1.0
+    assert formatprov.distance(measures, make_mall())["parts"]["hook"] == 1.0
+
+
+def test_check_passes_the_profile_on_to_distance(video, monkeypatch) -> None:
+    raw = {**RAW, "text_events": []}
+    monkeypatch.setattr(subprocess, "run", fake_measure(raw))
+    result = formatprov.check(video, make_mall(), Profile(name="prov", streamer="x", hook_text=False))
+    assert result["parts"]["hook"] is None
+    assert result["score"] == 100
 
 
 def test_a_mall_that_says_nothing_about_position_skips_the_part_and_shares_its_weight() -> None:
