@@ -111,7 +111,7 @@ def test_finish_vod_fails_clip_without_overlay(settings):
 
     results = finish_vod("v1", profile, settings, log, review=False)
 
-    assert any("Overlayen saknas" in p for p in results[0]["problems"])
+    assert any("The overlay is missing" in p for p in results[0]["problems"])
     assert log.get(results[0]["id"])["status"] == "underkand"
 
 
@@ -141,12 +141,12 @@ def test_cli_finish_status_and_facit(settings, monkeypatch, capsys):
     )
 
     assert main(["finish", "v1", "--no-review"]) == 0
-    assert "KLAR #1" in capsys.readouterr().out
+    assert "DONE #1" in capsys.readouterr().out
     assert main(["mark", "1", "godkand"]) == 0
     assert main(["posted", "1", "https://example.com/v"]) == 0
     assert main(["stats", "1", "--views", "2500", "--likes", "30"]) == 0
-    assert "klarar kravet" in capsys.readouterr().out
+    assert "meets the requirement" in capsys.readouterr().out
     assert main(["status"]) == 0
     assert "postad: 1" in capsys.readouterr().out
     assert main(["facit", str(settings.root / "facit.yaml")]) == 0
-    assert "1 av 2" in capsys.readouterr().out
+    assert "1 of 2" in capsys.readouterr().out

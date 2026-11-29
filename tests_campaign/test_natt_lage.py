@@ -21,8 +21,8 @@ from .test_api import client  # noqa: F401  (fixture)
 from .test_keys import CLIENT_ID, _client, env, twitch  # noqa: F401  (fixtures)
 
 VOD = "2925991945"
-LIVE = "Streamen pågår. Vänta tills den är slut."
-SSD = "SSD:n är inte ansluten."
+LIVE = "The stream is live. Wait until it ends."
+SSD = "The SSD is not connected."
 BODY = {"profile": "skiimasktimmy", "vod_id": VOD}
 
 
@@ -92,7 +92,7 @@ def test_runs_that_were_going_when_the_server_starts_become_failed(tmp_path, mon
             pass
 
     asyncio.run(start())
-    stopped = ("failed", "Servern startades om mitt i projektet. Tryck Kör igen.")
+    stopped = ("failed", "The server restarted in the middle of the project. Press Run again.")
     assert (_status(running), _status(pending)) == (stopped, stopped)
     assert _status(done) == ("done", None)
     assert _status(failed) == ("failed", None)
@@ -187,44 +187,44 @@ def test_finish_again_is_refused_for_a_failed_run(client, settings, started) -> 
     run_id = _run("failed")
     ClipLog(settings.data_dir / "klipp.db").add_run(run_id, VOD, "skiimasktimmy", "Bodycam")
     response = client.post(f"/campaign/runs/{run_id}/finish")
-    assert (response.status_code, response.json()["detail"]) == (400, "Projektet misslyckades. Tryck Kör igen.")
+    assert (response.status_code, response.json()["detail"]) == (400, "The project failed. Press Run again.")
     assert client.app.state.active_run_id is None
 
 
 def test_finish_summary_tells_what_was_done_and_why_clips_were_skipped() -> None:
     results = [{"id": 1, "problems": []}, {"id": 2, "problems": ["x"]},
-               {"file": "a", "skipped": "du har nekat klippet"},
-               {"file": "b", "skipped": "finns redan i klipploggen"},
-               {"file": "c", "skipped": "finns redan i klipploggen"}]
+               {"file": "a", "skipped": "you rejected the clip"},
+               {"file": "b", "skipped": "already in the clip log"},
+               {"file": "c", "skipped": "already in the clip log"}]
     assert pipeline.finish_summary(results) == (
-        "2 klipp gjordes om. 3 klipp rördes inte: 2 är redan granskade eller postade, 1 är nekat.")
+        "2 clips were redone. 3 clips were not touched: 2 are already reviewed or posted, 1 is rejected.")
     assert pipeline.finish_summary(results[2:3]) == (
-        "Inga klipp gjordes om. 1 klipp rördes inte: 1 är nekat.")
-    assert pipeline.finish_summary([{"id": 1}]) == "1 klipp gjordes om."
-    assert pipeline.finish_summary([]) == "Inga klipp gjordes om."
+        "No clips were redone. 1 clip was not touched: 1 is rejected.")
+    assert pipeline.finish_summary([{"id": 1}]) == "1 clip was redone."
+    assert pipeline.finish_summary([]) == "No clips were redone."
 
 
 def test_finish_run_puts_the_summary_in_the_runs_message(client, settings, monkeypatch) -> None:  # noqa: F811
     run_id = _run("done")
     ClipLog(settings.data_dir / "klipp.db").add_run(run_id, VOD, "skiimasktimmy", "Bodycam")
-    monkeypatch.setattr(pipeline, "finish", lambda *a: [{"id": 1}, {"file": "a", "skipped": "du har nekat klippet"}])
+    monkeypatch.setattr(pipeline, "finish", lambda *a: [{"id": 1}, {"file": "a", "skipped": "you rejected the clip"}])
     pipeline.finish_run(run_id, VOD, "skiimasktimmy", "Bodycam", settings)
     run = client.get(f"/campaign/runs/{run_id}").json()
     assert (run["status"], run["message"]) == (
-        "done", "1 klipp gjordes om. 1 klipp rördes inte: 1 är nekat.")
+        "done", "1 clip was redone. 1 clip was not touched: 1 is rejected.")
 
 
 # ---------- 4. budget ----------
 
 
-@pytest.mark.parametrize(("month_cap", "day_cap", "words"), [(200.0, 10.0, "Dagstaket"), (15.0, 100.0, "Månadstaket")])
+@pytest.mark.parametrize(("month_cap", "day_cap", "words"), [(200.0, 10.0, "daily cap"), (15.0, 100.0, "monthly cap")])
 def test_a_run_does_not_start_when_the_budget_is_used(client, settings, vod, started,  # noqa: F811
                                                       month_cap, day_cap, words) -> None:
     settings.budget_month_usd, settings.budget_day_usd = month_cap, day_cap
     budget_from_settings(settings).record("okänd-modell", "granska", 2_000_000, 0)  # 16 dollar
     response = client.post("/campaign/runs", json=BODY)
     assert response.status_code == 400
-    assert words in response.json()["detail"] and "Projektet startar inte" in response.json()["detail"]
+    assert words in response.json()["detail"] and "The project does not start" in response.json()["detail"]
     assert started == []
 
 
@@ -396,6 +396,7 @@ def _checks(settings) -> dict:
 def test_setup_checks_tools_keys_campaigns_budget_ssd_and_space(settings, env, tools, monkeypatch) -> None:  # noqa: F811
     monkeypatch.setattr(api.estimate, "disk_gb", lambda path: (100.0, 228.0))
     monkeypatch.setenv("ANTHROPIC_API_KEY", CLIENT_ID)
+    settings.transcribe_engine = "berget"  # Berget valt utan nyckel; utan val blir det Local
     inactive = (settings.profiles_dir / "skiimasktimmy.yaml").read_text() + "\nactive: false\n"
     (settings.profiles_dir / "avstangd.yaml").write_text(inactive)
     checks = _checks(settings)
@@ -404,7 +405,7 @@ def test_setup_checks_tools_keys_campaigns_budget_ssd_and_space(settings, env, t
     assert [checks[i]["ok"] for i in ("ffmpeg", "ffprobe", "anthropic", "berget", "budget", "ssd", "disk")] == [
         True, True, True, False, True, True, True]
     assert "drawtext" in checks["ffmpeg"]["detail"]
-    assert "100" in checks["disk"]["detail"] and "timmar" in checks["disk"]["detail"]
+    assert "100" in checks["disk"]["detail"] and "hours" in checks["disk"]["detail"]
     assert checks["profile:skiimasktimmy"]["detail"]
     assert CLIENT_ID not in str(checks)
 
@@ -415,7 +416,7 @@ def test_setup_tells_what_is_missing(settings, env, tools, tmp_path, monkeypatch
     del tools["found"]["ffprobe"]
     checks = _checks(settings)
     assert (checks["ffmpeg"]["ok"], checks["ffprobe"]["ok"], checks["disk"]["ok"]) == (False, False, False)
-    assert checks["disk"]["detail"].startswith("9,7 GB ledigt av 228 GB")  # svenskt decimalkomma
+    assert checks["disk"]["detail"].startswith("9.7 GB free of 228 GB")
     assert "subtitles" in checks["ffmpeg"]["detail"] and "drawtext" not in checks["ffmpeg"]["detail"]
 
     del tools["found"]["ffmpeg"]
@@ -449,11 +450,11 @@ def test_setup_and_the_campaigns_page_give_the_same_answer(settings, env, tools,
     pages = {p["name"]: p for p in api.list_profiles(settings)}
     for name, label in (("skiimasktimmy", "SkiiMaskTimmy"), ("testkanal", "Testkanal")):
         row, page = checks[f"profile:{name}"], pages[name]
-        assert row["label"] == f"Kampanjen {label}" and row["href"] == f"/campaigns/{name}"
-        assert row["ok"] is (page["state"] == "Redo")
+        assert row["label"] == f"Campaign {label}" and row["href"] == f"/campaigns/{name}"
+        assert row["ok"] is (page["state"] == "Ready")
         assert row["detail"].startswith(page["state"])
-        assert "nyckeln" not in row["detail"]  # nycklarna har egna rader
+        assert "key" not in row["detail"].lower()  # nycklarna har egna rader
     assert checks["profile:testkanal"]["ok"] is False and "Facecam" in checks["profile:testkanal"]["detail"]
-    assert "Inte redo" in checks["profile:testkanal"]["detail"]
-    assert "Nycklar" not in checks["berget"]["detail"]
+    assert "Not ready" in checks["profile:testkanal"]["detail"]
+    assert "Keys" not in checks["berget"]["detail"]
     assert "dollar" not in checks["budget"]["detail"] and "US$" in checks["budget"]["detail"]

@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
+import os
+import re
 import shutil
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from campaign import api
+from campaign import api, cliplog
 from campaign.cliplog import ClipLog
+from campaign.rules import NO_FORMAT
 
 from .conftest import PAKET, make_clip, make_overlay, needs_ffmpeg
 
@@ -46,7 +49,7 @@ def test_profiles_show_what_is_missing_and_if_a_run_can_start(client, settings) 
     timmy = next(p for p in profiles if p["name"] == "skiimasktimmy")
     assert timmy["ready"] is True
     assert timmy["channel"] == "skiimasktimmy"
-    assert any("Overlay-bilden saknas" in p for p in timmy["problems"])
+    assert any("The overlay image is missing" in p for p in timmy["problems"])
     assert "clutch" in [f["id"] for f in timmy["formats"]]
 
     (settings.root / "config.timmy.yaml").unlink()
@@ -73,9 +76,10 @@ def test_approving_needs_a_format_from_the_campaign(client, settings) -> None:
     assert response.json()["format"] == "funny"
 
 
-def test_the_format_warning_goes_away_when_the_format_is_chosen(client, settings) -> None:
+# Den nya texten, och den svenska som klipp från före översättningen har i klipp.db.
+@pytest.mark.parametrize("no_format", [NO_FORMAT, "Klippet har inget format ännu. Välj ett när du godkänner."])
+def test_the_format_warning_goes_away_when_the_format_is_chosen(client, settings, no_format) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
-    no_format = "Klippet har inget format ännu. Välj ett när du godkänner."
     clip_id = log.add(vod_id="123", profile="skiimasktimmy", file=str(settings.out_dir / "123" / "a.mp4"),
                       title="No way", caption=CAPTION, status="renderad", warnings=[no_format, "Annat"])
     assert client.get("/campaign/clips").json()[0]["warnings"] == [no_format, "Annat"]
@@ -175,6 +179,36 @@ def test_clip_list_has_engagement_and_can_filter_on_status(client, settings) -> 
     assert clips[0]["filename"] == "clip_01_a.mp4"
     assert clips[0]["video_url"].startswith(f"/campaign/clips/{clip_id}/file?v=")
     assert "file" not in clips[0]
+
+
+def test_video_url_follows_the_file_not_a_saved_caption_or_format(client, settings, monkeypatch) -> None:
+    # Varje sparning får en ny tid i updated, även inom samma sekund.
+    stamps = (f"2026-11-26T10:00:{i:02d}+00:00" for i in range(60))
+    monkeypatch.setattr(cliplog, "_now", lambda: next(stamps))
+    mp4 = settings.out_dir / "123" / "klara" / "clip_01_a.mp4"
+    mp4.parent.mkdir(parents=True, exist_ok=True)
+    mp4.write_bytes(b"video")
+    clip_id = _clip(settings, file=str(mp4))
+    before = client.get("/campaign/clips").json()[0]
+
+    client.patch(f"/campaign/clips/{clip_id}", json={"caption": CAPTION + " #new"}).raise_for_status()
+    client.patch(f"/campaign/clips/{clip_id}", json={"format": "funny"}).raise_for_status()
+    saved = client.get("/campaign/clips").json()[0]
+    assert (saved["caption"], saved["format"]) == (CAPTION + " #new", "funny")
+    assert saved["updated"] != before["updated"]
+    assert (saved["video_url"], saved["poster_url"]) == (before["video_url"], before["poster_url"])
+
+    stat = mp4.stat()
+    os.utime(mp4, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))  # en ny fil efter en redigering
+    changed = client.get("/campaign/clips").json()[0]
+    assert changed["video_url"] != before["video_url"]
+    assert changed["poster_url"] != before["poster_url"]
+
+
+def test_video_url_without_file_does_not_crash(client, settings) -> None:
+    _clip(settings)  # filen finns inte
+    (clip,) = client.get("/campaign/clips").json()
+    assert clip["video_url"].endswith("/file?v=0")
 
 
 @needs_ffmpeg
@@ -340,5 +374,5 @@ def test_the_api_docs_say_project_not_run() -> None:
 
     routes = [*api.router.routes, *editor_api.router.routes, *versions_api.router.routes]
     summaries = [route.summary for route in routes if getattr(route, "summary", None)]
-    assert any("projekt" in s for s in summaries)
-    assert [s for s in summaries if "körning" in s.lower()] == []
+    assert any("project" in s for s in summaries)
+    assert [s for s in summaries if re.search(r"\b(a|the) runs?\b|\bruns\b", s.lower())] == []

@@ -137,7 +137,7 @@ def test_overlay_is_saved_and_served(client, settings) -> None:
     overlay = response.json()["overlay"]
     assert (overlay["exists"], overlay["width"], overlay["height"]) == (True, 1080, 1920)
     assert (settings.root / "overlays" / "skiimasktimmy.png").read_bytes() == png
-    assert not any("Overlay-bilden saknas" in p for p in response.json()["problems"])
+    assert not any("The overlay image is missing" in p for p in response.json()["problems"])
 
     served = client.get("/campaign/profiles/skiimasktimmy/overlay")
     assert served.status_code == 200
@@ -247,12 +247,12 @@ def test_yaml_is_shown_with_comments_and_saved_exactly(client, settings) -> None
 
 
 @pytest.mark.parametrize(("change", "words"), [
-    (lambda t: t.replace("name: skiimasktimmy", "name: [skiimasktimmy"), "rad"),
+    (lambda t: t.replace("name: skiimasktimmy", "name: [skiimasktimmy"), "line"),
     (lambda t: t.replace("streamer: SkiiMaskTimmy\n", ""), "streamer"),
     (lambda t: t.replace("clipsmith_config: config.timmy.yaml", "clipsmith_config: config.finnsinte.yaml"),
      "config.finnsinte.yaml"),
     (lambda t: t.replace('template: "{title}', 'template: "{titel}'), "template"),
-    (lambda t: "- bara en lista\n", "fält"),
+    (lambda t: "- bara en lista\n", "fields"),
     (lambda t: t.replace("file: overlays/skiimasktimmy.png", "file: ../evil.png"), "overlays/"),
     (lambda t: t.replace("file: overlays/skiimasktimmy.png", "file: overlays/skiimasktimmy.jpg"), ".png"),
     (lambda t: t.replace("font_file: null", "font_file: /etc/passwd"), "font_file"),
@@ -265,8 +265,8 @@ def test_yaml_is_shown_with_comments_and_saved_exactly(client, settings) -> None
     (lambda t: t.replace("  - id: clutch\n", "  - idx: clutch\n"), "id"),
     (lambda t: t + "x: &a [1, 2]\ny: *a\n", "alias"),
     (lambda t: t.replace("clipsmith_config: config.timmy.yaml", "clipsmith_config: .env"), "clipsmith_config"),
-    (lambda t: t.replace("min_seconds: 7 ", "min_seconds: abc "), "clip.min_seconds måste vara ett tal"),
-    (lambda t: t.replace("font_size: 46", "font_size: stor"), "on_screen_text.font_size måste vara ett heltal"),
+    (lambda t: t.replace("min_seconds: 7 ", "min_seconds: abc "), "clip.min_seconds must be a number"),
+    (lambda t: t.replace("font_size: 46", "font_size: stor"), "on_screen_text.font_size must be a whole number"),
 ])
 def test_broken_yaml_is_refused_and_nothing_changes(client, settings, change, words) -> None:
     before = _profile_text(settings)
@@ -280,7 +280,7 @@ def test_broken_yaml_is_refused_and_nothing_changes(client, settings, change, wo
 def test_yaml_error_says_which_line(client, settings) -> None:
     text = _profile_text(settings).replace("language: en", "language: [en")
     detail = client.put("/campaign/profiles/skiimasktimmy/yaml", json={"yaml": text}).json()["detail"]
-    assert "rad" in detail
+    assert "line" in detail
 
 
 # ---------- 3. ny kampanj ----------
@@ -388,13 +388,13 @@ def test_reframe_writes_only_its_lines(client, settings) -> None:
 
 
 @pytest.mark.parametrize(("body", "words"), [
-    ({"webcam_rect": [0, 0, 400, 224]}, "form"),
-    ({"gameplay_rect": [0, 0, 1080, 1080]}, "form"),
-    ({"webcam_rect": [1700, 0, 316, 224]}, "utanför"),
-    ({"webcam_rect": [-1, 0, 316, 224]}, "utanför"),
-    ({"webcam_rect": [0, 0, 42, 30]}, "minst"),
-    ({"webcam_rect": [0, 0, 316.5, 224]}, "heltal"),
-    ({"webcam_rect": [0, 0, 316]}, "heltal"),
+    ({"webcam_rect": [0, 0, 400, 224]}, "shape"),
+    ({"gameplay_rect": [0, 0, 1080, 1080]}, "shape"),
+    ({"webcam_rect": [1700, 0, 316, 224]}, "outside"),
+    ({"webcam_rect": [-1, 0, 316, 224]}, "outside"),
+    ({"webcam_rect": [0, 0, 42, 30]}, "at least"),
+    ({"webcam_rect": [0, 0, 316.5, 224]}, "whole numbers"),
+    ({"webcam_rect": [0, 0, 316]}, "whole numbers"),
     ({"split_ratio": 0.95}, "split_ratio"),
 ])
 def test_bad_rects_are_refused(client, settings, body, words) -> None:
@@ -466,13 +466,13 @@ def test_a_config_with_only_webcam_rect_shows_it_as_the_only_rect(client, settin
 
 
 @pytest.mark.parametrize(("rects", "words"), [
-    ([RIGHT] * 5, "1 till 4"),
-    ([], "1 till 4"),
-    ("nej", "1 till 4"),
-    ([RIGHT, [0, 0, 400, 224]], "form"),
-    ([RIGHT, [1700, 770, 316, 224]], "utanför"),
-    ([RIGHT, [0, 0, 316]], "heltal"),
-    ([RIGHT, LEFT, RIGHT], "Facecam-ruta 3 är samma som Facecam-ruta 1"),
+    ([RIGHT] * 5, "1 to 4"),
+    ([], "1 to 4"),
+    ("nej", "1 to 4"),
+    ([RIGHT, [0, 0, 400, 224]], "shape"),
+    ([RIGHT, [1700, 770, 316, 224]], "outside"),
+    ([RIGHT, [0, 0, 316]], "whole numbers"),
+    ([RIGHT, LEFT, RIGHT], "Facecam box 3 is the same as Facecam box 1"),
 ])
 def test_bad_rect_lists_are_refused(client, settings, rects, words) -> None:
     before = (settings.root / "config.timmy.yaml").read_bytes()
@@ -591,7 +591,7 @@ def test_valid_font_file_is_accepted(client, settings) -> None:
 def test_new_campaign_is_not_ready_until_the_rects_are_set(client) -> None:
     detail = client.post("/campaign/profiles", json={"channel": "nykanal", "streamer": "x"}).json()
     assert detail["ready"] is False
-    assert "Facecam- och spelrutan är inte inställda. Dra dem under Facecam." in detail["problems"]
+    assert "Facecam and game boxes are not set up. Drag them under Facecam." in detail["problems"]
     assert client.put("/campaign/profiles/nykanal/reframe", json=REFRAME).status_code == 200
     detail = client.get("/campaign/profiles/nykanal").json()
     assert detail["ready"] is True, detail["problems"]
@@ -745,10 +745,10 @@ def test_the_settings_form_saves_its_fields_and_keeps_everything_else(client, se
 @pytest.mark.parametrize("body, words", [
     ({"links": {"content_rewards": "https://whop.com/x", "analytics_form": None}}, "contentrewards.com"),
     ({"links": {"content_rewards": None, "analytics_form": "javascript:alert(1)"}}, "https://"),
-    ({"platforms": []}, "plattform"),
-    ({"clip_min_s": 5, "clip_max_s": 45}, "kampanjen tillåter"),
-    ({"allowed_min_s": 30, "allowed_max_s": 20}, "kortaste"),
-    ({"formats": [{"name": " ", "description": "x"}]}, "namn"),
+    ({"platforms": []}, "platform"),
+    ({"clip_min_s": 5, "clip_max_s": 45}, "campaign allows"),
+    ({"allowed_min_s": 30, "allowed_max_s": 20}, "shortest"),
+    ({"formats": [{"name": " ", "description": "x"}]}, "name"),
     ({"caption_template": "{nope}"}, "{title}"),
     ({"campaign": "två\nrader"}, "radbrytningar"),
 ])
@@ -800,11 +800,12 @@ def test_a_campaign_with_only_own_videos_has_no_twitch_channel(client, settings)
 
 def test_keys_are_their_own_problems_and_the_state_is_the_same_text_everywhere(client, settings) -> None:
     settings.anthropic_api_key = settings.berget_api_key = ""
+    settings.transcribe_engine = "berget"  # Berget-nyckeln behövs bara när Berget är valt
     timmy = client.get("/campaign/profiles").json()[0]
     assert timmy["ready"] is False  # körningen kräver nycklarna
     assert len(timmy["key_problems"]) == 2 and set(timmy["key_problems"]) <= set(timmy["problems"])
-    assert all("Inställningar" in p for p in timmy["key_problems"])
-    assert timmy["state"].startswith("Går att köra, men klippen blir underkända")  # overlay-bilden saknas
+    assert all("Settings" in p for p in timmy["key_problems"])
+    assert timmy["state"].startswith("Can run, but the clips fail the check")  # overlay-bilden saknas
     assert (timmy["allowed_min_s"], timmy["allowed_max_s"]) == (7, 60)
 
 
@@ -828,7 +829,7 @@ def test_new_campaign_is_saved_with_a_warning_when_twitch_does_not_answer(client
     twitch.error = OSError("nere")
     response = client.post("/campaign/profiles", json={"channel": "nykanal", "streamer": "Ny"})
     assert response.status_code == 201, response.text
-    assert "Twitch svarar inte" in response.json()["warning"]
+    assert "Twitch is not responding" in response.json()["warning"]
     assert (settings.profiles_dir / "nykanal.yaml").exists()
     twitch.error = None
     twitch.channels["nykanal2"] = "NyKanal2"
@@ -845,22 +846,22 @@ def test_the_overlay_picture_can_be_removed(client, settings) -> None:
     assert client.delete("/campaign/profiles/skiimasktimmy/overlay").status_code == 404
 
 
-def test_yaml_errors_are_in_plain_swedish(client, settings) -> None:
+def test_yaml_errors_are_in_plain_words(client, settings) -> None:
     text = _profile_text(settings).replace("platforms: [tiktok, instagram_reels, youtube_shorts]",
                                            "platforms: [tiktok, instagram_reels: x: youtube_shorts]")
     detail = client.put("/campaign/profiles/skiimasktimmy/yaml", json={"yaml": text}).json()["detail"]
-    assert detail.startswith("Fel på rad ")
+    assert detail.startswith("Error on line ")
     assert "expected" not in detail and "but got" not in detail
 
 
 def test_errors_say_campaign_not_profile(client, settings) -> None:
     detail = client.put("/campaign/profiles/skiimasktimmy/yaml", json={"yaml": "- a\n- b\n"}).json()["detail"]
-    assert detail.startswith("Kampanjens fil") and "rofil" not in detail
+    assert detail.startswith("The campaign file") and "rofile" not in detail
     (settings.profiles_dir / "trasig.yaml").write_text("name: trasig\n", encoding="utf-8")
     broken = next(p for p in client.get("/campaign/profiles").json() if p["name"] == "trasig")
-    assert broken["problems"][0].startswith("Kampanjens fil går inte att läsa") and "rofil" not in broken["problems"][0]
+    assert broken["problems"][0].startswith("The campaign file cannot be read") and "rofil" not in broken["problems"][0]
 
 
 def test_the_frame_without_a_project_says_project(client) -> None:
     detail = client.get("/campaign/profiles/skiimasktimmy/frame").json()["detail"]
-    assert "projekt" in detail and "körning" not in detail
+    assert "project" in detail and " run" not in detail

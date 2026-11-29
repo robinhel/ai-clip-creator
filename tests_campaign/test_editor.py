@@ -119,12 +119,12 @@ def test_bad_ranges_are_refused_and_change_nothing(setup, settings, body) -> Non
     assert not original.parent.exists()
 
 
-def test_range_errors_have_a_decimal_comma(setup) -> None:
+def test_range_errors_have_a_decimal_point(setup) -> None:
     client, _, clip_id = setup
     short = client.post(f"/campaign/clips/{clip_id}/edit", json={"in_s": 0.0, "out_s": 2.5}).json()["detail"]
-    assert short == "Klippet blir 2,5 s. Kampanjen tillåter 3–8 s."
+    assert short == "The clip will be 2.5 s. The campaign allows 3–8 s."
     outside = client.post(f"/campaign/clips/{clip_id}/edit", json={"in_s": 5.0, "out_s": 4.0}).json()["detail"]
-    assert re.match(r"Start och slut måste ligga inom klippet: 0 till 10(,\d+)? s,", outside), outside
+    assert re.match(r"Start and end must be within the clip: 0 to 10(\.\d+)? s,", outside), outside
 
 
 # ---------- 3. postade och nekade ----------
@@ -148,7 +148,7 @@ def test_clip_without_its_raw_clip_cannot_be_edited(setup, settings) -> None:
     _paths(settings)[0].unlink()
     info = client.get(f"/campaign/clips/{clip_id}/edit").json()
     assert (info["editable"], info["original"]) == (False, None)
-    assert "Råklippet" in info["reason"]
+    assert "raw clip" in info["reason"]
     assert client.post(f"/campaign/clips/{clip_id}/edit", json={"title": "Ny"}).status_code == 400
     assert client.get("/campaign/clips/999/edit").status_code == 404
 
@@ -198,7 +198,7 @@ def test_editing_is_refused_while_the_approved_clip_uploads(setup, settings) -> 
     _, done, _ = _paths(settings)
     before = done.read_bytes()
     response = client.post(f"/campaign/clips/{clip_id}/edit", json={"in_s": 1.0, "out_s": 7.0})
-    assert response.status_code == 409 and "laddas upp" in response.json()["detail"]
+    assert response.status_code == 409 and "being uploaded" in response.json()["detail"]
     assert (log.get(clip_id)["status"], done.read_bytes()) == ("godkand", before)  # filen byts inte under uppladdningen
     assert _scheduled_status(settings, post_id) == "running"
     assert not [p for p in settings.out_dir.rglob(".*")]
@@ -209,14 +209,14 @@ def test_problems_after_the_check_fail_the_clip_and_the_old_review_is_kept(setup
     log.update(clip_id, review={"facecam_visible": False, "text_visible": True, "problems": []})
     response = client.post(f"/campaign/clips/{clip_id}/edit", json={"in_s": 1.0, "out_s": 7.0}).json()
     assert response["status"] == "underkand"
-    assert "Bildgranskningen hittade ingen facecam i klippet." in response["problems"]
+    assert "The image review found no facecam in the clip." in response["problems"]
     assert log.get(clip_id)["review"] == {"facecam_visible": False, "text_visible": True, "problems": []}
 
     (settings.root / "overlays" / "skiimasktimmy.png").unlink()
     log.update(clip_id, review=None)
     response = client.post(f"/campaign/clips/{clip_id}/edit", json={"in_s": 0.0, "out_s": 6.0}).json()
     assert response["status"] == "underkand"
-    assert any("Overlayen saknas" in p for p in response["problems"])
+    assert any("The overlay is missing" in p for p in response["problems"])
 
 
 def test_a_twitch_clip_without_sound_is_still_refused_after_edit(setup, settings) -> None:
@@ -226,7 +226,7 @@ def test_a_twitch_clip_without_sound_is_still_refused_after_edit(setup, settings
                     "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(raw)], check=True)
     response = client.post(f"/campaign/clips/{clip_id}/edit", json={"in_s": 1.0, "out_s": 7.0}).json()
     assert response["status"] == "underkand"
-    assert any("Klippet saknar ljud." in p for p in response["problems"]), response["problems"]
+    assert any("The clip has no sound." in p for p in response["problems"]), response["problems"]
 
 
 # ---------- 5. rubrik och caption ----------
@@ -274,7 +274,7 @@ def test_running_job_or_another_edit_gives_409(setup) -> None:
     client, _, clip_id = setup
     client.app.state.active_run_id = 5
     answer = client.post(f"/campaign/clips/{clip_id}/edit", json={"title": "Ny"})
-    assert (answer.status_code, answer.json()["detail"]) == (409, "Ett projekt pågår. Vänta tills det är klart.")
+    assert (answer.status_code, answer.json()["detail"]) == (409, "A project is running. Wait until it is done.")
     client.app.state.active_run_id = None
     assert editor.lock.acquire(blocking=False)
     try:
@@ -498,8 +498,8 @@ def test_an_old_original_is_not_used_for_a_new_raw_clip(setup, settings) -> None
 
 WORDS = [{"start": 0.5, "end": 0.9, "word": "Bro,"}, {"start": 1.0, "end": 1.5, "word": "no"},
          {"start": 2.0, "end": 2.6, "word": "wei"}, {"start": 6.0, "end": 6.5, "word": "wow"}]
-BURNED = ("Undertexten är inbränd i det här klippet, så ord går inte att rätta. Det fungerar för klipp som skärs "
-          "från och med nu.")
+BURNED = ("The subtitles are burned into this clip, so words cannot be corrected. It works for clips cut "
+          "from now on.")
 
 
 def _words(settings) -> None:
@@ -521,7 +521,7 @@ def test_a_campaign_without_subtitles_says_so(setup, settings) -> None:
     config.write_text(config.read_text(encoding="utf-8").replace("caption:\n  enabled: true",
                                                                  "caption:\n  enabled: false"), encoding="utf-8")
     info = client.get(f"/campaign/clips/{clip_id}/edit").json()
-    assert info["subtitles"] == {"editable": False, "reason": "Kampanjen har inga undertexter.", "words": [],
+    assert info["subtitles"] == {"editable": False, "reason": "The campaign has no subtitles.", "words": [],
                                  "style": None}
 
 
@@ -635,7 +635,7 @@ def test_a_word_file_for_an_older_raw_clip_says_so(setup, settings) -> None:
     subtitles.words_path(raw).write_text(json.dumps({**data, "raw_size": data["raw_size"] + 1}))
     info = client.get(f"/campaign/clips/{clip_id}/edit").json()
     assert info["subtitles"] == {"editable": False, "words": [], "style": None,
-                                 "reason": "Ordlistan hör inte till klippet längre, så ord går inte att rätta."}
+                                 "reason": "The word list no longer belongs to the clip, so words cannot be corrected."}
 
 
 def test_words_are_saved_only_after_the_new_clip_is_in_place(setup, settings, monkeypatch) -> None:
