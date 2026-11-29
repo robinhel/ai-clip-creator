@@ -281,9 +281,9 @@ function useFormats(id: string) {
   return { formats, error };
 }
 
-type EfterliknaBody = { vod_id: string; format: string; max: number };
+type EfterliknaBody = { vod_id: string; format: string; max: number; game: string | null };
 /** Fälten som de står i formuläret. */
-type EfterliknaFields = { vod: string; format: string; max: string };
+type EfterliknaFields = { vod: string; format: string; max: string; game: string };
 
 /** true när fältet har något som inte är ett VOD-id. Ett tomt fält är inte fel. */
 const badVod = ({ vod }: EfterliknaFields) => vod.trim() !== "" && !VOD_ID.test(vod.trim());
@@ -294,7 +294,7 @@ function efterliknaBody(fields: EfterliknaFields): EfterliknaBody | null {
   const max = parseMax(fields.max);
   if (!VOD_ID.test(vod_id)) return null;
   if (!fields.format) return null;
-  return max === null ? null : { vod_id, format: fields.format, max };
+  return max === null ? null : { vod_id, format: fields.format, max, game: fields.game.trim() || null };
 }
 
 /** Listan med format. Ett format som kampanjen inte tillåter går inte att välja. */
@@ -310,7 +310,8 @@ function FormatSelect({ formats, value, onPick }: { formats: FormatChoice[]; val
   );
 }
 
-/** VOD, format och högst antal klipp. Förvalt är det första formatet som kampanjen tillåter, och 5 klipp. */
+/** VOD, format, högst antal klipp och spelet. Förvalt är det första formatet som kampanjen tillåter, och 5 klipp.
+ * Spelet är valfritt och blir en hashtag i klippens caption. */
 function EfterliknaForm({
   id,
   busy,
@@ -326,8 +327,9 @@ function EfterliknaForm({
   const [vod, setVod] = useState("");
   const [picked, setPicked] = useState("");
   const [max, setMax] = useState("5");
+  const [game, setGame] = useState("");
   const firstAllowed = formats.find((f) => !f.blocked)?.name ?? "";
-  const fields = { vod, format: picked || firstAllowed, max };
+  const fields = { vod, format: picked || firstAllowed, max, game };
   const body = efterliknaBody(fields);
 
   if (error) {
@@ -357,6 +359,10 @@ function EfterliknaForm({
         <span className="block text-[13px] text-muted-foreground">Max clips</span>
         <Input value={max} onChange={(e) => setMax(e.target.value)} inputMode="numeric" className="w-24" aria-invalid={parseMax(max) === null} />
       </label>
+      <label className="block space-y-1">
+        <span className="block text-[13px] text-muted-foreground">Game (optional)</span>
+        <Input value={game} onChange={(e) => setGame(e.target.value)} placeholder="Arc Raiders" maxLength={80} className="w-44" />
+      </label>
       <Button type="submit" disabled={blocked || !body}>
         {busy === "efterlikna" && <Loader2 className="animate-spin" aria-hidden />}
         Make clips
@@ -375,7 +381,7 @@ function EfterliknaStatus({ job, error }: { job?: EfterliknaJob | null; error: s
     );
   }
   if (!job) return null;
-  const from = `VOD ${job.vod_id} in the format ${job.format}`;
+  const from = `VOD ${job.vod_id} in the format ${job.title}`;
   if (job.state === "running") {
     return (
       <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">

@@ -803,6 +803,8 @@ export interface EfterliknaJob {
   vod_id: string;
   /** Formatets namn, som filen i format/ utan .yaml. */
   format: string;
+  /** Formatets titel, samma som i listan med format. */
+  title: string;
   state: "running" | "done" | "error";
   /** Klipp som blev klara och väntar i Att granska. */
   made: number;
