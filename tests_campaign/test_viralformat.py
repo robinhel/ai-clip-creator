@@ -357,6 +357,9 @@ def steps(settings, monkeypatch) -> dict:
     monkeypatch.setattr(efterlikna, "run", run)
     monkeypatch.setattr(formatrender, "make_cut", step("cut"))
     monkeypatch.setattr(formatrender, "make_finish", step("finish"))
+    # blocked och Run.uncut kommer i en senare ändring av formatrender. Här: kampanjen tillåter mallen, och allt skars.
+    monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: None, raising=False)
+    monkeypatch.setattr(formatrender.Run, "uncut", 0, raising=False)
     return seen
 
 
@@ -414,4 +417,39 @@ def test_an_unknown_format_stops_and_lists_the_formats(steps, name: str, more: l
     assert name in message
     for mall in formatmall.all_malls():
         assert mall.name in message
+    assert steps == {}  # inget klipps
+
+
+def test_efterlikna_with_a_format_ends_with_how_many_clips_could_not_be_cut(steps, monkeypatch, capsys) -> None:
+    fake_run = efterlikna.run
+
+    def run(*args, **how) -> int:
+        print("Råklippen ligger i out/123. Klara klipp väntar i Att granska.")  # efterliknas egen sista rad
+        object.__setattr__(steps["cut"][1], "uncut", 2)  # som make_cut räknar valen som inte gick att skära
+        return fake_run(*args, **how)
+
+    monkeypatch.setattr(efterlikna, "run", run)
+    assert cli.main(["efterlikna", "123", "--format", FORMAT]) == 0
+
+    assert capsys.readouterr().out.strip().splitlines()[-1] == "2 klipp gick inte att skära."
+
+
+@pytest.mark.parametrize("argv", [["--format", FORMAT, "--dry-run"], []])
+def test_a_dry_run_and_a_run_without_a_format_say_nothing_about_cutting(steps, capsys, argv: list[str]) -> None:
+    assert cli.main(["efterlikna", "123", *argv]) == 0
+
+    assert "skära" not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("more", [[], ["--dry-run"]])
+def test_a_format_the_campaign_does_not_allow_stops_with_the_reason(steps, monkeypatch, more: list[str]) -> None:
+    reason = "Formatet rubrik-over-bilden kräver en rubrik, och kampanjen skiimasktimmy tillåter ingen."
+    asked = []
+    monkeypatch.setattr(formatrender, "blocked", lambda mall, profile: asked.append((mall.name, profile.name)) or reason)
+
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["efterlikna", "123", "--format", FORMAT, *more])
+
+    assert stopped.value.code == reason  # en text: Python skriver den på stderr och avslutar med kod 1
+    assert asked == [(FORMAT, "skiimasktimmy")]
     assert steps == {}  # inget klipps

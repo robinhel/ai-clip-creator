@@ -13,6 +13,7 @@ import type {
   CampaignStatus,
   CaptionWord,
   ClipAccounts,
+  FormatChoice,
   FormatStats,
   ClipVariant,
   VersionCreate,
@@ -151,6 +152,10 @@ export const api = {
           body: JSON.stringify({ url, views: views ?? null }),
         }),
       analyseTaste: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/taste/analyse`, { method: "POST" }),
+      // Efterlikna i ett viralt format: formaten att välja bland, och starten av bakgrundsjobbet.
+      formats: (id: string) => apiFetch<FormatChoice[]>(`/campaign/profiles/${id}/formats`),
+      efterlikna: (id: string, body: { vod_id: string; format: string; max: number }) =>
+        apiFetch<CampaignTaste>(`/campaign/profiles/${id}/efterlikna`, { method: "POST", body: JSON.stringify(body) }),
       reframe: (id: string) => apiFetch<ReframeInfo>(`/campaign/profiles/${id}/reframe`),
       saveReframe: (id: string, body: { webcam_rects: Rect[]; gameplay_rect: Rect; split_ratio: number }) =>
         apiFetch<ReframeInfo>(`/campaign/profiles/${id}/reframe`, { method: "PUT", body: JSON.stringify(body) }),
