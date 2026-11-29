@@ -34,7 +34,7 @@ from clipsmith.rendering.clipper import ZOOM_TOP, _title_slug
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
 from . import finish, timemap
-from .caption import PLACEHOLDER, build_caption, headline_text
+from .caption import build_caption, headline_text
 from .cliplog import ClipLog
 from .config import Settings
 from .media import find_font, need, probe, run
@@ -42,7 +42,7 @@ from .pipeline import clipsmith_config
 from .profile import Profile
 from .rules import check_clip
 from .subtitles import WORD_CHARS, load_words, pick_words, save_words
-from .workflow import _raw_clips, spoken_title, title_from_name
+from .workflow import _raw_clips, title_from_name
 
 if TYPE_CHECKING:
     from clipsmith.selection.selector import PickResult
@@ -534,8 +534,8 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
         "text": profile.text,
         "hook_text": hook_text(mall, profile, headline) or None,
         "warnings": [] if shot.frame == mall.layout else [
-            f"Råklippet har redan bildläget {shot.frame}, men formatet {mall.name} har bildläget {mall.layout}. "
-            f"Klippet behåller {shot.frame}. Skär råklippet i {mall.layout} för att följa formatet."],
+            f"The raw clip already has the layout {shot.frame}, but the format {mall.name} has {mall.layout}. "
+            f"The clip keeps {shot.frame}. Cut the raw clip wide (make_cut) to follow the format."],
     }
 
 
@@ -561,25 +561,14 @@ class Run:
     game: str | None = None  # spelets namn, till captionens hashtag
 
 
-def _title(src: Path, pick: dict, job: Run) -> str:
-    """Klippets titel, som i workflow.finish_vod: platshållaren "Moment h:mm:ss" byts mot repliken ur
-    transkriptet, utom för en egen version av ett viralt moment (källan viral). Där satte efterlikna
-    platshållaren för att repliken var förebildens titel, och den ska inte tillbaka."""
-    title = pick.get("title") or title_from_name(src)
-    signals = pick.get("signals") or []
-    if PLACEHOLDER.search(title) and "viral" not in signals:
-        transcript = job.settings.work_dir / job.vod_id / "transcript.json"
-        title = spoken_title(transcript, pick.get("start"), pick.get("end")) or title
-    return title
-
-
 def _skipped(src: Path, out: Path, pick: dict, job: Run) -> str | None:
-    """Varför klippet inte görs: det finns redan i klipploggen, eller samma del av VOD:en är redan klippt."""
+    """Varför klippet inte görs, med samma ord som workflow.finish_vod (appen visar dem): det finns redan i
+    klipploggen, eller samma del av VOD:en är redan klippt."""
     if {str(src), str(out)} & {clip["file"] for clip in job.log.list()}:
-        return "finns redan i klipploggen"
+        return "already in the clip log"
     span = (pick.get("start"), pick.get("end"))
     if None not in span and job.log.overlaps(job.vod_id, *span):
-        return "samma del av VOD:en är redan klippt"
+        return "the same part of the VOD is already clipped"
     return None
 
 
@@ -656,7 +645,9 @@ def _finish_one(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
     skipped = _skipped(src, out, pick, job)
     if skipped:
         return {"file": src.name, "skipped": skipped}
-    title = _title(src, pick, job)
+    # Platshållaren "Moment h:mm:ss" byts inte mot repliken, som workflow.finish_vod gör för källan viral:
+    # efterlikna satte den för att repliken var förebildens titel. Regelkontrollen underkänner captionen.
+    title = pick.get("title") or title_from_name(src)
     clip = _clip(src, pick, job)
     manifest = render_clip(src, out, mall, clip)
     caption = build_caption(title, job.profile, job.game)
@@ -675,8 +666,8 @@ def make_finish(mall: Mall, run: Run) -> Callable[[str], list[dict]]:
     mapp under out/<VOD>/ och ger ett resultat per råklipp, som workflow.finish_vod.
 
     Varje clip_NN_*.mp4 renderas i mallens format till klara/, får sin caption, går igenom regelkontrollen och
-    läggs i klipploggen, där det väntar i Att granska. Ingen bildgranskning körs, och ett klipp som redan finns
-    i klipploggen görs inte om."""
+    läggs i klipploggen, där det väntar i Att granska. Ingen bildgranskning körs, ett klipp som redan finns i
+    klipploggen görs inte om, och titeln är valets titel som den är."""
 
     def finish_in_format(subdir: str) -> list[dict]:
         job = replace(run, log=run.log or ClipLog(run.settings.data_dir / "klipp.db"))

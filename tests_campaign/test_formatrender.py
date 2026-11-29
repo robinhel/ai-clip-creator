@@ -451,7 +451,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
 
     assert re.match(r"clip_(\d+)", result["file"]).group(1) == "01"  # så hittar efterlikna.run förebilden
     assert result["problems"] == []
-    assert not any("bildläge" in warning for warning in result["warnings"])  # råklippet och mallen är båda stacked
+    assert not any("layout" in warning for warning in result["warnings"])  # råklippet och mallen är båda stacked
     clip = log.get(result["id"])
     out = raw.parent / "klara" / raw.name
     assert (clip["status"], clip["file"]) == ("renderad", str(out))
@@ -480,10 +480,10 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
 
     # repliken var förebildens titel, så efterlikna satte platshållaren: den byts inte mot repliken igen
     assert result["title"] == "Moment 0:10:00"
-    assert any("platshållaren" in problem for problem in result["problems"])
+    assert any("placeholder" in problem for problem in result["problems"])
     assert log.get(result["id"])["status"] == "underkand"
-    assert any("bildläge" in warning for warning in result["warnings"])  # råklippet är stacked, mallen zoom
-    assert finish(SUBDIR) == [{"file": "clip_01_no_way.mp4", "skipped": "finns redan i klipploggen"}]
+    assert any("layout" in warning for warning in result["warnings"])  # råklippet är stacked, mallen zoom
+    assert finish(SUBDIR) == [{"file": "clip_01_no_way.mp4", "skipped": "already in the clip log"}]
 
 
 def test_the_payoff_is_the_best_candidate_inside_the_clip(tmp_path: Path) -> None:
@@ -505,9 +505,8 @@ def vod(tmp_path_factory: pytest.TempPathFactory) -> Path:
                 seconds=12)
 
 
-@needs_ffmpeg
-def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(settings: Settings, vod: Path) -> None:
-    profile = _timmy(settings)
+def _work(settings: Settings, vod: Path) -> Path:
+    """work/123/ som efter en vanlig körning: VOD:en, transkriptet ("no way" vid 3 s) och en kandidat vid 8 s."""
     work = settings.work_dir / "123"
     work.mkdir(parents=True)
     shutil.copy(vod, work / "123.mp4")
@@ -516,6 +515,13 @@ def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(s
         {"word": "way", "start": 3.5, "end": 4.0, "probability": 1.0}]}]}
     (work / "transcript.json").write_text(json.dumps(said), encoding="utf-8")
     save_candidates([CandidateMoment(8.0, 90.0, ["chat"], [])], work / "candidates.json")
+    return work
+
+
+@needs_ffmpeg
+def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(settings: Settings, vod: Path) -> None:
+    profile = _timmy(settings)
+    _work(settings, vod)
     picks = [_pick(2.0, "No way he did that")]  # 2–11 s i VOD:en
     clip_dir = settings.out_dir / "123" / SUBDIR
     clip_dir.mkdir(parents=True)
@@ -535,7 +541,35 @@ def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(s
     result, = formatrender.make_finish(mall, run)(SUBDIR)
 
     assert result["problems"] == []
-    assert not any("bildläge" in warning for warning in result["warnings"])  # mallens bildläge gick att lägga på
+    assert not any("layout" in warning for warning in result["warnings"])  # mallens bildläge gick att lägga på
     assert result["payoff_s"] == pytest.approx(6.0)  # bästa kandidaten i klippet: 8 s i VOD:en
     out = probe(clip_dir / "klara" / raw.name)
     assert (out["width"], out["height"]) == (W, H)
+
+
+@needs_ffmpeg
+def test_efterlikna_run_makes_a_clip_in_the_format_with_make_cut_and_make_finish(settings: Settings, vod: Path) -> None:
+    from campaign import efterlikna
+
+    profile = _timmy(settings)
+    work = _work(settings, vod)
+    (work / "viral").mkdir()
+    model = "https://www.tiktok.com/@x/video/1"  # bara länken till förebilden: ingen video hämtas
+    moment = {"time": "0:00:04", "start": 4.0, "end": 9.0, "note": f"Their title (9000 visningar) {model}"}
+    (work / "viral" / "facit.yaml").write_text(json.dumps({"vod": "123", "moments": [moment]}), encoding="utf-8")
+    brain = SimpleNamespace(available=True, ask=lambda **_: {"headline": "He never saw it", "title": "No way he did"})
+    log = ClipLog(settings.data_dir / "klipp.db")
+    mall = _mall(layout="stacked")
+    run = formatrender.Run("123", profile, settings, log)
+
+    done = efterlikna.run("123", profile, settings, log=log, brain=brain, cut=formatrender.make_cut(mall, run),
+                          finish=formatrender.make_finish(mall, run))
+
+    assert done == 0
+    clip, = log.list()
+    assert (clip["status"], clip["title"], clip["headline"]) == ("renderad", "No way he did", "He never saw it")
+    assert (clip["start_s"], clip["end_s"]) == (2.0, 10.5)  # egna tider: 2 s före och 1,5 s efter förebildens
+    assert model in clip["note"]  # efterlikna hittar klippet i resultatet och länkar förebilden
+    out = probe(Path(clip["file"]))
+    assert (out["width"], out["height"]) == (W, H)
+    assert out["duration"] == pytest.approx(8.5, abs=0.15)
