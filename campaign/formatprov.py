@@ -9,10 +9,15 @@ igen tills betyget är högt. Ingen video laddas ner och inget AI-anrop görs.
 from __future__ import annotations
 
 import statistics
+import subprocess
+import tempfile
+from itertools import groupby
 from pathlib import Path
 
-from . import taste
+from . import finish, taste
+from .config import load_settings
 from .formatmall import Mall, title_as_hook
+from .media import need, run
 from .profile import Profile
 
 OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan vara en hook
@@ -22,6 +27,13 @@ HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
 # En hook är stor text: minst så stor del av bildens höjd. I provet mättes en rubrik på 64 px till
 # 0,032–0,035 per rad, och streamens chatt och HUD på 34 px till 0,021–0,026.
 HOOK_MIN_HEIGHT = 0.03
+# Kampanjens fasta text döljs före mätningen. Den vita texten får TEXT_PAD px luft uppåt, och radhöjden är
+# 1,6 gånger storleken, som finish.py räknar när hooken ställs under den. I en overlay är ett textband
+# rader med täckande bildpunkter: minst BAND_MIN av bildens höjd (measure.py räknar mindre text som
+# småtext) och högst BAND_MAX (ett högre fält är en ram eller en bild, och att dölja det döljer klippet).
+TEXT_PAD, TEXT_LINE = 8, 1.6
+BAND_MIN, BAND_MAX = 0.018, 1 / 3
+OPAQUE = bytes(255 if alpha >= 128 else 0 for alpha in range(256))
 SIZE_SLACK, SIZE_WRONG = 0.1, 0.5  # undertextens storlek: 10 procent ifrån är rätt, 50 procent helt fel
 POSITIONS = ("top", "middle", "bottom")
 
@@ -303,9 +315,83 @@ def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict
     }
 
 
+Box = tuple[int, int, int, int]  # x, y, bredd och höjd i en bild på finish.WIDTH x finish.HEIGHT
+
+
+def _text_box(profile: Profile) -> Box:
+    """Fältet där finish.py ritar kampanjens vita text: på safe_top uppe, eller med slutet på safe_bottom
+    nere. Texten är centrerad och bredden är inte känd, så fältet är hela bildens bredd."""
+    height = int(profile.text_font_size * TEXT_LINE)
+    if profile.text_position == "top":
+        return 0, int(finish.HEIGHT * profile.safe_top) - TEXT_PAD, finish.WIDTH, height
+    end = finish.HEIGHT - int(finish.HEIGHT * profile.safe_bottom) + TEXT_PAD
+    return 0, end - height, finish.WIDTH, height
+
+
+def _alpha_rows(overlay: Path, mode: str) -> list[bytes]:
+    """Overlayens alfakanal rad för rad i bildens bredd, skalad som finish.py lägger den. 255 är en täckande
+    bildpunkt och 0 en genomskinlig. En bild utan alfakanal är täckande överallt. Tom lista när bilden inte
+    går att läsa."""
+    size = f"{finish.WIDTH}:{finish.HEIGHT}" if mode == "full" else f"{finish.WIDTH}:-1"
+    cmd = [need("ffmpeg"), "-v", "error", "-i", str(overlay), "-frames:v", "1",
+           "-vf", f"scale={size},format=rgba,alphaextract,format=gray", "-f", "rawvideo", "-"]
+    raw = subprocess.run(cmd, capture_output=True).stdout.translate(OPAQUE)
+    return [raw[start:start + finish.WIDTH] for start in range(0, len(raw), finish.WIDTH)]
+
+
+def _band(rows: list[tuple[int, bytes]]) -> Box:
+    """Fältet runt de täckande bildpunkterna i raderna (radnummer, rad)."""
+    left = min(len(row) - len(row.lstrip(b"\0")) for _, row in rows)
+    right = max(len(row.rstrip(b"\0")) for _, row in rows)
+    return left, rows[0][0], right - left, len(rows)
+
+
+def _overlay_boxes(overlay: Path, mode: str) -> list[Box]:
+    """Overlayens textband: sammanhängande rader med täckande bildpunkter, mellan BAND_MIN och BAND_MAX höga."""
+    rows = _alpha_rows(overlay, mode)
+    first = finish.HEIGHT - len(rows) if mode == "bottom" else 0  # en remsa nere ligger mot bildens nederkant
+    runs = groupby(enumerate(rows, first), key=lambda numbered: any(numbered[1]))
+    bands = [_band(list(run)) for opaque, run in runs if opaque]
+    return [band for band in bands if BAND_MIN <= band[3] / finish.HEIGHT <= BAND_MAX]
+
+
+def campaign_boxes(profile: Profile | None) -> list[Box]:
+    """Fälten i bilden med kampanjens fasta text, som finish.py lägger den: overlayens textband när
+    kampanjen har en overlay-bild, annars den vita texten. Utan kampanj eller fast text: inga."""
+    if profile is None:
+        return []
+    overlay = finish._overlay_used(profile, load_settings().root, None)
+    if overlay is not None:
+        return _overlay_boxes(overlay, profile.overlay_mode)
+    return [_text_box(profile)] if profile.text else []
+
+
+def _hide(video: Path, boxes: list[Box], out: Path) -> Path:
+    """En kopia av videon med fälten svarta (ffmpeg drawbox). Fälten skalas till videons storlek."""
+    width, height = finish.WIDTH, finish.HEIGHT
+    draw = ",".join(
+        f"drawbox=x=iw*{x / width:.4f}:y=ih*{y / height:.4f}:w=iw*{w / width:.4f}:h=ih*{h / height:.4f}:"
+        "color=black:t=fill"
+        for x, y, w, h in boxes
+    )
+    run([need("ffmpeg"), "-y", "-v", "error", "-i", str(video), "-vf", draw, "-c:v", "libx264",
+         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", str(out)])
+    return out
+
+
+def _measure_without(video: Path, boxes: list[Box]) -> dict:
+    """Mät videon med fälten dolda. Kopian raderas efter mätningen, och originalet rörs inte."""
+    if not boxes:
+        return measure(video)
+    with tempfile.TemporaryDirectory(prefix="formatprov-") as tmp:
+        return measure(_hide(video, boxes, Path(tmp) / video.name))
+
+
 def check(video: Path | str, mall: Mall, profile: Profile | None = None) -> dict:
-    """Mät videon och jämför med mallen: measures plus det distance ger. En rubrik som står still i bild
-    räknas som klippets hook, på samma sätt som när mallen byggdes (formatmall.title_as_hook). measures
-    är mätvärdena efter det, alltså de som betyget är räknat på. profile är kampanjen klippet är gjort för."""
-    measures = title_as_hook(measure(video))
+    """Mät videon och jämför med mallen: measures plus det distance ger. profile är kampanjen klippet är
+    gjort för. Kampanjens fasta text (campaign_boxes) döljs på en kopia före mätningen, så att den inte
+    mäts som undertext eller hook. En rubrik som står still i bild räknas som klippets hook, på samma sätt
+    som när mallen byggdes (formatmall.title_as_hook). measures är mätvärdena efter det, alltså de som
+    betyget är räknat på."""
+    measures = title_as_hook(_measure_without(Path(video), campaign_boxes(profile)))
     return {"measures": measures, **distance(measures, mall, profile)}
