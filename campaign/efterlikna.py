@@ -80,11 +80,11 @@ def choose(moments: list[dict], max_n: int, min_s: float, max_s: float, vod_s: f
     säger om de egna tiderna redan är klippta: då kommer momentet med "taken": True och räknas inte i max_n."""
     chosen: list[dict] = []
     for m in sorted(moments, key=lambda m: -m["views"]):
+        if sum(not c["taken"] for c in chosen) >= max_n:  # före nästa moment, så att --max 0 ger inget
+            break
         s, e = own_span(m["start"], m["end"], min_s, max_s, vod_s)
         if not any(s < c["own"][1] and c["own"][0] < e for c in chosen):
             chosen.append({**m, "own": (s, e), "taken": taken is not None and taken(s, e)})
-        if sum(not c["taken"] for c in chosen) == max_n:
-            break
     return chosen
 
 
