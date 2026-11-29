@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import taste
 from .formatmall import Mall, title_as_hook
+from .profile import Profile
 
 OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan vara en hook
 HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
@@ -273,13 +274,23 @@ def _place(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
 PARTS = {"length": _length, "hook": _hook, "captions": _captions, "position": _place}
 
 
-def distance(measures: dict, mall: Mall) -> dict:
+def _campaign_decides(profile: Profile | None) -> set[str]:
+    """Delarna som kampanjen bestämmer över mallen. Säger kampanjen nej till rubrik (hook_text av) renderas
+    ingen, som i formatrender.hook_seconds, och då bedöms inte hooken."""
+    return {"hook"} if profile is not None and not profile.hook_text else set()
+
+
+def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict:
     """Avståndet mellan ett mätt klipp och en mall: parts har 0 (stämmer) till 1 (helt fel) per del, eller
-    None när mallen inte säger något om delen. score är 0–100, där 100 betyder att klippet stämmer med
-    mallen. notes säger på svenska vad som skiljer."""
+    None när delen inte bedöms: mallen säger inget om den, eller kampanjen (profile) bestämmer över
+    mallen. En del som inte bedöms räknas bort ur vikterna. score är 0–100, där 100 betyder att klippet
+    stämmer med mallen. notes säger på svenska vad som skiljer."""
+    skipped = _campaign_decides(profile)
+    if "hook" in skipped:
+        measures = measures | {"hook_position": None}  # hookens plats bedöms inte heller
     judged, notes = {}, []
     for name, part in PARTS.items():
-        value, why = part(measures, mall)
+        value, why = (None, []) if name in skipped else part(measures, mall)
         if value is not None:
             judged[name] = value
         notes += why
@@ -292,9 +303,9 @@ def distance(measures: dict, mall: Mall) -> dict:
     }
 
 
-def check(video: Path | str, mall: Mall) -> dict:
+def check(video: Path | str, mall: Mall, profile: Profile | None = None) -> dict:
     """Mät videon och jämför med mallen: measures plus det distance ger. En rubrik som står still i bild
     räknas som klippets hook, på samma sätt som när mallen byggdes (formatmall.title_as_hook). measures
-    är mätvärdena efter det, alltså de som betyget är räknat på."""
+    är mätvärdena efter det, alltså de som betyget är räknat på. profile är kampanjen klippet är gjort för."""
     measures = title_as_hook(measure(video))
-    return {"measures": measures, **distance(measures, mall)}
+    return {"measures": measures, **distance(measures, mall, profile)}
