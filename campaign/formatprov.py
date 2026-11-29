@@ -307,10 +307,28 @@ def _blocked(mall: Mall, profile: Profile | None) -> str | None:
     return formatrender.blocked(mall, profile)
 
 
+def _stops(measures: dict, mall: Mall, profile: Profile | None) -> list[str]:
+    """Skälen till att betyget är 0 vad delarna än säger: liggande klipp och spärrat format."""
+    return [why for why in (_landscape(measures), _blocked(mall, profile)) if why]
+
+
 def _campaign_decides(profile: Profile | None) -> set[str]:
     """Delarna som kampanjen bestämmer över mallen. Säger kampanjen nej till rubrik (hook_text av) renderas
     ingen, som i formatrender.hook_seconds, och då bedöms inte hooken."""
     return {"hook"} if profile is not None and not profile.hook_text else set()
+
+
+def _judge(measures: dict, mall: Mall, skipped: set[str]) -> tuple[dict[str, float], list[str]]:
+    """Avståndet per bedömd del och anteckningarna om det som skiljer. skipped är delarna som inte bedöms."""
+    if "hook" in skipped:
+        measures = measures | {"hook_position": None}  # hookens plats bedöms inte heller
+    judged, notes = {}, []
+    for name, part in PARTS.items():
+        value, why = (None, []) if name in skipped else part(measures, mall)
+        if value is not None:
+            judged[name] = value
+        notes += why
+    return judged, notes
 
 
 def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict:
@@ -320,18 +338,10 @@ def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict
     stämmer med mallen. notes säger på svenska vad som skiljer. Två spärrar ger score 0, och då står bara
     skälen i notes: klippet är liggande (mallarna är stående klipp), eller formatet går inte att göra för
     kampanjen (formatrender.blocked). parts räknas som vanligt också då."""
-    skipped = _campaign_decides(profile)
-    if "hook" in skipped:
-        measures = measures | {"hook_position": None}  # hookens plats bedöms inte heller
-    judged, notes = {}, []
-    for name, part in PARTS.items():
-        value, why = (None, []) if name in skipped else part(measures, mall)
-        if value is not None:
-            judged[name] = value
-        notes += why
+    judged, notes = _judge(measures, mall, _campaign_decides(profile))
     total = sum(WEIGHTS[name] for name in judged)
     lost = sum(WEIGHTS[name] * value for name, value in judged.items())
-    stops = [why for why in (_landscape(measures), _blocked(mall, profile)) if why]
+    stops = _stops(measures, mall, profile)
     return {
         "score": round(100 * (1 - lost / total)) if total and not stops else 0,
         "parts": {name: round(judged[name], 2) if name in judged else None for name in PARTS},
