@@ -41,9 +41,11 @@ Plan för nästa pass
    - Skapa en app på developers.facebook.com med Facebook Login och Instagram Graph API.
    - Lägga appens nycklar under Settings eller i .env, och logga in med Meta när knappen finns.
 
-Inte kontrollerat mot Metas dokument i det här passet, bara från minnet. Kontrollera först i nästa pass:
-värdena för status_code (ERROR, EXPIRED, FINISHED, IN_PROGRESS, PUBLISHED), hur ofta appen ska fråga
-(POLL_S och POLL_TRIES), och headern "Authorization: OAuth <token>" mot rupload.facebook.com.
+Kontrollerat mot Metas dokument Content Publishing 2026-11-29: värdarna, upload_type=resumable, headern
+"Authorization: OAuth <token>" med offset och file_size mot rupload.facebook.com, svaret "success": true,
+värdena för status_code och rådet att fråga en gång per minut i högst fem minuter.
+Inte kontrollerat ännu: att caption tas emot på en REELS-container med resumable, och fältet permalink.
+Prova det mot Robins eget konto i nästa pass, först som ett privat testinlägg.
 """
 
 from __future__ import annotations
@@ -156,8 +158,9 @@ class Instagram:
         så att token aldrig skickas till en annan värd."""
         body = self._call(http, "POST", f"{UPLOAD_URL}/{container_id}", "did not accept the file", scheme="OAuth",
                           headers={"offset": "0", "file_size": str(len(content))}, content=content)
-        if body.get("success") is False:
-            raise InstagramError(f"Instagram did not accept the file ({body.get('message') or 'unknown error'}).")
+        if body.get("success") is not True:  # Metas svar vid lyckad uppladdning är {"success": true, ...}
+            reason = (body.get("debug_info") or {}).get("type") or body.get("message") or "unknown error"
+            raise InstagramError(f"Instagram did not accept the file ({reason}).")
 
     def wait_finished(self, http: httpx.Client, container_id: str) -> None:
         """Steg 3: fråga efter status_code tills den är FINISHED. ERROR, EXPIRED och för lång väntan ger fel."""
