@@ -228,7 +228,7 @@ def _captions(measures: list[dict]) -> dict:
 
 
 def _zoom(measures: list[dict]) -> dict:
-    scales = _values(measures, "punch_zoom")
+    scales = [scale for scale in _values(measures, "punch_zoom") if scale > 1]  # under 1 är en utzoomning
     if not _most(scales, measures):
         return dict(NO_ZOOM)
     return {"on_payoff": True, "scale": round(statistics.median(scales), 2)}
