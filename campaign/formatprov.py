@@ -291,8 +291,9 @@ PARTS = {"length": _length, "hook": _hook, "captions": _captions, "position": _p
 
 def _landscape(measures: dict) -> str | None:
     """Skälet när klippet är liggande (bredare än högt), annars None. Utan mätt storlek: None."""
-    width, height = measures.get("width"), measures.get("height")
-    if not width or not height or width <= height:
+    width = measures.get("width") or 0  # en omätt sida kan aldrig göra klippet liggande
+    height = measures.get("height") or float("inf")
+    if width <= height:
         return None
     return f"Klippet är liggande ({width}x{height}). Mallarna gäller stående klipp."
 
