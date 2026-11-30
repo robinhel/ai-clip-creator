@@ -545,7 +545,8 @@ class Instagram:
             except InstagramError as error:
                 self._set(upload, status="failed", error=str(error))
                 raise
-            self._move(upload, "uploading", "processing")
+            if not self._move(upload, "uploading", "processing"):  # klippet lämnade godkänt under uppladdningen
+                raise InstagramError(CHANGED, 409)
         return {**self._view(upload), "message": MESSAGE}
 
     def _move(self, upload: dict, before: str, after: str) -> bool:
