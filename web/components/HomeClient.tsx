@@ -9,6 +9,7 @@ import { LiveChannelCard } from "@/components/LiveChannelCard";
 import { EntryCard, isActive } from "@/components/ProjectCard";
 import { ScoutMiniCard } from "@/components/ScoutCard";
 import { api } from "@/lib/api";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { DEMO, DEMO_OFF } from "@/lib/demo";
 import { handOverFiles } from "@/lib/handoff";
 import { projectEntries } from "@/lib/projects";
@@ -22,8 +23,6 @@ const FOCUS_MAX = 300;
 const RUNS_POLL_MS = 5000;
 const SHOWN_PROJECTS = 6;
 const VIDEO_TYPES = [".mp4", ".mov", ".m4v", ".webm", ".mkv"];
-/** Den dolda kampanjen för en videolänk: klippen kan inte godkännas eller postas innan en kampanj väljs. */
-const NO_CAMPAIGN = "_ingen";
 /** Vänta så länge efter sista tangenten innan länken skickas till servern. */
 const LINK_WAIT_MS = 400;
 const gb = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
@@ -428,7 +427,7 @@ export function HomeClient() {
   const profile = matching.find((p) => p.name === profileName) ?? null;
   const noCampaign = allowsNone && profileName === NO_CAMPAIGN;
   // Snabbläget: signalerna väljer, utan Claude. Då finns inget Leta efter och ingen Claude-kostnad.
-  const fast = !!profile && !!video?.fast_campaigns?.includes(profile.name);
+  const fast = !!profileName && !!video?.fast_campaigns?.includes(profileName);
 
   useEffect(() => {
     setMinS(profile?.clip_min_s != null ? String(profile.clip_min_s) : "");
