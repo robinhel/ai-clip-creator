@@ -481,7 +481,7 @@ def test_a_format_the_campaign_does_not_allow_stops_with_the_reason(steps, monke
 @pytest.fixture
 def broken_mall(tmp_path, monkeypatch) -> None:
     """format/ i tmp_path med en kopia av FORMAT och en trasig mall (trasig.yaml), som cli och taste_api läser
-    (formatmall.REPO och load)."""
+    (formatmall.REPO)."""
     folder = tmp_path / formatmall.FOLDER
     folder.mkdir()
     (folder / f"{FORMAT}.yaml").write_bytes((formatmall.REPO / formatmall.FOLDER / f"{FORMAT}.yaml").read_bytes())
@@ -490,7 +490,6 @@ def broken_mall(tmp_path, monkeypatch) -> None:
     with pytest.raises(ValueError):
         real("trasig", tmp_path)
     monkeypatch.setattr(formatmall, "REPO", tmp_path)
-    monkeypatch.setattr(formatmall, "load", lambda name, root=tmp_path: real(name, root))
 
 
 @pytest.fixture
@@ -500,9 +499,7 @@ def wrong_number(tmp_path, monkeypatch) -> str:
     folder.mkdir()
     text = (formatmall.REPO / formatmall.FOLDER / f"{FORMAT}.yaml").read_text(encoding="utf-8")
     (folder / f"{FORMAT}.yaml").write_text(re.sub(r"(?m)^  seconds: .*$", "  seconds: abc", text), encoding="utf-8")
-    real = formatmall.load
     monkeypatch.setattr(formatmall, "REPO", tmp_path)
-    monkeypatch.setattr(formatmall, "load", lambda name, root=tmp_path: real(name, root))
     return FORMAT
 
 

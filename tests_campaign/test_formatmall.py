@@ -160,6 +160,8 @@ def test_load_refuses_a_number_field_that_is_not_a_number(tmp_path: Path, part: 
         ("hook.max_words", -1),
         ("captions.words_per_chunk", 0.5),
         ("captions.size_px", -10),
+        ("captions.size_px", float("inf")),
+        ("hook.max_words", float("nan")),
         ("title", ""),
         ("title", 12),
         ("title", "   "),

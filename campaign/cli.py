@@ -457,7 +457,7 @@ def _format_steps(args, profile: Profile, settings: Settings, log: ClipLog | Non
     from . import formatjobb, formatmall, formatrender
 
     try:
-        mall = formatmall.load(args.format)
+        mall = formatmall.load(args.format, formatmall.REPO)
     except ValueError as error:
         # filernas namn, utan att läsa mallarna: en annan trasig mall ska inte ge en traceback här
         names = ", ".join(formatmall.names(formatmall.REPO)) or "inga"

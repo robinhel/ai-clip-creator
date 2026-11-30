@@ -41,7 +41,7 @@ APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
 NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans", "box": False}
 NO_CAPTIONS = {"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0, "highlight": False}
 FLAGS = ("hook.box", "captions.highlight")  # true eller false; false när fältet saknas i filen
-NUMBERS = ("hook.seconds", "hook.max_words", "captions.words_per_chunk", "captions.size_px", "zoom.scale")
+NUMBERS = ("hook.seconds", "zoom.scale")  # antalen (COUNTS) kontrolleras för sig
 NO_ZOOM = {"on_payoff": False, "scale": 1.0}
 SOURCE_KEYS = ("url", "views", "views_per_day", "outlier", "campaign")
 MIN_VIEWS = 1_000_000  # bara klipp med minst så många visningar bygger en mall: de virala
@@ -134,7 +134,7 @@ def _present(value: object) -> bool:
 
 def _count(value: object) -> bool:
     """Ett heltal som är 0 eller större. 0.5 är inget antal: renderingen gör det till 0."""
-    return _number(value) and value == int(value) and value >= 0
+    return _number(value) and math.isfinite(value) and value == int(value) and value >= 0
 
 
 BOOLS = ("cold_open", "zoom.on_payoff", "captions.caps")  # måste finnas och vara true eller false
@@ -149,7 +149,7 @@ RULES = (
     *((key, _number, "{key} ska vara ett tal, inte {value!r}") for key in NUMBERS),
     *((key, _flag, "{key} ska vara true eller false, inte {value!r}") for key in BOOLS),
     *((key, _count, "{key} ska vara ett heltal, 0 eller större, inte {value!r}") for key in COUNTS),
-    ("title", _title, "title ska vara en text, inte {value!r}"),
+    ("title", _title, "title ska vara en text som inte är tom, inte {value!r}"),
     ("why", _why, "why ska vara en text, inte {value!r}"),
     ("length_s", _span, "length_s ska vara [kortast, längst] i sekunder, inte {value!r}"),
 )
