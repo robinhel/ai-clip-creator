@@ -16,8 +16,9 @@ from urllib.parse import urlparse
 
 CACHE_S = 600  # som vodinfo.py: en video som sänds blir längre
 _cache: dict[str, tuple[float, dict]] = {}  # länk -> (när fakta hämtades, fakta)
-TWITCH_VOD = re.compile(r"^(?:https?://)?(?:www\.|m\.)?twitch\.tv/(?:videos/|[^/?#]+/v/)(\d+)(?:[/?#]|$)",
-                        re.IGNORECASE)
+TWITCH_VOD = re.compile(
+    r"^(?:https?://)?(?:www\.|m\.)?twitch\.tv/(?:videos/|[^/?#]+/v/)(\d+)(?:[/?#]|$)", re.IGNORECASE
+)
 # Högst 1080p. Helst mp4 och m4a, så att inget behöver göras om; en ensam fil (en mp4-länk) sist.
 FORMAT = "bv*[height<=1080][ext=mp4]+ba[ext=m4a]/bv*[height<=1080]+ba/b[height<=1080]/b"
 TMP = ".hamtar"  # mappen i work/<id>/ medan videon hämtas; tas bort när den är klar eller stoppas
@@ -60,8 +61,15 @@ def link_facts(url: str, fresh: bool = False) -> dict:
     if hit and not fresh and monotonic() - hit[0] < CACHE_S:
         return hit[1]
     try:
-        with _ydl({"quiet": True, "no_warnings": True, "noplaylist": True, "skip_download": True,
-                   "extract_flat": "in_playlist"}) as ydl:  # en spellista nekas utan att varje video läses
+        with _ydl(
+            {
+                "quiet": True,
+                "no_warnings": True,
+                "noplaylist": True,
+                "skip_download": True,
+                "extract_flat": "in_playlist",
+            }
+        ) as ydl:  # en spellista nekas utan att varje video läses
             info = ydl.extract_info(url, download=False)
     except DownloadError as error:
         if "Unsupported URL" in str(error):
@@ -78,7 +86,10 @@ def link_facts(url: str, fresh: bool = False) -> dict:
         "vod_id": link_id(url),
         "url": url,
         "title": info.get("title") or "",
-        "channel_name": info.get("uploader") or info.get("channel") or info.get("uploader_id") or "",
+        "channel_name": info.get("uploader")
+        or info.get("channel")
+        or info.get("uploader_id")
+        or "",
         "site": info.get("extractor_key") or "",
         "duration_s": int(info.get("duration") or 0),
         "thumbnail_url": info.get("thumbnail"),
@@ -88,8 +99,9 @@ def link_facts(url: str, fresh: bool = False) -> dict:
     return facts
 
 
-def download_link(url: str, work_dir: Path, vod_id: str,
-                  on_progress: Callable[[int, int], None] | None = None) -> Path:
+def download_link(
+    url: str, work_dir: Path, vod_id: str, on_progress: Callable[[int, int], None] | None = None
+) -> Path:
     """Hämta videon till work/<id>/<id>.mp4. Finns filen redan hämtas inget. Videon hämtas i en egen mapp
     och flyttas först när den är klar, så att en halv video aldrig får det riktiga namnet. Kastar
     on_progress (Avbryt kastar RunCancelled) stoppar hämtningen, och det som hann hämtas tas bort."""
@@ -109,16 +121,25 @@ def download_link(url: str, work_dir: Path, vod_id: str,
         if on_progress is None or status.get("status") != "downloading":
             return
         try:
-            on_progress(int(status.get("downloaded_bytes") or 0),
-                        int(status.get("total_bytes") or status.get("total_bytes_estimate") or 0))
+            on_progress(
+                int(status.get("downloaded_bytes") or 0),
+                int(status.get("total_bytes") or status.get("total_bytes_estimate") or 0),
+            )
         except BaseException as error:  # yt-dlp kan svepa in felet; Avbryt ska gå vidare som det är
             stopped.append(error)
             raise
 
-    options = {"format": FORMAT, "merge_output_format": "mp4", "outtmpl": str(tmp / f"{vod_id}.%(ext)s"),
-               "noplaylist": True, "quiet": True, "no_warnings": True, "noprogress": True,
-               "progress_hooks": [hook],
-               "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}]}  # en webm blir mp4
+    options = {
+        "format": FORMAT,
+        "merge_output_format": "mp4",
+        "outtmpl": str(tmp / f"{vod_id}.%(ext)s"),
+        "noplaylist": True,
+        "quiet": True,
+        "no_warnings": True,
+        "noprogress": True,
+        "progress_hooks": [hook],
+        "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
+    }  # en webm blir mp4
     try:
         with _ydl(options) as ydl:
             ydl.extract_info(url, download=True)
