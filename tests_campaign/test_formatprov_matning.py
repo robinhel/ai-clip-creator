@@ -410,3 +410,30 @@ def test_a_title_in_a_white_box_is_seen_when_measured_for_real(tmp_path) -> None
     measures = result["measures"]
     assert (measures["hook_words"], measures["hook_position"], measures["hook_box"]) == (3, "top", True)
     assert result["parts"]["hook"] == 0.0
+
+
+def _stream(path: Path, seconds: int) -> Path:
+    """Ett liggande råklipp (1280x720) med rörlig bild och ton, som en stream."""
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=size=1280x720:rate=30", "-f", "lavfi",
+         "-i", "sine=frequency=440:sample_rate=48000", "-t", str(seconds), "-c:v", "libx264", "-preset", "ultrafast",
+         "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)], check=True)
+    return path
+
+
+@pytest.mark.slow
+@real_measure
+@needs_ffmpeg
+@pytest.mark.parametrize(("name", "boxed"), [("rubrik-over-bilden", True), ("text-pa-bilden", False)])
+def test_a_one_line_headline_rendered_by_formatrender_gets_the_malls_box(tmp_path, monkeypatch, name, boxed) -> None:
+    """Granskningen 2026-11-30: en rubrik på en rad i rubrik-over-bilden fick hook_box False. Rutan har bara
+    18 px luft uppåt och nedåt (formatrender.HOOK_BOX_PAD), så ramen ovanför texten låg på det svarta."""
+    from campaign import formatmall, formatrender
+
+    monkeypatch.setenv("KLIPP_ROOT", str(tmp_path))
+    mall, profile = formatmall.load(name), Profile(name="prov", streamer="x")
+    raw = _stream(tmp_path / "raw.mp4", int(mall.length_s[0]) + 2)
+    video = formatrender.render(raw, tmp_path / "klipp.mp4", mall, words=[], payoff_s=None,
+                                headline="He did not see that coming", profile=profile)
+    measures = formatprov.check(video, mall, profile)["measures"]
+    assert (measures["hook_words"], measures["hook_box"]) == (6, boxed)
