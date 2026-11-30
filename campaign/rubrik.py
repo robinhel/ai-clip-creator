@@ -35,7 +35,8 @@ _EMOJI = "[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff]"
 EMOJI = re.compile(rf"{_EMOJI}(?:[\ufe0f\U0001f3fb-\U0001f3ff]|\u200d{_EMOJI})*")
 # Vanliga engelska svordomar. Alla bokstäver utom den första får vara maskerade (f*ck, f***, sh!t, a**hole).
 # Sista bokstaven får inte vara !, så att it's!!! inte läses som s!!! (shit).
-SWEARS = ("fuck", "motherfuck", "shit", "bitch", "cunt", "dick", "asshole", "bastard")
+SWEARS = ("fuck", "motherfuck", "shit", "bullshit", "horseshit", "dipshit", "batshit")
+SWEARS += ("bitch", "cunt", "dick", "asshole", "bastard")
 _SWEAR_ENDINGS = "(?:s|es|ed|er|ers|in|ing|ings|y|ty|ted|ter|ting|head|heads)?"
 SWEAR = re.compile(
     r"(?<![\w*])(?:"

@@ -289,6 +289,7 @@ def test_a_budget_stop_gives_no_truth_line(settings, monkeypatch, capsys) -> Non
         "okay, fuck it, back",
         "what the f*ck is this",
         "what the f*** is this",
+        "that call was bullshit",
         "Moby Dick was better",  # dick stoppas alltid, även i ett namn
         "this is so fucking good",
         "SHIT, she parked there",
