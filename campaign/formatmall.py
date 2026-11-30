@@ -4,9 +4,6 @@ En mall säger längd, cold open, bildläge, hook, undertext och zoom. from_meas
 mätningar av de klipp som formatet kommer från. Mätningarna är dicts från campaign.formatprov.measure.
 title och why skrivs av en människa efteråt.
 
-measure_url laddar ner en video från Content Rewards CDN, mäter den och raderar den. Ingen annan värd
-laddas ner, och bara siffrorna blir kvar.
-
 Tal som betyder att delen saknas: hook.seconds 0 är ingen hook-text, och captions.words_per_chunk 0
 är ingen undertext. hook.seconds lika med length_s[1] betyder att hooken står kvar hela klippet.
 captions.size_px är versalhöjden vid 1080 px bredd, som measure.py mäter den (approx_cap_height_px_at_1080w).
@@ -20,19 +17,16 @@ from __future__ import annotations
 import math
 import re
 import statistics
-import tempfile
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
-from urllib.parse import urlparse
 
-import httpx
 import yaml
+
+from . import finish
 
 REPO = Path(__file__).resolve().parents[1]
 FOLDER = "format"
-CDN_HOST = "cdn.contentrewards.com"  # den enda värden som measure_url laddar ner från
 NAME = re.compile(r"[a-z0-9_-]+")
 MISSING = object()
 
@@ -41,7 +35,7 @@ NARROW_S = 10  # ett längdspann smalare än så breddas kring medianen
 WIDEN = (0.75, 1.25)  # till så stor del av medianen, nedåt och uppåt
 WHOLE_CLIP = 0.9  # en hook som syns minst så stor del av klippet står kvar hela klippet
 TITLE_HOLD_S = 5.0  # text som hålls så här länge är en rubrik som står still, inte undertext som följer talet
-APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
+APP_HOOK = {"seconds": float(finish.HOOK_SECONDS), "position": "top", "max_words": 8, "style": "sans"}  # som finish
 APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
 NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans", "box": False}
 NO_CAPTIONS = {"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0, "highlight": False}
@@ -322,25 +316,3 @@ def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
         captions=_captions(measures),
         zoom=_zoom(measures),
     )
-
-
-# ---------------------------------------------------------------- mäta ett klipp från Content Rewards
-def _cdn_url(url: str) -> str:
-    parts = urlparse(url or "")
-    if parts.scheme != "https" or parts.hostname != CDN_HOST:
-        raise ValueError(f"Bara videor på https://{CDN_HOST} laddas ner, inte {url!r}")
-    return url
-
-
-def measure_url(url: str, measure: Callable[[Path], dict]) -> dict:
-    """Ladda ner en video från Content Rewards CDN, mät den med measure (campaign.formatprov.measure) och
-    radera den. Bara siffrorna blir kvar. ValueError för en annan värd."""
-    url = _cdn_url(url)
-    with tempfile.TemporaryDirectory(prefix="formatmall-cdn-") as tmp:  # videon raderas med mappen
-        video = Path(tmp) / "video.mp4"
-        with httpx.stream("GET", url, timeout=120) as response:  # följer inte omdirigeringar till andra värdar
-            response.raise_for_status()
-            with video.open("wb") as file:
-                for chunk in response.iter_bytes():
-                    file.write(chunk)
-        return measure(video)

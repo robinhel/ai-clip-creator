@@ -43,7 +43,6 @@ PAYOFF_TAIL_S = 3.0  # ett för långt klipp kortas så att reaktionen efter pay
 ZOOM_HOLD_S = 2.0  # så länge bilden är inzoomad
 HOOK_MIDDLE = 0.45  # rubriken i mitten: blockets mitt, som del av höjden. Mitten räknas som 40–60 % (formatprov)
 HOOK_BORDER = 5
-HOOK_LINE = 1.25  # radavståndet som del av storleken, som finish.HOOK_LINE_H
 HOOK_MIN_PX = 40  # mindre än så krymper inte rubriken: då kortas den med "…"
 HOOK_SHRINK = 0.92  # så mycket mindre per försök när rubriken inte ryms
 HOOK_TOP_H = finish.HOOK_MAX_LINES * finish.HOOK_LINE_H  # uppe: höjden av tre rader i vanlig storlek
@@ -437,7 +436,7 @@ class _Headline:
 
     @property
     def line_h(self) -> int:
-        return int(self.size * HOOK_LINE)
+        return int(self.size * finish.HOOK_LINE)
 
     @property
     def height(self) -> int:
@@ -481,7 +480,7 @@ def _hook_fit(text: str, font: str, room: tuple[int, int]) -> tuple[list[str], i
         def px(line: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
             return finish._line_px(line, [font]) * scale
 
-        most = max(1, 1 + (height - size) // int(size * HOOK_LINE))
+        most = max(1, 1 + (height - size) // int(size * finish.HOOK_LINE))
         lines = _balance(text, px, width, most)
         if " ".join(lines) == text or size <= HOOK_MIN_PX:
             return lines, size
@@ -594,22 +593,16 @@ def _campaign(profile: Profile, last: str, overlay_input: int | None, font: str 
     """Kampanjens overlay och vita text ovanpå [last], som finish.build_filter. Overlayen har redan kanalens
     text, så texten ritas bara utan overlay."""
     if overlay_input is not None:
-        size, position = (f"{WIDTH}:{HEIGHT}", "0:0") if profile.overlay_mode == "full" else \
-            (f"{WIDTH}:-1", "0:0" if profile.overlay_mode == "top" else "0:H-h")
-        return [f"[{overlay_input}:v]scale={size}[ov]", f"[{last}][ov]overlay={position}[withov]"], "withov"
+        return finish.overlay_parts(profile, overlay_input, last), "withov"
     if not profile.text:
         return [], last
-    y = str(int(HEIGHT * profile.safe_top)) if profile.text_position == "top" else \
-        f"h-text_h-{int(HEIGHT * profile.safe_bottom)}"
-    font_part = f"fontfile='{finish._esc(font)}':" if font else ""
-    return [f"[{last}]drawtext={font_part}text='{finish._esc(profile.text)}':fontsize={profile.text_font_size}:"
-            f"fontcolor=white:borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y={y}[withtext]"], "withtext"
+    return [finish.text_part(profile, font, last)], "withtext"
 
 
 def _room(shot: _Shot, head: _Headline) -> _Room:
     profile = shot.profile
     text_below = bool(profile.text) and shot.overlay is None and not shot.text_on_top
-    bottom = int(HEIGHT * (1 - profile.safe_bottom)) - (int(profile.text_font_size * 1.6) if text_below else 0)
+    bottom = int(HEIGHT * (1 - profile.safe_bottom)) - (int(profile.text_font_size * finish.TEXT_LINE) if text_below else 0)
     seam = min(max(shot.reframe.split_ratio, CAPTION_MIDDLE_BAND[0]), CAPTION_MIDDLE_BAND[1])
     middle = int(HEIGHT * (seam if shot.frame == "stacked" else CAPTION_MIDDLE))
     return _Room(finish._hook_start(profile, shot.text_on_top), bottom, middle, head.block,
