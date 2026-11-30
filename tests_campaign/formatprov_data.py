@@ -103,34 +103,36 @@ SOURCE_CLIPS = [clip for clip in ALL_CLIPS if clip["format"] and clip["views"] >
 OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
 MARGIN = 10  # och minst så mycket lägre mot varje annan mall
 # Källklipp som skiljer sig från sin egen mall. Betyget säger det, och det är inte ett fel i distance. Testet
-# säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
-# rubrik-och-ordtext blandar två former, en kort rubrik (2–4 s) och en rubrik som står kvar nästan hela klippet, och mallens 25,5 s passar ingen av dem. Klippen nedan har den form som mallen inte beskriver, eller en annan undertext än medianen.
+# säger till (strict) när mallen eller klippets format ändras så att kravet hålls. Rubrik med ordtext finns i två
+# former: en kort rubrik (rubrik-och-ordtext) och en rubrik som står kvar (rubrik-kvar-och-ordtext). Undertexten
+# skiljer sig mycket mellan klippen i båda: 1 till 3 ord per bit, versaler eller gemener.
 BELOW_OWN_SCORE = {
-    "https://tiktok.com/@quality.clipssz/video/7678706404546596099": "rubrik-och-ordtext: kort rubrik (2 s, mallen "
-    "25,5 s) i vit ruta (mallen ingen ruta), ett ord per bit (mallen 2): betyg 67",
-    "https://www.tiktok.com/@malleprime/video/7698402202146131222": "rubrik-och-ordtext: rubriken i vit ruta mitt i "
-    "bilden (mallen uppe, ingen ruta), undertexten uppe (mallen mitt i bilden): betyg 76",
-    "https://www.tiktok.com/@clipwerkhq/video/7707278014157049110": "rubrik-och-ordtext: kort rubrik (3,3 s, mallen "
-    "25,5 s), 3 ord per bit (mallen 2) i versaler (mallen gemener): betyg 76",
-    "https://youtube.com/shorts/D9GO9S0FvQ4": "rubrik-och-ordtext: rubriken står kvar 67 s (mallen 25,5 s) i vit "
-    "ruta (mallen ingen ruta), 3 ord per bit (mallen 2): betyg 64",
-    "https://www.instagram.com/p/DgKdTc4vpKT/": "rubrik-och-ordtext: kort rubrik (3,3 s, mallen 25,5 s) i vit ruta "
-    "mitt i bilden (mallen uppe, ingen ruta), undertext i versaler (mallen gemener): betyg 70",
-    "https://www.youtube.com/watch?v=Mrzj_jVp7bE": "rubrik-och-ordtext: ett ord per bit (mallen 2) i versaler "
-    "(mallen gemener) nertill (mallen mitt i bilden): betyg 76",
-    "https://www.tiktok.com/@notyomi.edit/video/7690867948025597217": "rubrik-och-ordtext: kort rubrik (4,3 s, "
-    "mallen 25,5 s) i vit ruta mitt i bilden (mallen uppe, ingen ruta): betyg 77",
-    "https://www.tiktok.com/@devter4/video/7694329185174588685": "rubrik-och-ordtext: kort rubrik (3 s, mallen "
-    "25,5 s), ett ord per bit (mallen 2) i versaler (mallen gemener) nertill: betyg 71",
-    "https://www.tiktok.com/@randomclipz_01/video/7706588496634465542": "rubrik-och-ordtext: rubriken står kvar 41 s "
-    "(mallen 25,5 s), ett ord per bit (mallen 2) i versaler (mallen gemener): betyg 78",
+    "https://tiktok.com/@quality.clipssz/video/7678706404546596099": "rubrik-och-ordtext: ett ord per bit (mallen "
+    "2) i gemener (mallen versaler) nertill (mallen mitt i bilden): betyg 75",
+    "https://www.tiktok.com/@clipwerkhq/video/7707278014157049110": "rubrik-och-ordtext: ingen ruta bakom rubriken "
+    "(mallen en vit ruta), 3 ord per bit (mallen 2) på 32 px (mallen 57): betyg 73",
+    "https://www.tiktok.com/@devter4/video/7694329185174588685": "rubrik-och-ordtext: ingen ruta bakom rubriken "
+    "(mallen en vit ruta), ett ord per bit (mallen 2) nertill (mallen mitt i bilden): betyg 74",
+    "https://www.tiktok.com/@malleprime/video/7698402202146131222": "rubrik-kvar-och-ordtext: rubriken i vit ruta "
+    "mitt i bilden (mallen uppe, ingen ruta), undertexten uppe (mallen nertill): betyg 72",
+    "https://youtube.com/shorts/D9GO9S0FvQ4": "rubrik-kvar-och-ordtext: rubriken i vit ruta (mallen ingen ruta) "
+    "slutar 67 av 77 s, 3 ord per bit (mallen 2) på 75 px (mallen 56): betyg 76",
+    "https://www.tiktok.com/@randomclipz_01/video/7706588496634465542": "rubrik-kvar-och-ordtext: rubriken slutar "
+    "41 av 51 s, ett ord per bit (mallen 2) i versaler (mallen gemener) mitt i bilden (mallen nertill): betyg 75",
 }
-# Källklipp som får nästan lika mycket mot en annan mall som mot sin egen.
+# Källklipp som får nästan lika mycket mot en annan mall som mot sin egen. De två mallarna med rubrik och ordtext
+# skiljer sig mest i hur länge rubriken står och i rutan, och distance låter hookens tid kosta högst 6 poäng.
 CLOSER_TO_ANOTHER = {
-    "https://tiktok.com/@quality.clipssz/video/7678706404546596099": "rubrik-och-ordtext 67, rubrik-over-bilden 64: "
-    "den korta rubriken i vit ruta liknar rubrik-over-bilden mer än mallens rubrik utan ruta",
-    "https://www.tiktok.com/@devter4/video/7694329185174588685": "rubrik-och-ordtext 71, ett-ord-i-taget 63: ett "
-    "ord i taget i versaler, som i ett-ord-i-taget, och bara en kort rubrik",
+    "https://tiktok.com/@quality.clipssz/video/7678706404546596099": "rubrik-och-ordtext 75, "
+    "rubrik-kvar-och-ordtext 73: undertexten liknar ingen av mallarna, och rubrikens tid kostar högst 6 poäng",
+    "https://www.tiktok.com/@clipwerkhq/video/7707278014157049110": "rubrik-och-ordtext 73, rubrik-kvar-och-ordtext "
+    "71: den korta rubriken har ingen ruta, som i rubrik-kvar-och-ordtext",
+    "https://www.tiktok.com/@devter4/video/7694329185174588685": "rubrik-och-ordtext 74, rubrik-kvar-och-ordtext "
+    "76: den korta rubriken har ingen ruta, och undertexten ligger nertill, som i rubrik-kvar-och-ordtext",
+    "https://www.tiktok.com/@malleprime/video/7698402202146131222": "rubrik-kvar-och-ordtext 72, rubrik-och-ordtext "
+    "76: rubriken står i en vit ruta mitt i bilden, som i rubrik-och-ordtext",
+    "https://www.tiktok.com/@randomclipz_01/video/7706588496634465542": "rubrik-kvar-och-ordtext 75, "
+    "rubrik-och-ordtext 71: undertexten mitt i bilden i versaler, som i rubrik-och-ordtext",
     "https://www.instagram.com/reel/DcwSdjNSOeo/?igsi=YXkyMzN1MHAxeXVr": "text-pa-bilden 86, rubrik-over-bilden 84: "
     "texten står uppe som i rubrik-over-bilden, men utan ruta",
     "https://www.tiktok.com/@gtz0_clips/video/7702606659616591105": "text-pa-bilden 90, rubrik-over-bilden 88: "

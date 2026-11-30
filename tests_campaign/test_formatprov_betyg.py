@@ -259,7 +259,8 @@ def test_a_format_the_campaign_blocks_scores_0_with_the_reason_as_the_only_note(
 
 @pytest.mark.parametrize(
     ("name", "blocked"),
-    [("rubrik-over-bilden", True), ("text-pa-bilden", True), ("rubrik-och-ordtext", False), ("ett-ord-i-taget", False)],
+    [("rubrik-over-bilden", True), ("text-pa-bilden", True), ("rubrik-och-ordtext", False),
+     ("rubrik-kvar-och-ordtext", False), ("ett-ord-i-taget", False)],
 )
 def test_a_timmy_clip_without_text_scores_0_against_the_formats_timmy_cannot_make(name, blocked) -> None:
     """Kampanjen skiimasktimmy visar ingen rubrik. De två format där rubriken är den enda texten gav 100
