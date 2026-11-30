@@ -305,12 +305,15 @@ HOOK_EVENT = {"kind": "title", "start": 1.0, "end": 3.0, "text": "WAIT FOR IT",
               "box": {"x0": 0.30, "x1": 0.70, "y0": 0.12, "y1": 0.155, "h": 0.035}}
 
 
-def _hook_clip(path: Path, boxed: bool, seconds: int = 4, shown: tuple[int, int] = (1, 3)) -> Path:
-    """Mörkblå bild i 1080x1920 med WAIT FOR IT medan shown (från 1 till 3 s): svart text i en vit ruta (som
+LOOSE_BOX, TIGHT_BOX = "x=240:y=200:w=600:h=130", "x=240:y=229:w=600:h=74"  # TIGHT_BOX: 1 px över HOOK_EVENT
+
+
+def _hook_clip(path: Path, boxed: bool, seconds: int = 4, shown: tuple[int, int] = (1, 3), box: str = LOOSE_BOX) -> Path:
+    """Mörkblå bild i 1080x1920 med WAIT FOR IT medan shown (från 1 till 3 s): svart text i en vit ruta box (som
     formatrender ritar hook.box) eller vit text med svart kant. Före 1 s syns ingen text och ingen ruta."""
     shown = f"enable='between(t,{shown[0]},{shown[1]})'"
     text = f"drawtext=fontfile={HOOK_FONTS['sans']}:text='WAIT FOR IT':fontsize=64:x=(w-text_w)/2:y=240:{shown}"
-    draws = ([f"drawbox=x=240:y=200:w=600:h=130:color=white:t=fill:{shown}", f"{text}:fontcolor=black"] if boxed
+    draws = ([f"drawbox={box}:color=white:t=fill:{shown}", f"{text}:fontcolor=black"] if boxed
              else [f"{text}:fontcolor=white:borderw=4:bordercolor=black"])
     subprocess.run(
         ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", str(seconds), "-i", "color=c=0x1f3a5f:s=1080x1920:r=10",
@@ -320,10 +323,13 @@ def _hook_clip(path: Path, boxed: bool, seconds: int = 4, shown: tuple[int, int]
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize("boxed", [True, False], ids=["i en vit ruta", "utan ruta"])
-def test_measure_sees_whether_the_hook_stands_in_a_light_box(tmp_path, monkeypatch, boxed) -> None:
-    """Rutan syns bara medan hooken syns (1–3 s). Bilden läses därför när hooken visas, inte i början."""
-    video = _hook_clip(tmp_path / "klipp.mp4", boxed)
+@pytest.mark.parametrize(("boxed", "box"), [(True, LOOSE_BOX), (True, TIGHT_BOX), (False, LOOSE_BOX)],
+                         ids=["i en vit ruta", "i en vit ruta som knappt går utanför texten", "utan ruta"])
+def test_measure_sees_whether_the_hook_stands_in_a_light_box(tmp_path, monkeypatch, boxed, box) -> None:
+    """Rutan syns bara medan hooken syns (1–3 s). Bilden läses därför när hooken visas, inte i början.
+    Granskningen 2026-11-30: formatrender ger rutan bara 18 px luft uppåt och nedåt, och OCR:s ruta kring texten
+    kan gå nästan ut till den vita rutans kant. Rutan ska synas också då."""
+    video = _hook_clip(tmp_path / "klipp.mp4", boxed, box=box)
     monkeypatch.setattr(subprocess, "run", fake_measure({**RAW, "text_events": [HOOK_EVENT]}))
     assert formatprov.measure(video)["hook_box"] is boxed
 
@@ -434,6 +440,6 @@ def test_a_one_line_headline_rendered_by_formatrender_gets_the_malls_box(tmp_pat
     mall, profile = formatmall.load(name), Profile(name="prov", streamer="x")
     raw = _stream(tmp_path / "raw.mp4", int(mall.length_s[0]) + 2)
     video = formatrender.render(raw, tmp_path / "klipp.mp4", mall, words=[], payoff_s=None,
-                                headline="He did not see that coming", profile=profile)
+                                headline="He missed it", profile=profile)  # ryms på en rad
     measures = formatprov.check(video, mall, profile)["measures"]
-    assert (measures["hook_words"], measures["hook_box"]) == (6, boxed)
+    assert (measures["hook_words"], measures["hook_box"]) == (3, boxed)
