@@ -71,7 +71,7 @@ ollama = [
     "ollama>=0.3",
 ]
 viral = [
-    "yt-dlp>=2025.1",  # python -m campaign viral vod med länkar till TikTok, Instagram, YouTube
+    "yt-dlp[default]>=2026.11",  # python -m campaign viral vod med länkar till TikTok, Instagram, YouTube
 ]
 publish = [
     "google-api-python-client>=2",

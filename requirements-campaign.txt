@@ -11,6 +11,7 @@ mcp>=2.3,<3
 rapidocr>=3.10
 # rapidocr drar annars in OpenCV 5, som saknar CascadeClassifier (webbkameran i clipsmith).
 opencv-python-headless>=4.9,<5
-yt-dlp>=2026.11
+# yt-dlp[default] tar med yt-dlp-ejs i den version yt-dlp kräver; den löser YouTubes n-challenge med deno.
+yt-dlp[default]>=2026.11
 # measure.py:s ljuddelar (taktslag, ljudtoppar).
 scipy>=1.13
