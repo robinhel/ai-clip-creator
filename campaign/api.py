@@ -280,14 +280,19 @@ def vod_info(vod_id: str = PathParam(pattern=r"^\d{6,15}$"),
 # ---------- länk till en video var som helst ----------
 
 TWITCH_LINK = "This is a Twitch link. Use the VOD."
+TWITCH_NO_CAMPAIGN = "A Twitch VOD needs a campaign for its channel. Choose the channel's campaign."
 
 
 def _link_facts(url: str, fresh: bool = False) -> dict:
+    from yt_dlp.utils import DownloadError, ExtractorError
+
     try:
         return link.link_facts(url, fresh)
     except link.LinkError as error:
         raise HTTPException(400, str(error)) from error
-    except Exception as error:  # yt-dlp kastar olika fel när sidan inte svarar
+    except (DownloadError, ExtractorError, OSError) as error:  # sidan svarar inte; andra fel är buggar
+        # Bara sidans namn i loggen: en länks query kan ha en nyckel eller en token.
+        logger.warning("Link facts failed with %s for %s", type(error).__name__, urlparse(url.strip()).hostname)
         raise HTTPException(502, "The site is not responding or the video cannot be read. "
                                  "Try again in a while.") from error
 
@@ -312,7 +317,11 @@ def _link_campaigns(settings: Settings) -> list[str]:
 
 
 @router.get("/link", summary="Facts about a video from a link before the project starts")
-def link_info(url: str = Query(max_length=2000), settings: Settings = Depends(get_settings)) -> dict:
+def link_info(request: Request, url: str = Query(max_length=2000),
+              settings: Settings = Depends(get_settings)) -> dict:
+    # Servern hämtar från länken: en annan webbsida får inte be den om det (läsningar har inget Origin-skydd).
+    if request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(403, "Forbidden: another site may not ask the app to read links.")
     if link.twitch_vod(url):  # webben skickar Twitch-länkar till /vod
         raise HTTPException(400, TWITCH_LINK)
     facts = _link_facts(url)
@@ -385,9 +394,11 @@ def create_run(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    url = (body.url or "").strip()
+    url = body.url or ""  # redan utan mellanslag (_vod_or_url)
     vod_id = link.twitch_vod(url) if url else None
     if vod_id:  # en Twitch-länk går den vanliga vägen, med kanalkollen
+        if body.profile == NO_CAMPAIGN:
+            raise HTTPException(400, TWITCH_NO_CAMPAIGN)
         body, url = body.model_copy(update={"vod_id": vod_id, "url": None}), ""
     # Dold kampanj, som _ingen: bara livebevakningen kör den. En länk får köras utan kampanj.
     if body.profile.startswith("_") and not (url and body.profile == NO_CAMPAIGN):
@@ -440,7 +451,7 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
         facts = _link_facts(source_url, fresh=True)  # färska fakta, så att diskkollen har rätt längd
         if facts["live"]:
             raise HTTPException(400, LIVE)
-        _check_space(facts, settings, disk)
+        _check_space(facts, settings, disk, "video")
     else:
         facts = _facts(vod_id, fresh=True)  # färska fakta, så att diskkollen har rätt längd
         if facts["live"]:
@@ -480,15 +491,16 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
     background_tasks.add_task(run_campaign_vod, run.id, vod_id, profile.name, game, settings,
                               start_s=body.start_s, end_s=body.end_s, focus=focus, min_s=min_s,
                               max_s=max_s, local=own_file is not None,
-                              url=source_url if own_file is None and source_url else "", app=request.app)
+                              url="" if own_file is not None else (source_url or ""), app=request.app)
     return run.to_dict()
 
 
-def _check_space(facts: dict, settings: Settings, disk: dict) -> None:
+def _check_space(facts: dict, settings: Settings, disk: dict, what: str = "VOD") -> None:
+    """what: "VOD" för Twitch, "video" för en länk."""
     space = _estimate(facts, settings, disk)
     if not space["estimate"]["fits"]:
         need = space["estimate"]["download_gb"] * 1.1 + 1
-        raise HTTPException(400, f"Not enough disk. The VOD needs about {need:.1f} GB with margin, "
+        raise HTTPException(400, f"Not enough disk. The {what} needs about {need:.1f} GB with margin, "
                                  f"and {space['estimate']['disk_free_gb']} GB is free.")
 
 
