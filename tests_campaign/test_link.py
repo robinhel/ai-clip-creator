@@ -570,6 +570,14 @@ def test_a_twitch_url_becomes_the_vod_and_keeps_the_channel_check(
     assert ydl.calls == []  # yt-dlp frågas inte om en Twitch-länk
 
 
+def test_a_twitch_link_with_a_too_short_vod_number_is_refused(client, started, ydl) -> None:
+    response = client.post(
+        "/campaign/runs", json={"profile": "skiimasktimmy", "url": "https://twitch.tv/videos/1"}
+    )
+    assert response.status_code in (400, 422), response.text
+    assert started == [] and ydl.calls == []
+
+
 def test_exactly_one_of_vod_and_url(client, started) -> None:
     assert client.post("/campaign/runs", json={"profile": "skiimasktimmy"}).status_code == 422
     both = {"profile": "skiimasktimmy", "vod_id": VOD, "url": URL}

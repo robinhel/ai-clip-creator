@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 from sqlalchemy.orm import Session
 
 from clipsmith.api.deps import get_db, verify_api_key
@@ -399,7 +399,12 @@ def create_run(
     if vod_id:  # en Twitch-länk går den vanliga vägen, med kanalkollen
         if body.profile == NO_CAMPAIGN:
             raise HTTPException(400, TWITCH_NO_CAMPAIGN)
-        body, url = body.model_copy(update={"vod_id": vod_id, "url": None}), ""
+        try:  # samma kontroll som ett VOD-id (6-15 siffror); model_copy kör den inte
+            body = CampaignRunCreate(**{**body.model_dump(), "vod_id": vod_id, "url": None})
+        except ValidationError as error:
+            raise HTTPException(400, "The Twitch link has no valid VOD number. "
+                                     "Paste the link to the whole VOD.") from error
+        url = ""
     # Dold kampanj, som _ingen: bara livebevakningen kör den. En länk får köras utan kampanj.
     if body.profile.startswith("_") and not (url and body.profile == NO_CAMPAIGN):
         raise HTTPException(404, f"The campaign {body.profile} does not exist.")
