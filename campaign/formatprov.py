@@ -37,10 +37,11 @@ HOOK_MIN_HEIGHT = 0.03
 TEXT_PAD = 8
 BAND_MIN, BAND_MAX = 0.018, 1 / 3
 OPAQUE = bytes(255 if alpha >= 128 else 0 for alpha in range(256))
-# Rutan bakom hooken (hook.box): en bildruta läses i FRAME_W px bredd medan hooken syns. Runt textens ruta
-# läses en ram, BOX_PAD av radhöjden bred. Hooken står i en ljus ruta när minst BOX_SHARE av ramens
-# bildpunkter är ljusare än BOX_LIGHT (0–255). formatrender ger rutan 18 px luft uppåt och nedåt runt en
-# rad på cirka 64 px, alltså mer än en femtedel av radhöjden.
+# Rutan bakom hooken (hook.box): en bildruta läses i FRAME_W px bredd medan hooken syns. Till vänster och
+# höger om textens ruta läses ett band, BOX_PAD av radhöjden brett. Hooken står i en ljus ruta när minst
+# BOX_SHARE av bandens bildpunkter är ljusare än BOX_LIGHT (0–255). Bara sidorna läses: formatrender ger
+# rutan 28 px luft åt sidorna men bara 18 px uppåt och nedåt, och OCR:s ruta kring texten kan gå nästan ut
+# till den vita rutans över- och underkant. I provet 2026-11-30 var en ram runt hela texten 54 % ljus.
 FRAME_W, BOX_PAD, BOX_LIGHT, BOX_SHARE = 360, 0.2, 200, 0.6
 SIZE_SLACK, SIZE_WRONG = 0.1, 0.5  # undertextens storlek: 10 procent ifrån är rätt, 50 procent helt fel
 POSITIONS = ("top", "middle", "bottom")
@@ -186,27 +187,25 @@ def _span(boxes: list[dict], axis: str, size: int) -> tuple[int, int]:
     return round(start * size), round(max(box[f"{axis}1"] for box in boxes) * size)
 
 
-def _ring(frame: np.ndarray, shown: list[dict]) -> np.ndarray:
-    """Bildpunkterna i en ram runt texternas gemensamma ruta, BOX_PAD av radhöjden bred."""
+def _sides(frame: np.ndarray, shown: list[dict]) -> np.ndarray:
+    """Bildpunkterna i banden till vänster och höger om texternas gemensamma ruta, BOX_PAD av radhöjden breda
+    och lika höga som texten."""
     height, width = frame.shape
     boxes = [event["box"] for event in shown]
-    line = min(box["h"] for box in boxes)
-    pad = max(1, round(BOX_PAD * line * height))
+    pad = max(1, round(BOX_PAD * min(box["h"] for box in boxes) * height))
     (x0, x1), (y0, y1) = _span(boxes, "x", width), _span(boxes, "y", height)
-    ring = np.zeros(frame.shape, bool)
-    ring[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad] = True
-    ring[y0:y1, x0:x1] = False
-    return frame[ring]
+    rows = frame[y0:y1]
+    return np.concatenate([rows[:, max(0, x0 - pad):x0].ravel(), rows[:, x1:x1 + pad].ravel()])
 
 
 def hook_box(video: Path, shown: list[dict]) -> bool | None:
-    """Om hooken står i en ljus ruta: minst BOX_SHARE av ramen runt texterna i shown är ljus i bildrutan mitt
-    i tiden då alla syns. None utan hook eller när bildrutan inte går att läsa."""
+    """Om hooken står i en ljus ruta: minst BOX_SHARE av banden bredvid texterna i shown (_sides) är ljusa i
+    bildrutan mitt i tiden då alla syns. None utan hook eller när bildrutan inte går att läsa."""
     if not shown:
         return None
     frame = _gray_frame(video, (max(e["start"] for e in shown) + min(e["end"] for e in shown)) / 2)
-    ring = _ring(frame, shown) if frame is not None else np.empty(0)
-    return bool((ring >= BOX_LIGHT).mean() >= BOX_SHARE) if ring.size else None
+    sides = _sides(frame, shown) if frame is not None else np.empty(0)
+    return bool((sides >= BOX_LIGHT).mean() >= BOX_SHARE) if sides.size else None
 
 
 def measure(video: Path | str) -> dict:
