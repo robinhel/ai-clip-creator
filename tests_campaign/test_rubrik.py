@@ -250,3 +250,19 @@ def test_the_examples_in_the_rules_are_not_taken_from_the_facit() -> None:
         for i in range(len(words) - 3):
             assert " ".join(words[i : i + 4]) not in said, example
     assert "{" not in HEADLINE_RULES and "GTA 6" not in HEADLINE_RULES
+
+
+def test_a_budget_stop_gives_no_truth_line(settings, monkeypatch, capsys) -> None:
+    _live(settings, monkeypatch, {"headline": "she forgot her own car", "stop": 8, "gap": 6, "truth": 9})
+    checks = []
+
+    def stop(self) -> None:
+        checks.append(1)
+        if len(checks) > 5:  # #97 hinner räknas helt, så alla grupper har betyg
+            raise BudgetExceeded("The daily cap is reached: 10.00 of 10.00 dollars.")
+
+    monkeypatch.setattr(Budget, "check", stop)
+    assert rubrik.main([str(FACIT), "--live"]) == 1
+    out = capsys.readouterr().out
+    assert "  claude " in out.split("Mean scores")[1]  # alla grupper fick medelvärden
+    assert "truth ok" not in out and "truth lower" not in out

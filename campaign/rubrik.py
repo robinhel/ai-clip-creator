@@ -164,8 +164,7 @@ def live_report(data: dict, brain: Brain, model: str, language: str = "en") -> I
     """Claude skriver en ny rubrik per klipp, och varje rubrik betygsätts. Raderna kommer en i taget.
 
     Sist kommer medelvärdena och raden "truth ok" eller "truth lower than old". Vid BudgetExceeded kommer
-    medelvärdena för det som hunnit räknas, och truth-raden bara om alla grupper har betyg. Sedan kastas
-    felet vidare.
+    bara medelvärdena för det som hunnit räknas, utan truth-raden, och sedan kastas felet vidare.
     """
     avoid = data.get("avoid", [])
     system = WRITE_SYSTEM.format(
@@ -209,10 +208,10 @@ def live_report(data: dict, brain: Brain, model: str, language: str = "en") -> I
     yield "Mean scores (0-10):"
     for group, scores in groups.items():
         yield f"  {group:6} {_mean(scores)}"
-    if all(groups.values()):
-        yield _truth_verdict(groups)
     if stop is not None:
         raise stop
+    if all(groups.values()):  # en facit utan klipp har inga betyg att jämföra
+        yield _truth_verdict(groups)
 
 
 def main(argv: list[str] | None = None) -> int:
