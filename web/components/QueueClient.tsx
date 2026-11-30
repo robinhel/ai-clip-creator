@@ -13,6 +13,7 @@ import { ScheduledList } from "@/components/ScheduledList";
 import { api } from "@/lib/api";
 import { hasCampaign } from "@/lib/campaignName";
 import { pollWhileVisible } from "@/lib/poll";
+import { newlyPosted } from "@/lib/posted";
 import { nextActive } from "@/lib/review";
 import { bySubmitTime, countByStatus, defaultStep, isStep, STEP_STATUSES, stepCount, stepOrder, submitDeadline, type ClipStep } from "@/lib/steps";
 import { cn, SUMMARY_CHANGED } from "@/lib/utils";
@@ -100,6 +101,21 @@ function transition(prev: CampaignClip, next: CampaignClip): string {
 const noticeFor = (prev: CampaignClip, next: CampaignClip): Notice | null =>
   NOTICES[transition(prev, next)]?.(next, next.title || "The clip") ?? null;
 
+/** Servern sparar inlägget själv när en uppladdning blir klar, och då lämnar klippet Ready to post vid nästa läsning
+ * av listan, med Publicera om det är öppet. Beskedet om 30 minuter visas därför här, också när Publicera är stängt.
+ * Inte vid första läsningen, och inte en gång till vid nästa. */
+function usePostedNotice(clips: CampaignClip[] | null, show: (notice: Notice) => void) {
+  const seen = useRef<CampaignClip[] | null>(null);
+  useEffect(() => {
+    const [posted] = newlyPosted(seen.current, clips);
+    seen.current = clips;
+    const notice = posted && noticeFor(posted.prev, posted.next);
+    if (!notice) return;
+    show(notice);
+    window.dispatchEvent(new Event(SUMMARY_CHANGED)); // siffrorna i menyn
+  }, [clips, show]);
+}
+
 /** Reglerna för kampanjerna som har klipp att granska, posta eller skicka in. En kampanj som inte går att läsa hoppas över. */
 async function profileDetails(clips: CampaignClip[]): Promise<CampaignProfileDetail[]> {
   const names = [...new Set(clips.filter((c) => c.status !== "nekad").map((c) => c.profile))].filter(hasCampaign);
@@ -142,6 +158,12 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   const [notice, setNotice] = useState<Notice | null>(null);
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
+  // Ett gammalt fel från Ångra hör inte till det nya beskedet.
+  const showPosted = useCallback((posted: Notice) => {
+    setUndoError(null);
+    setNotice(posted);
+  }, []);
+  usePostedNotice(clips, showPosted);
   const [request, setRequest] = useState<PublishRequest | null>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
