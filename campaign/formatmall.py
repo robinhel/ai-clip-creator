@@ -40,6 +40,7 @@ APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
 NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans", "box": False}
 NO_CAPTIONS = {"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0, "highlight": False}
 FLAGS = ("hook.box", "captions.highlight")  # true eller false; false när fältet saknas i filen
+NUMBERS = ("hook.seconds", "hook.max_words", "captions.words_per_chunk", "captions.size_px", "zoom.scale")
 NO_ZOOM = {"on_payoff": False, "scale": 1.0}
 SOURCE_KEYS = ("url", "views", "views_per_day", "outlier", "campaign")
 
@@ -110,6 +111,16 @@ def _wrong_flag(data: dict) -> str | None:
     return f"{wrong[0]} ska vara true eller false, inte {_get(data, wrong[0])!r}" if wrong else None
 
 
+def _number(value: object) -> bool:
+    """Ett tal i YAML. true och false är inga tal, fast Python räknar bool som int."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _not_number(data: dict) -> str | None:
+    wrong = [key for key in NUMBERS if not _number(_get(data, key))]
+    return f"{wrong[0]} ska vara ett tal, inte {_get(data, wrong[0])!r}" if wrong else None
+
+
 def _with_flags(data: dict) -> dict:
     """Mallens data med delarnas fält i kontraktets ordning. hook.box och captions.highlight är false när de
     saknas."""
@@ -124,7 +135,7 @@ def _problem(data: object, name: str) -> str | None:
     """Det första felet i mallens data, eller None."""
     if not isinstance(data, dict):
         return "filen är inte en mall"
-    problem = _missing(data) or _wrong_choice(data) or _wrong_flag(data)
+    problem = _missing(data) or _wrong_choice(data) or _wrong_flag(data) or _not_number(data)
     if problem:
         return problem
     if data["name"] != name:
