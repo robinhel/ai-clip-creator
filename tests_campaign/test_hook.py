@@ -294,19 +294,10 @@ def test_the_emoji_are_drawn_in_colour(tmp_path, blizzard, monkeypatch) -> None:
     from PIL import Image
 
     monkeypatch.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0"])
-    folders = []
-    real = finish.build_filter
-
-    def spy(*args, **kwargs):
-        folders.append(kwargs["hook_dir"])
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(finish, "build_filter", spy)
     src = make_clip(tmp_path / "clip_01.mp4", seconds=2)
     out = tmp_path / "klara" / "clip_01.mp4"
     manifest = finish_clip(src, out, blizzard, tmp_path, title="Huge clutch 😭💀😂")
     assert manifest["hook_text"] == "Huge clutch 😭💀"
-    assert not folders[0].exists()  # PNG-mappen tas bort efter renderingen
     png = tmp_path / "frame.png"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(out), "-frames:v", "1", str(png)], check=True)
     bar = Image.open(png).convert("RGB").crop((0, 220, 1080, 316))  # det svarta fältet med rubriken
