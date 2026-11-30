@@ -24,8 +24,8 @@ ACCOUNTS = "instagram_accounts.json"
 CAPTION = "No way twitch.tv/skiimasktimmy\n#skiimasktimmy #twitchclips #fps #gaming"
 GRANTED = ["instagram_basic", "instagram_content_publish", "pages_read_engagement", "pages_show_list"]
 PREFIX = "/v27.0/"
-# Det som aldrig får stå i en adress, en logg eller ett svar till webben: värdena och namnen på deras fält.
-SECRETS = (SHORT, TOKEN, KEYS[1], "access_token", "client_secret", "fb_exchange_token")
+SECRETS = (SHORT, TOKEN, KEYS[1])  # får aldrig stå i en adress, en logg eller ett svar till webben
+SECRET_FIELDS = {"access_token", "client_secret", "fb_exchange_token", "code"}  # hör hemma i kroppen
 
 
 def _page(ig_user_id: str = IG, username: str = "clipvault", page_id: str = "p1") -> dict:
@@ -128,7 +128,8 @@ class FakeMeta:
 
     def leaks(self) -> list[str]:
         """Adresserna som nämner en token eller hemlighet. En adress hamnar i loggar, så listan ska vara tom."""
-        return [str(r.url) for r in self.requests if any(word in str(r.url) for word in SECRETS)]
+        return [str(r.url) for r in self.requests
+                if any(secret in str(r.url) for secret in SECRETS) or SECRET_FIELDS & set(r.url.params.keys())]
 
 
 def install(monkeypatch) -> FakeMeta:

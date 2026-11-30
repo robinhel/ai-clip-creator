@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import stat
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from urllib.parse import parse_qs, urlparse
 
@@ -37,8 +38,10 @@ from .instagram_fake import (
 
 
 @pytest.fixture
-def fake(monkeypatch) -> FakeMeta:
-    return install(monkeypatch)
+def fake(monkeypatch) -> Iterator[FakeMeta]:
+    fake = install(monkeypatch)
+    yield fake
+    assert fake.leaks() == []  # ingen token eller hemlighet i någon adress
 
 
 @pytest.fixture
@@ -210,8 +213,11 @@ def test_disconnect_keeps_the_login_while_another_account_uses_it(client, settin
     assert len(fake.calls("revoke")) == 1
 
 
-def test_disconnect_an_unknown_account_gives_404(client, settings) -> None:
-    assert client.post("/campaign/instagram/accounts/..%2Fhemlig/disconnect").status_code == 404
+def test_disconnect_an_unknown_account_gives_404(client, settings, fake) -> None:
+    _connect(settings)
+    response = client.post("/campaign/instagram/accounts/okand/disconnect")
+    assert (response.status_code, response.json()["detail"]) == (404, "The account is not connected.")
+    assert fake.requests == [] and list(_saved(settings)) == [IG]
 
 
 def test_limit_shows_instagrams_own_quota(client, settings, fake) -> None:

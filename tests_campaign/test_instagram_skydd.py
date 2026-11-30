@@ -4,6 +4,7 @@ hemlighet visas. Låtsas-Meta via httpx.MockTransport (instagram_fake.py), inga 
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -38,8 +39,10 @@ from .instagram_fake import (
 
 
 @pytest.fixture
-def fake(monkeypatch) -> FakeMeta:
-    return install(monkeypatch)
+def fake(monkeypatch) -> Iterator[FakeMeta]:
+    fake = install(monkeypatch)
+    yield fake
+    assert fake.leaks() == []  # ingen token eller hemlighet i någon adress
 
 
 @pytest.fixture
