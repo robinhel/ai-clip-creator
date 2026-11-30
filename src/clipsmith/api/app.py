@@ -139,6 +139,7 @@ app.include_router(analytics.router)
 # Robins kampanjlager (campaign/): kampanjval, kö och klipplogg i webbappen.
 from campaign.api import router as campaign_router
 from campaign.editor_api import router as editor_router
+from campaign.instagram_api import router as instagram_router
 from campaign.keys import LOCAL_HOSTS, host_name
 from campaign.keys import router as keys_router
 from campaign.live_api import router as live_router
@@ -152,6 +153,7 @@ from campaign.youtube_api import router as youtube_router
 app.include_router(campaign_router)
 app.include_router(tiktok_router)
 app.include_router(youtube_router)
+app.include_router(instagram_router)
 app.include_router(scout_router)
 app.include_router(profiles_router)
 app.include_router(editor_router)

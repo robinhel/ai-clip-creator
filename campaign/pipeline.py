@@ -36,6 +36,7 @@ from .budget import budget_from_settings
 from .cliplog import ClipLog
 from .config import BERGET_MISSING, Settings
 from .download import download_vod
+from .link import download_link
 from .local_whisper import loading_message, transcribe_local
 from .media import probe
 from .memory import selection_memory
@@ -52,6 +53,7 @@ Emit = Callable[[str, float, str], None]
 log = logging.getLogger(__name__)
 
 CANCELLED = "Du avbröt."  # projektsidan visar "Avbruten", inte ett fel
+DOWNLOAD_STEP_BYTES = 50_000_000  # okänd storlek: en händelse per 50 MB som hämtas
 # Körningar i den här processen som går att avbryta, med en flagga som Avbryt sätter. Körningen läser
 # flaggan mellan stegen, före varje anrop till Claude och före varje klipp, och stoppar där.
 _cancel_flags: dict[int, threading.Event] = {}
@@ -198,8 +200,10 @@ def make_clips(
     max_s: int | None = None,
     run_id: int | None = None,
     local: bool = False,
+    url: str = "",
 ):
-    """Hela kedjan för en VOD. local: en egen fil som redan ligger i work/<id>/, utan Twitch. Returnerar clipsmiths inställningar, som behövs efteråt, och en förklaring
+    """Hela kedjan för en VOD. local: en egen fil som redan ligger i work/<id>/, utan Twitch. url: en länk till
+    en video var som helst; den hämtas till work/<id>/ och går sedan samma väg som en egen fil. Returnerar clipsmiths inställningar, som behövs efteråt, och en förklaring
     när körningen inte gav några nya klipp (annars None).
 
     Körningens råklipp och val hamnar i out/<vod>/run_<id>/, så att två körningar på samma VOD inte blandas.
@@ -226,16 +230,26 @@ def make_clips(
     duration = _duration(meta["duration_s"]) if meta.get("duration_s") else ""
 
     shown: set[int] = set()
+    shown_mb: set[int] = set()
 
     def downloading(done: int, total: int) -> None:
-        percent = round(100 * done / max(total, 1))
+        stop()  # vid varje del: med bild och ljud är procenten för den andra filen redan visade
+        if total <= 0:  # okänd storlek, som en direktlänk utan längd: megabyte, en händelse per 50 MB
+            if done // DOWNLOAD_STEP_BYTES not in shown_mb:
+                shown_mb.add(done // DOWNLOAD_STEP_BYTES)
+                emit("download", 5.0, f"Downloading: {done // 1_000_000} MB")
+            return
+        percent = round(100 * done / total)
         if percent not in shown:  # en händelse per procent, inte en per del (1 400 delar på 4 timmar)
             shown.add(percent)
-            report("download", 5.0 + percent / 10, f"Downloading: {percent} %")
+            emit("download", 5.0 + percent / 10, f"Downloading: {percent} %")
 
     if local:
         report("download", 5.0, "Own file, nothing to download")  # steget blir klart, inte fel
         mp4 = cfg.work_dir.expanduser() / vod_id / f"{vod_id}.mp4"
+    elif url:  # download_link tar bort det som hann hämtas när Robin avbryter
+        report("download", 5.0, "Downloading the video from the link")
+        mp4 = download_link(url, cfg.work_dir.expanduser(), vod_id, on_progress=downloading)
     else:
         report("download", 5.0, "Downloading the VOD")
         try:
@@ -263,11 +277,12 @@ def make_clips(
                                                        f"Part {n} of {total}"),
                        budget=budget_from_settings(settings))
 
+    own = local or bool(url)  # en egen fil eller en länk: ingen Twitch
     secrets = load_secrets()
-    user_id, created_at = ("", "") if local else _twitch_ids(vod_id, channel, secrets)
-    url = "" if local else f"https://www.twitch.tv/videos/{vod_id}"
+    user_id, created_at = ("", "") if own else _twitch_ids(vod_id, channel, secrets)
+    video_url = "" if own else f"https://www.twitch.tv/videos/{vod_id}"
     video = Video(id=vod_id, user_id=user_id, user_login=channel, title=title, created_at=created_at,
-                  published_at="", url=url, duration=duration,
+                  published_at="", url=video_url, duration=duration,
                   type="archive")
     # clipsmith hittar kandidaterna. Valet och klippningen görs här, med kampanjens format och språk.
     process_vod(
@@ -319,7 +334,7 @@ def make_clips(
             channel, title, duration, focus=_with_memory(focus, profile, settings), clip_range=(cfg.clip.min_seconds, cfg.clip.max_seconds),
             game=game or "", language=profile.language, formats=profile.formats, mode=cfg.clip.selection_mode)
         # Filens längd: Claudes slut efter filens slut gav ett för kort klipp. Egen fil: exakt från ffprobe.
-        video_end_s = probe(mp4)["duration"] if local else float(meta.get("duration_s") or 0)
+        video_end_s = probe(mp4)["duration"] if own else float(meta.get("duration_s") or 0)
         # kampanjens fönster före mitten (clip.window_before_s) under valet, sedan selector.py:s eget igen
         # Värdet gäller hela processen: clipsmiths egen POST /runs ska inte köras samtidigt (den har inte _start_lock).
         window_pre_s, selector.WINDOW_PRE_S = selector.WINDOW_PRE_S, profile.window_before_s
@@ -392,6 +407,7 @@ def run_campaign_vod(
     max_s: int | None = None,
     app: Any = None,
     local: bool = False,
+    url: str = "",
 ) -> None:
     """Bakgrundsjobb för POST /campaign/runs, och för python -m campaign local. Skriver förloppet som clipsmiths händelser."""
     db = get_session()
@@ -399,7 +415,7 @@ def run_campaign_vod(
     try:
         profile = load_profile(profile_name, settings.profiles_dir)
         cfg, why_none = make_clips(vod_id, profile, settings, game=game, start_s=start_s, end_s=end_s,
-                                   focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local,
+                                   focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local, url=url,
                                    emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
         _harvest_clips(db, run_id, vod_id, cfg)
         _emit(db, run_id, "done", 100.0, why_none or "Klart", status=RunStatus.done)

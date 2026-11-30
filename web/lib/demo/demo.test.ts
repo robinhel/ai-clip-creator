@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEMO_OFF, demoFetch, resetDemo } from "./index";
 import type { CampaignClip, CampaignProfile, CampaignProject, CampaignRunInfo, CampaignSummary, KeyGroup, TikTokCreatorInfo, TikTokStatus, TranscriptionSetting } from "../types";
+import type { InstagramLimit, InstagramStatus, InstagramUpload } from "../types";
 import type { Timeline } from "../timeline";
 
 afterEach(() => {
@@ -87,6 +88,26 @@ describe("demoFetch", () => {
     const creator = await demoFetch<TikTokCreatorInfo>("/campaign/tiktok/accounts/demo-tiktok/creator_info");
     expect(creator.open_id).toBe("demo-tiktok");
     expect(creator.privacy_level_options.length).toBeGreaterThan(0);
+    expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("shows a connected Instagram account, and never uploads", async () => {
+    const spy = vi.fn();
+    vi.stubGlobal("fetch", spy);
+    const status = await demoFetch<InstagramStatus>("/campaign/instagram/status");
+    expect(status.configured).toBe(true);
+    expect(status.redirect_uri).toContain("/campaign/instagram/callback");
+    expect(status.accounts).toHaveLength(1);
+    expect(status.accounts[0]).toMatchObject({ ig_user_id: "demo-instagram", username: "nova_plays", connected: true, needs_login: false });
+    const limit = await demoFetch<InstagramLimit>("/campaign/instagram/accounts/demo-instagram/limit");
+    expect(limit).toEqual({ ig_user_id: "demo-instagram", quota_usage: 3, quota_total: 50 });
+    const [clip] = await demoFetch<CampaignClip[]>("/campaign/clips?status=godkand");
+    expect(clip.platforms).toContain("instagram_reels");
+    expect(await demoFetch<InstagramUpload | null>(`/campaign/clips/${clip.id}/instagram`)).toBeNull();
+    const send = { method: "POST", body: JSON.stringify({ ig_user_id: null, caption: null }) };
+    await expect(demoFetch(`/campaign/clips/${clip.id}/instagram`, send)).rejects.toThrow(DEMO_OFF);
+    await expect(demoFetch("/campaign/instagram/accounts/demo-instagram/disconnect", { method: "POST" })).rejects.toThrow(DEMO_OFF);
+    expect(await demoFetch<InstagramUpload | null>(`/campaign/clips/${clip.id}/instagram`)).toBeNull();
     expect(spy).not.toHaveBeenCalled();
   });
 

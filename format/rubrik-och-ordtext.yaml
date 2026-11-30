@@ -1,0 +1,51 @@
+name: rubrik-och-ordtext
+title: Rubrik och ordtext
+why: 'En kort rubrik de första sekunderna säger vad som kommer, och undertext med
+  få ord gör att talet går att följa utan ljud. (underlag: 5 klipp med minst 1 miljon
+  visningar)'
+source_clips:
+- url: https://tiktok.com/@quality.clipssz/video/7678706404546596099
+  views: 3200000
+  views_per_day: null
+  outlier: null
+  campaign: 1db63081-715e-4e04-9b11-fbc1d4e8e700
+- url: https://www.tiktok.com/@clipwerkhq/video/7707278014157049110
+  views: 2700000
+  views_per_day: null
+  outlier: null
+  campaign: bc8f7d6a-3a31-4a4a-88ea-bb88245e418e
+- url: https://www.instagram.com/p/DgKdTc4vpKT/
+  views: 2523713
+  views_per_day: null
+  outlier: null
+  campaign: 4a70ba91-44be-4dc8-946c-47e45a2403ea
+- url: https://www.tiktok.com/@notyomi.edit/video/7690867948025597217
+  views: 2200000
+  views_per_day: null
+  outlier: null
+  campaign: 14f743b2-c5ca-4f3e-8c0d-3010c485005d
+- url: https://www.tiktok.com/@devter4/video/7694329185174588685
+  views: 1900000
+  views_per_day: null
+  outlier: null
+  campaign: 1db63081-715e-4e04-9b11-fbc1d4e8e700
+length_s:
+- 19
+- 61
+cold_open: false
+layout: center
+hook:
+  seconds: 3.2
+  position: top
+  max_words: 9
+  style: sans
+  box: true
+captions:
+  words_per_chunk: 2
+  position: middle
+  caps: true
+  size_px: 57
+  highlight: false
+zoom:
+  on_payoff: false
+  scale: 1.0

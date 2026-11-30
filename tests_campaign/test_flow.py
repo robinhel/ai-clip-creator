@@ -159,6 +159,33 @@ def test_an_own_version_of_a_viral_moment_keeps_its_placeholder(settings) -> Non
     assert log.list()[0]["title"] == "Moment 0:00:20"
 
 
+def test_a_headline_quoting_the_cut_middle_is_dropped(settings) -> None:
+    """Radiofallet: keep i ordfilen är 0–3 och 15–20 s av råklippet (VOD 10–13 och 25–30). \"shoot a gun\"
+    sägs vid 13,5–15,7, i den kapade mitten, så rubriken som citerar det hörs inte i klippet och tas bort."""
+    from clipsmith.settings import CaptionConfig, ReframeConfig
+
+    from campaign.profile import load_profile
+    from campaign.subtitles import save_words
+    from campaign.workflow import finish_vod
+
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    raw = make_clip(settings.out_dir / "123" / "clip_01_moment.mp4", seconds=20)
+    work = settings.work_dir / "123"
+    work.mkdir(parents=True)
+    (work / "picks.json").write_text(json.dumps([{"candidate": {"sources": ["viral"]}, "pick": {
+        "start_offset_s": 10, "end_offset_s": 30, "title": "Gun moment", "headline": '"shoot a gun"',
+        "reason": "Egen version."}}]))
+    words = [{"start": 10.5 + i, "end": 10.7 + i, "word": f" {w}", "probability": 1.0}
+             for i, w in enumerate("I can't even shoot a gun".split())]
+    (work / "transcript.json").write_text(json.dumps({"video_id": "123", "language": "en", "segments": [
+        {"start": 10.5, "end": 16.0, "text": " I can't even shoot a gun", "words": words}]}))
+    clip_words = [{"start": w["start"] - 10, "end": w["end"] - 10, "word": w["word"].strip()} for w in words]
+    save_words(raw, clip_words, CaptionConfig(), ReframeConfig(), keep=[[0.0, 3.0], [15.0, 20.0]])
+    log = ClipLog(settings.data_dir / "klipp.db")
+    finish_vod("123", load_profile("skiimasktimmy", settings.profiles_dir), settings, log, review=False)
+    assert log.list()[0]["headline"] == ""
+
+
 # ---------- leta efter och längd ----------
 
 

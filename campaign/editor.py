@@ -29,6 +29,7 @@ from .config import Settings
 from .finish import ENCODER_ARGS, finish_clip, hook_clean
 from .media import need, probe, run
 from .profile import Profile
+from .rubrik import SWEAR
 from .rules import check_clip
 from .subtitles import WORD_CHARS, load_words, save_words, words_path
 from .timemap import prepare
@@ -86,9 +87,20 @@ def limits(profile: Profile) -> tuple[float, float]:
     return profile.min_seconds, profile.max_seconds
 
 
+# Editorn och Ny version renderar om med finish_clip, som inte kan de virala formaten: klippet skulle tappa sitt.
+FORMAT_CLIP = "A clip made in a viral format cannot be edited yet."
+
+
+def in_format(clip: dict) -> bool:
+    """Klippet är gjort i ett viralt format (kolumnen viral_format i klipploggen)."""
+    return bool(str(clip.get("viral_format") or "").strip())
+
+
 def why_not(clip: dict, raw: Path | None) -> str | None:
     if clip.get("version_of"):  # versionen delar råklipp med originalet
         return "A version cannot be edited. Make a new version of the original instead."
+    if in_format(clip):
+        return FORMAT_CLIP
     if clip["status"] in LOCKED:
         return "The clip is posted. It cannot be changed."
     if clip["status"] == "nekad":
@@ -227,11 +239,15 @@ def _check_trim(state: dict, trim: tuple[float, float], profile: Profile, look: 
 
 def _texts(clip: dict, title: str | None, headline: str | None) -> tuple[str, str | None, str, str]:
     """Klippets nya titel och headline, och texten i bilden före och efter (caption.headline_text). None
-    behåller klippets, och headline "" ger titeln i bilden."""
+    behåller klippets, och headline "" ger titeln i bilden. En ny titel eller headline med svordom (rubrik.SWEAR)
+    ger ValueError, så att API:et svarar 400. Klippets egna kontrolleras inte, så att en trimning alltid går."""
     new_title = clip["title"] if title is None else title.strip()
     if not new_title:
         raise ValueError("The title cannot be empty.")
     new = clip["headline"] if headline is None else hook_clean(headline)
+    for name, text in (("title", title), ("headline", headline)):
+        if text is not None and SWEAR.search(text):
+            raise ValueError(f"The {name} has a swear word. Write it without one.")
     return new_title, new, headline_text(clip), headline_text({"headline": new, "title": new_title})
 
 
@@ -307,7 +323,7 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
             # Efter metafilen: source_path(raw) är nu originalet, så ordfilen hör till det. Efter klippet: går
             # bytet fel gäller de gamla orden fortfarande det klipp som ligger där.
             save_words(raw, new_words or [], CaptionConfig(**data["caption"]), ReframeConfig(**data["reframe"]),
-                       source_path(raw), hook=data.get("hook"))
+                       source_path(raw), hook=data.get("hook"), keep=data.get("keep"))
     finally:
         if ass:
             ass.unlink(missing_ok=True)
@@ -364,7 +380,7 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
                 **meta, "raw_size": stat.st_size, "raw_mtime_ns": stat.st_mtime_ns}).encode("utf-8"))
         if data:  # samma ord, nu till det nya råklippet och dess bildläge
             save_words(raw, data["words"], CaptionConfig(**data["caption"]), reframe, source_path(raw),
-                       hook=data.get("hook"))
+                       hook=data.get("hook"), keep=data.get("keep"))
         if done.exists():  # edit_clip gör klippet kampanjklart när det färdiga klippet saknas
             os.replace(done, old_done)
         try:

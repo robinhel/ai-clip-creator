@@ -20,6 +20,7 @@ from .finish import finish_clip, hook_clean
 from .media import probe
 from .profile import Profile
 from .review import review_clip, stacked_split
+from .rubrik import headline_problems
 from .rules import check_clip, check_source
 from .subtitles import load_words
 from .timemap import prepare
@@ -136,8 +137,22 @@ def finish_vod(
         pick = picks[index - 1] if 0 < index <= len(picks) else {}
         title = pick.get("title") or title_from_name(src)
         headline = hook_clean(pick.get("headline") or "")  # "" utan headline
-        hook = headline_text(pick)  # captionen byggs av title nedan, aldrig av headline
         start, end = pick.get("start"), pick.get("end")
+        from .efterlikna import _said  # här: efterlikna importerar workflow
+        transcript = settings.work_dir / vod_id / "transcript.json"
+        if headline:
+            try:
+                # efterliknas bitar (keep, från råklippets start): bara de hörs i klippet, inte den kapade mitten
+                keep = (load_words(src, source_path(src)) or {}).get("keep") if None not in (start, end) else None
+                spans = [(start + a, start + b) for a, b in keep] if keep else [(start, end)]
+                said = " ".join(_said(transcript, a, b) for a, b in spans) \
+                    if None not in (start, end) and transcript.exists() else ""
+            except ValueError:  # trasigt transkript: kontrollen görs mot tom text
+                said = ""
+            # en rubrik med fel blir ingen: då visas titeln, eller ingen text om titeln är snabblägets platshållare
+            if headline_problems(headline, said, ()):
+                headline = ""
+        hook = headline_text({**pick, "headline": headline})  # captionen byggs av title nedan, aldrig av headline
         # rubrik och caption utan platshållaren, men ingen hook-text av talet. efterlikna (källan viral) satte
         # platshållaren för att repliken var förebildens titel: den ska inte tillbaka.
         if PLACEHOLDER.search(title) and "viral" not in (pick.get("signals") or []):

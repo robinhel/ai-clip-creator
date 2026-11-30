@@ -1,13 +1,16 @@
-"""Mått i Statistik som appen räknar själv: om ett inlägg nådde kampanjens gräns inom 7 dagar, och klippets
-längd. Robin skriver in de andra måtten för hand från TikTok Studio."""
+"""Mått i Statistik som appen räknar själv: om ett inlägg nådde kampanjens gräns inom 7 dagar, klippets
+längd och siffrorna per viralt format. Robin skriver in de andra måtten för hand från TikTok Studio."""
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from statistics import fmean, median
 
 from .cliplog import POST_STATUSES, ClipLog
 from .schedule import clip_seconds
+
+VIRAL_VIEWS = 2000  # målet: ett klipp som når 2 000 visningar
 
 
 def _moment(value: str) -> datetime:
@@ -57,3 +60,44 @@ def clip_length(log: ClipLog, clip: dict) -> float | None:
     if length is not None:
         log.set_length(clip["id"], length, clip["updated"])
     return length
+
+
+def _format_row(name: str | None, clips: list[dict], min_views: int) -> dict:
+    """Siffrorna för ett format. Median, medel och andel gäller klippen som har visningar ifyllda."""
+    views = [clip["views"] for clip in clips if clip["views"] is not None]
+    reached = sum(count >= min_views for count in views)
+    reactions = sum(
+        clip[key] or 0 for clip in clips if clip["views"] for key in ("likes", "comments", "shares")
+    )
+    return {
+        "viral_format": name,
+        "posted": len(clips),
+        "with_views": len(views),
+        "median_views": median(views) if views else None,
+        "avg_views": fmean(views) if views else None,
+        "reached": reached,
+        "reached_pct": 100.0 * reached / len(views) if views else None,
+        "engagement": 100.0 * reactions / sum(views) if sum(views) else None,
+    }
+
+
+def format_stats(clips: list[dict], min_views: int = VIRAL_VIEWS) -> list[dict]:
+    """Per viralt format (klippets viral_format): antal postade klipp, median och medel av visningarna, hur
+    många klipp som når min_views och engagemanget i procent. Bara klipp med inlägg räknas, och klippets
+    visningar är summan av dess inlägg. Klipp utan format är en egen grupp med viral_format None.
+    Engagemanget är formatets alla gilla, kommentarer och delningar delat med formatets alla visningar, så
+    att ett klipp med få visningar inte styr talet. Högst median först, gruppen utan format sist."""
+    groups: dict[str | None, list[dict]] = {}
+    for clip in clips:
+        if clip["status"] in POST_STATUSES:
+            groups.setdefault((clip["viral_format"] or "").strip() or None, []).append(clip)
+    rows = [_format_row(name, group, min_views) for name, group in groups.items()]
+    return sorted(
+        rows,
+        key=lambda row: (
+            row["viral_format"] is None,
+            row["median_views"] is None,
+            -(row["median_views"] or 0),
+            row["viral_format"] or "",
+        ),
+    )
