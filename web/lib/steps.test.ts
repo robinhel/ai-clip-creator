@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bySubmitTime, defaultStep, fixHint, rejectedFix, stepCount, stepOf, stepOrder, submitDeadline } from "./steps";
+import { byScore, bySubmitTime, defaultStep, fixHint, rejectedFix, stepCount, stepOf, stepOrder, submitDeadline } from "./steps";
 import type { CampaignClip, ClipPost } from "./types";
 
 const MIN = 60_000;
@@ -102,5 +102,14 @@ describe("submitDeadline", () => {
       expect(rejectedFix(failed("upload", [sound]))).toBeNull();
       expect(rejectedFix({ status: "renderad", vod_id: "v123", problems: [] } as unknown as CampaignClip)).toBeNull();
     });
+  });
+});
+
+describe("byScore i Att granska och Att posta", () => {
+  const scored = (id: number, score: number | null) => ({ id, score, status: "godkand" }) as CampaignClip;
+
+  it("högst poäng först, klipp utan poäng sist, lika poäng nyast först", () => {
+    const clips = [scored(6, 0), scored(7, 64), scored(8, 91), scored(9, 52), scored(10, null), scored(11, 64)];
+    expect(clips.sort(byScore).map((c) => c.id)).toEqual([8, 11, 7, 9, 6, 10]);
   });
 });

@@ -15,7 +15,7 @@ import { hasCampaign } from "@/lib/campaignName";
 import { pollWhileVisible } from "@/lib/poll";
 import { newlyPosted } from "@/lib/posted";
 import { nextActive } from "@/lib/review";
-import { bySubmitTime, countByStatus, defaultStep, isStep, STEP_STATUSES, stepCount, stepOrder, submitDeadline, type ClipStep } from "@/lib/steps";
+import { byScore, bySubmitTime, countByStatus, defaultStep, isStep, STEP_STATUSES, stepCount, stepOrder, submitDeadline, type ClipStep } from "@/lib/steps";
 import { cn, SUMMARY_CHANGED } from "@/lib/utils";
 import type {
   CampaignClip,
@@ -358,8 +358,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   const canReschedule = (post: ScheduledPost) =>
     clips?.some((c) => c.id === post.clip_id && ["godkand", "postad"].includes(c.status)) ?? false;
 
-  // Att granska: bäst betyg först. Nekade: senast ändrade först.
-  const byScore = (a: CampaignClip, b: CampaignClip) => (b.score ?? -1) - (a.score ?? -1) || b.id - a.id;
+  // Att granska och Att posta: bäst betyg först. Nekade: senast ändrade först.
   const list = (step: ClipStep) => (clips ?? []).filter((c) => STEP_STATUSES[step].includes(c.status));
   const rejected = (clips ?? []).filter((c) => c.status === "nekad").sort((a, b) => b.updated.localeCompare(a.updated));
   const visible =
@@ -369,7 +368,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
         : list("granska").sort(byScore)
       : tab === "skicka-in"
         ? list("skicka-in").sort(bySubmitTime(now))
-        : list("posta");
+        : list("posta").sort(byScore);
   // Postade och inskickade klipp som saknar en av kampanjens plattformar. Hopfällda under Att posta.
   const morePlatforms = (clips ?? []).filter((c) => c.status === "inskickad" && freePlatforms(c).length > 0);
 

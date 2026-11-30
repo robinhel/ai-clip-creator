@@ -498,6 +498,14 @@ class ClipLog:
         with self._db() as db:
             return db.execute("SELECT views, at FROM post_views WHERE post_id = ? ORDER BY id", (post_id,)).fetchall()
 
+    def set_grade(self, clip_id: int, score: int, subscores: dict) -> None:
+        """Spara viralpoängen: talet och delpoängen. Meningen om den räknas när klippet visas (viralpoang.why).
+        Klippets updated ändras inte: ett betyg är ingen ändring av klippet."""
+        self.get(clip_id)
+        with self._db() as db:
+            db.execute("UPDATE clips SET score = ?, subscores = ? WHERE id = ?",
+                       (score, json.dumps(subscores), clip_id))
+
     def set_length(self, clip_id: int, length_s: float, updated: str | None) -> None:
         """Spara den färdiga filens längd. updated: klippets updated när längden räknades. Bara när längden
         fortfarande saknas och klippet inte har ändrats sedan dess. Klippets updated ändras inte."""
