@@ -879,7 +879,8 @@ def test_a_short_moment_is_cut_from_earlier_so_that_the_clip_is_as_long_as_the_f
     assert clip["start_s"] == pytest.approx(24.5)  # början flyttas bakåt, till uppbyggnaden före momentet
     assert clip["end_s"] == pytest.approx(45.0 + 1.5)  # slutet ligger kvar 1,5 s efter förebildens slut
     assert result["problems"] == []
-    assert result["payoff_s"] == pytest.approx(20.5)  # kandidaten 45 s in i VOD:en, räknad från råklippets start
+    # förebildens mitt (det egna spannet 28–46,5 s: 37,25 s in i VOD:en), räknad från råklippets start
+    assert result["payoff_s"] == pytest.approx(12.75)
     assert probe(Path(clip["file"]))["duration"] >= 22.0 - 0.05  # minst formatets kortaste längd
 
 
