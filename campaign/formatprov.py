@@ -25,6 +25,9 @@ from .profile import Profile
 
 OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan vara en hook
 HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
+# En hook syns minst så länge och har bokstäver. Kortare text är en enda läsning av OCR, ofta i streamens bild
+# (provet 2026-11-30 läste "888" under 0,25 s), och text utan bokstäver är siffror ur bilden: klocka, poäng.
+HOOK_MIN_S = 0.5
 # Hookens rader: minst så stor del av den största radens höjd, och högst så många radhöjder från nästa rad
 HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
 # En hook är stor text: minst så stor del av bildens höjd. I provet mättes en rubrik på 64 px till
@@ -83,9 +86,15 @@ def _rows(events: list[dict]) -> list[list[dict]]:
     return rows
 
 
+def _could_be_hook(event: dict) -> bool:
+    """Text som inte är undertext, börjar före 3 s, syns minst HOOK_MIN_S och har bokstäver."""
+    starts_early = event.get("kind") in OWN_KINDS and event["start"] < taste.HOOK_S
+    return starts_early and event["end"] - event["start"] >= HOOK_MIN_S and any(c.isalpha() for c in event["text"])
+
+
 def _hook_events(events: list[dict]) -> list[dict]:
-    """Text som inte är undertext och börjar före 3 s."""
-    return [e for e in events if e.get("kind") in OWN_KINDS and e.get("start", taste.HOOK_S) < taste.HOOK_S]
+    """Texterna som kan vara en hook (_could_be_hook)."""
+    return [event for event in events if _could_be_hook(event)]
 
 
 def _row_words(row: list[dict]) -> int:
