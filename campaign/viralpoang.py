@@ -226,7 +226,7 @@ def _run(log: ClipLog, settings: Settings, dry_run: bool) -> int:
             print(f"#{clip['id']}: hoppas över, {type(error).__name__}: {error}")
             continue
         text = why({**clip, **result})
-        log.set_grade(clip["id"], result["score"], result["subscores"], text)
+        log.set_grade(clip["id"], result["score"], result["subscores"])
         done += 1
         print(f"#{clip['id']}: {result['score']}. {text}")
     if not dry_run:

@@ -97,16 +97,11 @@ def test_grade_is_saved_with_a_fake_brain(settings, budget) -> None:
     brain = Brain(settings, budget, client=fake)
 
     result = viralpoang.grade(log.get(clip_id), brain, settings)
-    log.set_grade(
-        clip_id,
-        result["score"],
-        result["subscores"],
-        viralpoang.why({**log.get(clip_id), **result}),
-    )
+    log.set_grade(clip_id, result["score"], result["subscores"])
 
     clip = log.get(clip_id)
     assert clip["score"] == 65 and clip["subscores"] == SUBS
-    assert clip["score_why"].startswith("Stark hook (22/25), svag delbarhet (12/25).")
+    assert "score_why" not in clip  # meningen sparas inte, den räknas när klippet visas
     assert not viralpoang.needs_grade(clip)
     sent = fake.messages.calls[0]
     assert sent["model"] == viralpoang.MODEL
@@ -161,12 +156,19 @@ def test_compare_uses_posted_clips_with_a_real_score() -> None:
 
 def test_api_sends_score_why(client, settings) -> None:  # noqa: F811  fixturen från test_api
     log = ClipLog(settings.data_dir / "klipp.db")
-    saved = _add(log, score=65, subscores=SUBS)
-    log.set_grade(saved, 65, SUBS, "Sparad mening.")
-    counted = _add(log, score=65, subscores=SUBS)
+    graded = _add(log)
+    log.set_grade(graded, 65, SUBS)
     none = _add(log)
     clips = {c["id"]: c for c in client.get("/campaign/clips").json()}
-    assert clips[saved]["score_why"] == "Sparad mening."
-    assert clips[counted]["score_why"] == viralpoang.why(log.get(counted))
-    assert clips[counted]["score_why"].startswith("Stark hook (22/25)")
+    assert clips[graded]["score_why"] == viralpoang.why(log.get(graded))
+    assert clips[graded]["score_why"].startswith("Stark hook (22/25)")
     assert clips[none]["score_why"] is None
+
+
+def test_api_score_why_follows_a_new_length(client, settings) -> None:  # noqa: F811  fixturen från test_api
+    log = ClipLog(settings.data_dir / "klipp.db")
+    clip_id = _add(log)
+    log.set_grade(clip_id, 65, SUBS)
+    log.update(clip_id, end_s=60.0)
+    clip = next(c for c in client.get("/campaign/clips").json() if c["id"] == clip_id)
+    assert "50 s, längre än virala klipp" in clip["score_why"]
