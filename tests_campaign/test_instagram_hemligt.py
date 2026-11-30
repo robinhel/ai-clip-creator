@@ -14,11 +14,13 @@ from .instagram_fake import (
     ACCOUNTS,
     IG,
     KEYS,
+    LINK,
     SECRETS,
     TOKEN,
     FakeMeta,
     _clip,
     _connect,
+    _later,
     _latest,
     _login,
     _page,
@@ -106,6 +108,22 @@ def test_a_link_that_is_not_instagrams_is_never_saved(client, settings, fake, li
     assert upload["permalink"] is None and link not in str(upload) and _posts(settings, clip_id) == []
     assert upload["status"] == "published"  # klippet är postat; bara länken saknas, och Robin sparar den själv
     assert len(fake.calls("publish")) == 1 and len(fake.calls("permalink")) == 1
+
+
+def test_a_link_that_is_not_ready_yet_is_asked_for_again(client, settings, fake, monkeypatch) -> None:
+    """Meta svarar utan länk. Det är inte en länk som nekas: nästa fråga hämtar den."""
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.link = ""
+    assert _latest(client, clip_id)["status"] == "processing"
+
+    fake.link = LINK
+    _later(monkeypatch, 1.1)
+    upload = _latest(client, clip_id)
+
+    assert (upload["status"], upload["permalink"]) == ("published", LINK)
+    assert len(fake.calls("publish")) == 1 and len(_posts(settings, clip_id)) == 1
 
 
 def test_a_refused_file_with_an_unusual_answer_fails_the_upload(client, settings, fake) -> None:
