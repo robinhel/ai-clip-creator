@@ -4,6 +4,7 @@ Allt går via httpx.MockTransport, inga riktiga anrop."""
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
 
@@ -23,6 +24,8 @@ ACCOUNTS = "instagram_accounts.json"
 CAPTION = "No way twitch.tv/skiimasktimmy\n#skiimasktimmy #twitchclips #fps #gaming"
 GRANTED = ["instagram_basic", "instagram_content_publish", "pages_read_engagement", "pages_show_list"]
 PREFIX = "/v27.0/"
+# Det som aldrig får stå i en adress, en logg eller ett svar till webben: värdena och namnen på deras fält.
+SECRETS = (SHORT, TOKEN, KEYS[1], "access_token", "client_secret", "fb_exchange_token")
 
 
 def _page(ig_user_id: str = IG, username: str = "clipvault", page_id: str = "p1") -> dict:
@@ -35,6 +38,7 @@ class FakeMeta:
     permalink. Sparar alla anrop.
 
     down: steg där anslutningen aldrig går upp. lost: steg där svaret tappas. errors: steg som svarar med Graph API:s felobjekt.
+    broken: steg där Meta svarar HTTP 500. during: det som händer i appen medan ett steg är ute hos Meta.
     statuses: status_code per fråga, i ordning; den sista gäller sedan för alltid.
     """
 
@@ -43,6 +47,8 @@ class FakeMeta:
         self.down: set[str] = set()  # anslutningen går aldrig upp
         self.lost: set[str] = set()  # anropet går fram, men svaret kommer aldrig
         self.errors: dict[str, dict] = {}
+        self.broken: set[str] = set()  # Meta svarar HTTP 500
+        self.during: dict[str, Callable[[], object]] = {}  # körs när stegets anrop har nått Meta
         self.granted = list(GRANTED)
         self.pages = [_page()]
         self.statuses = ["FINISHED"]
@@ -70,12 +76,15 @@ class FakeMeta:
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         step = self.step(request)
+        self.during.get(step, lambda: None)()
         if step in self.down:
             raise httpx.ConnectError("nere", request=request)
         if step in self.lost:
             raise httpx.ReadTimeout("svaret kom aldrig", request=request)
         if step in self.errors:
             return httpx.Response(400, json={"error": self.errors[step]})
+        if step in self.broken:
+            return httpx.Response(500, json={"error": {"message": "An unknown error occurred", "code": 1}})
         answer = self.answer(step, request)
         if answer is None:
             return httpx.Response(404, json={"error": {"message": "Unsupported request", "code": 100}})
@@ -116,6 +125,10 @@ class FakeMeta:
 
     def steps(self) -> list[str]:
         return [self.step(r) for r in self.requests]
+
+    def leaks(self) -> list[str]:
+        """Adresserna som nämner en token eller hemlighet. En adress hamnar i loggar, så listan ska vara tom."""
+        return [str(r.url) for r in self.requests if any(word in str(r.url) for word in SECRETS)]
 
 
 def install(monkeypatch) -> FakeMeta:
