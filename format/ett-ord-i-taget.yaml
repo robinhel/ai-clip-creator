@@ -1,16 +1,31 @@
 name: ett-ord-i-taget
 title: Ett ord i taget
 why: 'Ett stort ord i taget mitt i bilden håller blicken kvar och ger klippet tempo.
-  (underlag: 1 klipp)'
+  (underlag: 4 klipp med minst 1 miljon visningar)'
 source_clips:
+- url: https://www.youtube.com/watch?v=4SO16InED5g
+  views: 3365394
+  views_per_day: null
+  outlier: null
+  campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
+- url: https://tiktok.com/@rozerodev/video/7670856575225040148
+  views: 2200000
+  views_per_day: null
+  outlier: null
+  campaign: 1db63081-715e-4e04-9b11-fbc1d4e8e700
+- url: https://www.youtube.com/watch?v=ptTvuhBnIjc
+  views: 2085449
+  views_per_day: null
+  outlier: null
+  campaign: 2886f500-f062-48dd-a9b4-9de5725f8186
 - url: https://www.youtube.com/watch?v=YQolpqsnDJM
   views: 1004371
   views_per_day: null
   outlier: null
   campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
 length_s:
-- 20
-- 34
+- 27
+- 43
 cold_open: false
 layout: center
 hook:
@@ -23,7 +38,7 @@ captions:
   words_per_chunk: 1
   position: middle
   caps: true
-  size_px: 84
+  size_px: 72
   highlight: false
 zoom:
   on_payoff: false

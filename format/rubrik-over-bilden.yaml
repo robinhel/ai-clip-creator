@@ -1,25 +1,36 @@
 name: rubrik-over-bilden
 title: Rubrik över bilden
-why: En hel mening i en vit ruta ovanför bilden säger vad som händer, så att tittaren
-  stannar och väntar på det utan att klippet behöver undertext.
+why: 'En hel mening i en vit ruta ovanför bilden säger vad som händer, så att tittaren
+  stannar och väntar på det utan att klippet behöver undertext. (underlag: 5 klipp
+  med minst 1 miljon visningar)'
 source_clips:
 - url: https://www.tiktok.com/@everythingkc3/video/7703718326911896862
   views: 5700000
   views_per_day: null
   outlier: null
   campaign: 0b178e3c-fbd3-4294-8ded-394e3da9c62f
+- url: https://www.tiktok.com/@pbarclips.tv/video/7707754093221072159
+  views: 2500000
+  views_per_day: null
+  outlier: null
+  campaign: 0b178e3c-fbd3-4294-8ded-394e3da9c62f
+- url: https://www.tiktok.com/@unchainedl9t/video/7707508905709948182
+  views: 2500000
+  views_per_day: null
+  outlier: null
+  campaign: 2886f500-f062-48dd-a9b4-9de5725f8186
 - url: https://www.tiktok.com/@0fre3z/video/7711898285321260308
   views: 1200000
   views_per_day: null
   outlier: null
   campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
-- url: https://www.tiktok.com/@qctrlclips/video/7711921812451478815
-  views: 956700
+- url: https://tiktok.com/@zzz.txt6/video/7623399057628728598
+  views: 1191779
   views_per_day: null
   outlier: null
-  campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
+  campaign: 1077608b-3026-4535-9cf4-7990aa95d64f
 length_s:
-- 22
+- 17
 - 44
 cold_open: false
 layout: zoom
