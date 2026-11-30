@@ -568,6 +568,10 @@ def _loop(settings: Settings) -> None:
             Schedule(settings).run_due()
         except Exception:
             log.exception("Schemat")
+        try:  # ett klipp som Robin har klickat på publiceras när Instagram är klar med videon
+            Instagram(settings).follow()
+        except Exception:
+            log.exception("Instagram")
         time.sleep(STEP_S)
 
 
