@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from . import editor
 from .cliplog import POST_STATUSES, ClipLog
 from .config import Settings, load_settings
+from .instagram import Instagram
 from .media import probe
 from .preferences import submit_helper
 from .profile import PLATFORMS, Profile, load_profile
@@ -64,7 +65,9 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="seconds")
 
 
-NAMES = {"youtube": ("youtube_shorts", "YouTube"), "tiktok": ("tiktok", "TikTok")}
+# instagram: bara knappen (instagram_api.py) och spärrarna för konton. Schemat tar inte Instagram ännu.
+NAMES = {"youtube": ("youtube_shorts", "YouTube"), "tiktok": ("tiktok", "TikTok"),
+         "instagram": ("instagram_reels", "Instagram")}
 
 
 def clip_file(settings: Settings, clip: dict, platform: str,
@@ -365,6 +368,9 @@ class Schedule:
         if platform == "youtube":
             info = YouTube(self.settings).accounts().get(account) or {}
             return info.get("title") or info.get("handle") or account
+        if platform == "instagram":
+            info = Instagram(self.settings).accounts().get(account) or {}
+            return info.get("username") or info.get("name") or account
         info = TikTok(self.settings).accounts().get(account) or {}
         return info.get("username") or info.get("display_name") or account
 
@@ -373,6 +379,9 @@ class Schedule:
         if platform == "youtube":
             info = YouTube(self.settings).accounts().get(account) or {}
             names = (account, info.get("handle"), info.get("title"))
+        elif platform == "instagram":
+            info = Instagram(self.settings).accounts().get(account) or {}
+            names = (account, info.get("username"), info.get("name"))
         else:
             info = TikTok(self.settings).accounts().get(account) or {}
             names = (account, info.get("username"), info.get("display_name"))
@@ -392,6 +401,10 @@ class Schedule:
         if platform == "youtube":
             with YouTube(self.settings)._db() as db:
                 rows = db.execute("SELECT created FROM youtube_uploads WHERE channel_id = ? AND status != 'failed' "
+                                  "AND created >= ? AND created < ?", (account, start, end)).fetchall()
+        elif platform == "instagram":
+            with Instagram(self.settings)._db() as db:
+                rows = db.execute("SELECT created FROM instagram_uploads WHERE ig_user_id = ? AND status != 'failed' "
                                   "AND created >= ? AND created < ?", (account, start, end)).fetchall()
         else:
             with TikTok(self.settings)._db() as db:
