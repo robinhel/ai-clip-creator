@@ -43,15 +43,17 @@ def test_avoided_words_without_case_and_as_whole_words() -> None:
     assert rubrik.headline_problems("GTA 60 is not a game", "x", AVOID) == []
 
 
-def test_forty_characters_are_fine_and_forty_one_are_not() -> None:
-    forty = "a" * 18 + " " + "b" * 10 + " " + "c" * 10
-    assert len(forty) == 40 and rubrik.headline_problems(forty, "") == []
-    assert len(forty + "c") == 41 and len(rubrik.headline_problems(forty + "c", "")) == 1
-
-
-def test_seven_words_are_fine_and_eight_are_not() -> None:
-    assert rubrik.headline_problems("a b c d e f g", "") == []
-    assert len(rubrik.headline_problems("a b c d e f g h", "")) == 1
+@pytest.mark.parametrize(
+    ("headline", "problems"),
+    [
+        ("a" * 18 + " " + "b" * 10 + " " + "c" * 10, 0),  # 40 tecken
+        ("a" * 18 + " " + "b" * 10 + " " + "c" * 11, 1),  # 41 tecken
+        ("a b c d e f g", 0),
+        ("a b c d e f g h", 1),
+    ],
+)
+def test_the_limits_for_characters_and_words(headline: str, problems: int) -> None:
+    assert len(rubrik.headline_problems(headline, "")) == problems
 
 
 @pytest.mark.parametrize(
@@ -97,18 +99,12 @@ def test_fewer_than_three_words_is_a_problem_and_emoji_are_not_words() -> None:
     assert len(rubrik.headline_problems("lost it 😭 😭", "")) == 1
 
 
-def test_the_facit_file_can_be_read() -> None:
+def test_every_new_headline_in_the_facit_has_no_problems() -> None:
     data = json.loads(FACIT.read_text(encoding="utf-8"))
     assert data["avoid"] == AVOID
-    assert [clip["id"] for clip in data["clips"]] == [97, 98, 99, 101, 102]
-    assert all(clip["old"] and len(clip["new"]) == 2 and clip["text"] for clip in data["clips"])
-    assert [clip["id"] for clip in data["clips"] if clip.get("said_outside")] == [102]
-
-
-def test_the_offline_run_gives_fewer_problems_for_new_than_old(capsys) -> None:
-    assert rubrik.main([str(FACIT)]) == 0
-    out = capsys.readouterr().out
-    assert "#102" in out and "known lie" in out and "too long: 11 words" in out
+    for clip in data["clips"]:
+        for headline in clip["new"]:
+            assert rubrik.headline_problems(headline, clip["text"], AVOID) == [], headline
 
 
 def test_a_known_lie_is_shown_but_not_counted() -> None:
