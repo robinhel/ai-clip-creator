@@ -53,6 +53,7 @@ Emit = Callable[[str, float, str], None]
 log = logging.getLogger(__name__)
 
 CANCELLED = "Du avbröt."  # projektsidan visar "Avbruten", inte ett fel
+DOWNLOAD_STEP_BYTES = 50_000_000  # okänd storlek: en händelse per 50 MB som hämtas
 # Körningar i den här processen som går att avbryta, med en flagga som Avbryt sätter. Körningen läser
 # flaggan mellan stegen, före varje anrop till Claude och före varje klipp, och stoppar där.
 _cancel_flags: dict[int, threading.Event] = {}
@@ -229,12 +230,19 @@ def make_clips(
     duration = _duration(meta["duration_s"]) if meta.get("duration_s") else ""
 
     shown: set[int] = set()
+    shown_mb: set[int] = set()
 
     def downloading(done: int, total: int) -> None:
-        percent = round(100 * done / max(total, 1))
+        stop()  # vid varje del: med bild och ljud är procenten för den andra filen redan visade
+        if total <= 0:  # okänd storlek, som en direktlänk utan längd: megabyte, en händelse per 50 MB
+            if done // DOWNLOAD_STEP_BYTES not in shown_mb:
+                shown_mb.add(done // DOWNLOAD_STEP_BYTES)
+                emit("download", 5.0, f"Downloading: {done // 1_000_000} MB")
+            return
+        percent = round(100 * done / total)
         if percent not in shown:  # en händelse per procent, inte en per del (1 400 delar på 4 timmar)
             shown.add(percent)
-            report("download", 5.0 + percent / 10, f"Downloading: {percent} %")
+            emit("download", 5.0 + percent / 10, f"Downloading: {percent} %")
 
     if local:
         report("download", 5.0, "Own file, nothing to download")  # steget blir klart, inte fel
