@@ -15,19 +15,22 @@ from types import SimpleNamespace
 from typing import Any
 
 from clipsmith.api.worker import _emit, _harvest_clips
-from clipsmith.candidates.builder import load_candidates
+from clipsmith.candidates.builder import load_candidates, save_candidates
 from clipsmith.config.loaders import load_config, load_secrets
 from clipsmith.db.models import Run, RunStatus
 from clipsmith.db.session import get_session
 from clipsmith.llm import get_provider
+from clipsmith.llm.anthropic_provider import AnthropicProvider
 from clipsmith.llm.prompts import build_stream_context
 from clipsmith.models.transcript import Transcript
 from clipsmith.models.twitch import Video
 from clipsmith.pipeline import process_vod, save_picks
 from clipsmith.rendering.clipper import cut_all_clips
+from clipsmith.selection import selector
 from clipsmith.selection.selector import PickResult, select_clips
 from clipsmith.twitch.client import TwitchClient
 
+from . import repliker
 from .brain import Brain
 from .budget import budget_from_settings
 from .cliplog import ClipLog
@@ -38,6 +41,7 @@ from .media import probe
 from .memory import selection_memory
 from .profile import Profile, load_profile
 from .rules import NO_CAMPAIGN
+from .smak import load_taste
 from .subtitles import pick_words, save_words
 from .timemap import hook_span
 from .transcribe import berget_post, transcribe_vod
@@ -167,9 +171,17 @@ def _channel(cfg, profile: Profile, meta: dict) -> str:
 
 
 def _with_memory(focus: str, profile: Profile, settings: Settings) -> str:
-    """Körningens focus och minnet om kampanjens tidigare klipp (campaign/memory.py)."""
+    """Körningens focus, minnet om kampanjens tidigare klipp (campaign/memory.py), smaken från virala klipp
+    (campaign/taste.py) och sist smakfilen (campaign/smak.py)."""
+    from .taste import taste_text
+
     memory = selection_memory(ClipLog(settings.data_dir / "klipp.db"), profile.name, profile.min_views or 2000)
-    return ", and ".join(part for part in (focus.strip(), memory) if part)
+    text = ", and ".join(part for part in (focus.strip(), memory, taste_text(profile, settings.data_dir)) if part)
+    taste = load_taste(profile.style, settings.root)
+    if not taste:
+        return text
+    head = f"{text}\n\n" if text else ""
+    return f"{head}What makes clips in this style spread:\n{taste}"
 
 
 def make_clips(
@@ -285,6 +297,13 @@ def make_clips(
                                if s.start >= start_s and (not end_s or s.start <= end_s)]
         fast = cfg.clip.select == "signals"  # snabbläget: inget anrop till Claude och ingen Claude-budget
         picker = None if fast else get_provider(cfg, secrets, video=mp4)
+        if isinstance(picker, AnthropicProvider) and repliker.enabled():  # Haiku letar repliker när Claude väljer
+            stop()  # inget anrop till Haiku efter Avbryt
+            candidates = repliker.add_lines(candidates, transcript.segments, mp4.parent / "repliker.json",
+                                            Brain(settings, budget_from_settings(settings)), cfg.clip.min_clip_gap_s,
+                                            max_n=profile.max_candidates, pre_s=profile.window_before_s)
+        # alla kandidater efter replikerna, med poängen; Claude ser topp max_candidates
+        save_candidates(candidates, mp4.parent / "candidates.valda.json")
 
         def ask(*args):
             nonlocal asked
@@ -301,9 +320,16 @@ def make_clips(
             game=game or "", language=profile.language, formats=profile.formats, mode=cfg.clip.selection_mode)
         # Filens längd: Claudes slut efter filens slut gav ett för kort klipp. Egen fil: exakt från ffprobe.
         video_end_s = probe(mp4)["duration"] if local else float(meta.get("duration_s") or 0)
-        picks = select_clips(candidates, transcript,
-                             SimpleNamespace(pick=ask, rank=rank if getattr(picker, "rank", None) else None),
-                             context, cfg.clip, video_end_s=video_end_s)
+        # kampanjens fönster före mitten (clip.window_before_s) under valet, sedan selector.py:s eget igen
+        # Värdet gäller hela processen: clipsmiths egen POST /runs ska inte köras samtidigt (den har inte _start_lock).
+        window_pre_s, selector.WINDOW_PRE_S = selector.WINDOW_PRE_S, profile.window_before_s
+        try:
+            picks = select_clips(candidates, transcript,
+                                 SimpleNamespace(pick=ask, rank=rank if getattr(picker, "rank", None) else None),
+                                 context, cfg.clip, max_candidates=profile.max_candidates,
+                                 video_end_s=video_end_s)
+        finally:
+            selector.WINDOW_PRE_S = window_pre_s
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format

@@ -70,6 +70,9 @@ vision = [
 ollama = [
     "ollama>=0.3",
 ]
+viral = [
+    "yt-dlp>=2025.1",  # python -m campaign viral vod med länkar till TikTok, Instagram, YouTube
+]
 publish = [
     "google-api-python-client>=2",
     "google-auth-oauthlib>=1",
@@ -106,6 +109,8 @@ packages = ["src/clipsmith", "campaign"]
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# kopierad tredjepartskod (MIT), lintas inte här
+extend-exclude = ["campaign/vendor"]
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F"]

@@ -38,3 +38,21 @@ def score(moments: list[dict], clips: list[tuple[float, float]], tolerance: floa
         found = any(start - tolerance <= t <= end + tolerance for start, end in clips)
         (hit if found else missed).append(moment)
     return {"hits": len(hit), "total": len(moments), "hit": hit, "missed": missed}
+
+
+def compare(moments: list[dict], clips: list[tuple[float, float]], tolerance: float = 10.0) -> list[dict]:
+    """Jämför start och slut. Varje ögonblick har start och end, och gärna main_start och main_end (huvudbiten). Ett
+    klipp träffar när det överlappar huvudbiten (annars start till end) med tolerance sekunders marginal; av klippen
+    som träffar väljs det som täcker mest av ögonblicket. start_diff och end_diff är klippets tid minus ögonblickets:
+    minus betyder att klippet börjar eller slutar tidigare."""
+    result = []
+    for moment in moments:
+        lo, hi = moment.get("main_start", moment["start"]), moment.get("main_end", moment["end"])
+        hits = [clip for clip in clips if clip[0] - tolerance <= hi and lo <= clip[1] + tolerance]
+        if not hits:
+            result.append({**moment, "found": False})
+            continue
+        start, end = max(hits, key=lambda c: min(c[1], moment["end"]) - max(c[0], moment["start"]))
+        result.append({**moment, "found": True, "clip": (start, end),
+                       "start_diff": round(start - moment["start"], 1), "end_diff": round(end - moment["end"], 1)})
+    return result

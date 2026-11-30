@@ -35,6 +35,7 @@ candidates.json
 
 # Kampanjlagret
 klippdata/
+samling.yaml
 # Docker: keys saved on the Settings page (data/.env)
 /data/
 profiles/.*.yaml.bak
