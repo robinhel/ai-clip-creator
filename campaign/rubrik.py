@@ -33,12 +33,16 @@ QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”|”([^”]+)”|„([^“”]+)[
 _EMOJI = "[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff]"
 # En emoji med sin variant (U+FE0F), hudton eller ZWJ-sammansättning räknas som en.
 EMOJI = re.compile(rf"{_EMOJI}(?:[\ufe0f\U0001f3fb-\U0001f3ff]|\u200d{_EMOJI})*")
-# Vanliga engelska svordomar. Bokstäverna mellan första och sista får vara maskerade (f*ck, sh!t, a**hole).
+# Vanliga engelska svordomar. Alla bokstäver utom den första får vara maskerade (f*ck, f***, sh!t, a**hole).
+# Sista bokstaven får inte vara !, så att it's!!! inte läses som s!!! (shit).
 SWEARS = ("fuck", "motherfuck", "shit", "bitch", "cunt", "dick", "asshole", "bastard")
 _SWEAR_ENDINGS = "(?:s|es|ed|er|ers|in|ing|ings|y|ty|ted|ter|ting|head|heads)?"
 SWEAR = re.compile(
     r"(?<![\w*])(?:"
-    + "|".join(w[0] + "".join(f"(?:{c}|[*#@$%!])" for c in w[1:-1]) + w[-1] for w in SWEARS)
+    + "|".join(
+        w[0] + "".join(f"(?:{c}|[*#@$%!])" for c in w[1:-1]) + f"(?:{w[-1]}|[*#@$%])"
+        for w in SWEARS
+    )
     + rf"){_SWEAR_ENDINGS}(?![\w*])",
     re.IGNORECASE,
 )

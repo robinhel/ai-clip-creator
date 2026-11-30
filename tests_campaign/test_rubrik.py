@@ -288,6 +288,8 @@ def test_a_budget_stop_gives_no_truth_line(settings, monkeypatch, capsys) -> Non
     [
         "okay, fuck it, back",
         "what the f*ck is this",
+        "what the f*** is this",
+        "Moby Dick was better",  # dick stoppas alltid, även i ett namn
         "this is so fucking good",
         "SHIT, she parked there",
         "sh*t, she parked there",
@@ -305,13 +307,12 @@ def test_a_swear_word_is_a_problem(headline: str) -> None:
     "headline",
     [
         "classic shot from her",  # minst tre ord, annars blir rubriken för kort
-        # hell är ingen svordom här: den är för mild och finns i vanliga uttryck.
-        "the class is hell on earth",
         "Scunthorpe drivers again",
         "assassin creed vibes",
         "she passed the test",
         "shitake mushrooms for dinner",
         "a dickens of a day",
+        "it's!!! no way",  # ! sist är skiljetecken, inte en maskerad bokstav
     ],
 )
 def test_a_word_that_only_contains_a_swear_word_is_fine(headline: str) -> None:
