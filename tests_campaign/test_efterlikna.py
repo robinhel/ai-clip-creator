@@ -199,7 +199,8 @@ def test_the_note_has_the_model_clips_url_and_the_headline_comes_from_haiku(sett
     assert clip["note"] == "Förebild: https://www.tiktok.com/@x/video/b (9000 visningar)"
     assert (clip["headline"], clip["title"]) == ("she said ord300 ord301 twice", "Egen titel")
     assert HEADLINE_RULES in brain.calls[0]["system"]
-    assert len(brain.calls) == 1 and "haiku" in brain.calls[0]["model"]
+    assert [c["purpose"] for c in brain.calls] == ["efterlikna", "viralpoang"]  # rubriken, sedan viralpoängen
+    assert "haiku" in brain.calls[0]["model"]
     assert "ord300" in str(brain.calls[0]["content"])  # transkriptet för momentet
     assert "Titel b" not in str(brain.calls[0]["content"]) + brain.calls[0]["system"]  # inte förebildens titel
 
