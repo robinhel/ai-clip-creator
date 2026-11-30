@@ -157,7 +157,12 @@ def test_an_answer_without_headline_gives_an_empty_headline() -> None:
 
 
 def test_v2_asks_for_a_headline_after_the_title_with_its_rules() -> None:
-    from clipsmith.llm.prompts import ANSWER_FORMAT, SCORED_ANSWER_FORMAT, get_system_prompt
+    from clipsmith.llm.prompts import (
+        ANSWER_FORMAT,
+        HEADLINE_RULES,
+        SCORED_ANSWER_FORMAT,
+        get_system_prompt,
+    )
 
     assert (
         SCORED_ANSWER_FORMAT.index('"title"')
@@ -166,11 +171,12 @@ def test_v2_asks_for_a_headline_after_the_title_with_its_rules() -> None:
     )
     rules = SCORED_ANSWER_FORMAT.split("Rules:")[1]
     (headline_rule,) = [r for r in rules.split("\n- ") if r.startswith("headline")]
-    for word in ("Max 8 words", "40 characters", "sentence case", "emoji", "hashtags", "invented"):
-        assert word in headline_rule, word
+    for word in ("40 characters", "sentence case", "emoji", "hashtags", "invented"):
+        assert word in HEADLINE_RULES, word
     assert "rules for title also apply to headline" in headline_rule
+    assert "language of the title" in headline_rule
     assert "payoff" in rules
-    # antalet ord står som "Max 8 words", aldrig som ett spann
+    # antalet ord står som "3 to 7 words", aldrig som 3-10
     assert "3-10" not in SCORED_ANSWER_FORMAT
     assert "headline" in get_system_prompt("v1", "Campaign rules.", mode="v2")
     assert "headline" not in ANSWER_FORMAT and "headline" not in SYSTEM_PROMPT
