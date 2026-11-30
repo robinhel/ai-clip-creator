@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, BellRing, RefreshCw, CalendarClock, CheckCircle2, ExternalLink, Loader2, Monitor, Send, SquarePlay, Upload, XCircle } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -885,7 +885,12 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Done | null>(null);
 
+  // sending stänger av knappen först vid nästa ritning. Två klick i samma ögonblick stoppas här, så att klippet inte skickas två gånger.
+  const inFlight = useRef(false);
+
   async function send(call: () => Promise<Done>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
     setSending(true);
     setError(null);
     try {
@@ -893,6 +898,7 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
     } catch (err) {
       setError(err instanceof Error ? err.message : "That did not work. Try again.");
     } finally {
+      inFlight.current = false;
       setSending(false);
     }
   }
