@@ -307,7 +307,7 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
             # Efter metafilen: source_path(raw) är nu originalet, så ordfilen hör till det. Efter klippet: går
             # bytet fel gäller de gamla orden fortfarande det klipp som ligger där.
             save_words(raw, new_words or [], CaptionConfig(**data["caption"]), ReframeConfig(**data["reframe"]),
-                       source_path(raw), hook=data.get("hook"))
+                       source_path(raw), hook=data.get("hook"), keep=data.get("keep"))
     finally:
         if ass:
             ass.unlink(missing_ok=True)
@@ -364,7 +364,7 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
                 **meta, "raw_size": stat.st_size, "raw_mtime_ns": stat.st_mtime_ns}).encode("utf-8"))
         if data:  # samma ord, nu till det nya råklippet och dess bildläge
             save_words(raw, data["words"], CaptionConfig(**data["caption"]), reframe, source_path(raw),
-                       hook=data.get("hook"))
+                       hook=data.get("hook"), keep=data.get("keep"))
         if done.exists():  # edit_clip gör klippet kampanjklart när det färdiga klippet saknas
             os.replace(done, old_done)
         try:
