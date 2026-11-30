@@ -31,7 +31,7 @@ from clipsmith.settings import ReframeConfig
 from . import finish, timemap
 from .media import find_font, need, probe, run
 from .profile import Profile
-from .subtitles import WORD_CHARS
+from .subtitles import WORD_CHARS, mask_words
 
 if TYPE_CHECKING:
     from .formatmall import Mall
@@ -667,6 +667,8 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
     rader som de står i bilden), layout (bildläget klippet fick) och warnings: det i mallen som klippet inte
     kunde följa."""
     words, headline, profile = clip.words, clip.headline, clip.profile
+    if profile.mask_swears:
+        words = mask_words(words)
     info = probe(raw)
     overlay = finish._overlay_used(profile, Path(clip.root or os.environ.get("KLIPP_ROOT") or Path.cwd()), None)
     shot = _Shot(mall, profile, info, clip.reframe or ReframeConfig(), overlay)

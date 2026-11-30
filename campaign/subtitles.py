@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 
+from .rubrik import SWEAR
 from clipsmith.models.transcript import Segment, Transcript, Word
 from clipsmith.rendering.captions import _hallucinated, _write_ass
 from clipsmith.settings import CaptionConfig, ReframeConfig
@@ -70,6 +71,11 @@ def load_words(raw: Path, source: Path) -> dict | None:
     same = (isinstance(data, dict) and isinstance(data.get("words"), list)
             and data.get("raw_size") == stat.st_size and data.get("raw_mtime_ns") == stat.st_mtime_ns)
     return data if same else None
+
+
+def mask_words(words: list[dict]) -> list[dict]:
+    """Orden med varje svordom maskerad: första bokstaven kvar, resten * (fuck, -> f***,). Listan in ändras inte."""
+    return [{**w, "word": SWEAR.sub(lambda m: m[0][0] + "*" * (len(m[0]) - 1), str(w["word"]))} for w in words]
 
 
 def write_ass(data: dict, in_s: float, out_s: float, out: Path) -> None:
