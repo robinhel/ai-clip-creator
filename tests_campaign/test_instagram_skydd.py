@@ -4,6 +4,7 @@ hemlighet visas. Låtsas-Meta via httpx.MockTransport (instagram_fake.py), inga 
 from __future__ import annotations
 
 import json
+import sqlite3
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlparse
@@ -533,3 +534,29 @@ def test_a_call_that_never_reached_instagram_gives_up_when_the_window_has_passed
 
     assert answer["status"] == "failed" and "Nothing was posted" in answer["error"]  # säkert: inget gick iväg
     assert len(fake.calls("publish")) == 1 and _posts(settings, clip_id) == []
+
+
+# ---------- en tabell från en äldre version ----------
+
+OLD_TABLE = """CREATE TABLE instagram_uploads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, clip_id INTEGER, ig_user_id TEXT, container_id TEXT,
+    media_id TEXT, permalink TEXT, status TEXT, error TEXT, caption TEXT, created TEXT, checked TEXT)"""
+
+
+@pytest.mark.parametrize("server_first", [False, True], ids=["terminal", "server"])
+def test_a_clip_can_be_rejected_with_a_table_from_before_the_cancelled_mark(settings, fake, server_first) -> None:
+    """En äldre tabell saknar kolumnen cancelled. Att neka ett klipp ska gå ändå, också från terminalen
+    (python -m campaign approve) innan servern har gått ett varv."""
+    clip_id = _clip(settings)
+    with sqlite3.connect(settings.data_dir / "klipp.db") as db:
+        db.execute(OLD_TABLE)
+        db.execute("INSERT INTO instagram_uploads (clip_id, ig_user_id, container_id, status, created) "
+                   "VALUES (?,?,?,?,?)", (clip_id, IG, "c1", "publishing", datetime.now(UTC).isoformat()))
+    if server_first:
+        instagram.Instagram(settings).follow()  # schemats tråd går ett varv
+
+    log = ClipLog(settings.data_dir / "klipp.db")
+    log.update(clip_id, status="nekad")
+
+    (row,) = instagram.Instagram(settings)._rows("clip_id = ?", clip_id)
+    assert log.get(clip_id)["status"] == "nekad" and (row["status"], row["cancelled"]) == ("publishing", 1)
