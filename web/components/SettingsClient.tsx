@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CheckCircle2, ExternalLink, Eye, EyeOff, Loader2, RefreshCw, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScoutCountryCard } from "@/components/ScoutCountryCard";
+import { InstagramCard } from "@/components/InstagramCard";
 import { TikTokCard } from "@/components/TikTokCard";
 import { YouTubeCard } from "@/components/YouTubeCard";
 import { api } from "@/lib/api";
@@ -566,7 +567,7 @@ export function SettingsClient({ tiktokResult, tiktokReason }: { tiktokResult?: 
       </p>
       {DEMO && (
         <p role="note" className="mt-4 max-w-[640px] rounded-lg border border-[#4a3b10] bg-[#1d170a] px-3 py-2 text-sm text-warn">
-          Demo mode: saving keys and connecting TikTok or YouTube need the app server, so those buttons are turned off.
+          Demo mode: saving keys and connecting TikTok, YouTube or Instagram need the app server, so those buttons are turned off.
         </p>
       )}
       <AccountsCard refresh={groups?.map((g) => g.keys.map((k) => k.set).join()).join() ?? ""} />
@@ -602,6 +603,7 @@ export function SettingsClient({ tiktokResult, tiktokReason }: { tiktokResult?: 
                 />
               )}
               {group.id === "youtube" && <YouTubeCard refresh={group.keys.map((k) => k.set).join()} />}
+              {group.id === "instagram" && <InstagramCard refresh={group.keys.map((k) => k.set).join()} />}
             </GroupCard>
           ))}
         </div>
