@@ -45,7 +45,7 @@ def test_pick_gives_the_fields_of_taste_and_adds_its_own() -> None:
     assert {key: picked[key] for key in taste.pick(RAW)} == taste.pick(RAW)
     assert sorted(set(picked) - set(taste.pick(RAW))) == [
         "caption_caps", "caption_hold_s", "caption_size_px", "height", "hook_position", "hook_seconds",
-        "hook_words", "width"]
+        "hook_words", "width", "word_captions"]
 
 
 def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monkeypatch) -> None:
@@ -57,7 +57,7 @@ def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monke
         "caption_position": None, "hook_text": False, "has_face": None, "words_per_min": None,
         "hook_seconds": None, "hook_position": None, "hook_words": None, "caption_caps": None,
         "caption_size_px": None, "caption_hold_s": None, "width": None, "height": None,
-        "hook_box": None,
+        "word_captions": None, "hook_box": None,
     }
 
 
@@ -141,6 +141,19 @@ def test_small_text_is_not_a_hook_when_the_clip_has_no_large_text() -> None:
     large_enough = [{"kind": "text", "start": 0.0, "end": 3.0, "text": "wait for it",
                      "box": {"y0": 0.130, "y1": 0.162}}]
     assert formatprov.pick({**RAW, "text_events": large_enough + chat})["hook_words"] == 3
+
+
+def test_text_shown_shorter_than_half_a_second_or_without_letters_is_not_a_hook() -> None:
+    """Granskningen 2026-11-30: OCR läste "888" i en testbild under 0,25 s, och det kostade hela hook-delen."""
+    def hook(text: str, end: float) -> int | None:
+        event = {"kind": "title", "start": 0.0, "end": end, "text": text, "box": {"y0": 0.13, "y1": 0.17}}
+        return formatprov.pick({**RAW, "text_events": [event]})["hook_words"]
+
+    assert hook("888", 0.25) is None
+    assert hook("WAIT FOR IT", 0.25) is None  # en enda läsning
+    assert hook("888 12:04", 3.0) is None  # bara siffror
+    assert hook("WAIT FOR IT", 0.5) == 3
+    assert hook("TOP 5 PLAYS", 3.0) == 3
 
 
 def test_measure_raises_runtime_error_on_timeout(video, monkeypatch) -> None:
@@ -478,3 +491,32 @@ def test_a_headline_rendered_by_formatrender_gets_the_malls_box(tmp_path, monkey
                                 headline=headline, profile=profile)
     measures = formatprov.check(video, mall, profile)["measures"]
     assert (measures["hook_words"], measures["hook_box"]) == (len(headline.split()), mall.hook["box"])
+
+
+def _spoken(seconds: int) -> list[dict]:
+    """Ord som whisper ger dem, ett var 0,4 s genom hela klippet, ur SPOKEN."""
+    return [{"start": round(0.2 + i * 0.4, 2), "end": round(0.5 + i * 0.4, 2), "word": SPOKEN[i % len(SPOKEN)].lower()}
+            for i in range(int((seconds - 0.5) / 0.4))]
+
+
+@pytest.mark.slow
+@real_measure
+@needs_ffmpeg
+def test_a_title_that_stays_with_word_captions_rendered_by_formatrender_follows_its_mall(tmp_path, monkeypatch) -> None:
+    """Granskningen 2026-11-30: ett klipp i rubrik-kvar-och-ordtext fick 70 mot sin mall och 88–90 mot två andra,
+    med "Undertexten saknas". measure.py läste rubriken som står kvar som undertext och ordtexten som rubriker,
+    och title_as_hook tog bort undertexten."""
+    from campaign import formatmall, formatrender
+
+    monkeypatch.setenv("KLIPP_ROOT", str(tmp_path))
+    mall, profile = formatmall.load("rubrik-kvar-och-ordtext"), Profile(name="prov", streamer="x")
+    seconds = int(mall.length_s[0]) + 2
+    video = formatrender.render(_stream(tmp_path / "raw.mp4", seconds), tmp_path / "klipp.mp4", mall,
+                                words=_spoken(seconds), payoff_s=None, headline="He did not see that coming",
+                                profile=profile)
+    own = formatprov.check(video, mall, profile)
+    assert own["measures"]["caption_position"] == "bottom", own["notes"]
+    assert own["score"] >= 80, own["notes"]
+    others = [formatprov.distance(own["measures"], other, profile)["score"]
+              for other in formatmall.all_malls() if other.name != mall.name]
+    assert max(others) <= own["score"] - 10

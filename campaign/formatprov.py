@@ -25,6 +25,14 @@ from .profile import Profile
 
 OWN_KINDS = ("title", "text")  # text utanför undertextens band: bara den kan vara en hook
 HOOK_SLACK_S = 0.5  # measure.py läser texten 4 gånger i sekunden, så hookens tid är ungefärlig
+# En hook syns minst så länge och har bokstäver. Kortare text är en enda läsning av OCR, ofta i streamens bild
+# (provet 2026-11-30 läste "888" under 0,25 s), och text utan bokstäver är siffror ur bilden: klocka, poäng.
+HOOK_MIN_S = 0.5
+# Ordtext i ett eget band: när measure.py tar en rubrik som står still som undertext, läser den ordtexten som
+# rubriker. Minst WORD_BAND_MIN korta texter (kortare än formatmall.TITLE_HOLD_S, med bokstäver) vars mitt ligger
+# högst WORD_BAND_SLACK av höjden från varandra är då undertexten, som measure.py:s band (±0,05). Versalhöjden
+# räknas som i measure.py: textens höjd gånger CAP_HEIGHT, vid 1080 px bredd.
+WORD_BAND_MIN, WORD_BAND_SLACK, CAP_HEIGHT = 5, 0.05, 0.72
 # Hookens rader: minst så stor del av den största radens höjd, och högst så många radhöjder från nästa rad
 HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
 # En hook är stor text: minst så stor del av bildens höjd. I provet mättes en rubrik på 64 px till
@@ -83,9 +91,19 @@ def _rows(events: list[dict]) -> list[list[dict]]:
     return rows
 
 
+def _has_letters(event: dict) -> bool:
+    return any(char.isalpha() for char in event["text"])
+
+
+def _could_be_hook(event: dict) -> bool:
+    """Text som inte är undertext, börjar före 3 s, syns minst HOOK_MIN_S och har bokstäver."""
+    starts_early = event.get("kind") in OWN_KINDS and event["start"] < taste.HOOK_S
+    return starts_early and event["end"] - event["start"] >= HOOK_MIN_S and _has_letters(event)
+
+
 def _hook_events(events: list[dict]) -> list[dict]:
-    """Text som inte är undertext och börjar före 3 s."""
-    return [e for e in events if e.get("kind") in OWN_KINDS and e.get("start", taste.HOOK_S) < taste.HOOK_S]
+    """Texterna som kan vara en hook (_could_be_hook)."""
+    return [event for event in events if _could_be_hook(event)]
 
 
 def _row_words(row: list[dict]) -> int:
@@ -148,11 +166,45 @@ def _caps(all_caps_pct: float | None) -> bool | None:
     return None if all_caps_pct is None else all_caps_pct >= 50
 
 
+def _short_texts(events: list[dict]) -> list[dict]:
+    """Egen text med bokstäver som syns kortare än en rubrik som står still."""
+    own = [event for event in events if event.get("kind") in OWN_KINDS and _has_letters(event)]
+    return [event for event in own if event["end"] - event["start"] < TITLE_HOLD_S]
+
+
+def _text_band(texts: list[dict]) -> list[dict]:
+    """Det största bandet av texter vars mitt ligger högst WORD_BAND_SLACK från en av dem."""
+    near = ([other for other in texts if abs(_centre(other) - _centre(text)) <= WORD_BAND_SLACK] for text in texts)
+    return max(near, key=len, default=[])
+
+
+def _word_band(raw: dict) -> dict | None:
+    """Undertexten byggd av de korta texterna i ett gemensamt band (WORD_BAND_MIN): ord per bit, plats, versaler
+    och versalhöjd vid 1080 px bredd, med samma namn som undertextens fält. None utan ett sådant band."""
+    band = _text_band(_short_texts(raw.get("text_events") or []))
+    if len(band) < WORD_BAND_MIN:
+        return None
+    upper = [event["text"] == event["text"].upper() for event in band]
+    return {
+        "caption_words": float(statistics.median(len(event["text"].split()) for event in band)),
+        "caption_position": taste._position(statistics.median(_centre(event) for event in band) * 100),
+        "caption_caps": _caps(100 * sum(upper) / len(upper)),
+        "caption_size_px": round(statistics.median(event["box"]["h"] for event in band) * _cap_scale(raw)),
+    }
+
+
+def _cap_scale(raw: dict) -> float:
+    """Från textens höjd (del av bildens höjd) till versalhöjd i pixlar vid 1080 bredd, som measure.py räknar."""
+    size = raw.get("format") or {}
+    return (size.get("height") or finish.HEIGHT) / (size.get("width") or finish.WIDTH) * 1080 * CAP_HEIGHT
+
+
 def pick(raw: dict) -> dict:
     """Urvalet ur measures.json: fälten som campaign/taste.py sparar per klipp, och efter dem hooken som
     egen text (hook_seconds, hook_position, hook_words), om undertexten är i versaler, dess versalhöjd i
     pixlar vid 1080 bredd, hur länge en bit undertext hålls (caption_hold_s, medianen) och bildens
-    bredd och höjd i pixlar."""
+    bredd och höjd i pixlar. word_captions är undertexten byggd av ordtext i ett eget band (_word_band), som
+    formatmall.title_as_hook använder när rubriken står still."""
     captions = (raw.get("text") or {}).get("captions") or {}
     return {
         **taste.pick(raw),
@@ -162,6 +214,7 @@ def pick(raw: dict) -> dict:
         "caption_hold_s": captions.get("hold_median_s"),
         "width": (raw.get("format") or {}).get("width"),
         "height": (raw.get("format") or {}).get("height"),
+        "word_captions": _word_band(raw),
     }
 
 

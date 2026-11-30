@@ -250,13 +250,14 @@ def _layout(measures: list[dict]) -> str:
 
 def title_as_hook(measure: dict) -> dict:
     """measure.py läser en rubrik som står still i bild som undertext som hålls länge (caption_hold_s). Här blir
-    den klippets hook, och klippet har ingen undertext. Utan caption_hold_s ändras inget."""
+    den klippets hook. Undertexten blir ordtexten i ett eget band (word_captions från campaign.formatprov.pick),
+    och utan den har klippet ingen undertext. Utan caption_hold_s ändras inget."""
     hold = measure.get("caption_hold_s")
     if hold is None or hold < TITLE_HOLD_S:
         return measure
     title = {"hook_text": True, "hook_seconds": hold, "hook_words": round(measure.get("caption_words") or 0),
              "hook_position": measure.get("caption_position")}
-    return measure | title | {"caption_words": None, "caption_position": None}
+    return measure | title | (measure.get("word_captions") or {"caption_words": None, "caption_position": None})
 
 
 def _hook_seconds(measure: dict) -> float | None:

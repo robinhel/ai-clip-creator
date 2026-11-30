@@ -59,6 +59,7 @@ GOOD = {
     "hook_position": "top",
     "hook_words": 3,
     "hook_box": False,
+    "word_captions": None,  # ordtext i ett eget band (formatprov.pick)
     "caption_caps": True,
     "caption_size_px": 45,
     "caption_hold_s": 0.83,
