@@ -79,14 +79,56 @@ def test_finish_vod_saves_the_cleaned_headline_and_nothing_without_one(settings,
     picks.parent.mkdir(parents=True)
     picks.write_text(json.dumps([
         {"candidate": {}, "pick": {"start_offset_s": 100, "end_offset_s": 110, "title": "No way",
-                                   "headline": "  Big ❤️ play \n"}},
+                                   "headline": "  What a ❤️ play \n"}},
         {"candidate": {}, "pick": {"start_offset_s": 300, "end_offset_s": 310, "title": "Jump"}},
     ]))
     log = ClipLog(settings.data_dir / "klipp.db")
     first, second = finish_vod("123", _profile(settings), settings, log, game="Bodycam", review=False)
-    assert log.get(first["id"])["headline"] == "Big play"
+    assert log.get(first["id"])["headline"] == "What a play"
     assert log.get(second["id"])["headline"] == ""
     assert log.get(first["id"])["caption"] == build_caption("No way", _profile(settings), "Bodycam")
+
+
+def test_finish_vod_drops_a_headline_with_problems_and_shows_the_title(settings, monkeypatch) -> None:
+    monkeypatch.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast"])
+    make_overlay(settings.root / "overlays" / "skiimasktimmy.png")
+    make_clip(settings.out_dir / "123" / "clip_01_no_way.mp4", seconds=10)
+    make_clip(settings.out_dir / "123" / "clip_02_jump.mp4", seconds=10)
+    work = settings.work_dir / "123"
+    work.mkdir(parents=True)
+    said = [("Shut", 101.0), ("up,", 101.5), ("Billy.", 102.0), ("I", 301.0), ("parked", 301.5), ("here.", 302.0)]
+    (work / "transcript.json").write_text(json.dumps({"segments": [
+        {"words": [{"word": w, "start": t, "end": t + 0.4} for w, t in said]}]}))
+    (work / "picks.json").write_text(json.dumps([
+        {"candidate": {}, "pick": {"start_offset_s": 100, "end_offset_s": 110, "title": "No way",
+                                   "headline": '"you get no better than this"'}},
+        {"candidate": {}, "pick": {"start_offset_s": 300, "end_offset_s": 310, "title": "Jump",
+                                   "headline": "she forgot her own car"}},
+    ]))
+    titles = _titles(workflow, monkeypatch)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    first, second = finish_vod("123", _profile(settings), settings, log, game="Bodycam", review=False)
+    assert log.get(first["id"])["headline"] == ""  # citatet sägs inte i klippet
+    assert log.get(second["id"])["headline"] == "she forgot her own car"
+    assert titles == ["No way", "she forgot her own car"]  # utan headline blir titeln texten i bilden
+
+
+def test_finish_vod_with_a_broken_transcript_checks_the_headline_without_clip_text(settings, monkeypatch) -> None:
+    monkeypatch.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast"])
+    make_overlay(settings.root / "overlays" / "skiimasktimmy.png")
+    make_clip(settings.out_dir / "123" / "clip_01_jump.mp4", seconds=10)
+    work = settings.work_dir / "123"
+    work.mkdir(parents=True)
+    (work / "transcript.json").write_text('{"segments": [{"words": [{"word": "I", "sta')  # avhuggen
+    (work / "picks.json").write_text(json.dumps([
+        {"candidate": {}, "pick": {"start_offset_s": 300, "end_offset_s": 310, "title": "Jump",
+                                   "headline": "she forgot her own car"}},
+    ]))
+    titles = _titles(workflow, monkeypatch)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    (only,) = finish_vod("123", _profile(settings), settings, log, game="Bodycam", review=False)
+    assert log.get(only["id"])["headline"] == "she forgot her own car"  # kontrollerad med tom clip_text
+    assert titles == ["she forgot her own car"]
 
 
 def test_finish_again_on_an_edited_clip_burns_its_headline(setup, settings, monkeypatch) -> None:  # noqa: F811

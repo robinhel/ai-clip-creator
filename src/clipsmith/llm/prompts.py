@@ -81,8 +81,25 @@ Skip: dead air, filler, anything needing prior context.\
 """  # nosec B608 - prompttext till Claude, ingen SQL
 
 
+# The rules for the line shown on screen (headline, also called the hook). One place, used by the
+# selection (SCORED_ANSWER_FORMAT), Föreslå hook (campaign.variant.HOOK_SYSTEM), efterlikna
+# (campaign.efterlikna.SYSTEM) and the headline test (campaign.rubrik). No curly braces: HOOK_SYSTEM
+# is .format()-ed.
+HEADLINE_RULES = """\
+- 3 to 7 words and at most 40 characters, so it fits in the picture.
+- Make the viewer feel something at once, a high-arousal feeling: a laugh, shock, cringe, awe or "she is right/wrong". Calm description makes nobody stop.
+- Write it as a short viewer's comment, like a comment under the clip or a text to a friend, in sentence case or lowercase, never a title-case label.
+- Angles for the comment: ironic understatement ("bit of traffic today" over a huge queue), a reaction ("the lobby is literally stalking her"), "POV: ...", a question the clip answers, what is at stake, or a tip the clip shows. A clip without a reaction, such as a trailer, needs what is at stake or the tip.
+- A line spoken in the clip may be used only word for word, at most 6 words, and without quotation marks. Never put the headline in quotation marks.
+- Open a gap that the clip closes: set up the payoff, never give it away (bad: "...it was a car the whole time").
+- Every literal claim must be seen or said inside the clip itself, between its start and its end, not before or after. Irony is allowed only when the clip clearly shows the opposite. No invented facts, numbers or names.
+- The game's name may be used when it fits naturally in the comment, but it is never needed. Name the streamer only when the joke needs it.
+- No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". At most 2 emoji, at the end. No hashtags.
+- Do not just describe the picture; add a reaction, an opinion or a question.
+"""
+
 # selection_mode "v2": four part grades instead of one score, plus the payoff. Own text, nothing copied.
-SCORED_ANSWER_FORMAT = """\
+_SCORED_HEAD = """\
 Respond ONLY with a valid JSON object matching this schema (no markdown, no extra text):
 {
   "include": <bool>,           // true = make a clip, false = skip
@@ -93,7 +110,7 @@ Respond ONLY with a valid JSON object matching this schema (no markdown, no extr
   "start_quote": <string>,     // the clip's first 3-6 words, copied exactly from the transcript
   "end_quote": <string>,       // the clip's last 3-6 words, copied exactly from the transcript
   "title": <string>,           // 3-7 word title, no hashtags, no spoilers
-  "headline": <string>,        // the short line shown on screen, see the rules below
+  "headline": <string>,        // the short line shown on screen, see the headline rules below
   "reason": <string>,          // 1-2 sentences: why, and the first sentence of the clip
   "hook": <integer>,           // 0-25
   "engagement": <integer>,     // 0-25
@@ -116,15 +133,16 @@ Rules:
 - Start on the first word of a sentence and end after the last word of a sentence.
 - The quotes decide where the clip is cut, so copy the words exactly as the transcript has them.
 - If include is false, still fill the times and title with a best estimate.
-- headline is shown on screen for the whole clip. Max 8 words and at most 40 characters, in the
-  language of the title. Write it in sentence case, not all capitals. No emoji and no hashtags.
-  Give the viewer a reason to watch: a fan's honest reaction, what is at stake, or a tip or fact
-  the clip itself shows or says. Do not just describe the picture. No invented facts, numbers or names.
-  The campaign's rules for title also apply to headline.
+- headline is shown on screen for the whole clip, in the language of the title. Follow the
+  headline rules below. The campaign's rules for title also apply to headline.
 - Make the clip as long as the moment needs: end right after the payoff, with no wind-down, outro or next topic.
 """
 
-SCORED_SYSTEM_PROMPT = _STREAM_INTRO + SCORED_ANSWER_FORMAT + _TRANSCRIPT_RULE
+_HEADLINE_BLOCK = "\nHeadline rules:\n" + HEADLINE_RULES
+
+SCORED_ANSWER_FORMAT = _SCORED_HEAD + _HEADLINE_BLOCK
+# _TRANSCRIPT_RULE belongs to the rules above, not to the headline rules
+SCORED_SYSTEM_PROMPT = _STREAM_INTRO + _SCORED_HEAD + _TRANSCRIPT_RULE + _HEADLINE_BLOCK
 
 # One extra call per VOD: the accepted clips side by side, so a score means the same in every VOD.
 RANK_PROMPT = """\
