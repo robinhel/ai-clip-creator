@@ -61,7 +61,7 @@ from typing import Any
 
 import httpx
 
-from .cliplog import INSTAGRAM_CANCELLED, POST_STATUSES, ClipLog
+from .cliplog import INSTAGRAM_CANCELLED, POST_STATUSES, ClipLog, add_instagram_mark
 from .config import Settings
 from .preferences import add_post
 
@@ -502,6 +502,7 @@ class Instagram:
             id INTEGER PRIMARY KEY AUTOINCREMENT, clip_id INTEGER, ig_user_id TEXT, container_id TEXT,
             media_id TEXT, permalink TEXT, status TEXT, error TEXT, caption TEXT, created TEXT, checked TEXT,
             cancelled INTEGER DEFAULT 0)""")
+        add_instagram_mark(db)  # en tabell från en äldre version saknar kolumnen cancelled
         return db
 
     def _rows(self, where: str, *args: object) -> list[dict]:

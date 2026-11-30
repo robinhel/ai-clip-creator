@@ -176,6 +176,17 @@ def _has_table(db: sqlite3.Connection, name: str) -> bool:
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone())
 
 
+def add_instagram_mark(db: sqlite3.Connection) -> None:
+    """Kolumnen cancelled i instagram_uploads. En tabell från en äldre version saknar den."""
+    if "cancelled" in {row[1] for row in db.execute("PRAGMA table_info(instagram_uploads)")}:
+        return
+    try:
+        db.execute("ALTER TABLE instagram_uploads ADD COLUMN cancelled INTEGER DEFAULT 0")
+    except sqlite3.OperationalError as error:
+        if "duplicate column" not in str(error):  # en annan tråd hann före
+            raise
+
+
 def _cancel_instagram(db: sqlite3.Connection, clip_id: int) -> None:
     """En Instagram-uppladdning som väntar på att Instagram blir klar med videon publiceras aldrig. En rad
     där publiceringen redan har gått iväg (publishing) behåller sin status, för klippet kan ligga uppe. Den
@@ -183,6 +194,7 @@ def _cancel_instagram(db: sqlite3.Connection, clip_id: int) -> None:
     Tabellen hör till instagram.py."""
     if not _has_table(db, "instagram_uploads"):
         return
+    add_instagram_mark(db)
     db.execute("UPDATE instagram_uploads SET status = 'failed', error = ? WHERE clip_id = ? "
                "AND status IN ('uploading', 'processing')", (INSTAGRAM_CANCELLED, clip_id))
     db.execute("UPDATE instagram_uploads SET cancelled = 1 WHERE clip_id = ? AND status = 'publishing'", (clip_id,))

@@ -553,7 +553,9 @@ def test_a_clip_can_be_rejected_with_a_table_from_before_the_cancelled_mark(sett
         db.execute("INSERT INTO instagram_uploads (clip_id, ig_user_id, container_id, status, created) "
                    "VALUES (?,?,?,?,?)", (clip_id, IG, "c1", "publishing", datetime.now(UTC).isoformat()))
     if server_first:
-        instagram.Instagram(settings).follow()  # schemats tråd går ett varv
+        instagram.Instagram(settings).follow()  # schemats tråd går ett varv och lägger till kolumnen
+        with sqlite3.connect(settings.data_dir / "klipp.db") as db:
+            assert "cancelled" in {row[1] for row in db.execute("PRAGMA table_info(instagram_uploads)")}
 
     log = ClipLog(settings.data_dir / "klipp.db")
     log.update(clip_id, status="nekad")
