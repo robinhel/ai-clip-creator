@@ -68,7 +68,7 @@ def test_a_hook_without_the_malls_box_costs_half_of_the_hook() -> None:
     assert (boxed["parts"]["hook"], boxed["notes"]) == (0.5, ["Hooken står i en ljus ruta, mallen vill ha den utan ruta."])
     bare = hook(False, True)
     assert (bare["parts"]["hook"], bare["notes"]) == (0.5, ["Hooken står inte i en ljus ruta, mallen vill ha en."])
-    assert boxed["score"] == 100 - formatprov.WEIGHTS["hook"] / 2
+    assert boxed["score"] == 88  # 100 - 25 / 2, avrundat
     assert hook(None, True)["parts"]["hook"] == 0.0  # rutan gick inte att mäta: den bedöms inte
     assert hook(True, False, hook_seconds=24.0, hook_words=9)["parts"]["hook"] == 1.0
 
@@ -316,11 +316,12 @@ ALL_CLIPS = json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))[
 SOURCE_CLIPS = [clip for clip in ALL_CLIPS if clip["format"]]
 OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
 MARGIN = 10  # och minst så mycket lägre mot varje annan mall
-# Ett källklipp som skiljer sig från sin egen mall i tre saker. Betyget säger det, och det är inte ett fel
+# Ett källklipp som skiljer sig från sin egen mall i fyra saker. Betyget säger det, och det är inte ett fel
 # i distance. Testet säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
 BELOW_OWN_SCORE = {
     "https://www.youtube.com/watch?v=eFDqyeWubuQ": "rubrik-och-ordtext: rubriken står kvar hela klippet "
-    "(mallen 4,3 s), ett ord per bit (mallen 2) och gemener (mallen versaler): betyg 75",
+    "(mallen 4,3 s), ett ord per bit (mallen 2), gemener (mallen versaler) och ingen ruta bakom rubriken "
+    "(mallen en vit ruta): betyg 62",
 }
 CLOSER_TO_ANOTHER: dict[str, str] = {}
 

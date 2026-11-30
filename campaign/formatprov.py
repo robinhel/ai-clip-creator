@@ -14,9 +14,11 @@ import tempfile
 from itertools import groupby
 from pathlib import Path
 
+import numpy as np
+
 from . import finish, taste
 from .config import load_settings
-from .formatmall import Mall, title_as_hook
+from .formatmall import TITLE_HOLD_S, Mall, title_as_hook
 from .media import need, run
 from .profile import Profile
 
@@ -34,6 +36,11 @@ HOOK_MIN_HEIGHT = 0.03
 TEXT_PAD, TEXT_LINE = 8, 1.6
 BAND_MIN, BAND_MAX = 0.018, 1 / 3
 OPAQUE = bytes(255 if alpha >= 128 else 0 for alpha in range(256))
+# Rutan bakom hooken (hook.box): en bildruta läses i FRAME_W px bredd medan hooken syns. Runt textens ruta
+# läses en ram, BOX_PAD av radhöjden bred. Hooken står i en ljus ruta när minst BOX_SHARE av ramens
+# bildpunkter är ljusare än BOX_LIGHT (0–255). formatrender ger rutan 18 px luft uppåt och nedåt runt en
+# rad på cirka 64 px, alltså mer än en femtedel av radhöjden.
+FRAME_W, BOX_PAD, BOX_LIGHT, BOX_SHARE = 360, 0.2, 200, 0.6
 SIZE_SLACK, SIZE_WRONG = 0.1, 0.5  # undertextens storlek: 10 procent ifrån är rätt, 50 procent helt fel
 POSITIONS = ("top", "middle", "bottom")
 
@@ -43,12 +50,14 @@ POSITIONS = ("top", "middle", "bottom")
 # rätta och measure.py ger den bara som top, middle eller bottom. En del som mallen inte säger något
 # om blir None, och dess vikt delas på de andra delarna.
 WEIGHTS = {"length": 25, "hook": 25, "captions": 30, "position": 20}
-# Inom en del: en hook som finns kostar högst hälften (en fjärdedel för fel tid, en för för många ord),
-# en hook som saknas kostar allt. I undertexten är ord per bit tre femtedelar, versaler en och
-# storleken en. Det som mallen eller mätningen inte säger något om räknas inte, och dess andel delas
-# på resten. Storleken räknas bara när versalerna följer mallen: measure.py mäter versalhöjden på ett
+# Inom en del: en hook som finns kostar en fjärdedel för fel tid, en fjärdedel för för många ord och hälften
+# när den står i en ljus ruta och mallen inte vill det, eller tvärtom. Rutan väger mest: den syns tydligast
+# i bild och är det som skiljer rubrik-over-bilden från text-pa-bilden. En hook som saknas kostar allt.
+# I undertexten är ord per bit tre femtedelar, versaler en och storleken en. Det som mallen eller
+# mätningen inte säger något om räknas inte, och dess andel delas på resten. Storleken räknas bara när versalerna följer mallen: measure.py mäter versalhöjden på ett
 # sätt för versaler och ett annat för gemener (typsnitt 64 px gav 45 px och 62 px i provet).
 HOOK_SECONDS_SHARE = HOOK_WORDS_SHARE = 0.25
+HOOK_BOX_SHARE = 0.5
 CAPTION_SHARES = {"words": 0.6, "caps": 0.2, "size": 0.2}
 
 
@@ -111,10 +120,15 @@ def _largest_block(rows: list[list[dict]]) -> list[list[dict]]:
     return block
 
 
-def _own_hook(events: list[dict]) -> dict:
+def _own_hook_rows(events: list[dict]) -> list[list[dict]]:
     """Hooken som egen text: den största texten som inte är undertext och börjar före 3 s, med sina
     rader. En hook som ligger i undertextens band går inte att skilja från undertexten och syns inte här."""
-    rows = _largest_block(_rows(_hook_events(events)))
+    return _largest_block(_rows(_hook_events(events)))
+
+
+def _own_hook(events: list[dict]) -> dict:
+    """Hookens tid, plats och ord, räknade på raderna i _own_hook_rows."""
+    rows = _own_hook_rows(events)
     if not rows:
         return {"hook_seconds": None, "hook_position": None, "hook_words": None}
     shown = [event for row in rows for event in row]
@@ -146,15 +160,69 @@ def pick(raw: dict) -> dict:
     }
 
 
+def _hook_shown(raw: dict, picked: dict) -> list[dict]:
+    """Texterna som är klippets hook, som check räknar den: en rubrik som står still (title_as_hook) är den bit
+    undertext som syns längst, annars hookens rader som egen text. Tom lista när klippet saknar hook."""
+    events = raw.get("text_events") or []
+    if (picked.get("caption_hold_s") or 0) >= TITLE_HOLD_S:
+        captions = [event for event in events if event.get("kind") == "caption"]
+        return [max(captions, key=lambda event: event["end"] - event["start"])] if captions else []
+    return [event for row in _own_hook_rows(events) for event in row]
+
+
+def _gray_frame(video: Path, seconds: float) -> np.ndarray | None:
+    """Bildrutan vid seconds i gråskala, FRAME_W px bred. None när den inte går att läsa."""
+    cmd = [need("ffmpeg"), "-v", "error", "-ss", f"{seconds:.2f}", "-i", str(video), "-frames:v", "1",
+           "-vf", f"scale={FRAME_W}:-2,format=gray", "-f", "rawvideo", "-"]
+    raw = subprocess.run(cmd, capture_output=True).stdout
+    rows = len(raw) // FRAME_W
+    return np.frombuffer(raw[:rows * FRAME_W], np.uint8).reshape(rows, FRAME_W) if rows else None
+
+
+def _span(boxes: list[dict], low: str, high: str, size: int, default: tuple[float, float]) -> tuple[int, int]:
+    """Från den minsta low till den största high i boxarna, i bildpunkter."""
+    start = min(box.get(low, default[0]) for box in boxes)
+    return round(start * size), round(max(box.get(high, default[1]) for box in boxes) * size)
+
+
+def _ring(frame: np.ndarray, shown: list[dict]) -> np.ndarray:
+    """Bildpunkterna i en ram runt texternas gemensamma ruta, BOX_PAD av radhöjden bred. En text utan
+    x0 och x1 räknas som hela bildens bredd."""
+    height, width = frame.shape
+    boxes = [event["box"] for event in shown]
+    line = min(box.get("h", box["y1"] - box["y0"]) for box in boxes)
+    pad = max(1, round(BOX_PAD * line * height))
+    (x0, x1), (y0, y1) = _span(boxes, "x0", "x1", width, (0.0, 1.0)), _span(boxes, "y0", "y1", height, (0.0, 1.0))
+    ring = np.zeros(frame.shape, bool)
+    ring[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad] = True
+    ring[y0:y1, x0:x1] = False
+    return frame[ring]
+
+
+def hook_box(video: Path, shown: list[dict]) -> bool | None:
+    """Om hooken står i en ljus ruta: minst BOX_SHARE av ramen runt texterna i shown är ljus i bildrutan mitt
+    i tiden då alla syns. None utan hook eller när bildrutan inte går att läsa."""
+    if not shown:
+        return None
+    frame = _gray_frame(video, (max(e["start"] for e in shown) + min(e["end"] for e in shown)) / 2)
+    ring = _ring(frame, shown) if frame is not None else np.empty(0)
+    return bool((ring >= BOX_LIGHT).mean() >= BOX_SHARE) if ring.size else None
+
+
 def measure(video: Path | str) -> dict:
     """Mät en lokal video med measure.py, som campaign.taste.measure kör den (utan stems, och arbetsmappen
-    raderas efteråt), och behåll fälten i pick. Kastar RuntimeError när videon saknas eller mätningen
-    inte går."""
+    raderas efteråt), och behåll fälten i pick. Efter dem kommer hook_box: om hooken står i en ljus ruta, sett i
+    en bildruta ur videon. Kastar RuntimeError när videon saknas eller mätningen inte går."""
     video = Path(video)
     if not video.is_file():
         raise RuntimeError(f"Videon finns inte: {video}")
+
+    def picker(raw: dict) -> dict:
+        picked = pick(raw)
+        return {**picked, "hook_box": hook_box(video, _hook_shown(raw, picked))}
+
     try:
-        return taste.measure(video, picker=pick)
+        return taste.measure(video, picker=picker)
     except (OSError, ValueError) as error:
         raise RuntimeError(f"measure.py gick inte att köra på {video.name}: {error}") from error
 
@@ -213,12 +281,17 @@ def _hook(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
     words = measures.get("hook_words") or 0
     late = _share(abs(shown - seconds) - HOOK_SLACK_S, seconds)
     wordy = _share(words - most, most)
+    boxed = measures.get("hook_box")
+    unboxed = boxed is not None and boxed != hook["box"]  # en ruta som inte gick att mäta bedöms inte
     notes = []
     if late:
         notes.append(f"Hooken visas {shown:g} s, mallen vill ha {wanted}.")
     if wordy:
         notes.append(f"Hooken har {words} ord, mallen vill ha högst {most}.")
-    return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy, notes
+    if unboxed:
+        notes.append("Hooken står i en ljus ruta, mallen vill ha den utan ruta." if boxed
+                     else "Hooken står inte i en ljus ruta, mallen vill ha en.")
+    return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy + HOOK_BOX_SHARE * unboxed, notes
 
 
 def _words_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
