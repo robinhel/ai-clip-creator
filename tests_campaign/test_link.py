@@ -4,9 +4,14 @@ yt-dlp och hämtningen är låtsade: inget nätverk."""
 
 from __future__ import annotations
 
+import ipaddress
+import logging
 import shutil
+import socket
 import sqlite3
+import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -60,8 +65,26 @@ class FakeYdl:
         return FakeYdl.info
 
 
+PUBLIC_IP = "93.184.216.34"
+
+
+def fake_dns(monkeypatch, answers: dict[str, str] | None = None) -> None:
+    """Låtsas-DNS: ett IP-nummer svarar med sig självt, ett namn med answers eller en offentlig adress."""
+
+    def getaddrinfo(host, port, *args, **kwargs):
+        try:
+            ip = str(ipaddress.ip_address(host))
+        except ValueError:
+            ip = (answers or {}).get(host, PUBLIC_IP)
+        family = socket.AF_INET6 if ":" in ip else socket.AF_INET
+        return [(family, socket.SOCK_STREAM, 6, "", (ip, 0))]
+
+    monkeypatch.setattr(link.socket, "getaddrinfo", getaddrinfo)
+
+
 @pytest.fixture
 def ydl(monkeypatch):
+    fake_dns(monkeypatch)
     FakeYdl.info, FakeYdl.calls = dict(INFO), []
     monkeypatch.setattr(link, "_ydl", FakeYdl)
     monkeypatch.setattr(link, "_cache", {})
@@ -84,6 +107,11 @@ def test_link_id_is_short_and_the_same_for_the_same_link() -> None:
         ("https://twitch.tv/videos/2925991945?t=1h2m", "2925991945"),
         ("https://m.twitch.tv/skiimasktimmy/v/2925991945", "2925991945"),
         ("twitch.tv/videos/2925991945", "2925991945"),
+        ("https://www.twitch.tv/skiimasktimmy/video/2925991945", "2925991945"),
+        ("https://go.twitch.tv/videos/2925991945", "2925991945"),
+        ("https://player.twitch.tv/?video=v2925991945&parent=example.com", "2925991945"),
+        ("https://player.twitch.tv/?parent=example.com&video=2925991945", "2925991945"),
+        ("https://player.twitch.tv/?channel=skiimasktimmy", None),
         ("https://www.twitch.tv/skiimasktimmy", None),
         ("https://www.twitch.tv/skiimasktimmy/clip/Abc", None),
         ("https://nottwitch.tv/videos/123456789", None),
@@ -184,6 +212,91 @@ def test_cancel_during_the_download_stops_it_and_leaves_no_half_file(ydl, tmp_pa
     assert [p.name for p in folder.rglob("*") if p.is_file()] == []
 
 
+def test_chat_json_is_written_also_when_the_mp4_is_already_there(ydl, tmp_path) -> None:
+    vod_id = link.link_id(URL)
+    mp4 = tmp_path / vod_id / f"{vod_id}.mp4"
+    mp4.parent.mkdir()
+    mp4.write_bytes(b"video")
+    assert link.download_link(URL, tmp_path, vod_id) == mp4
+    assert ydl.calls == []
+    assert '"messages": []' in (mp4.parent / "chat.json").read_text(encoding="utf-8")
+
+
+def test_download_link_never_fetches_more_than_the_free_disk_minus_1_gb(
+    ydl, tmp_path, monkeypatch
+) -> None:
+    free = 30 * 1024**3
+    monkeypatch.setattr(link.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    link.download_link(URL, tmp_path, link.link_id(URL))
+    assert ydl.calls[0]["max_filesize"] == free - 1024**3
+
+
+# Adresser på datorn eller i det egna nätet: servern ska aldrig hämta från dem (SSRF).
+PRIVATE_LINKS = [
+    "http://127.0.0.1/a.mp4",
+    "http://[::1]:8000/a.mp4",
+    "http://localhost:8000/campaign/runs",
+    "http://192.168.1.1/",
+    "http://169.254.169.254/latest/meta-data/",
+    "https://intern.example.com/a.mp4",  # ett namn som pekar på 10.0.0.5
+]
+
+
+@pytest.mark.parametrize("url", PRIVATE_LINKS)
+def test_a_link_to_a_local_or_private_address_is_refused(ydl, monkeypatch, url) -> None:
+    fake_dns(monkeypatch, {"intern.example.com": "10.0.0.5", "localhost": "203.0.113.9"})
+    with pytest.raises(link.LinkError, match="local or private"):
+        link.link_facts(url)
+    with pytest.raises(link.LinkError, match="local or private"):
+        link.download_link(url, Path("/nonexistent"), "link_x")
+    assert ydl.calls == []
+
+
+def _ffprobe(monkeypatch, out: str = "5400.4\n") -> list:
+    calls: list = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(link, "need", lambda tool: tool)
+    monkeypatch.setattr(link.subprocess, "run", fake_run)
+    return calls
+
+
+def test_a_direct_link_without_length_gets_the_length_from_ffprobe(ydl, monkeypatch) -> None:
+    direct = "https://cdn.example.com/stream.mp4"
+    ydl.info = {
+        "title": "stream",
+        "extractor_key": "Generic",
+        "duration": None,
+        "direct": True,
+        "url": direct,
+    }
+    calls = _ffprobe(monkeypatch)
+    facts = link.link_facts(direct)
+    assert facts["duration_s"] == 5400
+    (cmd,) = calls
+    assert cmd[0] == "ffprobe" and cmd[-1] == direct
+
+
+@pytest.mark.parametrize("media", ["http://10.0.0.5/a.mp4", "file:///etc/passwd"])
+def test_ffprobe_never_reads_a_private_or_non_http_address(ydl, monkeypatch, media) -> None:
+    ydl.info = {"title": "x", "duration": None, "direct": True, "url": media}
+    calls = _ffprobe(monkeypatch)
+    with pytest.raises(link.LinkError):
+        link.link_facts("https://cdn.example.com/a.mp4")
+    assert calls == []
+
+
+def test_without_direct_there_is_no_ffprobe(ydl, monkeypatch) -> None:
+    ydl.info = {**INFO, "duration": None}
+    calls = _ffprobe(monkeypatch)
+    with pytest.raises(link.LinkError, match="length"):
+        link.link_facts(URL)
+    assert calls == []
+
+
 # ---------- klipploggen ----------
 
 
@@ -200,7 +313,93 @@ def test_an_existing_cliplog_gets_source_url_and_add_run_saves_it(tmp_path) -> N
     assert log.run(2)["source_url"] == URL
 
 
+def test_a_link_run_is_its_own_project_not_in_own_files(tmp_path) -> None:
+    log = ClipLog(tmp_path / "klipp.db")
+    log.add_run(1, link.link_id(URL), "_ingen", None, channel_name="Some Creator", source_url=URL)
+    log.add_run(2, link.link_id(URL + "2"), "skiimasktimmy", None, source_url=URL + "2")
+    assert [log.run(n)["project_id"] for n in (1, 2)] == [None, None]
+    assert log.projects() == []  # inget projekt "Own files" för _ingen eller kampanjen
+    log.add_run(3, link.link_id(URL), "_ingen", None, origin="chat")  # chattens körning på videon
+    assert log.run(3)["project_id"] is None and log.projects() == []
+    log.add_run(4, "egen_fil", "skiimasktimmy", None)  # en egen fil går som förut
+    assert log.run(4)["project_id"] is not None
+
+
 # ---------- pipeline ----------
+
+
+def _link_run(settings, monkeypatch, progress: list[tuple[int, int]]) -> tuple[dict, list, list]:
+    """make_clips med en låtsad hämtning som anropar on_progress med `progress`. Ger anropen, händelserna och
+    hur många gånger Avbryt kollades under hämtningen."""
+    from campaign.profile import load_profile
+
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    vod_id = link.link_id(URL)
+    mp4 = settings.work_dir / vod_id / f"{vod_id}.mp4"
+    calls: dict = {}
+    stops: list = []
+
+    def fake_download(url, work_dir, vid, on_progress=None):
+        calls["download"] = (url, vid)
+        mp4.parent.mkdir(parents=True, exist_ok=True)
+        mp4.write_bytes(b"v")
+        (mp4.parent / "transcript.json").write_text("{}", encoding="utf-8")
+        monkeypatch.setattr(pipeline, "_stop_if_cancelled", lambda run_id: stops.append(run_id))
+        for done, total in progress:
+            on_progress(done, total)
+        monkeypatch.setattr(pipeline, "_stop_if_cancelled", lambda run_id: None)
+        return mp4
+
+    monkeypatch.setattr(pipeline, "download_link", fake_download)
+    monkeypatch.setattr(
+        pipeline, "download_vod", lambda *a, **k: pytest.fail("a link is not a Twitch VOD")
+    )
+    monkeypatch.setattr(
+        pipeline, "_twitch_ids", lambda *a, **k: pytest.fail("a link does not ask Twitch")
+    )
+    monkeypatch.setattr(
+        pipeline,
+        "process_vod",
+        lambda video, cfg, secrets, **k: (
+            calls.update(video=video) or (mp4.parent / "candidates.json").write_text("[]")
+        ),
+    )
+    events: list = []
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    pipeline.make_clips(
+        vod_id, profile, settings, game=None, emit=lambda *a: events.append(a), url=URL
+    )
+    return calls, [e for e in events if e[0] == "download"], stops
+
+
+MB = 1_000_000
+
+
+def test_unknown_size_shows_megabytes_at_most_once_per_50_mb_and_checks_cancel_every_time(
+    settings, monkeypatch
+) -> None:
+    progress = [
+        (n * 10 * MB, 0) for n in range(1, 21)
+    ]  # 10 MB åt gången upp till 200 MB, okänd storlek
+    _, events, stops = _link_run(settings, monkeypatch, progress)
+    shown = [message for _, _, message in events[1:]]
+    assert shown == [
+        "Downloading: 10 MB",
+        "Downloading: 50 MB",
+        "Downloading: 100 MB",
+        "Downloading: 150 MB",
+        "Downloading: 200 MB",
+    ]
+    assert all(pct <= 15.0 for _, pct, _ in events)
+    assert len(stops) >= len(progress)
+
+
+def test_cancel_is_checked_during_the_second_file_too(settings, monkeypatch) -> None:
+    video = [(n, 100) for n in range(0, 101, 10)]
+    audio = [(n, 100) for n in range(0, 101, 10)]  # bild och ljud: samma procent igen
+    _, events, stops = _link_run(settings, monkeypatch, video + audio)
+    assert len(stops) >= len(video + audio)
+    assert len(events) == 1 + 11  # en händelse per procent, inte en till för ljudet
 
 
 def test_a_link_run_downloads_the_link_and_never_asks_twitch(settings, monkeypatch) -> None:
@@ -435,3 +634,81 @@ def test_run_again_on_a_link_with_the_file_left_runs_the_file(
     assert ydl.calls == []  # filen finns: yt-dlp frågas inte
     assert mp4.read_bytes() == b"video"
     assert ClipLog(settings.data_dir / "klipp.db").run(response.json()["id"])["source_url"] == URL
+
+
+def test_a_link_project_is_a_card_on_home_and_no_own_files_project(
+    client, settings, started, ydl
+) -> None:
+    _ingen(settings)
+    run = client.post("/campaign/runs", json={"profile": "_ingen", "url": URL}).json()
+    (card,) = [r for r in client.get("/campaign/runs").json() if r["run_id"] == run["id"]]
+    assert card["project_id"] is None and card["source_url"] == URL
+    assert card["vod_id"] == link.link_id(URL) and card["title"] == "Long stream"
+    assert client.get("/campaign/projects").json() == []
+
+
+@pytest.mark.parametrize("url", PRIVATE_LINKS)
+def test_the_api_refuses_links_to_local_or_private_addresses(
+    client, settings, started, ydl, monkeypatch, url
+) -> None:
+    fake_dns(monkeypatch, {"intern.example.com": "10.0.0.5"})
+    _links_on(settings)
+    info = client.get("/campaign/link", params={"url": url})
+    assert info.status_code == 400 and "local or private" in info.json()["detail"]
+    run = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "url": url})
+    assert run.status_code == 400 and "local or private" in run.json()["detail"]
+    assert ydl.calls == [] and started == []
+
+
+def test_another_site_may_not_ask_for_link_facts(client, ydl) -> None:
+    other = client.get(
+        "/campaign/link", params={"url": URL}, headers={"Sec-Fetch-Site": "cross-site"}
+    )
+    assert other.status_code == 403
+    assert ydl.calls == []
+    same = client.get(
+        "/campaign/link", params={"url": URL}, headers={"Sec-Fetch-Site": "same-origin"}
+    )
+    assert same.status_code == 200
+
+
+def test_a_twitch_link_without_a_campaign_asks_for_the_channels_campaign(
+    client, settings, started, ydl
+) -> None:
+    _ingen(settings)
+    response = client.post(
+        "/campaign/runs", json={"profile": "_ingen", "url": f"https://www.twitch.tv/videos/{VOD}"}
+    )
+    assert response.status_code == 400
+    assert response.json()["detail"] == (
+        "A Twitch VOD needs a campaign for its channel. Choose the channel's campaign."
+    )
+    assert started == []
+
+
+def test_only_network_and_yt_dlp_errors_become_502(client, ydl, caplog) -> None:
+    from yt_dlp.utils import DownloadError, ExtractorError
+
+    caplog.set_level(logging.WARNING, logger="campaign.api")
+    for n, error in enumerate([DownloadError("timed out"), ExtractorError("bad"), OSError("down")]):
+        ydl.info = error
+        answer = client.get("/campaign/link", params={"url": f"{URL}&secret=token{n}"})
+        assert answer.status_code == 502
+    text = caplog.text
+    assert "DownloadError" in text and "ExtractorError" in text and "OSError" in text
+    assert "secret" not in text and "token" not in text
+    ydl.info = ValueError("a bug")
+    with pytest.raises(ValueError):
+        client.get("/campaign/link", params={"url": URL + "&bug=1"})
+
+
+def test_too_little_disk_says_video_for_a_link_and_vod_for_twitch(
+    client, settings, started, ydl, monkeypatch
+) -> None:
+    _links_on(settings)
+    monkeypatch.setattr(api.estimate, "disk_gb", lambda path: (0.5, 228.0))
+    linked = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "url": URL})
+    assert linked.status_code == 400 and "The video needs about" in linked.json()["detail"]
+    twitch = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "vod_id": VOD})
+    assert twitch.status_code == 400 and "The VOD needs about" in twitch.json()["detail"]
+    assert started == []
