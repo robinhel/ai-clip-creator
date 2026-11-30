@@ -153,7 +153,7 @@ def test_the_campaign_decides_the_length_when_it_and_the_format_do_not_meet() ->
 
 def test_a_moment_shorter_than_the_format_gets_its_build_up_and_keeps_its_end() -> None:
     mall = _mall(length_s=[22.0, 44.0])
-    own = own_span(30.0, 45.0, 7.0, 60.0, 600.0)  # förebilden är 15 s: efterlikna ger 28,0–46,5 s
+    (own,) = own_span([(30.0, 45.0)], 7.0, 60.0, 600.0)  # förebilden är 15 s: efterlikna ger 29,5–46,5 s
     assert formatjobb.cut_span(own, mall, _profile()) == (24.5, 46.5)  # 22 s: början tidigare, slutet orört
     assert formatjobb.cut_span((2.0, 20.5), mall, _profile()) == (0.0, 20.5)  # VOD:en börjar: slutet flyttas inte
     assert formatjobb.cut_span((100.0, 130.0), mall, _profile()) == (100.0, 130.0)  # långt nog som det är
@@ -900,7 +900,7 @@ def test_a_short_moment_is_cut_from_earlier_so_that_the_clip_is_as_long_as_the_f
 ) -> None:
     profile = _timmy(settings)  # kampanjen tillåter 7–60 s
     _work(settings, long_vod, said=40.0)
-    start, end = own_span(30.0, 45.0, profile.min_seconds, profile.max_seconds, 60.0)  # förebilden är 15 s
+    ((start, end),) = own_span([(30.0, 45.0)], profile.min_seconds, profile.max_seconds, 60.0)  # förebilden är 15 s
     picks = [_pick(start, "No way he did that", seconds=end - start)]
     clip_dir = settings.out_dir / "123" / SUBDIR
     clip_dir.mkdir(parents=True)
@@ -920,8 +920,8 @@ def test_a_short_moment_is_cut_from_earlier_so_that_the_clip_is_as_long_as_the_f
     assert clip["start_s"] == pytest.approx(24.5)  # början flyttas bakåt, till uppbyggnaden före momentet
     assert clip["end_s"] == pytest.approx(45.0 + 1.5)  # slutet ligger kvar 1,5 s efter förebildens slut
     assert result["problems"] == []
-    # förebildens mitt (det egna spannet 28–46,5 s: 37,25 s in i VOD:en), räknad från råklippets start
-    assert result["payoff_s"] == pytest.approx(12.75)
+    # mitten av det egna spannet (start–end: 38 s in i VOD:en med efterlikna 29,5–46,5 s), från råklippets start
+    assert result["payoff_s"] == pytest.approx((start + end) / 2 - 24.5)
     assert probe(Path(clip["file"]))["duration"] >= 22.0 - 0.05  # minst formatets kortaste längd
 
 
@@ -946,8 +946,9 @@ def test_efterlikna_run_makes_a_clip_in_the_format_with_make_cut_and_make_finish
     assert done == 0
     clip, = log.list()
     assert (clip["status"], clip["title"], clip["headline"]) == ("renderad", "No way he did", "He never saw it")
-    assert (clip["start_s"], clip["end_s"]) == (2.0, 10.5)  # egna tider: 2 s före och 1,5 s efter förebildens
+    # egna tider: efterlikna.BEFORE_S före och AFTER_S efter förebildens
+    assert (clip["start_s"], clip["end_s"]) == (4.0 - efterlikna.BEFORE_S, 9.0 + efterlikna.AFTER_S)
     assert model in clip["note"]  # efterlikna hittar klippet i resultatet och länkar förebilden
     out = probe(Path(clip["file"]))
     assert (out["width"], out["height"]) == (W, H)
-    assert out["duration"] == pytest.approx(8.5, abs=0.15)
+    assert out["duration"] == pytest.approx(clip["end_s"] - clip["start_s"], abs=0.15)

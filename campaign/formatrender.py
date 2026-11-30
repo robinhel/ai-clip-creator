@@ -207,6 +207,11 @@ def _groups(words: list[dict], most: int) -> list[list[dict]]:
     return groups
 
 
+def _plain(text: str) -> str:
+    """Texten som ffmpeg kan rita: finish.hook_clean utan emoji. finish ritar emoji som bild, formatrender gör det inte."""
+    return " ".join(finish.NO_GLYPH.sub("", finish.hook_clean(text)).split())
+
+
 def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
     """Undertextens bitar {start, end, text, highlight}: captions.words_per_chunk ord i taget, i versaler med
     captions.caps. En paus börjar en ny bit och ingen text visas under den (som clipsmiths undertext). Tecken
@@ -216,7 +221,7 @@ def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
     if int(captions["words_per_chunk"]) <= 0:
         return []
     spoken = [{"start": float(w["start"]), "end": float(w["end"]), "word": text} for w in words
-              if (text := finish.hook_clean(str(w["word"]))[:WORD_CHARS])]
+              if (text := _plain(str(w["word"]))[:WORD_CHARS])]
     groups = _groups(spoken, int(captions["words_per_chunk"]))
     chunks = []
     for group, after in zip(groups, [*groups[1:], None], strict=False):  # after: nästa bit, None efter den sista
@@ -377,7 +382,7 @@ def hook_text(mall: Mall, profile: Profile, headline: str) -> str:
     (hook_seconds 0)."""
     hook = mall.hook
     most = int(hook["max_words"]) if hook_seconds(mall, profile) > 0 else 0
-    words = finish.hook_clean(headline).split()
+    words = _plain(headline).split()
     if not words[: max(0, most)]:
         return ""
     text = " ".join(words) if len(words) <= most else " ".join(words[:most]).rstrip(",;:.") + "…"
