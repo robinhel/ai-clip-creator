@@ -53,21 +53,30 @@ def instagram_connect(settings: Settings = Depends(get_settings)) -> RedirectRes
     return RedirectResponse(f"{AUTH_URL}?{query}", status_code=302)
 
 
+class LoginAnswer(BaseModel):
+    """Det Facebook skickar med i adressen efter inloggningen."""
+
+    state: str = ""
+    code: str = ""
+    error: str = ""
+    error_description: str = ""
+
+
 @router.get("/instagram/callback/", summary="Facebook redirects here after login",
             dependencies=[Depends(only_local)])
-def instagram_callback(state: str = "", code: str = "", error: str = "", error_description: str = "",
+def instagram_callback(answer: LoginAnswer = Depends(),
                        settings: Settings = Depends(get_settings)) -> RedirectResponse:
     def back(reason: str | None = None) -> RedirectResponse:
         query = {"instagram": "ok"} if reason is None else {"instagram": "fel", "orsak": reason[:200]}
         return RedirectResponse(f"{settings.web_url}/settings?{urlencode(query)}", status_code=302)
 
-    found = _pending.pop(state, None)  # state gäller en gång
+    found = _pending.pop(answer.state, None)  # state gäller en gång
     if found is None or monotonic() - found > STATE_S:
         return back("The login expired or did not come from the app. Try again.")
-    if error or not code:
-        return back(f"Facebook: {error_description or error or 'no code'}")
+    if answer.error or not answer.code:
+        return back(f"Facebook: {answer.error_description or answer.error or 'no code'}")
     try:
-        Instagram(settings).connect(code)
+        Instagram(settings).connect(answer.code)
     except InstagramError as failure:
         return back(str(failure))
     except Exception:  # oväntat fel; token får inte hamna i texten
@@ -98,6 +107,26 @@ class InstagramBody(BaseModel):
     caption: str | None = None  # utan text används klippets caption
 
 
+def _account(instagram: Instagram, ig_user_id: str | None) -> str | None:
+    """Kontot som spärrarna gäller: det valda, annars det enda kopplade. Inte kopplat: upload ger felet."""
+    if ig_user_id is not None:
+        return ig_user_id
+    with contextlib.suppress(InstagramError):
+        return instagram.choose(None)
+    return None
+
+
+def _caption(settings: Settings, clip: dict, caption: str | None) -> str:
+    """Texten som postas. Regelkontrollen gällde klippets caption. Texten kan vara ändrad, så kampanjens
+    regler (till exempel en hashtag som måste vara med) kontrolleras på just den."""
+    caption = (clip["caption"] if caption is None else caption) or ""
+    profile = _profile(settings, clip["profile"])
+    problems = check_caption(caption, profile) if profile else []
+    if problems:
+        raise HTTPException(400, " ".join(problems))
+    return caption
+
+
 @router.post("/clips/{clip_id}/instagram", status_code=202, summary="Upload the clip as an Instagram Reel",
              dependencies=[Depends(verify_api_key)])
 def instagram_upload_clip(clip_id: int, body: InstagramBody | None = None,
@@ -109,20 +138,10 @@ def instagram_upload_clip(clip_id: int, body: InstagramBody | None = None,
     instagram = Instagram(settings)
     try:
         path = clip_file(settings, clip, "instagram", "Only approved clips can be uploaded to Instagram.")
-        account = body.ig_user_id
-        if account is None:  # det enda kopplade kontot; inte kopplat: upload ger felet
-            with contextlib.suppress(InstagramError):
-                account = instagram.choose(None)
-        Schedule(settings).check_account(clip, "instagram", account, datetime.now(UTC))
+        Schedule(settings).check_account(clip, "instagram", _account(instagram, body.ig_user_id), datetime.now(UTC))
     except ScheduleError as error:
         raise HTTPException(error.status, str(error)) from error
-    # Regelkontrollen gällde klippets caption. Texten som postas kan vara ändrad, så kampanjens regler
-    # (till exempel en hashtag som måste vara med) kontrolleras på just den.
-    caption = clip["caption"] if body.caption is None else body.caption
-    profile = _profile(settings, clip["profile"])
-    problems = check_caption(caption or "", profile) if profile else []
-    if problems:
-        raise HTTPException(400, " ".join(problems))
+    caption = _caption(settings, clip, body.caption)
     try:
         return instagram.upload(clip, path, body.ig_user_id, caption)
     except InstagramError as error:
