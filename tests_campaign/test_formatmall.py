@@ -149,6 +149,44 @@ def test_load_refuses_a_number_field_that_is_not_a_number(tmp_path: Path, part: 
     assert f"{part}.{key}" in str(error.value)
 
 
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("cold_open", "no"),
+        ("cold_open", 0),
+        ("zoom.on_payoff", "yes"),
+        ("captions.caps", None),
+        ("hook.max_words", 8.5),
+        ("hook.max_words", -1),
+        ("captions.words_per_chunk", 0.5),
+        ("captions.size_px", -10),
+        ("title", ""),
+        ("title", 12),
+        ("why", None),
+        ("why", "   "),
+    ],
+)
+def test_load_refuses_a_wrong_flag_count_or_text(tmp_path: Path, key: str, value) -> None:
+    data = yaml.safe_load(YAML_TEXT)
+    *parts, last = key.split(".")
+    target = data[parts[0]] if parts else data
+    target[last] = value
+    _write(tmp_path, "rubrik-over-bild", yaml.safe_dump(data, allow_unicode=True))
+    with pytest.raises(ValueError, match="format/rubrik-over-bild.yaml") as error:
+        formatmall.load("rubrik-over-bild", tmp_path)
+    assert key in str(error.value)
+
+
+def test_load_takes_zero_as_a_count(tmp_path: Path) -> None:
+    data = yaml.safe_load(YAML_TEXT)
+    data["hook"]["max_words"] = 0  # ingen hook-text
+    data["captions"]["words_per_chunk"] = 0  # ingen undertext
+    data["captions"]["size_px"] = 0
+    _write(tmp_path, "rubrik-over-bild", yaml.safe_dump(data, allow_unicode=True))
+    mall = formatmall.load("rubrik-over-bild", tmp_path)
+    assert (mall.hook["max_words"], mall.captions["words_per_chunk"], mall.captions["size_px"]) == (0, 0, 0)
+
+
 def test_load_says_which_field_is_missing(tmp_path: Path) -> None:
     data = yaml.safe_load(YAML_TEXT)
     del data["why"]
