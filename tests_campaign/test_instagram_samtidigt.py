@@ -3,7 +3,11 @@ nekar medan ett anrop är ute hos Meta. Låtsas-Meta via httpx.MockTransport (in
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+import threading
+import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -29,6 +33,21 @@ def client(settings, fake) -> TestClient:
 def _row(settings, clip_id: int) -> dict:
     (row,) = instagram.Instagram(settings)._rows("clip_id = ?", clip_id)
     return row
+
+
+def _together(*jobs: Callable[[], object]) -> list:
+    """Kör jobben i samma ögonblick, ett per tråd. Svaret är varje jobbs resultat, eller felet det gav."""
+    start = threading.Barrier(len(jobs))
+
+    def run(job: Callable[[], object]) -> object:
+        start.wait()
+        try:
+            return job()
+        except Exception as error:
+            return error
+
+    with ThreadPoolExecutor(len(jobs)) as pool:
+        return list(pool.map(run, jobs))
 
 
 def _leaves_and_returns(settings, clip_id: int):
@@ -58,3 +77,79 @@ def test_a_clip_that_left_approved_during_a_publish_that_never_went_out_is_not_p
     _later(monkeypatch, 1.1)  # nästa fråga till Instagram får gå
     instagram.Instagram(settings).follow()
     assert len(fake.calls("publish")) == 1 and _posts(settings, clip_id) == []  # bara försöket som aldrig gick fram
+
+
+def test_a_clip_that_left_approved_while_the_status_question_was_out_is_not_posted(client, settings, fake) -> None:
+    """Appen har läst raden som väntande och frågar Instagram. Under frågan nekar Robin klippet och godkänner
+    det igen. Klippet är alltså godkänt när svaret FINISHED kommer, men raden är avbruten."""
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.during = {"status": _leaves_and_returns(settings, clip_id)}
+
+    answer = _latest(client, clip_id)
+
+    assert answer["status"] == "failed" and "changed or rejected" in answer["error"]
+    assert len(fake.calls("status")) == 1 and fake.calls("publish") == [] and _posts(settings, clip_id) == []
+
+
+def test_a_clip_that_is_rejected_during_the_file_upload_is_not_posted(client, settings, fake, monkeypatch) -> None:
+    _connect(settings)
+    clip_id = _clip(settings)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    fake.during = {"upload": lambda: log.update(clip_id, status="nekad")}
+
+    response = _send(client, clip_id)
+
+    assert response.status_code == 409 and "changed or rejected" in response.json()["detail"]
+    assert _row(settings, clip_id)["status"] == "failed"
+    fake.during = {}
+    log.update(clip_id, status="godkand")
+    _later(monkeypatch, 1.1)
+    instagram.Instagram(settings).follow()
+    assert fake.calls("status") == [] and fake.calls("publish") == []  # den gamla filen postas aldrig
+
+
+def test_eight_status_questions_at_once_publish_the_clip_once(client, settings, fake) -> None:
+    """Webben och schemats tråd frågar samtidigt, och Meta svarar långsamt."""
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.during = {step: lambda: time.sleep(0.05) for step in ("status", "publish", "permalink")}
+
+    results = _together(*[lambda: instagram.Instagram(settings).latest(clip_id),
+                          lambda: instagram.Instagram(settings).follow()] * 4)
+
+    assert [result for result in results if isinstance(result, Exception)] == []
+    assert len(fake.calls("status")) == 1 and len(fake.calls("publish")) == 1
+    assert _row(settings, clip_id)["status"] == "published" and len(_posts(settings, clip_id)) == 1
+
+
+def test_six_clicks_at_once_send_the_clip_once(client, settings, fake) -> None:
+    _connect(settings)
+    clip = ClipLog(settings.data_dir / "klipp.db").get(_clip(settings))
+    fake.during = {"container": lambda: time.sleep(0.05)}
+
+    results = _together(*[lambda: instagram.Instagram(settings).upload(clip, Path(clip["file"]))] * 6)
+
+    refused = [result for result in results if isinstance(result, Exception)]
+    assert fake.containers == 1 and len(fake.calls("upload")) == 1
+    assert len(refused) == 5 and all(isinstance(e, instagram.InstagramError) and e.status == 409 for e in refused)
+
+
+def test_a_server_error_on_the_publish_is_never_followed_by_a_second_publish(client, settings, fake,
+                                                                             monkeypatch) -> None:
+    """HTTP 500 på media_publish: okänt om klippet blev postat. Raden står kvar och ett nytt klick nekas."""
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.broken = {"publish"}
+    _latest(client, clip_id)
+    fake.broken = set()
+
+    assert _row(settings, clip_id)["status"] == "publishing"
+    response = _send(client, clip_id)
+    assert response.status_code == 409 and "Look at the profile" in response.json()["detail"]
+    _later(monkeypatch, 1.1)
+    _latest(client, clip_id)  # Instagram säger fortfarande FINISHED: appen publicerar inte en gång till
+    assert fake.containers == 1 and len(fake.calls("publish")) == 1
