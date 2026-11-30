@@ -136,18 +136,12 @@ def measure(video_path: Path | str, picker: Callable[[dict], dict] | None = None
 
 def _payoff(location: dict | None, work_dir: Path) -> float | None:
     """Sekunder in i klippet till det starkaste ögonblicket (clipsmiths kandidater) inom klippet."""
+    from .formatjobb import candidate_payoff  # här: formatjobb drar in clipsmiths rendering
+
     if not location:
         return None
     path = work_dir / str(location.get("vod_id")) / "candidates.json"
-    if not path.exists():
-        return None
-    start, end = float(location["start_s"]), float(location["end_s"])
-    inside = [
-        c for c in json.loads(path.read_text(encoding="utf-8")) if start <= c["t_center"] <= end
-    ]
-    if not inside:
-        return None
-    return max(inside, key=lambda c: c["score"])["t_center"] - start
+    return candidate_payoff(path, float(location["start_s"]), float(location["end_s"]))
 
 
 def _mean(values: list) -> float | None:

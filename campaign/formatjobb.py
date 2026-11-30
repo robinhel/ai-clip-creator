@@ -17,7 +17,6 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from clipsmith.candidates.builder import load_candidates
 from clipsmith.models.transcript import Transcript
 from clipsmith.pipeline import save_picks
 from clipsmith.rendering import detect
@@ -92,8 +91,8 @@ def candidate_payoff(path: Path, start: float | None, end: float | None) -> floa
     klippet. None: filen saknas, eller ingen kandidat ligger i klippet."""
     if None in (start, end) or not path.exists():
         return None
-    inside = [c for c in load_candidates(path) if start <= c.t_center <= end]
-    return max(inside, key=lambda c: c.score).t_center - start if inside else None
+    inside = [c for c in json.loads(path.read_text(encoding="utf-8")) if start <= c["t_center"] <= end]
+    return max(inside, key=lambda c: c["score"])["t_center"] - start if inside else None
 
 
 def _model_middle(pick: dict) -> float | None:
