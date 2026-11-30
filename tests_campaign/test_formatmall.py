@@ -129,6 +129,26 @@ def test_load_names_the_file_and_the_field_that_is_wrong(tmp_path: Path, changes
     assert word in str(error.value)
 
 
+@pytest.mark.parametrize(
+    ("part", "key", "value"),
+    [
+        ("hook", "seconds", "abc"),
+        ("hook", "seconds", None),
+        ("hook", "max_words", "8"),
+        ("captions", "words_per_chunk", "two"),
+        ("captions", "size_px", True),  # true är inget tal, fast Python räknar bool som int
+        ("zoom", "scale", "1.2"),
+    ],
+)
+def test_load_refuses_a_number_field_that_is_not_a_number(tmp_path: Path, part: str, key: str, value) -> None:
+    data = yaml.safe_load(YAML_TEXT)
+    data[part][key] = value
+    _write(tmp_path, "rubrik-over-bild", yaml.safe_dump(data, allow_unicode=True))
+    with pytest.raises(ValueError, match="format/rubrik-over-bild.yaml") as error:
+        formatmall.load("rubrik-over-bild", tmp_path)
+    assert f"{part}.{key}" in str(error.value)
+
+
 def test_load_says_which_field_is_missing(tmp_path: Path) -> None:
     data = yaml.safe_load(YAML_TEXT)
     del data["why"]

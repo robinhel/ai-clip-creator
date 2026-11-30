@@ -4,6 +4,7 @@ Kampanjens format (format: clutch, funny) 채r en annan sak och st책r kvar som f�
 
 from __future__ import annotations
 
+import re
 import sqlite3
 
 import pytest
@@ -487,6 +488,28 @@ def broken_mall(tmp_path, monkeypatch) -> None:
     with pytest.raises(ValueError):
         real(tmp_path)
     monkeypatch.setattr(formatmall, "all_malls", lambda *args: real(tmp_path))
+
+
+@pytest.fixture
+def wrong_number(tmp_path, monkeypatch) -> str:
+    """format/ med en kopia av FORMAT d채r hook.seconds inte 채r ett tal. Ger mallens namn."""
+    folder = tmp_path / formatmall.FOLDER
+    folder.mkdir()
+    text = (formatmall.REPO / formatmall.FOLDER / f"{FORMAT}.yaml").read_text(encoding="utf-8")
+    (folder / f"{FORMAT}.yaml").write_text(re.sub(r"(?m)^  seconds: .*$", "  seconds: abc", text), encoding="utf-8")
+    real = formatmall.load
+    monkeypatch.setattr(formatmall, "REPO", tmp_path)
+    monkeypatch.setattr(formatmall, "load", lambda name, root=tmp_path: real(name, root))
+    return FORMAT
+
+
+def test_a_format_with_a_field_that_is_not_a_number_stops_with_a_text(steps, wrong_number) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["efterlikna", "123", "--format", wrong_number])
+
+    message = stopped.value.code  # en text, inte en traceback fr책n formatrender.blocked
+    assert isinstance(message, str) and "hook.seconds" in message
+    assert "run" not in steps
 
 
 def test_an_unknown_format_lists_the_names_also_when_another_mall_is_broken(steps, broken_mall) -> None:

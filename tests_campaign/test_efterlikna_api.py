@@ -176,6 +176,23 @@ def test_a_broken_mall_is_left_out_of_the_formats_and_the_others_are_listed(clie
     assert [f["name"] for f in response.json()] == [FORMAT]
 
 
+def test_a_mall_with_a_field_that_is_not_a_number_is_left_out_of_the_formats(client, steps,  # noqa: F811
+                                                                             tmp_path, monkeypatch) -> None:
+    folder = tmp_path / formatmall.FOLDER
+    folder.mkdir()
+    real = formatmall.REPO / formatmall.FOLDER
+    (folder / f"{FORMAT}.yaml").write_bytes((real / f"{FORMAT}.yaml").read_bytes())
+    text = (real / "ett-ord-i-taget.yaml").read_text(encoding="utf-8")
+    (folder / "ett-ord-i-taget.yaml").write_text(text.replace("words_per_chunk: 1", "words_per_chunk: two"),
+                                                 encoding="utf-8")
+    monkeypatch.setattr(formatmall, "REPO", tmp_path)
+
+    response = client.get(f"{BASE}/formats")
+
+    assert response.status_code == 200
+    assert [f["name"] for f in response.json()] == [FORMAT]
+
+
 def test_a_blocked_format_is_400_before_the_job_starts(client, steps) -> None:  # noqa: F811
     steps.blocked = "Mallen kräver en rubrik, och kampanjen tillåter ingen."
     response = start(client)
