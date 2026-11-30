@@ -15,10 +15,12 @@ Så går en postning till
    klipploggen. Därifrån räknar appen ner 30 minuter för inskicket i Whop Content Rewards.
 3. Blir videon inte klar inom PUBLISH_WINDOW_S efter klicket blir försöket misslyckat, och inget postas.
    Annars kunde en post gå ut långt efter att Robin klickade.
-4. Precis före publiceringen läses klippet om. Är det nekat, ändrat eller har det problem postas inget.
+4. Lämnar klippet godkänt efter klicket (nekat eller ändrat) avbryts uppladdningen direkt av klipploggen
+   (cliplog._cancel_uploads), också om Robin godkänner klippet igen. Precis före publiceringen läses
+   klippet dessutom om. Är det inte godkänt, eller har det problem, postas inget.
 5. Tappas svaret på publiceringen publicerar appen aldrig en gång till. Den väntar på att Instagram säger
-   PUBLISHED. Efter en timme utan besked får Robin titta på profilen, och appen laddar inte upp klippet
-   till det kontot igen. Bara när anslutningen till Meta aldrig gick upp försöker appen på nytt.
+   PUBLISHED. Efter en timme utan besked (status unknown) får Robin titta på profilen, och appen laddar
+   inte upp klippet till det kontot igen. Bara när anslutningen till Meta aldrig gick upp försöker appen på nytt.
 
 Kontrollerat mot Metas dokument (Content Publishing, IG User Media, Content Publishing Limit, Facebook Login
 manual flow och Long-lived access tokens), läst 2026-11-29 och 2026-11-30: värdarna, dialog/oauth med state,
@@ -58,7 +60,7 @@ from typing import Any
 
 import httpx
 
-from .cliplog import POST_STATUSES, ClipLog
+from .cliplog import INSTAGRAM_CANCELLED, POST_STATUSES, ClipLog
 from .config import Settings
 from .preferences import add_post
 
@@ -94,7 +96,7 @@ PUBLISHING = "Instagram is publishing the clip. Look at the profile in Instagram
 ABORTED = "The upload was aborted. Nothing was posted. Try again."
 TOO_SLOW = "Instagram did not finish the video in time. Nothing was posted. Try again."
 STUCK = "Instagram has not answered about the post for an hour. Look at the profile in Instagram."
-CHANGED = "The clip was changed or rejected before Instagram was ready. Nothing was posted."
+CHANGED = INSTAGRAM_CANCELLED  # klippet lämnade godkänt efter klicket; cliplog avbryter också raden direkt
 UNKNOWN = ("The app does not know if the clip was posted on that Instagram account. Look at the profile in "
            "Instagram. If the clip is not there, post it yourself.")
 NO_ACCOUNT = ("The Facebook login has no Page with a professional Instagram account. Make the Instagram account "
@@ -102,10 +104,13 @@ NO_ACCOUNT = ("The Facebook login has no Page with a professional Instagram acco
 NO_PERMISSION = ("The app did not get permission to publish on Instagram. Sign in again and allow everything "
                  "the app asks for.")
 # Senaste försöket på kontot som stoppar ett nytt klick för alltid, och de som bara stoppar i RECENT_S.
-REFUSED = {"published": ALREADY, "publishing": PUBLISHING}
+# unknown: publiceringen gick iväg men fick aldrig något besked. Okänt om klippet ligger uppe, så det räknas
+# som ett inlägg på kontot och laddas aldrig upp dit igen. Webben ser det som failed med texten STUCK.
+REFUSED = {"published": ALREADY, "publishing": PUBLISHING, "unknown": UNKNOWN}
 GAVE_UP = {"uploading": ABORTED, "processing": TOO_SLOW}
-# När appen slutar vänta på ett svar från Instagram: (sekunder efter klicket, felet).
-GIVE_UP = {"processing": (PUBLISH_WINDOW_S, TOO_SLOW), "publishing": (STUCK_S, STUCK)}
+# När appen slutar vänta på ett svar från Instagram: (sekunder efter klicket, ny status, felet).
+GIVE_UP = {"processing": (PUBLISH_WINDOW_S, "failed", TOO_SLOW), "publishing": (STUCK_S, "unknown", STUCK)}
+SHOWN = {"publishing": "processing", "unknown": "failed"}  # statusarna som webben får i stället
 
 log = logging.getLogger(__name__)
 
@@ -211,8 +216,6 @@ def _only(connected: list[str]) -> str:
 
 def _refusal(last: dict) -> str | None:
     """Varför det senaste försöket på kontot stoppar ett nytt klick, eller None när klicket får gå vidare."""
-    if last["error"] == STUCK:  # okänt om klippet ligger uppe: aldrig en andra post på kontot
-        return UNKNOWN
     if last["status"] in GAVE_UP and _age_s(last) < RECENT_S:
         return JUST_SENT
     return REFUSED.get(last["status"])
@@ -540,8 +543,17 @@ class Instagram:
             except InstagramError as error:
                 self._set(upload, status="failed", error=str(error))
                 raise
-            self._set(upload, status="processing")
+            self._move(upload, "uploading", "processing")
         return {**self._view(upload), "message": MESSAGE}
+
+    def _move(self, upload: dict, before: str, after: str) -> bool:
+        """Byt radens status, men bara om den fortfarande är before. Klippet kan ha lämnat godkänt under
+        tiden (cliplog._cancel_uploads). Då står raden kvar som misslyckad, och svaret är False."""
+        with self._db() as db:
+            moved = db.execute("UPDATE instagram_uploads SET status = ? WHERE id = ? AND status = ?",
+                               (after, upload["id"], before)).rowcount == 1
+        upload.update(self._rows("id = ?", upload["id"])[0])
+        return moved
 
     def _check_last(self, clip_id: int, ig_user_id: str) -> None:
         """Stoppa ett dubbelklick och ett klipp som redan ligger på kontot. Samma klipp till ett annat konto
@@ -615,10 +627,10 @@ class Instagram:
 
     def _step(self, meta: Meta, upload: dict, code: str) -> None:
         """Nästa steg efter containerns status_code. IN_PROGRESS inom fönstret: vänta till nästa fråga."""
-        if code in ("ERROR", "EXPIRED"):
-            self._set(upload, status="failed", error=f"Instagram could not process the video ({code}).")
-        elif code == "PUBLISHED" or upload["media_id"]:
+        if code == "PUBLISHED" or upload["media_id"]:  # med media_id är klippet säkert publicerat
             self._finish(meta, upload)
+        elif code in ("ERROR", "EXPIRED"):
+            self._set(upload, status="failed", error=f"Instagram could not process the video ({code}).")
         elif upload["status"] == "publishing":
             # Ett publiceringsanrop har gått iväg och svaret kom aldrig. Appen publicerar aldrig en gång till:
             # den väntar på PUBLISHED, och efter en timme får Robin titta på profilen.
@@ -639,16 +651,18 @@ class Instagram:
 
     def _give_up(self, upload: dict) -> None:
         """Instagram svarar inte. Efter fönstret publiceras inget, och efter en timme frågar appen inte mer."""
-        after_s, message = GIVE_UP.get(upload["status"], (math.inf, ""))
+        after_s, status, message = GIVE_UP.get(upload["status"], (math.inf, "", ""))
         if _age_s(upload) < after_s:
             return
         if upload["media_id"]:  # publicerat, men länken gick inte att hämta: Robin sparar den själv
             self._set(upload, status="published")
         else:
-            self._set(upload, status="failed", error=message)
+            self._set(upload, status=status, error=message)
 
     def _publish(self, meta: Meta, upload: dict) -> None:
-        self._set(upload, status="publishing")  # sparas före anropet: tappas svaret postas klippet inte en gång till
+        # Sparas före anropet: tappas svaret postas klippet inte en gång till.
+        if not self._move(upload, "processing", "publishing"):
+            return  # klippet lämnade godkänt i samma ögonblick: inget postas
         try:
             media_id = publish_container(meta, upload["ig_user_id"], upload["container_id"])
         except NotSent:
@@ -674,7 +688,7 @@ class Instagram:
         """Uppladdningen för webben. publishing visas som processing: för Robin är det samma väntan."""
         account = self.accounts().get(upload["ig_user_id"] or "") or {}
         return {"clip_id": upload["clip_id"], "error": upload["error"], "created": upload["created"],
-                "status": "processing" if upload["status"] == "publishing" else upload["status"],
+                "status": SHOWN.get(upload["status"], upload["status"]),
                 "ig_user_id": upload["ig_user_id"], "username": account.get("username"),
                 "media_id": upload["media_id"], "permalink": upload["permalink"]}
 
