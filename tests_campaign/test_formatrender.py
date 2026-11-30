@@ -224,6 +224,29 @@ def test_a_serif_hook_is_written_in_capitals_and_a_sans_hook_as_it_is() -> None:
     assert formatrender.hook_text(_mall(hook={"style": "sans"}), _profile(), "No way, dude!") == "No way, dude!"
 
 
+def test_the_hook_style_of_the_campaign_yaml_goes_before_the_format() -> None:
+    serif = _profile(hook_style="serif", raw={"on_screen_text": {"hook_style": "serif"}})
+    sans = _profile(hook_style="sans", raw={"on_screen_text": {"hook_style": "sans"}})
+    assert formatrender.hook_text(_mall(hook={"style": "sans"}), serif, "No way, dude!") == "NO WAY, DUDE!"
+    assert formatrender.hook_text(_mall(hook={"style": "serif"}), sans, "No way, dude!") == "No way, dude!"
+    # utan hook_style i YAML (eller null) bestämmer mallen, fast profilens standard är sans
+    unset = _profile(raw={"on_screen_text": {"hook_style": None}})
+    assert formatrender.hook_text(_mall(hook={"style": "serif"}), unset, "No way, dude!") == "NO WAY, DUDE!"
+
+
+@needs_ffmpeg
+def test_the_hook_style_of_the_campaign_also_gives_the_font(black: Path, tmp_path: Path) -> None:
+    """En serif-kampanj i ett sans-format ser ut som samma rubrik i ett serif-format: typsnittet följer också."""
+    def render(name: str, style: str, profile: Profile) -> Path:
+        return formatrender.render(black, tmp_path / name, _mall(hook={"seconds": 2.0, "style": style}), words=[],
+                                   payoff_s=None, headline="No way dude", profile=profile)
+
+    campaign = render("campaign.mp4", "sans", _profile(hook_style="serif",
+                                                       raw={"on_screen_text": {"hook_style": "serif"}}))
+    assert _apart(campaign, render("serif.mp4", "serif", _profile()), 1.0) < 0.5
+    assert _apart(campaign, render("sans.mp4", "sans", _profile()), 1.0) > 0.5  # provet ser skillnaden
+
+
 def test_no_captions_when_the_format_has_zero_words_per_chunk() -> None:
     assert formatrender.caption_chunks(FIVE, _mall(captions={"words_per_chunk": 0})) == []
 
@@ -378,6 +401,23 @@ def test_a_campaign_that_requires_the_facecam_gets_the_camera_also_in_a_centre_f
     assert _mean(Path(required["file"]), 1.0, TOP, GRAY) > 200  # kameran fyller klippets övre del
     assert any("facecam" in warning for warning in required["warnings"])
     assert (free["layout"], free["warnings"]) == ("center", [])  # utan kravet gäller mallens bildläge
+    assert _mean(Path(free["file"]), 1.0, TOP, GRAY) < 40
+
+
+@needs_ffmpeg
+def test_a_campaign_that_requires_the_facecam_gets_the_camera_also_in_a_zoom_format(
+    with_camera: Path, tmp_path: Path,
+) -> None:
+    def render(name: str, required: bool) -> dict:
+        clip = formatrender.Clip(words=[], payoff_s=None, headline="", profile=_profile(facecam_required=required),
+                                 reframe=CAMERA)
+        return formatrender.render_clip(with_camera, tmp_path / name, _mall(layout="zoom"), clip)
+
+    required, free = render("required.mp4", True), render("free.mp4", False)
+    assert required["layout"] == "stacked"  # zoom tar bildens mitt och skär bort kameran nere till höger
+    assert _mean(Path(required["file"]), 1.0, TOP, GRAY) > 200  # kameran fyller klippets övre del
+    assert any("facecam" in warning and "zoom" in warning for warning in required["warnings"])
+    assert (free["layout"], free["warnings"]) == ("zoom", [])  # utan kravet gäller mallens bildläge
     assert _mean(Path(free["file"]), 1.0, TOP, GRAY) < 40
 
 
