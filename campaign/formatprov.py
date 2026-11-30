@@ -31,10 +31,10 @@ HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
 # 0,032–0,035 per rad, och streamens chatt och HUD på 34 px till 0,021–0,026.
 HOOK_MIN_HEIGHT = 0.03
 # Kampanjens fasta text döljs före mätningen. Den vita texten får TEXT_PAD px luft uppåt, och radhöjden är
-# 1,6 gånger storleken, som finish.py räknar när hooken ställs under den. I en overlay är ett textband
+# finish.TEXT_LINE gånger storleken, som finish.py räknar när hooken ställs under den. I en overlay är ett textband
 # rader med täckande bildpunkter: minst BAND_MIN av bildens höjd (measure.py räknar mindre text som
 # småtext) och högst BAND_MAX (ett högre fält är en ram eller en bild, och att dölja det döljer klippet).
-TEXT_PAD, TEXT_LINE = 8, 1.6
+TEXT_PAD = 8
 BAND_MIN, BAND_MAX = 0.018, 1 / 3
 OPAQUE = bytes(255 if alpha >= 128 else 0 for alpha in range(256))
 # Rutan bakom hooken (hook.box): en bildruta läses i FRAME_W px bredd medan hooken syns. Runt textens ruta
@@ -181,17 +181,16 @@ def _gray_frame(video: Path, seconds: float) -> np.ndarray | None:
 
 
 def _span(boxes: list[dict], axis: str, size: int) -> tuple[int, int]:
-    """Boxarnas gemensamma spann längs axis (x eller y) i bildpunkter. En box utan spannet täcker hela bilden."""
-    start = min(box.get(f"{axis}0", 0.0) for box in boxes)
-    return round(start * size), round(max(box.get(f"{axis}1", 1.0) for box in boxes) * size)
+    """Boxarnas gemensamma spann längs axis (x eller y) i bildpunkter."""
+    start = min(box[f"{axis}0"] for box in boxes)
+    return round(start * size), round(max(box[f"{axis}1"] for box in boxes) * size)
 
 
 def _ring(frame: np.ndarray, shown: list[dict]) -> np.ndarray:
-    """Bildpunkterna i en ram runt texternas gemensamma ruta, BOX_PAD av radhöjden bred. En text utan
-    x0 och x1 räknas som hela bildens bredd."""
+    """Bildpunkterna i en ram runt texternas gemensamma ruta, BOX_PAD av radhöjden bred."""
     height, width = frame.shape
     boxes = [event["box"] for event in shown]
-    line = min(box.get("h", box["y1"] - box["y0"]) for box in boxes)
+    line = min(box["h"] for box in boxes)
     pad = max(1, round(BOX_PAD * line * height))
     (x0, x1), (y0, y1) = _span(boxes, "x", width), _span(boxes, "y", height)
     ring = np.zeros(frame.shape, bool)
@@ -295,7 +294,7 @@ def _hook(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
     return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy + HOOK_BOX_SHARE * unboxed, notes
 
 
-def _words_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
+def _words_gap(measures: dict, captions: dict) -> tuple[float, str]:
     """Skillnaden i ord per bit, delad med mallens antal: dubbelt så många ord är helt fel."""
     words, wanted = measures["caption_words"], captions["words_per_chunk"]
     note = f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}."
@@ -312,9 +311,7 @@ def _caps_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
 def _size_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
     """Versalhöjden mot mallens. Bedöms inte när versalerna skiljer sig från mallen (se CAPTION_SHARES)."""
     size, is_size = captions["size_px"], measures.get("caption_size_px")
-    if captions["caps"] != measures.get("caption_caps"):
-        return None
-    if not size or is_size is None:
+    if captions["caps"] != measures.get("caption_caps") or not size or is_size is None:
         return None
     gap = _share(abs(is_size - size) / size - SIZE_SLACK, SIZE_WRONG - SIZE_SLACK)
     return gap, f"Undertextens versalhöjd är {is_size:g} px, mallen vill ha {size:g} px."
@@ -441,7 +438,7 @@ Box = tuple[int, int, int, int]  # x, y, bredd och höjd i en bild på finish.WI
 def _text_box(profile: Profile) -> Box:
     """Fältet där finish.py ritar kampanjens vita text: på safe_top uppe, eller med slutet på safe_bottom
     nere. Texten är centrerad och bredden är inte känd, så fältet är hela bildens bredd."""
-    height = int(profile.text_font_size * TEXT_LINE)
+    height = int(profile.text_font_size * finish.TEXT_LINE)
     if profile.text_position == "top":
         return 0, int(finish.HEIGHT * profile.safe_top) - TEXT_PAD, finish.WIDTH, height
     end = finish.HEIGHT - int(finish.HEIGHT * profile.safe_bottom) + TEXT_PAD
