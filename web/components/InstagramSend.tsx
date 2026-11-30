@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { CAPTION_MAX, captionLength, captionReason, instagramBusy, instagramName, limitText } from "@/lib/instagram";
 import { cn } from "@/lib/utils";
-import type { CampaignClip, InstagramAccount, InstagramLimit, InstagramSendBody, InstagramUpload } from "@/lib/types";
+import type { CampaignClip, InstagramAccount, InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUpload } from "@/lib/types";
 
 const POLL_MS = 10_000;
 
@@ -35,6 +35,19 @@ export function useInstagramUpload(clipId: number, enabled = true) {
   }, [busy, tick, clipId]);
 
   return { upload, setUpload };
+}
+
+/** Instagram-kontona för valen i Publicera, och en funktion som läser om dem. null innan svaret har kommit och
+ * hos äldre servrar utan Instagram: då postas Reels bara för hand. */
+export function useInstagramStatus() {
+  const [status, setStatus] = useState<InstagramStatus | null>(null);
+  const load = useCallback(() => {
+    api.campaign.instagram
+      .status()
+      .then(setStatus)
+      .catch(() => setStatus(null));
+  }, []);
+  return [status, load] as const;
 }
 
 /** Kontots kvot hos Instagram. null medan den läses och när anropet går fel: då visas inget, och knappen går ändå. */
