@@ -1,3 +1,4 @@
+# ruff: noqa: F811  (fixturerna client och started importeras)
 """Lång video från en länk var som helst (YouTube, Kick, en mp4), inte bara ett Twitch-VOD-nummer.
 yt-dlp och hämtningen är låtsade: inget nätverk."""
 
@@ -254,7 +255,7 @@ def _ingen(settings) -> None:
     shutil.copy(PAKET / "config.live.yaml", settings.root / "config.live.yaml")
 
 
-def test_link_info_has_facts_estimate_and_campaigns_that_take_links(client, settings, ydl) -> None:  # noqa: F811
+def test_link_info_has_facts_estimate_and_campaigns_that_take_links(client, settings, ydl) -> None:
     _ingen(settings)
     body = client.get("/campaign/link", params={"url": URL}).json()
     assert body["vod_id"] == link.link_id(URL) and body["site"] == "Youtube"
@@ -270,7 +271,7 @@ def test_link_info_has_facts_estimate_and_campaigns_that_take_links(client, sett
     ]
 
 
-def test_link_info_errors(client, settings, ydl) -> None:  # noqa: F811
+def test_link_info_errors(client, settings, ydl) -> None:
     twitch = client.get("/campaign/link", params={"url": f"https://www.twitch.tv/videos/{VOD}"})
     assert (
         twitch.status_code == 400
@@ -288,7 +289,7 @@ def test_a_twitch_url_becomes_the_vod_and_keeps_the_channel_check(
     client,
     settings,
     fake_twitch,
-    started,  # noqa: F811
+    started,
     ydl,
 ) -> None:
     fake_twitch.videos["111111111"] = {
@@ -314,7 +315,7 @@ def test_a_twitch_url_becomes_the_vod_and_keeps_the_channel_check(
     assert ydl.calls == []  # yt-dlp frågas inte om en Twitch-länk
 
 
-def test_exactly_one_of_vod_and_url(client, started) -> None:  # noqa: F811
+def test_exactly_one_of_vod_and_url(client, started) -> None:
     assert client.post("/campaign/runs", json={"profile": "skiimasktimmy"}).status_code == 422
     both = {"profile": "skiimasktimmy", "vod_id": VOD, "url": URL}
     assert client.post("/campaign/runs", json=both).status_code == 422
@@ -323,7 +324,7 @@ def test_exactly_one_of_vod_and_url(client, started) -> None:  # noqa: F811
     assert started == []
 
 
-def test_a_campaign_without_links_refuses_a_link(client, settings, started, ydl) -> None:  # noqa: F811
+def test_a_campaign_without_links_refuses_a_link(client, settings, started, ydl) -> None:
     response = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "url": URL})
     assert response.status_code == 400
     assert "own source" in response.json()["detail"]
@@ -334,7 +335,7 @@ def test_a_link_run_saves_the_source_and_starts_without_twitch(
     client,
     settings,
     started,
-    ydl,  # noqa: F811
+    ydl,
     monkeypatch,
 ) -> None:
     _links_on(settings)
@@ -360,7 +361,7 @@ def test_a_link_run_saves_the_source_and_starts_without_twitch(
 
 def test_a_live_link_or_too_little_disk_is_refused(
     client, settings, started, ydl, monkeypatch
-) -> None:  # noqa: F811
+) -> None:
     _links_on(settings)
     ydl.info = {**INFO, "is_live": True}
     live = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "url": URL})
@@ -374,7 +375,7 @@ def test_a_live_link_or_too_little_disk_is_refused(
 
 def test_no_campaign_is_allowed_with_a_link_but_not_with_a_vod(
     client, settings, started, ydl
-) -> None:  # noqa: F811
+) -> None:
     _ingen(settings)
     assert (
         client.post("/campaign/runs", json={"profile": "_ingen", "vod_id": VOD}).status_code == 404
@@ -390,7 +391,7 @@ def test_no_campaign_is_allowed_with_a_link_but_not_with_a_vod(
 
 def test_run_again_on_a_link_downloads_it_again_when_the_file_is_gone(
     client, settings, started, ydl
-) -> None:  # noqa: F811
+) -> None:
     _links_on(settings)
     first = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "url": URL}).json()[
         "id"
@@ -410,7 +411,7 @@ def test_run_again_on_a_link_downloads_it_again_when_the_file_is_gone(
 
 def test_run_again_on_a_link_with_the_file_left_runs_the_file(
     client, settings, started, ydl
-) -> None:  # noqa: F811
+) -> None:
     _links_on(settings)
     first = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "url": URL}).json()[
         "id"
