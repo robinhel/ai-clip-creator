@@ -451,10 +451,6 @@ class _Headline:
         return self.top - pad, self.top + len(self.lines) * self.line_h + pad
 
 
-def _hook_style(mall: Mall) -> str:
-    return "serif" if mall.hook["style"] == "serif" else "sans"
-
-
 def _hook_space(shot: _Shot) -> tuple[int, int, str]:
     """Raderna i bilden som rubrikens text får ta (första och sista), och var i dem den ställs: top, bottom
     eller middle. Uppe börjar den under den säkra zonen och kampanjens text, som i finish. I zoom står den på
@@ -490,7 +486,7 @@ def _headline(shot: _Shot, headline: str) -> _Headline:
     if not text:
         return _Headline([])
     boxed = bool(shot.mall.hook["box"])
-    font = finish.HOOK_FONTS[_hook_style(shot.mall)].name
+    font = finish.HOOK_FONTS[shot.mall.hook["style"]].name
     first, last, align = _hook_space(shot)
     # rutan håller sig inom finish.HOOK_LINE_PX, så texten i den får smalare rader
     lines, size = _hook_fit(text, font, (finish.HOOK_LINE_PX - 2 * HOOK_BOX_PAD[0] * boxed, last - first))
@@ -506,7 +502,7 @@ def _hook_draws(shot: _Shot, head: _Headline) -> list[str]:
     klippet (hook.seconds når formatets längsta längd) får ingen sluttid."""
     if not head.lines:
         return []
-    style = _hook_style(shot.mall)
+    style = shot.mall.hook["style"]
     seconds = hook_seconds(shot.mall, shot.profile)
     shown = "" if seconds >= float(shot.mall.length_s[1]) else f":enable='lt(t,{seconds:.3f})'"
     pad_x, pad_y = HOOK_BOX_PAD
@@ -529,8 +525,6 @@ def _panels(shot: _Shot) -> list[tuple[Box, int, int]]:
     """Bildens delar uppifrån och ned: (rutan i råklippet, bredd och höjd i klippet). I ett stående råklipp är
     delarna de som clipsmith redan har lagt där, så att inzoomningen går mot varje dels mitt."""
     frame, reframe, width, height = shot.frame, shot.reframe, shot.info["width"], shot.info["height"]
-    if frame not in LAYOUTS:
-        raise ValueError(f"Okänt bildläge i mallen: {frame!r}. Välj {', '.join(LAYOUTS)}.")
     whole, tall = (0, 0, width, height), shot.tall
     if frame == "center":
         return [(whole, WIDTH, HEIGHT)]
