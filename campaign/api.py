@@ -12,16 +12,16 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm import Session
 
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import editor, estimate, pipeline, preferences, runinfo, streams, vodfiles
+from . import editor, estimate, link, pipeline, preferences, runinfo, streams, vodfiles
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
@@ -31,7 +31,7 @@ from .media import need, probe, run
 from .metrics import clip_length, reached_min_7d
 from .pipeline import finish_run, run_campaign_vod
 from .profile import PLATFORMS, Profile, load_profile
-from .rules import NO_FORMAT, OLD_NO_FORMAT
+from .rules import NO_CAMPAIGN, NO_FORMAT, OLD_NO_FORMAT
 from .schedule import ScheduleError, _require_campaign
 from .vodinfo import VodNotFound, vod_facts
 
@@ -277,6 +277,52 @@ def vod_info(vod_id: str = PathParam(pattern=r"^\d{6,15}$"),
             "fast_campaigns": [name for name in campaigns if runinfo.fast(name, settings)]}
 
 
+# ---------- länk till en video var som helst ----------
+
+TWITCH_LINK = "This is a Twitch link. Use the VOD."
+
+
+def _link_facts(url: str, fresh: bool = False) -> dict:
+    try:
+        return link.link_facts(url, fresh)
+    except link.LinkError as error:
+        raise HTTPException(400, str(error)) from error
+    except Exception as error:  # yt-dlp kastar olika fel när sidan inte svarar
+        raise HTTPException(502, "The site is not responding or the video cannot be read. "
+                                 "Try again in a while.") from error
+
+
+def _takes_links(profile: Profile) -> bool:
+    """Kampanjen får ta videor från länkar var som helst: source.links: true i profilen."""
+    source = profile.raw.get("source")
+    return isinstance(source, dict) and source.get("links") is True
+
+
+def _link_campaigns(settings: Settings) -> list[str]:
+    """Aktiva kampanjer som tar länkar, och sist alltid utan kampanj (_ingen)."""
+    names = []
+    for name in _profile_names(settings):
+        try:
+            profile = load_profile(name, settings.profiles_dir)
+        except (SystemExit, Exception):  # en trasig profil syns redan i list_profiles
+            continue
+        if profile.active and _takes_links(profile):
+            names.append(name)
+    return [*names, NO_CAMPAIGN]
+
+
+@router.get("/link", summary="Facts about a video from a link before the project starts")
+def link_info(url: str = Query(max_length=2000), settings: Settings = Depends(get_settings)) -> dict:
+    if link.twitch_vod(url):  # webben skickar Twitch-länkar till /vod
+        raise HTTPException(400, TWITCH_LINK)
+    facts = _link_facts(url)
+    disk = storage(settings)
+    problems = [text for text, hit in ((LIVE, facts["live"]), (SSD_MISSING, not disk["connected"])) if hit]
+    campaigns = _link_campaigns(settings)
+    return {**facts, **_estimate(facts, settings, disk), "campaigns": campaigns, "problems": problems,
+            "fast_campaigns": [name for name in campaigns if runinfo.fast(name, settings)]}
+
+
 @router.get("/streams", summary="The latest streams for the campaigns' channels")
 def list_streams(db: Session = Depends(get_db), settings: Settings = Depends(get_settings)) -> list[dict]:
     campaigns: dict[str, list[str]] = {}
@@ -313,13 +359,20 @@ def list_streams(db: Session = Depends(get_db), settings: Settings = Depends(get
 
 class CampaignRunCreate(BaseModel):
     profile: str
-    vod_id: str = Field(pattern=r"^\d{6,15}$")
+    vod_id: str | None = Field(default=None, pattern=r"^\d{6,15}$")
+    url: str | None = Field(default=None, max_length=2000)  # en länk till en video var som helst
     game: str | None = None
     start_s: float = 0.0
     end_s: float = 0.0
     focus: str = Field(default="", max_length=300)
     min_s: int | None = None
     max_s: int | None = None
+
+    @model_validator(mode="after")
+    def _vod_or_url(self) -> CampaignRunCreate:
+        if (self.vod_id is None) == (self.url is None):
+            raise ValueError("Give either vod_id or url.")
+        return self
 
 
 @router.post("/runs", status_code=201, summary="Start a project for a campaign",
@@ -331,24 +384,35 @@ def create_run(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> dict:
-    if body.profile.startswith("_"):  # dold kampanj, som _ingen: bara livebevakningen kör den
+    url = (body.url or "").strip()
+    vod_id = link.twitch_vod(url) if url else None
+    if vod_id:  # en Twitch-länk går den vanliga vägen, med kanalkollen
+        body, url = body.model_copy(update={"vod_id": vod_id, "url": None}), ""
+    # Dold kampanj, som _ingen: bara livebevakningen kör den. En länk får köras utan kampanj.
+    if body.profile.startswith("_") and not (url and body.profile == NO_CAMPAIGN):
         raise HTTPException(404, f"The campaign {body.profile} does not exist.")
-    return _create_run(body, request, background_tasks, db, settings)
+    return _create_run(body, request, background_tasks, db, settings, source_url=url or None)
 
 
-def _own_file_missing(vod_id: str, settings: Settings) -> str | None:
+def _own_file_missing(vod_id: str, settings: Settings, source_url: str | None = None) -> str | None:
     """En körning från en egen fil (python -m campaign local) har filens namn som VOD-id. Den körs om
-    från work/<id>/<id>.mp4. Finns filen inte kvar, kan appen inte köra den igen."""
-    if vod_id.isdigit() or _mp4(vod_id, settings).exists():
+    från work/<id>/<id>.mp4. Finns filen inte kvar, kan appen inte köra den igen. En körning från en länk
+    (source_url) hämtar videon igen."""
+    if vod_id.isdigit() or source_url or _mp4(vod_id, settings).exists():
         return None
     return (f"The project's source file no longer exists ({vod_id}.mp4 in work/), for example because it was deleted "
             "to free up space. Run again does not work. Run the file again with python -m campaign local.")
 
 
 def _create_run(body: CampaignRunCreate, request: Request, background_tasks: BackgroundTasks, db: Session,
-                settings: Settings, own_file: dict | None = None) -> dict:
-    """own_file: klipploggens rad för en körning från en egen fil. Den körs från filen i work/, utan Twitch."""
+                settings: Settings, own_file: dict | None = None, source_url: str | None = None) -> dict:
+    """own_file: klipploggens rad för en körning från en egen fil. Den körs från filen i work/, utan Twitch.
+    source_url: en länk till en video var som helst. Utan own_file hämtas videon från länken."""
+    vod_id = body.vod_id or link.link_id(source_url or "")
     profile = _profile(body.profile, settings)
+    if source_url and profile.name != NO_CAMPAIGN and not _takes_links(profile):
+        raise HTTPException(400, f"The campaign {profile.name} only takes videos from its own source, "
+                                 "not from a link. Turn on source.links in the campaign to allow links.")
     ready = _describe_profile(profile.name, settings)
     if not ready["ready"]:
         raise HTTPException(400, " ".join(ready["problems"]))
@@ -367,23 +431,24 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
         raise HTTPException(400, f"{error} The project does not start. Wait until the cap resets, "
                                  "or raise it in .env.") from error
     if own_file is not None:
-        problem = _own_file_missing(body.vod_id, settings)
+        problem = _own_file_missing(vod_id, settings)
         if problem:
             raise HTTPException(409, problem)
         facts = {key: own_file[key] for key in ("title", "channel_name", "thumbnail_url", "duration_s")}
+    elif source_url:
+        facts = _link_facts(source_url, fresh=True)  # färska fakta, så att diskkollen har rätt längd
+        if facts["live"]:
+            raise HTTPException(400, LIVE)
+        _check_space(facts, settings, disk)
     else:
-        facts = _facts(body.vod_id, fresh=True)  # färska fakta, så att diskkollen har rätt längd
+        facts = _facts(vod_id, fresh=True)  # färska fakta, så att diskkollen har rätt längd
         if facts["live"]:
             raise HTTPException(400, LIVE)
         if not facts["channel"] or facts["channel"] != ready["channel"].lower():
             raise HTTPException(400, f"The VOD is from {facts['channel_name'] or 'an unknown channel'}, not from "
                                      f"the campaign's channel {ready['channel']}. The campaign may only use "
                                      "the streamer's own streams.")
-        space = _estimate(facts, settings, disk)
-        if not space["estimate"]["fits"]:
-            need = space["estimate"]["download_gb"] * 1.1 + 1
-            raise HTTPException(400, f"Not enough disk. The VOD needs about {need:.1f} GB with margin, "
-                                     f"and {space['estimate']['disk_free_gb']} GB is free.")
+        _check_space(facts, settings, disk)
 
     focus = body.focus.strip()
     game = (body.game or "").strip() or None
@@ -393,27 +458,37 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
         if editor.lock.locked():  # redigeraren kollar active_run_id under samma lås
             raise HTTPException(409, "A clip is being edited right now. Wait until the edit is done.")
         # Kollas igen här, där ingen annan körning kan skriva filen: en halv video används aldrig.
-        if own_file is None and _mp4(body.vod_id, settings).exists() and not _downloaded(facts, settings):
-            _remove_half_download(body.vod_id, settings)
-        run = Run(vod_id=body.vod_id, channel=ready["channel"], status=RunStatus.pending)
+        if own_file is None and _mp4(vod_id, settings).exists() and not _downloaded(facts, settings):
+            _remove_half_download(vod_id, settings)
+        run = Run(vod_id=vod_id, channel=ready["channel"], status=RunStatus.pending)
         db.add(run)
         db.commit()
         db.refresh(run)
         request.app.state.active_run_id = run.id
     try:
-        _log(settings).add_run(run.id, body.vod_id, profile.name, game, focus=focus or None,
+        _log(settings).add_run(run.id, vod_id, profile.name, game, focus=focus or None,
                                min_s=min_s, max_s=max_s, title=facts["title"],
                                channel_name=facts["channel_name"], thumbnail_url=facts["thumbnail_url"],
-                               duration_s=facts["duration_s"], start_s=body.start_s, end_s=body.end_s)
+                               duration_s=facts["duration_s"], start_s=body.start_s, end_s=body.end_s,
+                               source_url=source_url)
     except Exception:  # annars står körningen som pågående, och appen säger 429 tills servern startas om
         run.status, run.error = RunStatus.failed, "The project could not be saved in the clip log. Try again."
         db.commit()
         request.app.state.active_run_id = None
         raise
-    background_tasks.add_task(run_campaign_vod, run.id, body.vod_id, profile.name, game, settings,
+    background_tasks.add_task(run_campaign_vod, run.id, vod_id, profile.name, game, settings,
                               start_s=body.start_s, end_s=body.end_s, focus=focus, min_s=min_s,
-                              max_s=max_s, local=own_file is not None, app=request.app)
+                              max_s=max_s, local=own_file is not None,
+                              url=source_url if own_file is None and source_url else "", app=request.app)
     return run.to_dict()
+
+
+def _check_space(facts: dict, settings: Settings, disk: dict) -> None:
+    space = _estimate(facts, settings, disk)
+    if not space["estimate"]["fits"]:
+        need = space["estimate"]["download_gb"] * 1.1 + 1
+        raise HTTPException(400, f"Not enough disk. The VOD needs about {need:.1f} GB with margin, "
+                                 f"and {space['estimate']['disk_free_gb']} GB is free.")
 
 
 @router.post("/runs/{run_id}/retry", status_code=201, summary="Run a failed project again",
@@ -437,9 +512,12 @@ def retry_run(
                   focus=meta["focus"] or "", min_s=meta["min_s"], max_s=meta["max_s"])
     if meta["vod_id"].isdigit():
         return _create_run(CampaignRunCreate(**values), request, background_tasks, db, settings)
-    # En egen fil: VOD-id är filens namn och klarar inte kontrollen för Twitch-id.
+    # En egen fil: VOD-id är filens namn och klarar inte kontrollen för Twitch-id. En länk körs från filen
+    # när den finns kvar, annars hämtas den igen från länken.
+    source_url = meta.get("source_url")
+    own_file = None if source_url and not _mp4(meta["vod_id"], settings).exists() else meta
     return _create_run(CampaignRunCreate.model_construct(**values), request, background_tasks, db, settings,
-                       own_file=meta)
+                       own_file=own_file, source_url=source_url)
 
 
 def _with_facts(meta: dict, log: ClipLog) -> dict:
@@ -511,7 +589,7 @@ def get_run(run_id: int, db: Session = Depends(get_db),
     out, progress = runinfo.describe(meta, db, log.list(), settings)
     out.update(runinfo.steps_and_cost(progress, meta["duration_s"], _berget_price(settings),
                                       runinfo.fast(meta["profile"], settings)))
-    out["retry_problem"] = _own_file_missing(meta["vod_id"], settings)  # varför Kör igen inte går
+    out["retry_problem"] = _own_file_missing(meta["vod_id"], settings, meta.get("source_url"))  # varför Kör igen inte går
     return out
 
 
