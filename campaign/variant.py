@@ -11,6 +11,8 @@ from collections.abc import Callable
 from functools import partial
 from typing import Any
 
+from clipsmith.llm.prompts import HEADLINE_RULES
+
 from . import editor
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -33,13 +35,12 @@ SYSTEM = ("You write the title for a short vertical clip that is posted on sever
           "the same words in another order. Stay true to what happens in the clip. Write 3 to 10 words in the "
           "language with code {language}. No hashtags, no @mentions, no quotes, no emojis, and never 'coming soon'.")
 HOOK_SCHEMA = {"type": "object", "properties": {"hook": {"type": "string", "description": "The new hook, at most "
-                                                         "about 60 characters."}}, "required": ["hook"]}
-HOOK_SYSTEM = ("You write the hook: the text at the top of a short vertical clip, shown while it plays. The hook gives "
-               "context or an opinion that makes people want to keep watching. It does not just describe what can be "
-               "seen. The same clip is posted on several accounts, so write a hook that is clearly different from the "
-               "hooks already used, not the same words in another order. Stay true to what happens in the clip. Write "
-               "at most about 60 characters in the language with code {language}. No hashtags, no @mentions, no "
-               "quotes, no emojis.")
+                                                         "40 characters."}}, "required": ["hook"]}
+HOOK_SYSTEM = ("You write the hook: the text at the top of a short vertical clip, shown while it plays. The same clip "
+               "is posted on several accounts, so write a hook that is clearly different from the hooks already used, "
+               "not the same words in another order. Stay true to what happens in the clip. Write it in the language "
+               "with code {language}. No @mentions and no quotes around the hook. Rules for the hook:\n"
+               + HEADLINE_RULES)
 QUOTES = "\"“”„«»"
 
 
