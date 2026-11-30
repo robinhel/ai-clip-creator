@@ -7,7 +7,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from campaign.formatmall import Mall
+from campaign.formatmall import MIN_VIEWS, Mall
 
 REAL_RUN = subprocess.run
 
@@ -92,3 +92,58 @@ def fake_video(tmp_path: Path) -> Path:
     path = tmp_path / "klipp.mp4"
     path.write_bytes(b"inte en riktig video")
     return path
+
+
+# ---------------------------------------------------------------- källklippen i format/matningar.json
+FORMAT = Path(__file__).resolve().parent.parent / "format"
+ALL_CLIPS = json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))["clips"]
+# Källklippen: klippen med ett format och minst MIN_VIEWS visningar, de som bygger mallarna. Klipp under gränsen
+# ligger kvar i matningar.json som underlag men räknas inte.
+SOURCE_CLIPS = [clip for clip in ALL_CLIPS if clip["format"] and clip["views"] >= MIN_VIEWS]
+OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
+MARGIN = 10  # och minst så mycket lägre mot varje annan mall
+# Källklipp som skiljer sig från sin egen mall. Betyget säger det, och det är inte ett fel i distance. Testet
+# säger till (strict) när mallen eller klippets format ändras så att kravet hålls. Rubrik med ordtext finns i två
+# former: en kort rubrik (rubrik-och-ordtext) och en rubrik som står kvar (rubrik-kvar-och-ordtext). Undertexten
+# skiljer sig mycket mellan klippen i båda: 1 till 3 ord per bit, versaler eller gemener.
+BELOW_OWN_SCORE = {
+    "https://tiktok.com/@quality.clipssz/video/7678706404546596099": "rubrik-och-ordtext: ett ord per bit (mallen "
+    "2) i gemener (mallen versaler) nertill (mallen mitt i bilden): betyg 75",
+    "https://www.tiktok.com/@clipwerkhq/video/7707278014157049110": "rubrik-och-ordtext: ingen ruta bakom rubriken "
+    "(mallen en vit ruta), 3 ord per bit (mallen 2) på 32 px (mallen 57): betyg 73",
+    "https://www.tiktok.com/@devter4/video/7694329185174588685": "rubrik-och-ordtext: ingen ruta bakom rubriken "
+    "(mallen en vit ruta), ett ord per bit (mallen 2) nertill (mallen mitt i bilden): betyg 74",
+    "https://www.tiktok.com/@malleprime/video/7698402202146131222": "rubrik-kvar-och-ordtext: rubriken i vit ruta "
+    "mitt i bilden (mallen uppe, ingen ruta), undertexten uppe (mallen nertill): betyg 72",
+    "https://youtube.com/shorts/D9GO9S0FvQ4": "rubrik-kvar-och-ordtext: rubriken i vit ruta (mallen ingen ruta) "
+    "slutar 67 av 77 s, 3 ord per bit (mallen 2) på 75 px (mallen 56): betyg 76",
+    "https://www.tiktok.com/@randomclipz_01/video/7706588496634465542": "rubrik-kvar-och-ordtext: rubriken slutar "
+    "41 av 51 s, ett ord per bit (mallen 2) i versaler (mallen gemener) mitt i bilden (mallen nertill): betyg 75",
+}
+# Källklipp som får nästan lika mycket mot en annan mall som mot sin egen. De två mallarna med rubrik och ordtext
+# skiljer sig mest i hur länge rubriken står och i rutan, och distance låter hookens tid kosta högst 6 poäng.
+CLOSER_TO_ANOTHER = {
+    "https://tiktok.com/@quality.clipssz/video/7678706404546596099": "rubrik-och-ordtext 75, "
+    "rubrik-kvar-och-ordtext 73: undertexten liknar ingen av mallarna, och rubrikens tid kostar högst 6 poäng",
+    "https://www.tiktok.com/@clipwerkhq/video/7707278014157049110": "rubrik-och-ordtext 73, rubrik-kvar-och-ordtext "
+    "71: den korta rubriken har ingen ruta, som i rubrik-kvar-och-ordtext",
+    "https://www.tiktok.com/@devter4/video/7694329185174588685": "rubrik-och-ordtext 74, rubrik-kvar-och-ordtext "
+    "76: den korta rubriken har ingen ruta, och undertexten ligger nertill, som i rubrik-kvar-och-ordtext",
+    "https://www.tiktok.com/@malleprime/video/7698402202146131222": "rubrik-kvar-och-ordtext 72, rubrik-och-ordtext "
+    "76: rubriken står i en vit ruta mitt i bilden, som i rubrik-och-ordtext",
+    "https://www.tiktok.com/@randomclipz_01/video/7706588496634465542": "rubrik-kvar-och-ordtext 75, "
+    "rubrik-och-ordtext 71: undertexten mitt i bilden i versaler, som i rubrik-och-ordtext",
+    "https://www.instagram.com/reel/DcwSdjNSOeo/?igsi=YXkyMzN1MHAxeXVr": "text-pa-bilden 86, rubrik-over-bilden 84: "
+    "texten står uppe som i rubrik-over-bilden, men utan ruta",
+    "https://www.tiktok.com/@gtz0_clips/video/7702606659616591105": "text-pa-bilden 90, rubrik-over-bilden 88: "
+    "texten står uppe som i rubrik-over-bilden, men utan ruta",
+}
+# Källklipp i text-pa-bilden som rutan bakom rubriken inte skiljer från rubrik-over-bilden med 20 poäng.
+OVER_AND_ON_CLOSE = {
+    "https://www.instagram.com/reel/DcwSdjNSOeo/?igsi=YXkyMzN1MHAxeXVr": "text-pa-bilden 86, rubrik-over-bilden 84: "
+    "texten står uppe, och bara rutan skiljer",
+    "https://www.tiktok.com/@3bd.tns/video/7702379122051370246": "text-pa-bilden 90, rubrik-over-bilden 79: texten "
+    "står uppe, och bara rutan skiljer",
+    "https://www.tiktok.com/@gtz0_clips/video/7702606659616591105": "text-pa-bilden 90, rubrik-over-bilden 88: "
+    "texten står uppe, och bara rutan skiljer",
+}

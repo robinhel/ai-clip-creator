@@ -129,6 +129,26 @@ def test_load_names_the_file_and_the_field_that_is_wrong(tmp_path: Path, changes
     assert word in str(error.value)
 
 
+@pytest.mark.parametrize(
+    ("part", "key", "value"),
+    [
+        ("hook", "seconds", "abc"),
+        ("hook", "seconds", None),
+        ("hook", "max_words", "8"),
+        ("captions", "words_per_chunk", "two"),
+        ("captions", "size_px", True),  # true är inget tal, fast Python räknar bool som int
+        ("zoom", "scale", "1.2"),
+    ],
+)
+def test_load_refuses_a_number_field_that_is_not_a_number(tmp_path: Path, part: str, key: str, value) -> None:
+    data = yaml.safe_load(YAML_TEXT)
+    data[part][key] = value
+    _write(tmp_path, "rubrik-over-bild", yaml.safe_dump(data, allow_unicode=True))
+    with pytest.raises(ValueError, match="format/rubrik-over-bild.yaml") as error:
+        formatmall.load("rubrik-over-bild", tmp_path)
+    assert f"{part}.{key}" in str(error.value)
+
+
 def test_load_says_which_field_is_missing(tmp_path: Path) -> None:
     data = yaml.safe_load(YAML_TEXT)
     del data["why"]
@@ -148,10 +168,12 @@ def test_load_refuses_a_path_as_name_and_a_missing_file(tmp_path: Path) -> None:
 
 def test_all_malls_gives_every_yaml_in_name_order_and_nothing_else(tmp_path: Path) -> None:
     assert formatmall.all_malls(tmp_path) == []  # mappen format/ finns inte än
+    assert formatmall.names(tmp_path) == []
     _write(tmp_path, "ren-film", _changed(name="ren-film"))
     _write(tmp_path, "rubrik-over-bild")
     (tmp_path / "format" / "matningar.json").write_text("[]", encoding="utf-8")
     assert [m.name for m in formatmall.all_malls(tmp_path)] == ["ren-film", "rubrik-over-bild"]
+    assert formatmall.names(tmp_path) == ["ren-film", "rubrik-over-bild"]
 
 
 def test_from_measures_takes_length_from_the_shortest_and_longest_clip() -> None:
@@ -370,14 +392,26 @@ def test_from_measures_a_zoom_out_is_not_a_zoom_on_the_payoff() -> None:
 
 def test_from_measures_keeps_only_the_source_fields_of_the_contract_and_the_campaign() -> None:
     post = "https://www.tiktok.com/@ch1psu/video/1"
-    sources = [{"url": post, "views": 17800, "title": "The cinematic trailers", "rank": 1, "campaign": "c21c887c"},
-               {"url": "https://www.youtube.com/watch?v=abc", "views": 5946, "views_per_day": 310.5, "outlier": 4.2}]
+    sources = [{"url": post, "views": 1780000, "title": "The cinematic trailers", "rank": 1, "campaign": "c21c887c"},
+               {"url": "https://www.youtube.com/watch?v=abc", "views": 1000000, "views_per_day": 310.5,
+                "outlier": 4.2}]
     mall = formatmall.from_measures("a", [_measure(), _measure()], sources)
     assert mall.source_clips == [
-        {"url": post, "views": 17800, "views_per_day": None, "outlier": None, "campaign": "c21c887c"},
-        {"url": "https://www.youtube.com/watch?v=abc", "views": 5946, "views_per_day": 310.5, "outlier": 4.2,
+        {"url": post, "views": 1780000, "views_per_day": None, "outlier": None, "campaign": "c21c887c"},
+        {"url": "https://www.youtube.com/watch?v=abc", "views": 1000000, "views_per_day": 310.5, "outlier": 4.2,
          "campaign": None},
     ]
+
+
+def test_from_measures_counts_only_clips_with_a_million_views_or_more() -> None:
+    """Ett klipp under 1 000 000 visningar är inte viralt och bygger inte mallen, inte ens som källa."""
+    sources = [{"url": "a", "views": 999_999}, {"url": "b", "views": 1_000_000}, {"url": "c", "views": None}]
+    measures = [_measure(length_s=60.0), _measure(length_s=20.0), _measure(length_s=90.0)]
+    mall = formatmall.from_measures("a", measures, sources)
+    assert [source["url"] for source in mall.source_clips] == ["b"]
+    assert mall.length_s == [15, 25]  # bara klippet på 20 s, breddat kring medianen
+    with pytest.raises(ValueError, match="1 000 000 visningar"):
+        formatmall.from_measures("a", measures[:1], sources[:1])
 
 
 def test_from_measures_refuses_no_measures_and_a_bad_name() -> None:

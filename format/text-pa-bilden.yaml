@@ -1,32 +1,58 @@
 name: text-pa-bilden
 title: Text på bilden
-why: En mening som står kvar på bilden ger ögonblicket ett sammanhang som tittaren
-  känner igen, och resten av klippet är orört.
+why: 'En mening som står kvar på bilden ger ögonblicket ett sammanhang som tittaren
+  känner igen, och resten av klippet är orört. (underlag: 8 klipp med minst 1 miljon
+  visningar)'
 source_clips:
 - url: https://www.tiktok.com/@kvrtezz/video/7708515634568613140
   views: 4900000
   views_per_day: null
   outlier: null
   campaign: 0b178e3c-fbd3-4294-8ded-394e3da9c62f
-- url: https://www.tiktok.com/@weoutsi6e/video/7711465694864444694
-  views: 866800
+- url: https://www.instagram.com/reel/DcwSdjNSOeo/?igsi=YXkyMzN1MHAxeXVr
+  views: 2853336
+  views_per_day: null
+  outlier: null
+  campaign: 1db63081-715e-4e04-9b11-fbc1d4e8e700
+- url: https://www.tiktok.com/@3bd.tns/video/7702379122051370246
+  views: 2400000
+  views_per_day: null
+  outlier: null
+  campaign: bc8f7d6a-3a31-4a4a-88ea-bb88245e418e
+- url: https://www.tiktok.com/@gtz0_clips/video/7702606659616591105
+  views: 2300000
+  views_per_day: null
+  outlier: null
+  campaign: bc8f7d6a-3a31-4a4a-88ea-bb88245e418e
+- url: https://www.tiktok.com/@weoutsi6e/video/7706965326499564822
+  views: 2000000
+  views_per_day: null
+  outlier: null
+  campaign: 2886f500-f062-48dd-a9b4-9de5725f8186
+- url: https://www.tiktok.com/@qctrlclips/video/7712312685232147743
+  views: 1800000
   views_per_day: null
   outlier: null
   campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
-- url: https://www.tiktok.com/@cwememes/video/7708445824287526150
-  views: 116300
+- url: https://www.tiktok.com/@xavierclipzzz/video/7712594253196659988
+  views: 1700000
   views_per_day: null
   outlier: null
-  campaign: 5f6b6ac5-9878-4ad6-b90f-c2f2a3392e91
+  campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
+- url: https://www.tiktok.com/@weoutsi6e/video/7712574362703940886
+  views: 1600000
+  views_per_day: null
+  outlier: null
+  campaign: dc7183a8-7779-4b54-99a8-b7ac8c8452ec
 length_s:
-- 18
-- 28
+- 11
+- 44
 cold_open: false
 layout: zoom
 hook:
-  seconds: 28
+  seconds: 44
   position: middle
-  max_words: 20
+  max_words: 18
   style: sans
   box: false
 captions:

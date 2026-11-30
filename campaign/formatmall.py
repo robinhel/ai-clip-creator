@@ -18,6 +18,7 @@ import math
 import re
 import statistics
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -40,12 +41,14 @@ APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
 NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans", "box": False}
 NO_CAPTIONS = {"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0, "highlight": False}
 FLAGS = ("hook.box", "captions.highlight")  # true eller false; false när fältet saknas i filen
+NUMBERS = ("hook.seconds", "hook.max_words", "captions.words_per_chunk", "captions.size_px", "zoom.scale")
 NO_ZOOM = {"on_payoff": False, "scale": 1.0}
 SOURCE_KEYS = ("url", "views", "views_per_day", "outlier", "campaign")
+MIN_VIEWS = 1_000_000  # bara klipp med minst så många visningar bygger en mall: de virala
 
 PARTS = {
-    "hook": ("seconds", "position", "max_words", "style"),
-    "captions": ("words_per_chunk", "position", "caps", "size_px"),
+    "hook": ("seconds", "position", "max_words", "style", "box"),
+    "captions": ("words_per_chunk", "position", "caps", "size_px", "highlight"),
     "zoom": ("on_payoff", "scale"),
 }
 CHOICES = {
@@ -73,6 +76,8 @@ class Mall:
 
 
 FIELDS = tuple(f.name for f in fields(Mall))
+PART_KEYS = tuple(f"{part}.{key}" for part, keys in PARTS.items() for key in keys)
+REQUIRED = (*FIELDS, *(key for key in PART_KEYS if key not in FLAGS))  # FLAGS är false när de saknas
 
 
 # ---------------------------------------------------------------- läsa och spara
@@ -91,51 +96,48 @@ def _get(data: object, key: str):
     return data
 
 
-def _missing(data: dict) -> str | None:
-    wanted = [*FIELDS, *(f"{part}.{key}" for part, keys in PARTS.items() for key in keys)]
-    gone = [key for key in wanted if _get(data, key) is MISSING]
-    return f"fältet {gone[0]} saknas" if gone else None
+def _number(value: object) -> bool:
+    """Ett tal i YAML. true och false är inga tal, fast Python räknar bool som int."""
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _wrong_choice(data: dict) -> str | None:
-    wrong = [key for key, allowed in CHOICES.items() if _get(data, key) not in allowed]
-    if not wrong:
-        return None
-    key = wrong[0]
-    return f"{key} ska vara {', '.join(CHOICES[key])}, inte {_get(data, key)!r}"
+def _span(value: object) -> bool:
+    """[kortast, längst]: två tal, det första inte större än det andra."""
+    return isinstance(value, list) and len(value) == 2 and all(map(_number, value)) and value[0] <= value[1]
 
 
-def _wrong_flag(data: dict) -> str | None:
-    wrong = [key for key in FLAGS if not isinstance(_get(data, key), bool) and _get(data, key) is not MISSING]
-    return f"{wrong[0]} ska vara true eller false, inte {_get(data, wrong[0])!r}" if wrong else None
+def _one_of(allowed: tuple) -> Callable[[object], bool]:
+    return lambda value: value in allowed
+
+
+# (fält, godkänt värde, fel) i den ordning de kontrolleras. Felet får fältet (key) och värdet (value).
+RULES = (
+    *((key, lambda value: value is not MISSING, "fältet {key} saknas") for key in REQUIRED),
+    *((key, _one_of(allowed), f"{{key}} ska vara {', '.join(allowed)}, inte {{value!r}}")
+      for key, allowed in CHOICES.items()),
+    *((key, lambda value: value is MISSING or isinstance(value, bool),
+       "{key} ska vara true eller false, inte {value!r}") for key in FLAGS),
+    *((key, _number, "{key} ska vara ett tal, inte {value!r}") for key in NUMBERS),
+    ("length_s", _span, "length_s ska vara [kortast, längst] i sekunder, inte {value!r}"),
+)
 
 
 def _with_flags(data: dict) -> dict:
     """Mallens data med delarnas fält i kontraktets ordning. hook.box och captions.highlight är false när de
     saknas."""
-    filled = dict(data)
-    for part, keys in PARTS.items():
-        flags = [flag.split(".")[1] for flag in FLAGS if flag.startswith(f"{part}.")]
-        filled[part] = {key: data[part].get(key, False) for key in (*keys, *flags)}
-    return filled
+    return {**data, **{part: {key: data[part].get(key, False) for key in keys} for part, keys in PARTS.items()}}
 
 
 def _problem(data: object, name: str) -> str | None:
     """Det första felet i mallens data, eller None."""
     if not isinstance(data, dict):
         return "filen är inte en mall"
-    problem = _missing(data) or _wrong_choice(data) or _wrong_flag(data)
-    if problem:
-        return problem
+    for key, ok, problem in RULES:
+        value = _get(data, key)
+        if not ok(value):
+            return problem.format(key=key, value=value)
     if data["name"] != name:
         return f"name ska vara {name}, som filen heter, inte {data['name']!r}"
-    return _length_problem(data["length_s"])
-
-
-def _length_problem(length: object) -> str | None:
-    numbers = isinstance(length, list) and len(length) == 2 and all(isinstance(v, (int, float)) for v in length)
-    if not numbers or length[0] > length[1]:
-        return f"length_s ska vara [kortast, längst] i sekunder, inte {length!r}"
     return None
 
 
@@ -159,9 +161,14 @@ def load(name: str, root: Path = REPO) -> Mall:
     return _mall(data, name)
 
 
+def names(root: Path = REPO) -> list[str]:
+    """Namnen på mallarna i format/ (filnamnen utan .yaml), sorterade, utan att läsa dem. Tom när mappen saknas."""
+    return sorted(path.stem for path in (Path(root) / FOLDER).glob("*.yaml"))
+
+
 def all_malls(root: Path = REPO) -> list[Mall]:
     """Alla mallar i format/, i namnordning. Tom lista när mappen saknas."""
-    return [load(path.stem, root) for path in sorted((Path(root) / FOLDER).glob("*.yaml"))]
+    return [load(name, root) for name in names(root)]
 
 
 def save(mall: Mall, root: Path = REPO) -> Path:
@@ -299,8 +306,15 @@ def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     hook_box, hook_style (sans eller serif) och caption_highlight.
     Längden är klippens spann, breddat kring medianen när det är smalare än NARROW_S sekunder.
     En del finns i mallen när fler än hälften av klippen har den. Undertext som hålls minst TITLE_HOLD_S
-    sekunder räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från."""
+    sekunder räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från, i
+    samma ordning som measures. Bara klipp med minst MIN_VIEWS visningar räknas; de andra hoppas över. Utan
+    sources finns inga visningar att gå efter, och alla mätningar räknas."""
     _path(name, REPO)  # samma krav på namnet som när mallen sparas
+    if sources:
+        viral = [i for i, source in enumerate(sources) if (source.get("views") or 0) >= MIN_VIEWS]
+        measures, sources = [measures[i] for i in viral], [sources[i] for i in viral]
+        if not measures:
+            raise ValueError(f"En mall behöver minst ett klipp med {MIN_VIEWS:,} visningar.".replace(",", " "))
     if not measures:
         raise ValueError("En mall behöver minst ett mätt klipp.")
     measures = [title_as_hook(m) for m in measures]

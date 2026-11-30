@@ -163,7 +163,7 @@ def timeline(raw: Raw, words: list[dict], payoff_s: float | None, mall: Mall) ->
     cut = timemap.plan(raw.duration, raw.fps, words, list(raw.silences), None, low, high,
                        cut_fillers=raw.profile.cut_fillers)
     main = cut["pieces"] if cut else [(0.0, timemap._frame(raw.duration, raw.fps))]
-    teaser = _teaser(raw, words, payoff_s) if mall.cold_open else None
+    teaser = _teaser(raw, words, payoff_s) if mall.cold_open and raw.profile.cold_open else None
     lead = teaser[1] - teaser[0] if teaser else 0.0
     if high - lead < low:  # resten skulle bli kortare än formatet tillåter: ingen payoff först
         teaser, lead = None, 0.0
