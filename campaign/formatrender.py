@@ -224,7 +224,7 @@ def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
         text = " ".join(word["word"] for word in group)
         chunks.append({"start": max(0.0, group[0]["start"]), "end": min(end, after[0]["start"]) if after else end,
                        "text": text.upper() if captions["caps"] else text,
-                       "highlight": _key_word(text) if captions.get("highlight") else None})
+                       "highlight": _key_word(text) if captions["highlight"] else None})
     return chunks
 
 
@@ -234,6 +234,12 @@ def _moved_chunks(words: list[dict], plan: dict, mall: Mall) -> list[dict]:
     lead = plan["cold_open_s"]
     first = [{**c, "end": min(c["end"], lead)} for c in caption_chunks([w for w in moved if w["start"] < lead], mall)]
     return first + caption_chunks([w for w in moved if w["start"] >= lead], mall)
+
+
+def _px(font: str, size: int) -> Callable[[str], float]:
+    """Bredden i pixlar av en rad i fonten och storleken."""
+    scale = size / finish.HOOK_FONT_SIZE
+    return lambda line: finish._line_px(line, [font]) * scale
 
 
 def _balance(text: str, px: Callable[[str], float], limit: int, max_lines: int) -> list[str]:
@@ -252,10 +258,7 @@ def _fit(text: str, size: int) -> tuple[list[str], int]:
     """Bitens rader och storlek: högst CAPTION_MAX_LINES rader som ryms i CAPTION_LINE_PX. Ryms den inte krymper
     texten, men inte under CAPTION_MIN_PX."""
     while True:
-
-        def px(line: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
-            return finish._line_px(line, [CAPTION_FONT.name]) * scale
-
+        px = _px(CAPTION_FONT.name, size)
         lines = _balance(text, px, CAPTION_LINE_PX, len(text))
         fits = len(lines) <= CAPTION_MAX_LINES and all(px(word) <= CAPTION_LINE_PX for word in text.split())
         if fits or size <= CAPTION_MIN_PX:
@@ -328,10 +331,7 @@ def _caption_draws(chunks: list[dict], mall: Mall, room: _Room) -> list[str]:
         look = (f"fontfile='{finish._esc(str(CAPTION_FONT))}':expansion=none:y_align=baseline:fontsize={size}:"
                 f"borderw={max(4, size // 12)}:bordercolor=black:"
                 f"enable='gte(t,{chunk['start']:.3f})*lt(t,{chunk['end']:.3f})'")
-
-        def px(text: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
-            return finish._line_px(text, [CAPTION_FONT.name]) * scale
-
+        px = _px(CAPTION_FONT.name, size)
         for row, line in enumerate(lines):
             y = top + int(size * CAPTION_ASCENT) + row * line_h
             draws += [f"drawtext=text={finish._hook_esc(text)}:x={x}:y={y}:fontcolor={colour}:{look}"
@@ -451,10 +451,6 @@ class _Headline:
         return self.top - pad, self.top + len(self.lines) * self.line_h + pad
 
 
-def _hook_style(mall: Mall) -> str:
-    return "serif" if mall.hook["style"] == "serif" else "sans"
-
-
 def _hook_space(shot: _Shot) -> tuple[int, int, str]:
     """Raderna i bilden som rubrikens text får ta (första och sista), och var i dem den ställs: top, bottom
     eller middle. Uppe börjar den under den säkra zonen och kampanjens text, som i finish. I zoom står den på
@@ -463,7 +459,7 @@ def _hook_space(shot: _Shot) -> tuple[int, int, str]:
     if hook["position"] != "top":
         middle = int(HEIGHT * HOOK_MIDDLE)
         return middle - HOOK_MIDDLE_H // 2, middle + HOOK_MIDDLE_H // 2, "middle"
-    pad = HOOK_BOX_PAD[1] if hook.get("box") else 0
+    pad = HOOK_BOX_PAD[1] if hook["box"] else 0
     first = finish._hook_start(shot.profile, shot.text_on_top) + pad
     if shot.frame == "zoom":
         return first, ZOOM_TOP - finish.HOOK_GAP - pad, "bottom"
@@ -476,10 +472,7 @@ def _hook_fit(text: str, font: str, room: tuple[int, int]) -> tuple[list[str], i
     width, height = room
     size = finish.HOOK_FONT_SIZE
     while True:
-
-        def px(line: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
-            return finish._line_px(line, [font]) * scale
-
+        px = _px(font, size)
         most = max(1, 1 + (height - size) // int(size * finish.HOOK_LINE))
         lines = _balance(text, px, width, most)
         if " ".join(lines) == text or size <= HOOK_MIN_PX:
@@ -492,12 +485,12 @@ def _headline(shot: _Shot, headline: str) -> _Headline:
     text = hook_text(shot.mall, shot.profile, headline)
     if not text:
         return _Headline([])
-    boxed = bool(shot.mall.hook.get("box"))
-    font = finish.HOOK_FONTS[_hook_style(shot.mall)].name
+    boxed = bool(shot.mall.hook["box"])
+    font = finish.HOOK_FONTS[shot.mall.hook["style"]].name
     first, last, align = _hook_space(shot)
     # rutan håller sig inom finish.HOOK_LINE_PX, så texten i den får smalare rader
     lines, size = _hook_fit(text, font, (finish.HOOK_LINE_PX - 2 * HOOK_BOX_PAD[0] * boxed, last - first))
-    widest = max(finish._line_px(line, [font]) for line in lines) * size / finish.HOOK_FONT_SIZE
+    widest = max(map(_px(font, size), lines))
     head = _Headline(lines, first, size, round(widest), boxed)
     top = {"top": first, "bottom": max(first, last - head.height), "middle": (first + last - head.height) // 2}
     return replace(head, top=top[align])
@@ -509,7 +502,7 @@ def _hook_draws(shot: _Shot, head: _Headline) -> list[str]:
     klippet (hook.seconds når formatets längsta längd) får ingen sluttid."""
     if not head.lines:
         return []
-    style = _hook_style(shot.mall)
+    style = shot.mall.hook["style"]
     seconds = hook_seconds(shot.mall, shot.profile)
     shown = "" if seconds >= float(shot.mall.length_s[1]) else f":enable='lt(t,{seconds:.3f})'"
     pad_x, pad_y = HOOK_BOX_PAD
@@ -532,8 +525,6 @@ def _panels(shot: _Shot) -> list[tuple[Box, int, int]]:
     """Bildens delar uppifrån och ned: (rutan i råklippet, bredd och höjd i klippet). I ett stående råklipp är
     delarna de som clipsmith redan har lagt där, så att inzoomningen går mot varje dels mitt."""
     frame, reframe, width, height = shot.frame, shot.reframe, shot.info["width"], shot.info["height"]
-    if frame not in LAYOUTS:
-        raise ValueError(f"Okänt bildläge i mallen: {frame!r}. Välj {', '.join(LAYOUTS)}.")
     whole, tall = (0, 0, width, height), shot.tall
     if frame == "center":
         return [(whole, WIDTH, HEIGHT)]

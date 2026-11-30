@@ -36,10 +36,10 @@ SIDE = 60  # så mycket luft ska texten minst ha till bildens kanter
 
 BASE = Mall(
     name="prov", title="Prov", why="", source_clips=[], length_s=[5.0, 60.0], cold_open=False, layout="center",
-    hook={"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"},
-    captions={"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 80},
+    hook={"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans", "box": False},
+    captions={"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 80, "highlight": False},
     zoom={"on_payoff": False, "scale": 1.15},
-)  # utan hook.box och captions.highlight: fälten är av när de saknas
+)
 
 
 def _mall(**changes) -> Mall:
