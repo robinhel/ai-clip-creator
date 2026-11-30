@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from campaign import instagram
+from campaign import editor, instagram, schedule
 from campaign.cliplog import ClipLog
 
 from .instagram_fake import FakeMeta, _clip, _connect, _later, _latest, _posts, _send, install, make_client
@@ -153,3 +153,68 @@ def test_a_server_error_on_the_publish_is_never_followed_by_a_second_publish(cli
     _later(monkeypatch, 1.1)
     _latest(client, clip_id)  # Instagram säger fortfarande FINISHED: appen publicerar inte en gång till
     assert fake.containers == 1 and len(fake.calls("publish")) == 1
+
+
+# ---------- väntan: redigering, schemats tråd och frågorna till Instagram ----------
+
+
+def test_nothing_is_sent_while_a_clip_is_being_edited(client, settings, fake) -> None:
+    """Filen kan bytas mitt i uppladdningen."""
+    _connect(settings)
+    clip_id = _clip(settings)
+    assert editor.lock.acquire(blocking=False)
+    try:
+        response = _send(client, clip_id)
+    finally:
+        editor.lock.release()
+
+    assert response.status_code == 409 and "being edited" in response.json()["detail"]
+    assert fake.requests == []
+
+
+def test_the_schedule_thread_takes_a_step_for_instagram_every_round(client, settings, fake, monkeypatch) -> None:
+    class Stop(Exception):
+        """Trådens första sömn: ett varv är klart."""
+
+    def stop(seconds: float) -> None:
+        raise Stop
+
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    monkeypatch.setattr(schedule.time, "sleep", stop)
+
+    with pytest.raises(Stop):
+        schedule._loop(settings)
+
+    assert _row(settings, clip_id)["status"] == "published" and len(_posts(settings, clip_id)) == 1
+
+
+def test_instagram_is_asked_once_a_minute_also_when_it_does_not_answer(client, settings, fake, monkeypatch) -> None:
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.down = {"status"}
+
+    assert [_latest(client, clip_id)["status"] for _ in range(3)] == ["processing"] * 3
+    assert len(fake.calls("status")) == 1
+    _later(monkeypatch, 1.1)
+    _latest(client, clip_id)
+    assert len(fake.calls("status")) == 2
+
+
+def test_a_post_whose_link_never_came_is_published_after_an_hour(client, settings, fake, monkeypatch) -> None:
+    """Publiceringen gick fram (inläggets id finns), men länken går inte att hämta. Klippet ligger uppe, så
+    raden får aldrig bli okänd eller misslyckad, och inget publiceras en gång till."""
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.lost = {"permalink"}
+    assert _latest(client, clip_id)["status"] == "processing"
+    _later(monkeypatch, 61)
+
+    answer = _latest(client, clip_id)
+
+    assert (answer["status"], answer["media_id"], answer["permalink"]) == ("published", "m1", None)
+    assert len(fake.calls("publish")) == 1
+    assert _send(client, clip_id).status_code == 409  # klippet ligger redan på kontot
