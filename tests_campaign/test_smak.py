@@ -84,6 +84,10 @@ def test_missing_taste_file_shows_in_problems(settings) -> None:
     profile = _profile(settings, "GTA")
     assert profile.style == "gta"  # gemener, så att style: GTA fungerar
     assert any("smak/gta.md" in problem for problem in profile.problems(settings.root))
+    # appen är på engelska och visar problemen som de är
+    assert any(problem.startswith("The taste file is missing") for problem in profile.problems(settings.root))
+    with pytest.raises(ValueError, match="The taste file is missing"):
+        load_taste("finnsinte", settings.root)
     shutil.copytree(PAKET / "smak", settings.root / "smak")
     assert not any("smak/" in problem for problem in profile.problems(settings.root))
 
