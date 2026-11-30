@@ -229,3 +229,9 @@ def test_a_clip_without_speech_gets_what_is_at_stake_from_the_text_only() -> Non
         "- If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip "
         "title and reason; describe nothing you cannot read." in HEADLINE_RULES
     )
+
+
+def test_no_swear_words_unless_the_campaign_allows_them() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    assert "- No swear words unless the campaign's rules allow them." in HEADLINE_RULES

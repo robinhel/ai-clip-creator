@@ -229,3 +229,9 @@ def test_the_judge_and_the_facit_give_the_streamer_no_feeling() -> None:
     assert "no way" in rubrik.SCORE_SYSTEM and "A feeling given to the streamer" in rubrik.SCORE_SYSTEM
     clips = json.loads(FACIT.read_text(encoding="utf-8"))["clips"]
     assert not [h for clip in clips for h in clip["new"] if "panic" in h]
+
+
+def test_the_new_headlines_in_the_facit_have_no_swear_words() -> None:
+    clips = json.loads(FACIT.read_text(encoding="utf-8"))["clips"]
+    swears = ("fuck", "shit", "bitch", "damn")
+    assert not [h for clip in clips for h in clip["new"] if any(s in h.lower() for s in swears)]
