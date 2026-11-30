@@ -142,7 +142,11 @@ def finish_vod(
         transcript = settings.work_dir / vod_id / "transcript.json"
         if headline:
             try:
-                said = _said(transcript, start, end) if None not in (start, end) and transcript.exists() else ""
+                # efterliknas bitar (keep, från råklippets start): bara de hörs i klippet, inte den kapade mitten
+                keep = (load_words(src, source_path(src)) or {}).get("keep") if None not in (start, end) else None
+                spans = [(start + a, start + b) for a, b in keep] if keep else [(start, end)]
+                said = " ".join(_said(transcript, a, b) for a, b in spans) \
+                    if None not in (start, end) and transcript.exists() else ""
             except ValueError:  # trasigt transkript: kontrollen görs mot tom text
                 said = ""
             # en rubrik med fel blir ingen: då visas titeln, eller ingen text om titeln är snabblägets platshållare
