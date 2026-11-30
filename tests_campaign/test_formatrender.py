@@ -706,8 +706,8 @@ def test_make_finish_skips_a_broken_raw_clip_and_makes_the_next(settings: Settin
 
 @pytest.fixture(scope="module")
 def minute(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Ett liggande råklipp på 60 s, som ett långt moment ur efterlikna."""
-    return _raw(tmp_path_factory.mktemp("raw") / "minute.mp4", "color=c=black:s=640x360:r=30", seconds=60)
+    """Ett liggande råklipp på 60 s (1920x1080, som VOD:en), som ett långt moment ur efterlikna."""
+    return _raw(tmp_path_factory.mktemp("raw") / "minute.mp4", "color=c=black:s=1920x1080:r=30", seconds=60)
 
 
 @needs_ffmpeg
