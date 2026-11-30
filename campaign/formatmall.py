@@ -23,6 +23,8 @@ from pathlib import Path
 
 import yaml
 
+from . import finish
+
 REPO = Path(__file__).resolve().parents[1]
 FOLDER = "format"
 NAME = re.compile(r"[a-z0-9_-]+")
@@ -33,7 +35,7 @@ NARROW_S = 10  # ett längdspann smalare än så breddas kring medianen
 WIDEN = (0.75, 1.25)  # till så stor del av medianen, nedåt och uppåt
 WHOLE_CLIP = 0.9  # en hook som syns minst så stor del av klippet står kvar hela klippet
 TITLE_HOLD_S = 5.0  # text som hålls så här länge är en rubrik som står still, inte undertext som följer talet
-APP_HOOK = {"seconds": 3.0, "position": "top", "max_words": 8, "style": "sans"}  # som campaign/finish.py
+APP_HOOK = {"seconds": float(finish.HOOK_SECONDS), "position": "top", "max_words": 8, "style": "sans"}  # som finish
 APP_CAPTION_PX = 45  # versalhöjden för appens typsnitt på 64 px
 NO_HOOK = {"seconds": 0, "position": "top", "max_words": 0, "style": "sans", "box": False}
 NO_CAPTIONS = {"words_per_chunk": 0, "position": "bottom", "caps": False, "size_px": 0, "highlight": False}
