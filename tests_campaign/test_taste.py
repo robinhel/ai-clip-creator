@@ -87,7 +87,7 @@ def test_measure_fel_ger_runtimeerror(tmp_path, monkeypatch):
     monkeypatch.setattr(
         taste.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 1, "", "boom")
     )
-    with pytest.raises(RuntimeError, match="boom"):
+    with pytest.raises(RuntimeError, match="^Measuring the clip failed: boom"):  # fliken Taste visar felet
         taste.measure(_video(tmp_path))
 
 
@@ -401,7 +401,7 @@ def test_analyse_utan_matta_klipp_och_ogonblick_ger_valueerror(settings, budget)
     viral.save("testkamp", [{"id": "d", "source": "content_rewards", "outlier": None}])
     brain = Brain(settings, budget, client=FakeClient(ANSWER))
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="^None of the top viral clips is measured yet"):
         taste.analyse("testkamp", brain=brain)
     assert brain._client.messages.calls == []
 
