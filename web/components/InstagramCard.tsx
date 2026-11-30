@@ -185,8 +185,13 @@ export function InstagramCard({ refresh }: { /** Ändras när Instagram-nycklarn
       {status && !status.configured && (
         <div className="mt-2">
           <p>Instagram is not set up. App ID and App secret are missing. Paste them above and press Save.</p>
-          <p className="mt-2 text-muted-foreground">Add this redirect address in the Meta app:</p>
-          <RedirectAddress uri={status.redirect_uri} />
+          {/* En server utan adressen i svaret: då visas ingen tom ruta. */}
+          {status.redirect_uri && (
+            <>
+              <p className="mt-2 text-muted-foreground">Add this redirect address in the Meta app:</p>
+              <RedirectAddress uri={status.redirect_uri} />
+            </>
+          )}
         </div>
       )}
 
@@ -212,14 +217,16 @@ export function InstagramCard({ refresh }: { /** Ändras när Instagram-nycklarn
         ))}
 
       {status?.configured && (
-        <details className="mt-3">
+        <p className="mt-3 text-xs text-muted-foreground">
+          The login lasts about 60 days. Then Sign in again shows next to the account.
+        </p>
+      )}
+      {status?.configured && status.redirect_uri && (
+        <details className="mt-2">
           <summary className="cursor-pointer text-muted-foreground select-none hover:text-foreground">
             Redirect address for the Meta app
           </summary>
           <RedirectAddress uri={status.redirect_uri} />
-          <p className="mt-2 text-xs text-muted-foreground">
-            The login lasts about 60 days. Then Sign in again shows next to the account.
-          </p>
         </details>
       )}
     </section>

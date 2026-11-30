@@ -512,8 +512,9 @@ function InstagramDirectDone({ clip, upload, helper, onSaved }: {
     return (
       <div className="space-y-1">
         <Waiting>{instagramUploadText(upload)} The app asks every 10 seconds.</Waiting>
+        {/* Servern går vidare bara när webben frågar: stängs sidan publiceras inget. */}
         <p className="text-xs text-muted-foreground">
-          This can take a few minutes. You can close this window: the app posts the clip when Instagram is done.
+          This can take a few minutes. Keep the Clips page open until it is done: the app posts the clip when Instagram is ready.
         </p>
       </div>
     );
