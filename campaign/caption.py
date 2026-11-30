@@ -60,12 +60,14 @@ def build_caption(title: str, profile: Profile, game: str | None = None) -> str:
 
 
 def check_caption(text: str, profile: Profile) -> list[str]:
-    """Lista det som saknas i en caption enligt kampanjens regler."""
+    """Lista det som saknas eller inte får stå i en caption enligt kampanjens regler."""
     low = text.lower()
     problems = []
     placeholder = PLACEHOLDER.search(text)
     if placeholder:
         problems.append(f"Caption still has the placeholder {placeholder.group()}. Write your own text.")
+    # Ingen kampanj tillåter svordomar (rubrik.SWEAR: hela ord, även maskerade som f*ck och som hashtag #bullshit).
+    problems += [f"Caption has a swear word: {match.group()}. Remove it." for match in SWEAR.finditer(text)]
     tag_line = profile.caption_tag_line
     must_text, where = text, ""
     if tag_line:
