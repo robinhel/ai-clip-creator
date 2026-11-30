@@ -99,6 +99,15 @@ def test_a_too_long_clip_loses_its_middle_and_keeps_the_question_and_the_answer(
         (99.5, 110.0), (140.0, 142.0), (149.0, 161.5)]
 
 
+def test_many_pieces_with_odd_times_stay_under_max_after_rounding() -> None:
+    """Varje bit avrundas till tiondelar och sedan till hela bildrutor. Med fem bitar kan det bli 0,3 s över max,
+    och då blir regelkontrollen röd. Klippet ska ha marginal till max."""
+    pieces = [(40.1202, 48.2626), (50.9312, 55.6607), (57.8339, 88.1596), (89.3189, 103.1632)]
+    out = efterlikna.own_span(pieces, 15, 45, 10000.0)
+    assert out[0][0] == 39.6 and out[-1][1] == 104.7  # början och slutet är kvar
+    assert sum(b - a for a, b in out) <= 45 - 0.2
+
+
 def test_the_radio_clip_102_keeps_both_pieces_or_loses_its_middle() -> None:
     pieces = [(5276.0, 5310.0), (5319.0, 5346.0)]
     assert efterlikna.own_span(pieces, 7, 75, 9000.0) == [(5275.5, 5310.0), (5319.0, 5347.5)]
