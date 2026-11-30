@@ -68,6 +68,7 @@ def _iso(moment: datetime) -> str:
 # instagram: bara knappen (instagram_api.py) och spärrarna för konton. Schemat tar inte Instagram ännu.
 NAMES = {"youtube": ("youtube_shorts", "YouTube"), "tiktok": ("tiktok", "TikTok"),
          "instagram": ("instagram_reels", "Instagram")}
+SCHEDULED = ("youtube", "tiktok")  # det schemat postar; Instagram postas bara med knappen
 # Fälten med kontots namn per plattform, det Robin helst läser först.
 NAME_KEYS = {"youtube": ("title", "handle"), "tiktok": ("username", "display_name"),
              "instagram": ("username", "name")}
@@ -224,7 +225,7 @@ class Schedule:
             clip = self.clips.get(clip_id)
         except SystemExit as error:
             raise ScheduleError("The clip does not exist.", 404) from error
-        fields = self._check(platform, account, fields, clip_seconds(clip, clip_file(self.settings, clip, platform)))
+        fields = self._check(platform, account, fields, clip_seconds(clip, self._file(clip, platform)))
         self.check_account(clip, platform, account, at)
         self._not_there_yet(clip_id, platform, account)
         self.check_variant(clip, platform, account, fields)
@@ -245,6 +246,12 @@ class Schedule:
         except sqlite3.IntegrityError as error:
             raise ScheduleError(busy, 409) from error
         return self.get(int(post_id))
+
+    def _file(self, clip: dict, platform: str) -> Path:
+        """Klippets fil för en schemalagd post. Utan spärren skulle en annan plattform gå vidare som TikTok."""
+        if platform not in SCHEDULED:
+            raise ScheduleError("Only YouTube and TikTok posts can be scheduled.")
+        return clip_file(self.settings, clip, platform)
 
     def _check(self, platform: str, account: str | None, fields: dict, duration_s: float) -> dict:
         """Fälten som sparas, kontrollerade som vid en direkt uppladdning."""
