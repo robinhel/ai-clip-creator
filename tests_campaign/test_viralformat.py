@@ -480,14 +480,17 @@ def test_a_format_the_campaign_does_not_allow_stops_with_the_reason(steps, monke
 
 @pytest.fixture
 def broken_mall(tmp_path, monkeypatch) -> None:
-    """En av mallarna i format/ går inte att läsa: all_malls kastar då samma fel som för en trasig fil."""
+    """format/ i tmp_path med en kopia av FORMAT och en trasig mall (trasig.yaml), som cli och taste_api läser
+    (formatmall.REPO och load)."""
     folder = tmp_path / formatmall.FOLDER
     folder.mkdir()
+    (folder / f"{FORMAT}.yaml").write_bytes((formatmall.REPO / formatmall.FOLDER / f"{FORMAT}.yaml").read_bytes())
     (folder / "trasig.yaml").write_text("title: [", encoding="utf-8")
-    real = formatmall.all_malls
+    real = formatmall.load
     with pytest.raises(ValueError):
-        real(tmp_path)
-    monkeypatch.setattr(formatmall, "all_malls", lambda *args: real(tmp_path))
+        real("trasig", tmp_path)
+    monkeypatch.setattr(formatmall, "REPO", tmp_path)
+    monkeypatch.setattr(formatmall, "load", lambda name, root=tmp_path: real(name, root))
 
 
 @pytest.fixture
@@ -518,6 +521,13 @@ def test_an_unknown_format_lists_the_names_also_when_another_mall_is_broken(step
 
     message = stopped.value.code  # en text och kod 1, inte en traceback från den trasiga mallen
     assert isinstance(message, str) and "finns-inte" in message
-    names = sorted(path.stem for path in (formatmall.REPO / formatmall.FOLDER).glob("*.yaml"))
-    assert FORMAT in names and ", ".join(names) in message
+    assert f"{FORMAT}, trasig" in message
 
+
+def test_the_broken_mall_itself_stops_with_a_text(steps, broken_mall) -> None:
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["efterlikna", "123", "--format", "trasig"])
+
+    message = stopped.value.code  # en text, inte en traceback
+    assert isinstance(message, str) and "format/trasig.yaml" in message
+    assert "run" not in steps
