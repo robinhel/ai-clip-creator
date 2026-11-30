@@ -67,7 +67,7 @@ def fake_steps(settings, log: ClipLog, skip: int | None = None):
                 continue
             clip_id = log.add(vod_id=VOD, profile="skiimasktimmy", file=str(clip_dir / f"clip_{n:02d}_x.mp4"),
                               title=pick["title"], caption="", start_s=pick["start"], end_s=pick["end"],
-                              headline=pick["headline"])
+                              headline=pick["headline"], score=pick.get("score"))  # som finish_vod: valets 0
             results.append({"id": clip_id, "file": f"clip_{n:02d}_x.mp4", "problems": [], "warnings": ["varm"]})
         return results
 
@@ -322,3 +322,24 @@ def test_without_haiku_the_spoken_line_comes_only_from_the_pieces(settings, vod)
     run(settings, FakeBrain(error=BudgetExceeded("slut")), log, max_n=1)
     title = log.list()[0]["title"]
     assert title.startswith("Ord100 ord101") and "ord102" not in title and "ord120" not in title
+
+
+def test_each_clip_gets_a_viral_score_or_none_when_it_is_missing(settings, vod, monkeypatch) -> None:
+    """Efter finish får varje klipp viralpoängen (viralpoang.grade). Saknas den blir score None, inte valets 0."""
+    from campaign import viralpoang
+
+    seen = []
+
+    def grade(clip, brain, settings_):
+        seen.append(clip)
+        if clip["start_s"] > 600:  # momentet vid 700 s: inget betyg
+            raise ValueError("inget sägs i klippet")
+        return {"score": 73, "subscores": {"hook": 20, "engagement": 18, "value": 17, "shareability": 18}}
+
+    monkeypatch.setattr(viralpoang, "grade", grade)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": "", "title": "Egen titel"}), log, max_n=2)
+    clips = {c["start_s"] < 600: c for c in log.list()}
+    assert clips[True]["score"] == 73 and clips[True]["subscores"]["hook"] == 20
+    assert clips[False]["score"] is None
+    assert {c["vod_id"] for c in seen} == {VOD} and all(c["title"] for c in seen)
