@@ -54,6 +54,7 @@ class FakeMeta:
         self.statuses = ["FINISHED"]
         self.quota = (2, 50)  # (quota_usage, quota_total)
         self.upload_answer: dict = {"success": True, "message": "Upload successful."}
+        self.link = LINK  # inläggets permalink
         self.containers = 0
 
     @staticmethod
@@ -116,7 +117,7 @@ class FakeMeta:
                                 "config": {"quota_total": self.quota[1], "quota_duration": 86400}}]},
             "upload": self.upload_answer,
             "publish": {"id": "m1"},
-            "permalink": {"permalink": LINK, "id": "m1"},
+            "permalink": {"permalink": self.link, "id": "m1"},
         }
         return answers.get(step)
 

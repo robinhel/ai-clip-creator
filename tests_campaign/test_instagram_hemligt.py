@@ -91,14 +91,12 @@ def test_an_instagram_id_from_meta_that_is_not_a_number_is_not_connected(client,
 @pytest.mark.parametrize("link", ["https://evil.example/reel/Cabc123/", "javascript:alert(1)",
                                   "https://www.instagram.com.evil.example/reel/Cabc123/",
                                   "http://www.instagram.com/reel/Cabc123/"])
-def test_a_link_that_is_not_instagrams_is_never_saved(client, settings, fake, monkeypatch, link) -> None:
+def test_a_link_that_is_not_instagrams_is_never_saved(client, settings, fake, link) -> None:
     """Länken visas i appen och skickas in i Whop."""
     _connect(settings)
     clip_id = _clip(settings)
     _send(client, clip_id)
-    answer = fake.answer
-    monkeypatch.setattr(fake, "answer", lambda step, request: (
-        {"permalink": link, "id": "m1"} if step == "permalink" else answer(step, request)))
+    fake.link = link
 
     upload = _latest(client, clip_id)
 
