@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAPTION_MAX, captionLength, captionReason, instagramBusy, instagramName, instagramUploadText, limitText, loggedIn, loginExpiry, usableAccounts } from "./instagram";
+import { CAPTION_MAX, captionLength, captionReason, instagramBusy, instagramName, instagramUploadText, limitText, loggedIn, loginExpiry, uploadBlock, usableAccounts } from "./instagram";
 import type { InstagramAccount } from "./types";
 
 const account = (over: Partial<InstagramAccount> = {}): InstagramAccount => ({
@@ -54,6 +54,24 @@ describe("usableAccounts", () => {
     expect(usableAccounts(null)).toEqual([]);
     expect(loggedIn(account())).toBe(true);
     expect(loggedIn(account({ needs_login: true }))).toBe(false);
+  });
+});
+
+describe("uploadBlock", () => {
+  const status = (accounts: InstagramAccount[]) => ({ configured: true, redirect_uri: "", accounts });
+
+  it("säger att inget konto är kopplat när listan är tom", () => {
+    expect(uploadBlock(status([]))).toBe("none");
+  });
+
+  it("säger att inloggningen har gått ut när kontot är kopplat men måste logga in igen", () => {
+    expect(uploadBlock(status([account({ needs_login: true })]))).toBe("expired");
+    expect(uploadBlock(status([account({ connected: false, needs_login: true })]))).toBe("expired");
+  });
+
+  it("stoppar inget när minst ett konto går att posta på", () => {
+    expect(uploadBlock(status([account()]))).toBeNull();
+    expect(uploadBlock(status([account({ needs_login: true }), account({ ig_user_id: "2" })]))).toBeNull();
   });
 });
 

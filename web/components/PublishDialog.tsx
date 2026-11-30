@@ -16,7 +16,7 @@ import { NEED_DISCLOSURE, PRIVATE_UNTIL_AUDITED, TIKTOK_AUDITED, TikTokFields, u
 import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, tiktokUploadText, useTikTokUpload } from "@/components/TikTokSend";
 import { useYouTubeForm, useYouTubeUpload, YouTubeFields, youtubeUploadText } from "@/components/YouTubeSend";
 import { api } from "@/lib/api";
-import { instagramBusy, instagramUploadText, usableAccounts } from "@/lib/instagram";
+import { instagramBusy, instagramUploadText, uploadBlock, usableAccounts } from "@/lib/instagram";
 import { PUBLISH_PREFS, readPrefs, type Way, type When } from "@/lib/publishPrefs";
 import { allows, cn } from "@/lib/utils";
 import type {
@@ -300,21 +300,35 @@ function youtubeOptions(channels: number): Option[] {
   ];
 }
 
-/** accounts null: servern har inte svarat om Instagram. Då finns bara Post yourself, som förut. */
-function instagramOptions(accounts: number | null): Option[] {
-  if (accounts == null) return [selfOption("instagram_reels")];
+/** Varför Upload to Instagram inte går: inget konto är kopplat, eller så är kontot kopplat men inloggningen har gått ut. */
+const INSTAGRAM_OFF: Record<"none" | "expired", ReactNode> = {
+  none: <ConnectLink name="Instagram" />,
+  expired: (
+    <>
+      The login for the Instagram account has expired.{" "}
+      <Link href="/settings#instagram" className="text-brand underline-offset-4 hover:underline">
+        Sign in again under Settings
+      </Link>
+    </>
+  ),
+};
+
+/** status null: servern har inte svarat om Instagram. Då finns bara Post yourself, som förut. */
+function instagramOptions(status: InstagramStatus | null): Option[] {
+  if (!status) return [selfOption("instagram_reels")];
+  const block = uploadBlock(status);
   return [
     {
       way: "direkt",
       label: "Upload to Instagram",
       text: "The app posts the clip as a Reel on the account. Instagram needs a few minutes to process the video.",
-      off: accounts === 0 ? <ConnectLink name="Instagram" /> : null,
+      off: block && INSTAGRAM_OFF[block],
     },
     selfOption("instagram_reels"),
   ];
 }
 
-function optionsFor(platform: Platform | undefined, tiktok: TikTokState, channels: number, instagram: number | null): Option[] {
+function optionsFor(platform: Platform | undefined, tiktok: TikTokState, channels: number, instagram: InstagramStatus | null): Option[] {
   if (platform === "tiktok") return tiktokOptions(tiktok);
   if (platform === "youtube_shorts") return youtubeOptions(channels);
   if (platform === "instagram_reels") return instagramOptions(instagram);
@@ -836,7 +850,7 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
     checked: !!tiktok,
     failed: tiktokFailed,
   };
-  const options = optionsFor(platform, ttState, channels.length, posting.instagram ? igAccounts.length : null);
+  const options = optionsFor(platform, ttState, channels.length, posting.instagram ?? null);
   const [wayChosen, setWay] = useState<Way | null>(preset.later && platform !== "instagram_reels" ? "direkt" : (prefs.way ?? null));
   // Ett sparat sätt som inte går nu, till exempel utkast utan kopplat konto, ger standardvalet.
   const option = options.find((o) => o.way === wayChosen && !o.off) ?? options.find((o) => !o.off);

@@ -19,6 +19,13 @@ export const loggedIn = (a: Pick<InstagramAccount, "connected" | "needs_login">)
 /** Kontona som går att posta på: kopplade och med giltig inloggning. */
 export const usableAccounts = (status: InstagramStatus | null) => status?.accounts.filter(loggedIn) ?? [];
 
+/** Varför det inte går att ladda upp: none när inget konto är kopplat, expired när kontona är kopplade men alla måste
+ * logga in igen. null: minst ett konto går att posta på. */
+export function uploadBlock(status: InstagramStatus): "none" | "expired" | null {
+  if (usableAccounts(status).length > 0) return null;
+  return status.accounts.length > 0 ? "expired" : "none";
+}
+
 /** Uppladdningen är på väg: servern väntar på Instagram och publicerar sedan själv. */
 export const instagramBusy = (upload: Pick<InstagramUpload, "status"> | null) =>
   upload?.status === "uploading" || upload?.status === "processing";
