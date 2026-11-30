@@ -224,7 +224,7 @@ def caption_chunks(words: list[dict], mall: Mall) -> list[dict]:
         text = " ".join(word["word"] for word in group)
         chunks.append({"start": max(0.0, group[0]["start"]), "end": min(end, after[0]["start"]) if after else end,
                        "text": text.upper() if captions["caps"] else text,
-                       "highlight": _key_word(text) if captions.get("highlight") else None})
+                       "highlight": _key_word(text) if captions["highlight"] else None})
     return chunks
 
 
@@ -463,7 +463,7 @@ def _hook_space(shot: _Shot) -> tuple[int, int, str]:
     if hook["position"] != "top":
         middle = int(HEIGHT * HOOK_MIDDLE)
         return middle - HOOK_MIDDLE_H // 2, middle + HOOK_MIDDLE_H // 2, "middle"
-    pad = HOOK_BOX_PAD[1] if hook.get("box") else 0
+    pad = HOOK_BOX_PAD[1] if hook["box"] else 0
     first = finish._hook_start(shot.profile, shot.text_on_top) + pad
     if shot.frame == "zoom":
         return first, ZOOM_TOP - finish.HOOK_GAP - pad, "bottom"
@@ -489,7 +489,7 @@ def _headline(shot: _Shot, headline: str) -> _Headline:
     text = hook_text(shot.mall, shot.profile, headline)
     if not text:
         return _Headline([])
-    boxed = bool(shot.mall.hook.get("box"))
+    boxed = bool(shot.mall.hook["box"])
     font = finish.HOOK_FONTS[_hook_style(shot.mall)].name
     first, last, align = _hook_space(shot)
     # rutan håller sig inom finish.HOOK_LINE_PX, så texten i den får smalare rader
