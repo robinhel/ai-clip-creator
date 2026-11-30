@@ -675,3 +675,59 @@ def test_an_upload_the_server_died_in_is_failed_after_ten_minutes(client, settin
     answer = _latest(client, clip_id)
     assert answer["status"] == "failed" and "aborted" in answer["error"]
     assert fake.requests == []
+
+
+# ---------- flera konton, stängd sida och hemligheter ----------
+
+
+def test_the_schedule_thread_posts_the_clip_when_robin_has_closed_the_page(client, settings, fake) -> None:
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+
+    instagram.Instagram(settings).follow()  # ingen fråga från webben
+
+    assert len(fake.calls("publish")) == 1
+    assert [post["url"] for post in _posts(settings, clip_id)] == [LINK]
+    instagram.Instagram(settings).follow()
+    assert len(fake.calls("publish")) == 1 and len(fake.calls("status")) == 1  # ett publicerat klipp följs inte
+
+
+def test_follow_never_posts_a_clip_whose_window_has_passed(client, settings, fake, monkeypatch) -> None:
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    _later(monkeypatch, 60 * 12)  # servern var av i natt
+
+    instagram.Instagram(settings).follow()
+
+    assert fake.calls("publish") == []
+    assert _latest(client, clip_id)["status"] == "failed"
+
+
+def test_the_same_clip_to_two_accounts_is_posted_on_both(client, settings, fake) -> None:
+    from .conftest import set_profile
+
+    other = "17841400000000002"
+    set_profile(settings, accounts={"instagram_reels": [IG, other]})
+    _connect(settings)
+    _connect(settings, other, "clipvault2")
+    clip_id = _clip(settings)
+    assert _send(client, clip_id, ig_user_id=IG).status_code == 202
+    second = _send(client, clip_id, ig_user_id=other, caption=CAPTION.replace("No way", "Not again"))
+    assert second.status_code == 202, second.text
+
+    assert _latest(client, clip_id)["ig_user_id"] == other  # webben visar det senaste
+
+    assert sorted(json.loads(r.content)["creation_id"] for r in fake.calls("publish")) == ["c1", "c2"]
+    assert sorted(post["account"] for post in _posts(settings, clip_id)) == [IG, other]
+
+
+def test_an_error_text_that_names_the_token_is_never_shown(client, settings, fake) -> None:
+    _connect(settings)
+    fake.errors = {"container": {"message": f"Unsupported request with token {TOKEN}", "code": 100}}
+
+    response = _send(client, _clip(settings))
+
+    assert response.status_code == 502
+    assert "EAA" not in response.text and "error 100" in response.json()["detail"]
