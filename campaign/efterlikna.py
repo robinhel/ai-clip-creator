@@ -178,7 +178,7 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
     if brain is not None and brain.available:
         taste = load_taste(profile.style, settings.root)
         system = SYSTEM + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
-        said = _said(transcript, start, end)
+        said = " ".join(_said(transcript, a, b) for a, b in moment.get("keep") or [(start, end)])  # bara bitarna
         content = f"Language: {profile.language}\nTranscript of the clip:\n{said}"
         try:
             answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content,
@@ -197,7 +197,8 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
             reason = f"budgeten är slut ({error})"
         except Exception as error:  # nätverk, nyckel: klippet görs ändå
             reason = f"Haiku svarade inte ({type(error).__name__})"
-    line = spoken_title(transcript, start, end)
+    # första biten med tal, inte den kapade mitten
+    line = next((x for a, b in moment.get("keep") or [(start, end)] if (x := spoken_title(transcript, a, b))), "")
     if not line or _same(line, moment["title"]):
         line = f"Moment {clock(start)}"
     log.warning("efterlikna: replik ur transkriptet som rubrik för %s: %s", moment["time"], reason)

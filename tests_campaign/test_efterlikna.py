@@ -296,3 +296,29 @@ def test_without_facit_the_error_says_to_run_viral_first(settings) -> None:
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     with pytest.raises(SystemExit, match=f"python -m campaign viral vod {VOD} <källor>"):
         efterlikna.run(VOD, profile, settings, dry_run=True)
+
+
+def test_a_quote_from_the_cut_middle_is_not_said_in_the_clip(settings, vod) -> None:
+    """Radiofallet: förebilden har bitarna 100–105 och 140–150, så 105–140 kapas bort. Ett citat därifrån
+    (\"ord120 ord121\") hörs inte i klippet och ska underkännas, och Haiku ska bara få orden i bitarna."""
+    path = vod / "viral" / "facit.yaml"
+    m = {**moment(100, 150, 9000, "radio"), "pieces": [[100.0, 105.0], [140.0, 150.0]]}
+    path.write_text(yaml.safe_dump({"vod": VOD, "moments": [m]}), encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = FakeBrain({"headline": 'she said "ord120 ord121" twice', "title": "her own good title"})
+    run(settings, brain, log, max_n=1)
+    assert (log.list()[0]["headline"], log.list()[0]["title"]) == ("", "her own good title")
+    content = str(brain.calls[0]["content"])
+    assert "ord100" in content and "ord145" in content and "ord120" not in content
+
+
+def test_without_haiku_the_spoken_line_comes_only_from_the_pieces(settings, vod) -> None:
+    """Reservvägen: utan Haiku blir en replik ur transkriptet titeln. Bitarna är 99,5–102 och 140–151,5, så
+    repliken får bara ord100 och ord101, inte ord102 och framåt ur den kapade mitten."""
+    path = vod / "viral" / "facit.yaml"
+    m = {**moment(100, 150, 9000, "radio"), "pieces": [[100.0, 102.0], [140.0, 150.0]]}
+    path.write_text(yaml.safe_dump({"vod": VOD, "moments": [m]}), encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain(error=BudgetExceeded("slut")), log, max_n=1)
+    title = log.list()[0]["title"]
+    assert title.startswith("Ord100 ord101") and "ord102" not in title and "ord120" not in title
