@@ -541,7 +541,12 @@ class ClipLog:
         kampanjens projekt för egna filer, med streamerns namn (channel_name) i titeln. origin: "chat" när
         kampanjens chatt gör körningen. source_url: länken till videon, när körningen hämtar den från en länk."""
         with self._db() as db:
-            project_id = _project_id(db, profile, channel_name or profile) if own_file(vod_id) else None
+            # En länk är ett eget projekt på Hem, som en Twitch-VOD, inte en fil i kampanjens projekt. Också
+            # chattens körning på en video från en länk (den har ingen source_url, men en tidigare körning har).
+            linked = source_url or db.execute("SELECT 1 FROM runs WHERE vod_id = ? AND source_url IS NOT NULL",
+                                              (vod_id,)).fetchone()
+            in_project = own_file(vod_id) and not linked
+            project_id = _project_id(db, profile, channel_name or profile) if in_project else None
             db.execute(
                 """INSERT OR REPLACE INTO runs (run_id, vod_id, profile, game, focus, min_s, max_s,
                    title, channel_name, thumbnail_url, duration_s, created, start_s, end_s, project_id, origin,
