@@ -44,6 +44,7 @@ def client(settings, fake) -> TestClient:
 def test_no_secret_is_logged_or_shown_from_login_to_post(client, settings, fake, caplog) -> None:
     """Hela vägen: inloggning, läget, kvoten, klicket, publiceringen och koppla från."""
     caplog.set_level(logging.DEBUG)
+    caplog.set_level(logging.DEBUG, logger="httpx")  # mcp_server sänker httpx till WARNING när den importeras
     location = _login(client)
     clip_id = _clip(settings)
 
