@@ -139,15 +139,16 @@ def _wide_reframe(src: Path, seconds: float, job: Run) -> ReframeConfig:
 
 def _clip(src: Path, pick: dict, job: Run) -> Clip:
     """Det render_clip behöver för ett råklipp i körningens mapp. Orden kommer ur ordfilen, som finns när
-    råklippet är skuret utan undertext. Payoffen är Claudes (ordfilens hook), annars den bästa kandidaten i
-    klippet, annars förebildens mitt (_model_middle). Ett liggande råklipp (make_cut) får kampanjens rutor. Ett stående har redan ett bildläge, som
-    står i ordfilen."""
+    råklippet är skuret utan undertext. Payoffen är Claudes (ordfilens hook), annars förebildens mitt
+    (_model_middle), annars den bästa kandidaten i klippet. Förebilden går före en kandidat som bara ligger i
+    spannet runt den. Ett liggande råklipp (make_cut) får kampanjens rutor. Ett stående har redan ett bildläge,
+    som står i ordfilen."""
     data = load_words(src, src) or {}
     hook = data.get("hook")
-    candidates = job.settings.work_dir / job.vod_id / "candidates.json"
-    payoff = hook[0] if hook else candidate_payoff(candidates, pick.get("start"), pick.get("end"))
+    payoff = hook[0] if hook else _model_middle(pick)
     if payoff is None:
-        payoff = _model_middle(pick)
+        candidates = job.settings.work_dir / job.vod_id / "candidates.json"
+        payoff = candidate_payoff(candidates, pick.get("start"), pick.get("end"))
     info = probe(src)
     if info["height"] <= info["width"]:
         reframe = _wide_reframe(src, info["duration"], job)
