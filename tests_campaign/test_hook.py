@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from campaign import editor, finish
-from campaign.finish import build_filter, finish_clip
+from campaign.finish import build_filter, finish_clip, top_text_end
 from campaign.media import probe
 from campaign.profile import load_profile
 
@@ -198,7 +198,7 @@ def test_no_hook_from_the_file_name_when_the_clip_is_edited_in_the_app(
 # Filtren nedan är tagna ur den gamla koden (före emoji), med fontmappen som FONTS.
 _BAR = "[0:v]setsar=1[base];[base]drawbox=x=0:y=216:w=iw:h={h}:color=black:t=fill[hookbar];"
 _LINE = "drawtext=fontfile='FONTS/Montserrat-ExtraBold.ttf':expansion=none:text={text}:x=(w-text_w)/2:y={y}:fontsize=64:"
-_END = "[withhook]format=yuv420p[vout];[0:a]loudnorm=I=-14.0:TP=-1.5:LRA=11[aout]"
+_END = "[withhook];[withhook]format=yuv420p[vout];[0:a]loudnorm=I=-14.0:TP=-1.5:LRA=11[aout]"
 _BORDER = ":borderw=5:bordercolor=black@0.9:enable='lt(t,3)'"
 _LONG = "This boss fight went completely sideways for everyone, ok?"
 OLD_FILTERS = [
@@ -207,14 +207,14 @@ OLD_FILTERS = [
     ("", _LONG,
      _BAR.format(h=264) + "[hookbar]" + _LINE.format(text="This boss fight went", y=240) + "fontcolor=white[hook0];"
      "[hook0]" + _LINE.format(text="completely sideways for", y=320) + "fontcolor=white[hook1];"
-     "[hook1]" + _LINE.format(text="everyone\\\\, ok?", y=400) + "fontcolor=white" + _END),
+     "[hook1]" + _LINE.format(text="everyone\\, ok?", y=400) + "fontcolor=white" + _END),
     ("stacked", "Bro really did that",
      "[0:v]setsar=1[base];[base]" + _LINE.format(text="Bro really did that", y=240) + "fontcolor=white" + _BORDER
      + _END),
     ("stacked", _LONG,
      "[0:v]setsar=1[base];[base]" + _LINE.format(text="This boss fight went", y=240) + "fontcolor=white" + _BORDER
      + "[hook0];[hook0]" + _LINE.format(text="completely sideways for", y=320) + "fontcolor=white" + _BORDER
-     + "[hook1];[hook1]" + _LINE.format(text="everyone\\\\, ok?", y=400) + "fontcolor=white" + _BORDER + _END),
+     + "[hook1];[hook1]" + _LINE.format(text="everyone\\, ok?", y=400) + "fontcolor=white" + _BORDER + _END),
     ("zoom", "Bro really did that",
      "[0:v]setsar=1[base];[base]" + _LINE.format(text="Bro really did that", y=328) + "fontcolor=white" + _END),
     ("zoom", _LONG,
@@ -225,10 +225,12 @@ OLD_FILTERS = [
 
 @pytest.mark.parametrize("frame, title, old", OLD_FILTERS)
 def test_a_title_without_emoji_gives_the_same_filter_as_before(tmp_path, blizzard, frame, title, old) -> None:
-    for hook_dir in (None, tmp_path):
+    folder = tmp_path / "hook"
+    folder.mkdir()
+    for hook_dir in (None, folder):
         graph = build_filter(blizzard, False, True, None, title, frame=frame, hook_dir=hook_dir)
         assert graph.replace(str(finish.FONTS), "FONTS") == old
-    assert list(tmp_path.iterdir()) == []  # inga filer utan emoji
+    assert list(folder.iterdir()) == []  # inga filer utan emoji
 
 
 @pytest.mark.parametrize(
@@ -252,23 +254,23 @@ def test_a_title_of_only_emoji_is_still_empty(title) -> None:
 
 def test_emoji_count_in_the_width(blizzard, tmp_path) -> None:
     fonts = [finish._style_font(blizzard).name]
-    words = []
-    while finish._line_px(" ".join([*words, "abcd"]), fonts) <= finish.HOOK_LINE_PX - 100:
-        words.append("abcd")
-    title = " ".join(words)  # ryms på en rad med mindre än 100 px kvar, två emoji är bredare
-    assert len(finish._hook_lines(blizzard, title)) == 1
-    assert finish._hook_lines(blizzard, title + " 😭💀") == [" ".join(words[:-1]), words[-1] + " 😭💀"]
+    title = "abcd"
+    while finish._line_px(title + " a", fonts) <= finish.HOOK_LINE_PX - 100:
+        title += " a"  # ryms på en rad med mindre än 100 px kvar, två emoji är bredare
+    assert finish._hook_lines(blizzard, title) == [title]
+    assert finish._hook_lines(blizzard, title + " 😭💀") == [title, "😭💀"]
     end = top_text_end(blizzard, tmp_path, title)
     assert top_text_end(blizzard, tmp_path, title + " 😭💀") == end + finish.HOOK_LINE_H
 
 
 def test_a_line_with_emoji_is_a_png_on_top_of_the_frame(blizzard, tmp_path) -> None:
+    (tmp_path / "hook").mkdir()
     for frame in ("", "stacked", "zoom"):
         graph = build_filter(blizzard, False, True, None, "Bro really did that 😭💀", frame=frame,
-                             hook_dir=tmp_path)
+                             hook_dir=tmp_path / "hook")
         assert "drawtext" not in graph and "movie=" in graph and "overlay=x=(W-w)/2:" in graph
         assert ("enable='lt(t,3)'" in graph) == (frame == "stacked")
-    assert [p.suffix for p in tmp_path.iterdir()] == [".png"]
+    assert [p.name for p in (tmp_path / "hook").iterdir()] == ["hook0.png"]
 
 
 def test_without_a_folder_the_emoji_are_left_out(blizzard) -> None:
@@ -299,5 +301,5 @@ def test_the_emoji_are_drawn_in_colour(tmp_path, blizzard, monkeypatch) -> None:
     png = tmp_path / "frame.png"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(out), "-frames:v", "1", str(png)], check=True)
     bar = Image.open(png).convert("RGB").crop((0, 220, 1080, 316))  # det svarta fältet med rubriken
-    coloured = [p for p in bar.getdata() if max(p) - min(p) > 80]
+    coloured = [p for p in bar.get_flattened_data() if max(p) - min(p) > 80]
     assert len(coloured) > 500  # emojin i färg, inte bara vit text på svart
