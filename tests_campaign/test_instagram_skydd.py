@@ -469,8 +469,9 @@ def test_a_clip_that_left_approved_is_not_posted_when_robin_approves_it_again(cl
     assert fake.containers == 2
 
 
-def test_a_publish_that_is_on_its_way_is_not_marked_as_cancelled(client, settings, fake) -> None:
-    """Publiceringen har redan gått iväg när Robin nekar klippet: raden får inte säga Nothing was posted."""
+def test_a_publish_that_is_on_its_way_is_not_marked_as_failed(client, settings, fake) -> None:
+    """Publiceringen har redan gått iväg när Robin nekar klippet: raden får inte säga Nothing was posted.
+    Den märks bara, så att appen inte försöker en gång till."""
     _connect(settings)
     clip_id = _clip(settings)
     _send(client, clip_id)
@@ -480,7 +481,7 @@ def test_a_publish_that_is_on_its_way_is_not_marked_as_cancelled(client, setting
     ClipLog(settings.data_dir / "klipp.db").update(clip_id, status="nekad")
 
     (row,) = instagram.Instagram(settings)._rows("clip_id = ?", clip_id)
-    assert (row["status"], row["error"]) == ("publishing", None)
+    assert (row["status"], row["error"], row["cancelled"]) == ("publishing", None, 1)
 
 
 def test_a_post_whose_link_could_not_be_read_is_never_marked_as_failed(client, settings, fake, monkeypatch) -> None:

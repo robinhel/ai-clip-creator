@@ -17,7 +17,8 @@ Så går en postning till
    Annars kunde en post gå ut långt efter att Robin klickade.
 4. Lämnar klippet godkänt efter klicket (nekat eller ändrat) avbryts uppladdningen direkt av klipploggen
    (cliplog._cancel_uploads), också om Robin godkänner klippet igen. Precis före publiceringen läses
-   klippet dessutom om. Är det inte godkänt, eller har det problem, postas inget.
+   klippet dessutom om. Är det inte godkänt, eller har det problem, postas inget. En publicering som redan
+   är ute hos Meta går inte att ta tillbaka. Raden märks då (cancelled), så att appen inte försöker igen.
 5. Tappas svaret på publiceringen publicerar appen aldrig en gång till. Den väntar på att Instagram säger
    PUBLISHED. Efter en timme utan besked (status unknown) får Robin titta på profilen, och appen laddar
    inte upp klippet till det kontot igen. Bara när anslutningen till Meta aldrig gick upp försöker appen på nytt.
@@ -487,7 +488,8 @@ class Instagram:
         db.row_factory = sqlite3.Row
         db.execute("""CREATE TABLE IF NOT EXISTS instagram_uploads (
             id INTEGER PRIMARY KEY AUTOINCREMENT, clip_id INTEGER, ig_user_id TEXT, container_id TEXT,
-            media_id TEXT, permalink TEXT, status TEXT, error TEXT, caption TEXT, created TEXT, checked TEXT)""")
+            media_id TEXT, permalink TEXT, status TEXT, error TEXT, caption TEXT, created TEXT, checked TEXT,
+            cancelled INTEGER DEFAULT 0)""")
         return db
 
     def _rows(self, where: str, *args: object) -> list[dict]:
@@ -665,8 +667,8 @@ class Instagram:
             return  # klippet lämnade godkänt i samma ögonblick: inget postas
         try:
             media_id = publish_container(meta, upload["ig_user_id"], upload["container_id"])
-        except NotSent:
-            self._set(upload, status="processing")  # anropet gick aldrig iväg: nästa fråga försöker igen
+        except NotSent:  # anropet gick aldrig iväg
+            self._retry(upload)
             raise
         except InstagramError as error:
             if str(error) != UNREACHABLE:  # Instagram sa nej: inget är postat
@@ -674,6 +676,18 @@ class Instagram:
             raise  # inget svar: okänt om det gick fram, så raden står kvar som publishing
         self._set(upload, media_id=media_id)
         self._finish(meta, upload)
+
+    def _retry(self, upload: dict) -> None:
+        """Publiceringen nådde aldrig Meta, så nästa fråga försöker igen. Men inte om klippet lämnade godkänt
+        under försöket (cliplog märker raden med cancelled): då gäller Robins ja inte längre, också om han
+        har godkänt klippet igen."""
+        with self._db() as db:
+            again = db.execute("UPDATE instagram_uploads SET status = 'processing' WHERE id = ? AND cancelled = 0",
+                               (upload["id"],)).rowcount == 1
+        if again:
+            upload["status"] = "processing"
+        else:
+            self._set(upload, status="failed", error=CHANGED)
 
     def _finish(self, meta: Meta, upload: dict) -> None:
         """Klippet är publicerat. Spara länken som inlägg direkt: därifrån räknar appen ner 30 minuter för Whop."""

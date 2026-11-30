@@ -178,10 +178,14 @@ def _has_table(db: sqlite3.Connection, name: str) -> bool:
 
 def _cancel_instagram(db: sqlite3.Connection, clip_id: int) -> None:
     """En Instagram-uppladdning som väntar på att Instagram blir klar med videon publiceras aldrig. En rad
-    där publiceringen redan har gått iväg (publishing) rörs inte. Tabellen hör till instagram.py."""
-    if _has_table(db, "instagram_uploads"):
-        db.execute("UPDATE instagram_uploads SET status = 'failed', error = ? WHERE clip_id = ? "
-                   "AND status IN ('uploading', 'processing')", (INSTAGRAM_CANCELLED, clip_id))
+    där publiceringen redan har gått iväg (publishing) behåller sin status, för klippet kan ligga uppe. Den
+    märks i stället (cancelled), så att instagram.py inte försöker en gång till om anropet aldrig gick fram.
+    Tabellen hör till instagram.py."""
+    if not _has_table(db, "instagram_uploads"):
+        return
+    db.execute("UPDATE instagram_uploads SET status = 'failed', error = ? WHERE clip_id = ? "
+               "AND status IN ('uploading', 'processing')", (INSTAGRAM_CANCELLED, clip_id))
+    db.execute("UPDATE instagram_uploads SET cancelled = 1 WHERE clip_id = ? AND status = 'publishing'", (clip_id,))
 
 
 def _cancel_uploads(db: sqlite3.Connection, clip_id: int) -> None:
