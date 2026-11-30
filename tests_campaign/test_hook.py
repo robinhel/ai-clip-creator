@@ -242,10 +242,19 @@ def test_a_title_without_emoji_gives_the_same_filter_as_before(tmp_path, blizzar
         ("Love it ❤️ now", "Love it ❤️ now"),
         ("Up ↑ and ✓ away", "Up and away"),  # tecken som varken fonterna eller Noto har tas bort som förut
         ("Top 1️⃣ play", "Top 1 play"),
+        ("WOW 🇸🇪 GO 🔥", "WOW 🇸🇪 GO 🔥"),  # en flagga är två regional indicators men en emoji
     ],
 )
 def test_the_title_keeps_the_first_two_emoji(title, clean) -> None:
     assert finish.hook_clean(title) == clean
+
+
+def test_a_flag_counts_as_one_emoji() -> None:
+    from campaign.rubrik import EMOJI, headline_problems
+
+    assert EMOJI.findall("WOW 🇸🇪 GO 🔥") == ["🇸🇪", "🔥"]
+    assert not [p for p in headline_problems("WOW 🇸🇪 GO 🔥 now", "") if "emoji" in p]
+    assert "too many emoji: 3 (at most 2)" in headline_problems("WOW 🇸🇪 GO 🔥 now 😭", "")
 
 
 @pytest.mark.parametrize("title", ["😭💀", " 🔥 😂 ", "👨‍👩‍👧", "😭\x00💀"])
