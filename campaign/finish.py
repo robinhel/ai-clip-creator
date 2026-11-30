@@ -282,16 +282,14 @@ def _hook(
     """Titeln vit och centrerad under övre säkra zonen hela klippet, på upp till tre rader (_hook_top). Utom i
     zoom, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
     kamera överst, så där får texten en svart kant i stället för fält och syns bara de första HOOK_SECONDS.
-    font: stilens font om None. En rad med emoji blir en PNG i hook_dir (_emoji_png) som läggs på med movie och
-    overlay; utan hook_dir ritas den med drawtext utan emojin."""
+    font: stilens font om None."""
     lines = _hook_lines(profile, title, text_on_top, frame, font is not None)
     top = _hook_top(profile, text_on_top, len(lines), frame)
     font = font or str(_style_font(profile))
     parts = []
-    color, enable = "fontcolor=white", ""
+    color = "fontcolor=white"
     if frame == "stacked":
-        enable = f":enable='lt(t,{HOOK_SECONDS})'"
-        color += f":borderw=5:bordercolor=black@0.9{enable}"
+        color += f":borderw=5:bordercolor=black@0.9:enable='lt(t,{HOOK_SECONDS})'"
     elif frame != "zoom":
         height = HOOK_PAD + len(lines) * HOOK_LINE_H
         parts.append(f"[{last}]drawbox=x=0:y={top - HOOK_PAD}:w=iw:h={height}:color=black:t=fill[hookbar]")
@@ -299,13 +297,14 @@ def _hook(
     for i, line in enumerate(lines):
         out = "withhook" if i == len(lines) - 1 else f"hook{i}"
         y = top + i * HOOK_LINE_H
-        if hook_dir is not None and EMOJI.search(line):
+        if hook_dir is not None and EMOJI.search(line):  # en rad med emoji: en PNG i hook_dir, med movie och overlay
             png = hook_dir / f"hook{i}.png"
             y += _emoji_png(line, font, frame == "stacked", png)
-            # yuv444: i yuv420 avrundar overlay läget till jämna pixlar, och raden hamnade 1 px fel
+            # Ingen enable: rubriken syns hela klippet (branch rubrik-replik tar bort enable för drawtext).
+            # yuv444: i yuv420 avrundar overlay läget till jämna pixlar, och raden hamnade 1 px fel.
             parts += [f"movie=filename='{_esc(str(png))}'[hookpng{i}]",
-                      f"[{last}][hookpng{i}]overlay=x=(W-w)/2:y={y}:format=yuv444{enable}[{out}]"]
-        else:
+                      f"[{last}][hookpng{i}]overlay=x=(W-w)/2:y={y}:format=yuv444[{out}]"]
+        else:  # utan hook_dir ritas raden med drawtext, utan emojin
             parts.append(f"[{last}]{_text_line(line, font, y, color)}[{out}]")
         last = out
     return parts

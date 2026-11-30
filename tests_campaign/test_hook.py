@@ -269,7 +269,6 @@ def test_a_line_with_emoji_is_a_png_on_top_of_the_frame(blizzard, tmp_path) -> N
         graph = build_filter(blizzard, False, True, None, "Bro really did that 😭💀", frame=frame,
                              hook_dir=tmp_path / "hook")
         assert "drawtext" not in graph and "movie=" in graph and "overlay=x=(W-w)/2:" in graph
-        assert ("enable='lt(t,3)'" in graph) == (frame == "stacked")
     assert [p.name for p in (tmp_path / "hook").iterdir()] == ["hook0.png"]
 
 
