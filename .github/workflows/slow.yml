@@ -26,6 +26,6 @@ jobs:
       # and rapidocr comes with requirements-campaign.txt.
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pip install -e ".[dev,server,vision]" -r requirements-campaign.txt
-      - run: python -m pytest tests_campaign/test_formatprov.py -m slow -q
+      - run: python -m pytest tests_campaign/test_formatprov_matning.py -m slow -q
         env:
           KLIPP_SLOW: "1"
