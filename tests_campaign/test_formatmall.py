@@ -370,14 +370,26 @@ def test_from_measures_a_zoom_out_is_not_a_zoom_on_the_payoff() -> None:
 
 def test_from_measures_keeps_only_the_source_fields_of_the_contract_and_the_campaign() -> None:
     post = "https://www.tiktok.com/@ch1psu/video/1"
-    sources = [{"url": post, "views": 17800, "title": "The cinematic trailers", "rank": 1, "campaign": "c21c887c"},
-               {"url": "https://www.youtube.com/watch?v=abc", "views": 5946, "views_per_day": 310.5, "outlier": 4.2}]
+    sources = [{"url": post, "views": 1780000, "title": "The cinematic trailers", "rank": 1, "campaign": "c21c887c"},
+               {"url": "https://www.youtube.com/watch?v=abc", "views": 1000000, "views_per_day": 310.5,
+                "outlier": 4.2}]
     mall = formatmall.from_measures("a", [_measure(), _measure()], sources)
     assert mall.source_clips == [
-        {"url": post, "views": 17800, "views_per_day": None, "outlier": None, "campaign": "c21c887c"},
-        {"url": "https://www.youtube.com/watch?v=abc", "views": 5946, "views_per_day": 310.5, "outlier": 4.2,
+        {"url": post, "views": 1780000, "views_per_day": None, "outlier": None, "campaign": "c21c887c"},
+        {"url": "https://www.youtube.com/watch?v=abc", "views": 1000000, "views_per_day": 310.5, "outlier": 4.2,
          "campaign": None},
     ]
+
+
+def test_from_measures_counts_only_clips_with_a_million_views_or_more() -> None:
+    """Ett klipp under 1 000 000 visningar är inte viralt och bygger inte mallen, inte ens som källa."""
+    sources = [{"url": "a", "views": 999_999}, {"url": "b", "views": 1_000_000}, {"url": "c", "views": None}]
+    measures = [_measure(length_s=60.0), _measure(length_s=20.0), _measure(length_s=90.0)]
+    mall = formatmall.from_measures("a", measures, sources)
+    assert [source["url"] for source in mall.source_clips] == ["b"]
+    assert mall.length_s == [15, 25]  # bara klippet på 20 s, breddat kring medianen
+    with pytest.raises(ValueError, match="1 000 000 visningar"):
+        formatmall.from_measures("a", measures[:1], sources[:1])
 
 
 def test_from_measures_refuses_no_measures_and_a_bad_name() -> None:
