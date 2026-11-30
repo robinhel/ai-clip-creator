@@ -89,7 +89,10 @@ def why(clip: dict) -> str:
     extra = ["Rubrik finns" if headline_text(clip) else "Ingen rubrik"]
     length = _length(clip)
     if length is not None:
-        seconds = f"{length:.0f} s"
+        length = round(
+            length
+        )  # avrundas först, så att 15,6 s blir 16 s och räknas som virala klipp
+        seconds = f"{length} s"
         if length < VIRAL_MIN_S:
             extra.append(f"{seconds}, kortare än virala klipp ({VIRAL_MIN_S}–{VIRAL_MAX_S} s)")
         elif length > VIRAL_MAX_S:

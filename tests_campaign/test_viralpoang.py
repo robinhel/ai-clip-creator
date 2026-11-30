@@ -31,6 +31,10 @@ def test_needs_grade() -> None:
         (16.0, "16 s som virala klipp."),
         (32.0, "32 s som virala klipp."),
         (33.0, "33 s, längre än virala klipp (16–32 s)."),
+        (15.4, "15 s, kortare än virala klipp (16–32 s)."),
+        (15.6, "16 s som virala klipp."),
+        (32.4, "32 s som virala klipp."),
+        (32.6, "33 s, längre än virala klipp (16–32 s)."),
     ],
 )
 def test_why_names_best_and_worst_part_and_length(length, end) -> None:
