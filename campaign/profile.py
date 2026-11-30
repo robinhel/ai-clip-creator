@@ -128,7 +128,7 @@ class Profile:
         if self.max_posts_per_day < 1 or self.min_gap_minutes < 0:
             found.append("posting.max_per_day must be at least 1, and posting.min_gap_minutes cannot be negative.")
         if self.style and not (Path(root) / "smak" / f"{self.style}.md").is_file():
-            found.append(f"Smakfilen saknas: smak/{self.style}.md. Skapa filen eller ändra style i kampanjen.")
+            found.append(f"The taste file is missing: smak/{self.style}.md. Create the file or change style in the campaign.")
         return found
 
 
@@ -145,14 +145,14 @@ def _number(section: dict, key: str, default: float, label: str, kind: type = fl
 def _max_candidates(clip: dict) -> int:
     value = _number(clip, "max_candidates", 20, "clip.max_candidates", int)
     if not 10 <= value <= 60:
-        raise SystemExit(f"clip.max_candidates måste vara mellan 10 och 60, inte {value}.")
+        raise SystemExit(f"clip.max_candidates must be between 10 and 60, not {value}.")
     return value
 
 
 def _window_before_s(clip: dict) -> float:
     value = _number(clip, "window_before_s", 60, "clip.window_before_s")
     if not 30 <= value <= 120:
-        raise SystemExit(f"clip.window_before_s måste vara mellan 30 och 120, inte {value:g}.")
+        raise SystemExit(f"clip.window_before_s must be between 30 and 120, not {value:g}.")
     return value
 
 
