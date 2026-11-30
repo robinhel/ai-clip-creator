@@ -184,15 +184,19 @@ def _word_band(raw: dict) -> dict | None:
     band = _text_band(_short_texts(raw.get("text_events") or []))
     if len(band) < WORD_BAND_MIN:
         return None
-    size = raw.get("format") or {}
-    scale = (size.get("height") or finish.HEIGHT) / (size.get("width") or finish.WIDTH) * 1080 * CAP_HEIGHT
     upper = [event["text"] == event["text"].upper() for event in band]
     return {
         "caption_words": float(statistics.median(len(event["text"].split()) for event in band)),
         "caption_position": taste._position(statistics.median(_centre(event) for event in band) * 100),
         "caption_caps": _caps(100 * sum(upper) / len(upper)),
-        "caption_size_px": round(statistics.median(event["box"]["h"] for event in band) * scale),
+        "caption_size_px": round(statistics.median(event["box"]["h"] for event in band) * _cap_scale(raw)),
     }
+
+
+def _cap_scale(raw: dict) -> float:
+    """Från textens höjd (del av bildens höjd) till versalhöjd i pixlar vid 1080 bredd, som measure.py räknar."""
+    size = raw.get("format") or {}
+    return (size.get("height") or finish.HEIGHT) / (size.get("width") or finish.WIDTH) * 1080 * CAP_HEIGHT
 
 
 def pick(raw: dict) -> dict:
