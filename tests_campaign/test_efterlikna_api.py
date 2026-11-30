@@ -162,6 +162,20 @@ def test_an_unknown_format_is_400_also_when_another_mall_is_broken(client, steps
     assert FORMAT in response.json()["detail"]
 
 
+def test_a_broken_mall_is_left_out_of_the_formats_and_the_others_are_listed(client, steps, tmp_path,  # noqa: F811
+                                                                           monkeypatch) -> None:
+    folder = tmp_path / formatmall.FOLDER
+    folder.mkdir()
+    (folder / f"{FORMAT}.yaml").write_bytes((formatmall.REPO / formatmall.FOLDER / f"{FORMAT}.yaml").read_bytes())
+    (folder / "a-trasig.yaml").write_text("title: [", encoding="utf-8")
+    monkeypatch.setattr(formatmall, "REPO", tmp_path)
+
+    response = client.get(f"{BASE}/formats")
+
+    assert response.status_code == 200  # inte 500 från den trasiga mallen
+    assert [f["name"] for f in response.json()] == [FORMAT]
+
+
 def test_a_blocked_format_is_400_before_the_job_starts(client, steps) -> None:  # noqa: F811
     steps.blocked = "Mallen kräver en rubrik, och kampanjen tillåter ingen."
     response = start(client)
