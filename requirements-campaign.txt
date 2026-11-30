@@ -15,3 +15,5 @@ opencv-python-headless>=4.9,<5
 yt-dlp[default]>=2026.11
 # measure.py:s ljuddelar (taktslag, ljudtoppar).
 scipy>=1.13
+# Emoji i rubriken ritas som en bild (campaign/finish.py). Kommer redan med rapidocr.
+Pillow>=10

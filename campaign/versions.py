@@ -300,7 +300,7 @@ def _hook(hook: str | None, fits: Callable[[str], bool]) -> str | None:
     if problem := hook_problem(hook, fits):
         raise VersionError(problem)
     if not hook_clean(hook):  # bara emoji eller tecken utan glyf: inget kvar i bilden
-        raise VersionError("The hook must have letters or digits. Emoji do not show in the frame.")
+        raise VersionError("The hook must have letters or digits, not only emoji.")
     return hook
 
 

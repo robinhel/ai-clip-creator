@@ -31,8 +31,9 @@ BAIT = ("wait for it", "watch till the end", "agree or disagree", "part 2", "fol
 # "…", “…”, ”…”, „…“ (eller „…”), «…» och ‘…’. ’ inne i ett ord (don’t) avslutar inte ett ‘…’-citat.
 QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”|”([^”]+)”|„([^“”]+)[“”]|«([^»]+)»|‘(.+?)’(?!\w)')
 _EMOJI = "[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff]"
-# En emoji med sin variant (U+FE0F), hudton eller ZWJ-sammansättning räknas som en.
-EMOJI = re.compile(rf"{_EMOJI}(?:[\ufe0f\U0001f3fb-\U0001f3ff]|\u200d{_EMOJI})*")
+# En emoji med sin variant (U+FE0F), hudton eller ZWJ-sammansättning räknas som en. En flagga (två regional
+# indicators, 🇸🇪) är också en, och står först så att den inte läses som två.
+EMOJI = re.compile(rf"[\U0001f1e6-\U0001f1ff]{{2}}|{_EMOJI}(?:[\ufe0f\U0001f3fb-\U0001f3ff]|\u200d{_EMOJI})*")
 PURPOSE = "headline_test"
 SCORES = ("stop", "gap", "truth")
 HEADLINE_SCHEMA = {

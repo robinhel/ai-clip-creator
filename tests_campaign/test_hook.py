@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 
 from campaign import editor, finish
-from campaign.finish import build_filter, finish_clip
+from campaign.finish import build_filter, finish_clip, top_text_end
 from campaign.media import probe
 from campaign.profile import load_profile
 
@@ -192,3 +192,114 @@ def test_no_hook_from_the_file_name_when_the_clip_is_edited_in_the_app(
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     workflow.finish_vod("123", profile, settings, log, game="Bodycam", review=False)
     assert titles == [""]
+
+
+# Emoji i rubriken: högst två, ritade i färg som en PNG (movie + overlay). Rader utan emoji ritas som förut.
+# Filtren nedan är tagna ur koden före emoji (ombyggnad-fas1 med rubrik-replik), med fontmappen som FONTS.
+_BAR = "[0:v]setsar=1[base];[base]drawbox=x=0:y=216:w=iw:h={h}:color=black:t=fill[hookbar];"
+_LINE = "drawtext=fontfile='FONTS/Montserrat-ExtraBold.ttf':expansion=none:text={text}:x=(w-text_w)/2:y={y}:fontsize=64:"
+_END = "[withhook];[withhook]format=yuv420p[vout];[0:a]loudnorm=I=-14.0:TP=-1.5:LRA=11[aout]"
+_BORDER = ":borderw=5:bordercolor=black@0.9"  # stacked: rubriken syns hela klippet, utan enable
+_LONG = "This boss fight went completely sideways for everyone, ok?"
+OLD_FILTERS = [
+    ("", "Bro really did that",
+     _BAR.format(h=104) + "[hookbar]" + _LINE.format(text="Bro really did that", y=240) + "fontcolor=white" + _END),
+    ("", _LONG,
+     _BAR.format(h=264) + "[hookbar]" + _LINE.format(text="This boss fight went", y=240) + "fontcolor=white[hook0];"
+     "[hook0]" + _LINE.format(text="completely sideways for", y=320) + "fontcolor=white[hook1];"
+     "[hook1]" + _LINE.format(text="everyone\\, ok?", y=400) + "fontcolor=white" + _END),
+    ("stacked", "Bro really did that",
+     "[0:v]setsar=1[base];[base]" + _LINE.format(text="Bro really did that", y=240) + "fontcolor=white" + _BORDER
+     + _END),
+    ("stacked", _LONG,
+     "[0:v]setsar=1[base];[base]" + _LINE.format(text="This boss fight went", y=240) + "fontcolor=white" + _BORDER
+     + "[hook0];[hook0]" + _LINE.format(text="completely sideways for", y=320) + "fontcolor=white" + _BORDER
+     + "[hook1];[hook1]" + _LINE.format(text="everyone\\, ok?", y=400) + "fontcolor=white" + _BORDER + _END),
+    ("zoom", "Bro really did that",
+     "[0:v]setsar=1[base];[base]" + _LINE.format(text="Bro really did that", y=328) + "fontcolor=white" + _END),
+    ("zoom", _LONG,
+     "[0:v]setsar=1[base];[base]" + _LINE.format(text="This boss fight went", y=248) + "fontcolor=white[hook0];"
+     "[hook0]" + _LINE.format(text="completely sideways for…", y=328) + "fontcolor=white" + _END),
+]
+
+
+@pytest.mark.parametrize("case", OLD_FILTERS)
+def test_a_title_without_emoji_gives_the_same_filter_as_before(tmp_path, blizzard, case) -> None:
+    frame, title, old = case
+    folder = tmp_path / "hook"
+    folder.mkdir()
+    for hook_dir in (None, folder):
+        graph = build_filter(blizzard, False, True, None, title, frame=frame, hook_dir=hook_dir)
+        assert graph.replace(str(finish.FONTS), "FONTS") == old
+    assert list(folder.iterdir()) == []  # inga filer utan emoji
+
+
+@pytest.mark.parametrize(
+    "title, clean",
+    [
+        ("Bro 😭 really 💀 did 😂 that", "Bro 😭 really 💀 did that"),
+        ("Facepalm 🤦‍♂️ 👍🏽 😭", "Facepalm 🤦‍♂️ 👍🏽"),  # ZWJ och hudton räknas som en emoji
+        ("Love it ❤️ now", "Love it ❤️ now"),
+        ("Up ↑ and ✓ away", "Up and away"),  # tecken som varken fonterna eller Noto har tas bort som förut
+        ("Top 1️⃣ play", "Top 1 play"),
+        ("WOW 🇸🇪 GO 🔥", "WOW 🇸🇪 GO 🔥"),  # en flagga är två regional indicators men en emoji
+    ],
+)
+def test_the_title_keeps_the_first_two_emoji(title, clean) -> None:
+    assert finish.hook_clean(title) == clean
+
+
+def test_a_flag_counts_as_one_emoji() -> None:
+    from campaign.rubrik import EMOJI, headline_problems
+
+    assert EMOJI.findall("WOW 🇸🇪 GO 🔥") == ["🇸🇪", "🔥"]
+    assert not [p for p in headline_problems("WOW 🇸🇪 GO 🔥 now", "") if "emoji" in p]
+    assert "too many emoji: 3 (at most 2)" in headline_problems("WOW 🇸🇪 GO 🔥 now 😭", "")
+
+
+@pytest.mark.parametrize("title", ["😭💀", " 🔥 😂 ", "👨‍👩‍👧", "😭\x00💀"])
+def test_a_title_of_only_emoji_is_still_empty(title) -> None:
+    assert finish.hook_clean(title) == ""
+
+
+def test_emoji_count_in_the_width(blizzard, tmp_path) -> None:
+    fonts = [finish._style_font(blizzard).name]
+    title = "abcd"
+    while finish._line_px(title + " a", fonts) <= finish.HOOK_LINE_PX - 100:
+        title += " a"  # ryms på en rad med mindre än 100 px kvar, två emoji är bredare
+    assert finish._hook_lines(blizzard, title) == [title]
+    assert finish._hook_lines(blizzard, title + " 😭💀") == [title, "😭💀"]
+    end = top_text_end(blizzard, tmp_path, title)
+    assert top_text_end(blizzard, tmp_path, title + " 😭💀") == end + finish.HOOK_LINE_H
+
+
+def test_a_line_with_emoji_is_a_png_on_top_of_the_frame(blizzard, tmp_path) -> None:
+    (tmp_path / "hook").mkdir()
+    for frame in ("", "stacked", "zoom"):
+        graph = build_filter(blizzard, False, True, None, "Bro really did that 😭💀", frame=frame,
+                             hook_dir=tmp_path / "hook")
+        assert "drawtext" not in graph and "movie=" in graph and "overlay=x=(W-w)/2:" in graph
+    assert [p.name for p in (tmp_path / "hook").iterdir()] == ["hook0.png"]
+
+
+def test_a_line_with_emoji_needs_a_folder(blizzard) -> None:
+    with pytest.raises(ValueError, match="hook_dir"):
+        build_filter(blizzard, False, True, None, "Bro really did that 😭💀")
+
+
+@needs_ffmpeg
+def test_the_emoji_are_drawn_in_colour(tmp_path, blizzard, monkeypatch) -> None:
+    import subprocess
+
+    from PIL import Image
+
+    monkeypatch.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast", "-qp", "0"])
+    src = make_clip(tmp_path / "clip_01.mp4", seconds=2)
+    out = tmp_path / "klara" / "clip_01.mp4"
+    manifest = finish_clip(src, out, blizzard, tmp_path, title="Huge clutch 😭💀😂")
+    assert manifest["hook_text"] == "Huge clutch 😭💀"
+    png = tmp_path / "frame.png"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(out), "-frames:v", "1", str(png)], check=True)
+    bar = Image.open(png).convert("RGB").crop((0, 220, 1080, 316))  # det svarta fältet med rubriken
+    coloured = [p for p in bar.getdata() if max(p) - min(p) > 80]
+    assert len(coloured) > 500  # emojin i färg, inte bara vit text på svart
