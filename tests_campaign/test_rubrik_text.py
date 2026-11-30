@@ -41,9 +41,9 @@ def test_a_headline_of_only_emoji_gives_the_title(headline) -> None:
     assert headline_text({"headline": headline, "title": "No way"}) == "No way"
 
 
-def test_the_headline_is_cleaned_of_emoji_like_the_burned_title() -> None:
-    assert headline_text({"headline": "Big ❤️ play 🔥", "title": "No way"}) == "Big play"
-    assert headline_text({"headline": "", "title": "So ✨ clean"}) == "So clean"
+def test_the_headline_keeps_its_emoji_like_the_burned_title() -> None:
+    assert headline_text({"headline": "Big ❤️ play 🔥", "title": "No way"}) == "Big ❤️ play 🔥"
+    assert headline_text({"headline": "", "title": "So ✨ clean"}) == "So ✨ clean"
     headline = "Big ❤️ play"
     assert headline_text({"headline": headline, "title": "x"}) == finish.hook_clean(headline)
 
