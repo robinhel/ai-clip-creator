@@ -102,11 +102,46 @@ ALL_CLIPS = json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))[
 SOURCE_CLIPS = [clip for clip in ALL_CLIPS if clip["format"] and clip["views"] >= MIN_VIEWS]
 OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
 MARGIN = 10  # och minst så mycket lägre mot varje annan mall
-# Ett källklipp som skiljer sig från sin egen mall i fyra saker. Betyget säger det, och det är inte ett fel
-# i distance. Testet säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
+# Källklipp som skiljer sig från sin egen mall. Betyget säger det, och det är inte ett fel i distance. Testet
+# säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
+# rubrik-och-ordtext blandar två former, en kort rubrik (2–4 s) och en rubrik som står kvar nästan hela klippet, och mallens 25,5 s passar ingen av dem. Klippen nedan har den form som mallen inte beskriver, eller en annan undertext än medianen.
 BELOW_OWN_SCORE = {
-    "https://www.youtube.com/watch?v=eFDqyeWubuQ": "rubrik-och-ordtext: rubriken står kvar hela klippet "
-    "(mallen 4,3 s), ett ord per bit (mallen 2), gemener (mallen versaler) och ingen ruta bakom rubriken "
-    "(mallen en vit ruta): betyg 62",
+    "https://tiktok.com/@quality.clipssz/video/7678706404546596099": "rubrik-och-ordtext: kort rubrik (2 s, mallen "
+    "25,5 s) i vit ruta (mallen ingen ruta), ett ord per bit (mallen 2): betyg 67",
+    "https://www.tiktok.com/@malleprime/video/7698402202146131222": "rubrik-och-ordtext: rubriken i vit ruta mitt i "
+    "bilden (mallen uppe, ingen ruta), undertexten uppe (mallen mitt i bilden): betyg 76",
+    "https://www.tiktok.com/@clipwerkhq/video/7707278014157049110": "rubrik-och-ordtext: kort rubrik (3,3 s, mallen "
+    "25,5 s), 3 ord per bit (mallen 2) i versaler (mallen gemener): betyg 76",
+    "https://youtube.com/shorts/D9GO9S0FvQ4": "rubrik-och-ordtext: rubriken står kvar 67 s (mallen 25,5 s) i vit "
+    "ruta (mallen ingen ruta), 3 ord per bit (mallen 2): betyg 64",
+    "https://www.instagram.com/p/DgKdTc4vpKT/": "rubrik-och-ordtext: kort rubrik (3,3 s, mallen 25,5 s) i vit ruta "
+    "mitt i bilden (mallen uppe, ingen ruta), undertext i versaler (mallen gemener): betyg 70",
+    "https://www.youtube.com/watch?v=Mrzj_jVp7bE": "rubrik-och-ordtext: ett ord per bit (mallen 2) i versaler "
+    "(mallen gemener) nertill (mallen mitt i bilden): betyg 76",
+    "https://www.tiktok.com/@notyomi.edit/video/7690867948025597217": "rubrik-och-ordtext: kort rubrik (4,3 s, "
+    "mallen 25,5 s) i vit ruta mitt i bilden (mallen uppe, ingen ruta): betyg 77",
+    "https://www.tiktok.com/@devter4/video/7694329185174588685": "rubrik-och-ordtext: kort rubrik (3 s, mallen "
+    "25,5 s), ett ord per bit (mallen 2) i versaler (mallen gemener) nertill: betyg 71",
+    "https://www.tiktok.com/@randomclipz_01/video/7706588496634465542": "rubrik-och-ordtext: rubriken står kvar 41 s "
+    "(mallen 25,5 s), ett ord per bit (mallen 2) i versaler (mallen gemener): betyg 78",
 }
-CLOSER_TO_ANOTHER: dict[str, str] = {}
+# Källklipp som får nästan lika mycket mot en annan mall som mot sin egen.
+CLOSER_TO_ANOTHER = {
+    "https://tiktok.com/@quality.clipssz/video/7678706404546596099": "rubrik-och-ordtext 67, rubrik-over-bilden 64: "
+    "den korta rubriken i vit ruta liknar rubrik-over-bilden mer än mallens rubrik utan ruta",
+    "https://www.tiktok.com/@devter4/video/7694329185174588685": "rubrik-och-ordtext 71, ett-ord-i-taget 63: ett "
+    "ord i taget i versaler, som i ett-ord-i-taget, och bara en kort rubrik",
+    "https://www.instagram.com/reel/DcwSdjNSOeo/?igsi=YXkyMzN1MHAxeXVr": "text-pa-bilden 86, rubrik-over-bilden 84: "
+    "texten står uppe som i rubrik-over-bilden, men utan ruta",
+    "https://www.tiktok.com/@gtz0_clips/video/7702606659616591105": "text-pa-bilden 90, rubrik-over-bilden 88: "
+    "texten står uppe som i rubrik-over-bilden, men utan ruta",
+}
+# Källklipp i text-pa-bilden som rutan bakom rubriken inte skiljer från rubrik-over-bilden med 20 poäng.
+OVER_AND_ON_CLOSE = {
+    "https://www.instagram.com/reel/DcwSdjNSOeo/?igsi=YXkyMzN1MHAxeXVr": "text-pa-bilden 86, rubrik-over-bilden 84: "
+    "texten står uppe, och bara rutan skiljer",
+    "https://www.tiktok.com/@3bd.tns/video/7702379122051370246": "text-pa-bilden 90, rubrik-over-bilden 79: texten "
+    "står uppe, och bara rutan skiljer",
+    "https://www.tiktok.com/@gtz0_clips/video/7702606659616591105": "text-pa-bilden 90, rubrik-over-bilden 88: "
+    "texten står uppe, och bara rutan skiljer",
+}

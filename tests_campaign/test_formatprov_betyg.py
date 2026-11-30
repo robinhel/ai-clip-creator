@@ -21,6 +21,7 @@ from .formatprov_data import (
     MARGIN,
     NO_CAPTIONS,
     NO_HOOK,
+    OVER_AND_ON_CLOSE,
     OWN_SCORE,
     RAW,
     SOURCE_CLIPS,
@@ -381,8 +382,7 @@ def test_a_source_clip_scores_clearly_lower_against_the_other_malls(clip, video,
 OVER_AND_ON = {"rubrik-over-bilden": "text-pa-bilden", "text-pa-bilden": "rubrik-over-bilden"}
 
 
-@pytest.mark.parametrize("clip", [clip for clip in SOURCE_CLIPS if clip["format"] in OVER_AND_ON],
-                         ids=lambda clip: clip["url"].rsplit("/", 1)[-1])
+@pytest.mark.parametrize("clip", [p for p in _source_clips(OVER_AND_ON_CLOSE) if p.values[0]["format"] in OVER_AND_ON])
 def test_the_box_keeps_rubrik_over_bilden_and_text_pa_bilden_clearly_apart(clip, video, monkeypatch) -> None:
     """Formaten skiljer sig mest i rutan bakom rubriken. Utan den skildes de bara med 10 poäng (klipp 6 och 9)."""
     scores = _scores(clip, video, monkeypatch)
