@@ -704,6 +704,30 @@ def test_make_finish_skips_a_broken_raw_clip_and_makes_the_next(settings: Settin
     assert [clip["file"] for clip in log.list()] == [str(good.parent / "klara" / good.name)]
 
 
+@pytest.fixture(scope="module")
+def minute(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Ett liggande råklipp på 60 s, som ett långt moment ur efterlikna."""
+    return _raw(tmp_path_factory.mktemp("raw") / "minute.mp4", "color=c=black:s=640x360:r=30", seconds=60)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("name", ["ett-ord-i-taget", "text-pa-bilden"])
+def test_without_candidates_the_payoff_is_the_middle_of_the_model(settings: Settings, minute: Path,
+                                                                   name: str) -> None:
+    """Utan candidates.json och utan Claudes hook är payoffen förebildens mitt (valets kandidat), så att ett för
+    långt klipp kortas runt mitten och inte bara behåller början."""
+    profile = _timmy(settings)
+    raw = settings.out_dir / "123" / SUBDIR / "clip_01_long.mp4"
+    raw.parent.mkdir(parents=True)
+    shutil.copy(minute, raw)
+    save_picks([_pick(100.0, "A long moment", seconds=60.0)], raw.parent / "picks.json")  # kandidaten vid 130 s
+    log = ClipLog(settings.data_dir / "klipp.db")
+
+    result, = formatjobb.make_finish(load(name), formatjobb.Run("123", profile, settings, log))(SUBDIR)
+
+    assert result["payoff_s"] == pytest.approx(30.0)  # mitten, räknat från råklippets start
+
+
 def test_the_payoff_is_the_best_candidate_inside_the_clip(tmp_path: Path) -> None:
     path = tmp_path / "candidates.json"
     save_candidates([CandidateMoment(105.0, 50.0, ["chat"], []), CandidateMoment(108.0, 90.0, ["clip"], []),
