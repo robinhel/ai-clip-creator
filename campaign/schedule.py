@@ -68,6 +68,9 @@ def _iso(moment: datetime) -> str:
 # instagram: bara knappen (instagram_api.py) och spärrarna för konton. Schemat tar inte Instagram ännu.
 NAMES = {"youtube": ("youtube_shorts", "YouTube"), "tiktok": ("tiktok", "TikTok"),
          "instagram": ("instagram_reels", "Instagram")}
+# Fälten med kontots namn per plattform, det Robin helst läser först.
+NAME_KEYS = {"youtube": ("title", "handle"), "tiktok": ("username", "display_name"),
+             "instagram": ("username", "name")}
 
 
 def clip_file(settings: Settings, clip: dict, platform: str,
@@ -365,27 +368,18 @@ class Schedule:
         """Kontots namn för Robin: användarnamn eller kanalnamn, annars id."""
         if account is None:
             return "an account without a name"
-        if platform == "youtube":
-            info = YouTube(self.settings).accounts().get(account) or {}
-            return info.get("title") or info.get("handle") or account
-        if platform == "instagram":
-            info = Instagram(self.settings).accounts().get(account) or {}
-            return info.get("username") or info.get("name") or account
-        info = TikTok(self.settings).accounts().get(account) or {}
-        return info.get("username") or info.get("display_name") or account
+        return next(iter(self._account_names(platform, account)), account)
+
+    def _account_names(self, platform: str, account: str) -> list[str]:
+        """Kontots namn hos plattformen, det Robin helst läser först. Tomt för ett konto som inte är kopplat."""
+        sources = {"youtube": YouTube, "instagram": Instagram}
+        info = sources.get(platform, TikTok)(self.settings).accounts().get(account) or {}
+        return [str(info[key]) for key in NAME_KEYS.get(platform, NAME_KEYS["tiktok"]) if info.get(key)]
 
     def _names(self, platform: str, account: str) -> set[str]:
         """Kontots id och namn, så att profilen kan nämna det med användarnamn eller handle."""
-        if platform == "youtube":
-            info = YouTube(self.settings).accounts().get(account) or {}
-            names = (account, info.get("handle"), info.get("title"))
-        elif platform == "instagram":
-            info = Instagram(self.settings).accounts().get(account) or {}
-            names = (account, info.get("username"), info.get("name"))
-        else:
-            info = TikTok(self.settings).accounts().get(account) or {}
-            names = (account, info.get("username"), info.get("display_name"))
-        return {str(n).lstrip("@").lower() for n in names if n}
+        names = (account, *self._account_names(platform, account))
+        return {name.lstrip("@").lower() for name in names}
 
     def _post_times(self, platform: str, account: str | None, start: str, end: str,
                     skip: int | None = None) -> list[str]:
