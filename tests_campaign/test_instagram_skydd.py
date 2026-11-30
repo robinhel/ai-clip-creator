@@ -444,3 +444,88 @@ def test_the_schedule_does_not_take_instagram(settings, fake) -> None:
     with pytest.raises(ScheduleError, match="Only YouTube and TikTok"):
         Schedule(settings).add(clip_id, "instagram", datetime.now(UTC) + timedelta(hours=1), IG, {})
     assert fake.requests == []
+
+
+# ---------- fynden från omgranskningen ----------
+
+
+@pytest.mark.parametrize("left", ["nekad", "renderad"])
+def test_a_clip_that_left_approved_is_not_posted_when_robin_approves_it_again(client, settings, fake, left) -> None:
+    """Robin nekar eller ändrar klippet efter klicket och godkänner det igen medan Instagram arbetar.
+    Det gamla ja:et gäller inte längre: den gamla filen postas inte."""
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    log.update(clip_id, status=left)
+    log.update(clip_id, status="godkand")
+
+    instagram.Instagram(settings).follow()
+
+    answer = _latest(client, clip_id)
+    assert answer["status"] == "failed" and "changed or rejected" in answer["error"]
+    assert fake.calls("status") == [] and fake.calls("publish") == []  # raden följs inte ens
+    assert _send(client, clip_id).status_code == 202  # ett nytt klick skickar den nya filen
+    assert fake.containers == 2
+
+
+def test_a_publish_that_is_on_its_way_is_not_marked_as_cancelled(client, settings, fake) -> None:
+    """Publiceringen har redan gått iväg när Robin nekar klippet: raden får inte säga Nothing was posted."""
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.lost = {"publish"}
+    _latest(client, clip_id)
+
+    ClipLog(settings.data_dir / "klipp.db").update(clip_id, status="nekad")
+
+    (row,) = instagram.Instagram(settings)._rows("clip_id = ?", clip_id)
+    assert (row["status"], row["error"]) == ("publishing", None)
+
+
+def test_a_post_whose_link_could_not_be_read_is_never_marked_as_failed(client, settings, fake, monkeypatch) -> None:
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.lost = {"permalink"}  # klippet är publicerat (media_id finns), men länken kom aldrig
+    assert _latest(client, clip_id)["status"] == "processing"
+
+    fake.lost, fake.statuses = set(), ["ERROR"]  # vad Instagram än säger om containern efteråt
+    _later(monkeypatch, 1.1)
+    answer = _latest(client, clip_id)
+
+    assert (answer["status"], answer["permalink"]) == ("published", LINK)
+    assert len(fake.calls("publish")) == 1 and len(_posts(settings, clip_id)) == 1
+
+
+def test_a_post_without_a_verdict_counts_against_the_accounts_day(client, settings, fake, monkeypatch) -> None:
+    """Efter en timme utan besked kan klippet ligga uppe. Det räknas därför som ett inlägg på kontot."""
+    from campaign.schedule import Schedule
+
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.lost = {"publish"}
+    _latest(client, clip_id)
+    _later(monkeypatch, 61)
+    assert _latest(client, clip_id)["status"] == "failed"
+
+    start = (datetime.now(UTC) - timedelta(hours=1)).isoformat(timespec="seconds")
+    end = (datetime.now(UTC) + timedelta(hours=1)).isoformat(timespec="seconds")
+    assert len(Schedule(settings)._post_times("instagram", IG, start, end)) == 1
+
+
+def test_a_call_that_never_reached_instagram_gives_up_when_the_window_has_passed(client, settings, fake,
+                                                                                 monkeypatch) -> None:
+    _connect(settings)
+    clip_id = _clip(settings)
+    _send(client, clip_id)
+    fake.down = {"publish"}
+    _latest(client, clip_id)
+    fake.down = set()
+    _later(monkeypatch, 11)
+
+    answer = _latest(client, clip_id)
+
+    assert answer["status"] == "failed" and "Nothing was posted" in answer["error"]  # säkert: inget gick iväg
+    assert len(fake.calls("publish")) == 1 and _posts(settings, clip_id) == []
