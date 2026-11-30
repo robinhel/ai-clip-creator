@@ -232,6 +232,18 @@ def test_a_twitch_clip_without_sound_is_still_refused_after_edit(setup, settings
 # ---------- 5. rubrik och caption ----------
 
 
+@pytest.mark.parametrize("body", [
+    {"title": "bullshit call"}, {"headline": "what the f*ck"}, {"title": "No way", "headline": "F*CK this"},
+])
+def test_a_swear_word_in_the_title_or_headline_is_refused_and_changes_nothing(setup, settings, body) -> None:
+    client, log, clip_id = setup
+    _, done, _ = _paths(settings)
+    before = (log.get(clip_id), done.read_bytes())
+    response = client.post(f"/campaign/clips/{clip_id}/edit", json=body)
+    assert response.status_code == 400 and "swear word" in response.json()["detail"], response.text
+    assert (log.get(clip_id), done.read_bytes()) == before
+
+
 def test_new_title_builds_a_new_caption_from_the_template(setup, settings) -> None:
     client, log, clip_id = setup
     _, done, _ = _paths(settings)

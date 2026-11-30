@@ -53,6 +53,24 @@ def test_the_placeholder_and_no_title_give_no_headline() -> None:
     assert headline_text({}) == ""
 
 
+def test_a_title_with_a_swear_word_gives_no_headline() -> None:
+    assert headline_text({"headline": "", "title": "okay, fuck it, back"}) == ""
+    assert headline_text({"headline": "f*ck this", "title": "bullshit call"}) == ""
+
+
+def test_a_headline_with_a_swear_word_gives_the_title() -> None:
+    assert headline_text({"headline": "what the f*ck", "title": "Being stalked by the lobby"}) == (
+        "Being stalked by the lobby"
+    )
+
+
+def test_a_clean_headline_is_unchanged_by_the_swear_check() -> None:
+    assert headline_text({"headline": "He really jumped that gap", "title": "No way"}) == (
+        "He really jumped that gap"
+    )
+    assert headline_text({"headline": "", "title": "Moment 0:01:40"}) == ""
+
+
 def test_load_picks_reads_the_headline_from_picks_json(tmp_path) -> None:
     pick = ClipPick(
         True, 100.0, 110.0, title="WoW Forever", headline="Humans pick up the hunter's bow"

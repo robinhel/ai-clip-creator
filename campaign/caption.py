@@ -6,6 +6,7 @@ import re
 
 from .finish import hook_clean
 from .profile import Profile
+from .rubrik import SWEAR
 
 # Snabblägets rubrik (clipsmith selector._signal_picks). Robin skriver en egen innan klippet postas.
 PLACEHOLDER = re.compile(r"\bMoment \d+:\d{2}:\d{2}\b")
@@ -17,9 +18,11 @@ PROBLEM_STARTS = ("Caption ", "Captionen ")
 def headline_text(pick: dict) -> str:
     """Texten överst i bilden: Claudes headline, annars titeln. Rensad som i bilden (finish.hook_clean), så en
     headline med bara blanksteg, styrtecken eller emoji ger titeln. Snabblägets platshållare "Moment h:mm:ss"
-    och en pick utan titel ger ingen text. Filnamnsreserven skickas inte hit, så den blir ingen text heller."""
+    och en pick utan titel ger ingen text. Filnamnsreserven skickas inte hit, så den blir ingen text heller.
+    En text med svordom (rubrik.SWEAR, även maskerad som f*ck) hoppas över: en headline med svordom ger titeln,
+    och har titeln också svordom blir det ingen text."""
     texts = [hook_clean(str(pick.get(key) or "")) for key in ("headline", "title")]
-    text = next(filter(None, texts), "")
+    text = next((t for t in texts if t and not SWEAR.search(t)), "")
     return "" if PLACEHOLDER.search(text) else text
 
 
