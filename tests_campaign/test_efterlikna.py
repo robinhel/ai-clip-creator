@@ -83,8 +83,8 @@ def run(settings, brain, log, skip: int | None = None, **kwargs):
 def test_start_and_end_move_and_the_length_stays_within_min_and_max() -> None:
     own = efterlikna.own_span
     assert own([(100.0, 102.0)], 7, 60, 1000.0) == [(99.5, 106.5)]  # 3,5 s är för kort: slutet förlängs
-    # 102 s är för långt: mitten tas bort, de första och sista 30 s blir kvar
-    assert own([(100.0, 200.0)], 7, 60, 1000.0) == [(99.5, 129.5), (171.5, 201.5)]
+    # 102 s är för långt: mitten tas bort, de första och sista 29,7 s blir kvar (marginal till max)
+    assert own([(100.0, 200.0)], 7, 60, 1000.0) == [(99.5, 129.2), (171.8, 201.5)]
     assert own([(0.2, 3.0)], 7, 60, 1000.0) == [(0.0, 7.0)]  # klämt till 0
     assert own([(995.0, 999.0)], 7, 60, 1000.0) == [(993.0, 1000.0)]  # och till VOD:ens längd
 
@@ -94,9 +94,9 @@ def test_the_gap_between_the_model_clips_pieces_goes_and_a_short_clip_gets_a_lon
 
 
 def test_a_too_long_clip_loses_its_middle_and_keeps_the_question_and_the_answer() -> None:
-    """Bitar 100–110 och 140–160 blir 99,5–110 och 140–161,5, alltså 32 s. Max 25: de första och sista 12,5 s."""
+    """Bitar 100–110 och 140–160 blir 99,5–110 och 140–161,5, alltså 32 s. Max 25: de första och sista 12,2 s (marginal till max)."""
     assert efterlikna.own_span([(100.0, 110.0), (140.0, 160.0)], 7, 25, 1000.0) == [
-        (99.5, 110.0), (140.0, 142.0), (149.0, 161.5)]
+        (99.5, 110.0), (140.0, 141.7), (149.3, 161.5)]
 
 
 def test_many_pieces_with_odd_times_stay_under_max_after_rounding() -> None:
@@ -111,7 +111,7 @@ def test_many_pieces_with_odd_times_stay_under_max_after_rounding() -> None:
 def test_the_radio_clip_102_keeps_both_pieces_or_loses_its_middle() -> None:
     pieces = [(5276.0, 5310.0), (5319.0, 5346.0)]
     assert efterlikna.own_span(pieces, 7, 75, 9000.0) == [(5275.5, 5310.0), (5319.0, 5347.5)]
-    assert efterlikna.own_span(pieces, 7, 45, 9000.0) == [(5275.5, 5298.0), (5325.0, 5347.5)]
+    assert efterlikna.own_span(pieces, 7, 45, 9000.0) == [(5275.5, 5297.7), (5325.3, 5347.5)]
 
 
 def test_the_pieces_are_read_in_time_order_and_an_old_facit_is_one_span(settings, vod) -> None:

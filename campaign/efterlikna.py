@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 BEFORE_S = 0.5  # egen start så här mycket före förebildens: hooken är det viktigaste
 AFTER_S = 1.5  # eget slut så här mycket efter förebildens
+MARGIN_S = 0.5  # när mitten kapas: så här mycket under max_s, för avrundningen av bitarna
 MAX_CLIPS = 5  # förval för --max
 SUBDIR = "efterlikna"  # råklippen hamnar i out/<VOD>/efterlikna/<tid>/
 
@@ -119,7 +120,9 @@ def own_span(pieces: list[tuple[float, float]], min_s: float, max_s: float,
         merged[-1][1] = min(vod_s, merged[-1][1] + min_s - total)
         merged[0][0] = max(0.0, merged[0][0] - (min_s - sum(b - a for a, b in merged)))
     elif total > max_s:  # för långt: ta bort mitten, behåll början och slutet
-        head = int(max_s * 5 + 1e-6) / 10  # halva max_s, nedrundat till tiondelar: aldrig över max_s
+        # halva max_s minus MARGIN_S, nedrundat till tiondelar: avrundningen av varje bit till tiondelar och
+        # sedan till hela bildrutor kan lägga till några tiondelar, och klippet får aldrig gå över max_s
+        head = int((max_s - MARGIN_S) * 5 + 1e-6) / 10
         kept, at = [], 0.0
         for a, b in merged:  # at: var biten börjar i klippet, med mellanrummen borta
             for lo, hi in ((0.0, head), (total - head, total)):
