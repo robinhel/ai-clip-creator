@@ -13,9 +13,11 @@ const date = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Stockholm", da
 export const instagramName = (a: Pick<InstagramAccount, "username" | "name">) =>
   a.username ? `@${a.username}` : (a.name ?? "Instagram account");
 
+/** Kontot är kopplat och inloggningen gäller. */
+export const loggedIn = (a: Pick<InstagramAccount, "connected" | "needs_login">) => a.connected && !a.needs_login;
+
 /** Kontona som går att posta på: kopplade och med giltig inloggning. */
-export const usableAccounts = (status: InstagramStatus | null) =>
-  status?.accounts.filter((a) => a.connected && !a.needs_login) ?? [];
+export const usableAccounts = (status: InstagramStatus | null) => status?.accounts.filter(loggedIn) ?? [];
 
 /** Uppladdningen är på väg: servern väntar på Instagram och publicerar sedan själv. */
 export const instagramBusy = (upload: Pick<InstagramUpload, "status"> | null) =>

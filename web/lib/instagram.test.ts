@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CAPTION_MAX, captionLength, captionReason, instagramBusy, instagramName, instagramUploadText, limitText, loginExpiry, usableAccounts } from "./instagram";
+import { CAPTION_MAX, captionLength, captionReason, instagramBusy, instagramName, instagramUploadText, limitText, loggedIn, loginExpiry, usableAccounts } from "./instagram";
 import type { InstagramAccount } from "./types";
 
 const account = (over: Partial<InstagramAccount> = {}): InstagramAccount => ({
@@ -22,8 +22,8 @@ describe("instagramUploadText", () => {
   });
 
   it("visar serverns feltext som den är", () => {
-    expect(instagramUploadText({ status: "failed", error: "The video was not ready within 10 minutes. Nothing was posted." })).toBe(
-      "Failed: The video was not ready within 10 minutes. Nothing was posted."
+    expect(instagramUploadText({ status: "failed", error: "Instagram did not finish the video in time. Nothing was posted. Try again." })).toBe(
+      "Failed: Instagram did not finish the video in time. Nothing was posted. Try again."
     );
     expect(instagramUploadText({ status: "failed", error: null })).toBe("Failed: unknown error");
   });
@@ -52,6 +52,8 @@ describe("usableAccounts", () => {
     const accounts = [account(), account({ ig_user_id: "2", needs_login: true }), account({ ig_user_id: "3", connected: false })];
     expect(usableAccounts({ configured: true, redirect_uri: "", accounts }).map((a) => a.ig_user_id)).toEqual(["1"]);
     expect(usableAccounts(null)).toEqual([]);
+    expect(loggedIn(account())).toBe(true);
+    expect(loggedIn(account({ needs_login: true }))).toBe(false);
   });
 });
 
