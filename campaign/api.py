@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import editor, estimate, link, pipeline, preferences, runinfo, streams, vodfiles
+from . import editor, estimate, link, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
@@ -712,6 +712,8 @@ def _public(clip: dict, settings: Settings) -> dict:
     out["content_rewards_url"], out["platforms"], out["audience_countries"] = None, list(PLATFORMS), None
     log = _log(settings)
     out["length_s"] = clip_length(log, clip)
+    # Meningen om viralpoängen. Saknas den räknas den ur delpoängen, så att äldre klipp också får en.
+    out["score_why"] = clip.get("score_why") or viralpoang.why({**clip, "length_s": out["length_s"]}) or None
     try:
         profile = load_profile(clip["profile"], settings.profiles_dir)
         out["engagement_min"] = profile.engagement_min(clip["views"] or 0)
