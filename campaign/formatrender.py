@@ -368,8 +368,7 @@ def blocked(mall: Mall, profile: Profile) -> str | None:
 def hook_style(mall: Mall, profile: Profile) -> str:
     """Rubrikens stil: sans eller serif. En kampanj med serif i sin YAML (on_screen_text.hook_style) går före
     mallen. sans gör det inte: kampanjformuläret sparar sans som standard, så sans i YAML är inget val."""
-    chosen = (profile.raw.get("on_screen_text") or {}).get("hook_style")
-    return "serif" if chosen == "serif" else mall.hook["style"]
+    return "serif" if profile.hook_style == "serif" else mall.hook["style"]
 
 
 def hook_text(mall: Mall, profile: Profile, headline: str) -> str:

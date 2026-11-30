@@ -158,7 +158,7 @@ def _mall(name: str):
     from . import formatmall
 
     try:
-        return formatmall.load(name)
+        return formatmall.load(name, formatmall.REPO)
     except ValueError:
         # filernas namn, utan att läsa mallarna: en annan trasig mall ska inte ge 500 här
         names = ", ".join(formatmall.names(formatmall.REPO)) or "none"
