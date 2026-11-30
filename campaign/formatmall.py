@@ -18,6 +18,7 @@ import math
 import re
 import statistics
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
@@ -45,8 +46,8 @@ NO_ZOOM = {"on_payoff": False, "scale": 1.0}
 SOURCE_KEYS = ("url", "views", "views_per_day", "outlier", "campaign")
 
 PARTS = {
-    "hook": ("seconds", "position", "max_words", "style"),
-    "captions": ("words_per_chunk", "position", "caps", "size_px"),
+    "hook": ("seconds", "position", "max_words", "style", "box"),
+    "captions": ("words_per_chunk", "position", "caps", "size_px", "highlight"),
     "zoom": ("on_payoff", "scale"),
 }
 CHOICES = {
@@ -74,6 +75,8 @@ class Mall:
 
 
 FIELDS = tuple(f.name for f in fields(Mall))
+PART_KEYS = tuple(f"{part}.{key}" for part, keys in PARTS.items() for key in keys)
+REQUIRED = (*FIELDS, *(key for key in PART_KEYS if key not in FLAGS))  # FLAGS är false när de saknas
 
 
 # ---------------------------------------------------------------- läsa och spara
@@ -92,61 +95,48 @@ def _get(data: object, key: str):
     return data
 
 
-def _missing(data: dict) -> str | None:
-    wanted = [*FIELDS, *(f"{part}.{key}" for part, keys in PARTS.items() for key in keys)]
-    gone = [key for key in wanted if _get(data, key) is MISSING]
-    return f"fältet {gone[0]} saknas" if gone else None
-
-
-def _wrong_choice(data: dict) -> str | None:
-    wrong = [key for key, allowed in CHOICES.items() if _get(data, key) not in allowed]
-    if not wrong:
-        return None
-    key = wrong[0]
-    return f"{key} ska vara {', '.join(CHOICES[key])}, inte {_get(data, key)!r}"
-
-
-def _wrong_flag(data: dict) -> str | None:
-    wrong = [key for key in FLAGS if not isinstance(_get(data, key), bool) and _get(data, key) is not MISSING]
-    return f"{wrong[0]} ska vara true eller false, inte {_get(data, wrong[0])!r}" if wrong else None
-
-
 def _number(value: object) -> bool:
     """Ett tal i YAML. true och false är inga tal, fast Python räknar bool som int."""
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
-def _not_number(data: dict) -> str | None:
-    wrong = [key for key in NUMBERS if not _number(_get(data, key))]
-    return f"{wrong[0]} ska vara ett tal, inte {_get(data, wrong[0])!r}" if wrong else None
+def _span(value: object) -> bool:
+    """[kortast, längst]: två tal, det första inte större än det andra."""
+    return isinstance(value, list) and len(value) == 2 and all(map(_number, value)) and value[0] <= value[1]
+
+
+def _one_of(allowed: tuple) -> Callable[[object], bool]:
+    return lambda value: value in allowed
+
+
+# (fält, godkänt värde, fel) i den ordning de kontrolleras. Felet får fältet (key) och värdet (value).
+RULES = (
+    *((key, lambda value: value is not MISSING, "fältet {key} saknas") for key in REQUIRED),
+    *((key, _one_of(allowed), f"{{key}} ska vara {', '.join(allowed)}, inte {{value!r}}")
+      for key, allowed in CHOICES.items()),
+    *((key, lambda value: value is MISSING or isinstance(value, bool),
+       "{key} ska vara true eller false, inte {value!r}") for key in FLAGS),
+    *((key, _number, "{key} ska vara ett tal, inte {value!r}") for key in NUMBERS),
+    ("length_s", _span, "length_s ska vara [kortast, längst] i sekunder, inte {value!r}"),
+)
 
 
 def _with_flags(data: dict) -> dict:
     """Mallens data med delarnas fält i kontraktets ordning. hook.box och captions.highlight är false när de
     saknas."""
-    filled = dict(data)
-    for part, keys in PARTS.items():
-        flags = [flag.split(".")[1] for flag in FLAGS if flag.startswith(f"{part}.")]
-        filled[part] = {key: data[part].get(key, False) for key in (*keys, *flags)}
-    return filled
+    return {**data, **{part: {key: data[part].get(key, False) for key in keys} for part, keys in PARTS.items()}}
 
 
 def _problem(data: object, name: str) -> str | None:
     """Det första felet i mallens data, eller None."""
     if not isinstance(data, dict):
         return "filen är inte en mall"
-    problem = _missing(data) or _wrong_choice(data) or _wrong_flag(data) or _not_number(data)
-    if problem:
-        return problem
+    for key, ok, problem in RULES:
+        value = _get(data, key)
+        if not ok(value):
+            return problem.format(key=key, value=value)
     if data["name"] != name:
         return f"name ska vara {name}, som filen heter, inte {data['name']!r}"
-    return _length_problem(data["length_s"])
-
-
-def _length_problem(length: object) -> str | None:
-    numbers = isinstance(length, list) and len(length) == 2 and all(isinstance(v, (int, float)) for v in length)
-    if not numbers or length[0] > length[1]:
-        return f"length_s ska vara [kortast, längst] i sekunder, inte {length!r}"
     return None
 
 
