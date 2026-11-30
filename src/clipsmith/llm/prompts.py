@@ -87,15 +87,16 @@ Skip: dead air, filler, anything needing prior context.\
 # is .format()-ed.
 HEADLINE_RULES = """\
 - 3 to 7 words and at most 40 characters, so it fits in the picture.
-- Make the viewer feel something at once, a high-arousal feeling: a laugh, shock, cringe, awe or "she is right/wrong". Calm description makes nobody stop.
-- Write it as a short viewer's comment, like a comment under the clip or a text to a friend, in sentence case or lowercase, never a title-case label.
-- Angles for the comment: ironic understatement ("bit of traffic today" over a huge queue), a reaction ("the lobby is literally stalking her"), "POV: ...", a question the clip answers, what is at stake, or a tip the clip shows. A clip without a reaction, such as a trailer, needs what is at stake or the tip.
-- A line spoken in the clip may be used only word for word, at most 6 words, and without quotation marks. Never put the headline in quotation marks.
-- Open a gap that the clip closes: set up the payoff, never give it away (bad: "...it was a car the whole time").
-- Every literal claim must be seen or said inside the clip itself, between its start and its end, not before or after. Irony is allowed only when the clip clearly shows the opposite. No invented facts, numbers or names.
-- The game's name may be used when it fits naturally in the comment, but it is never needed. Name the streamer only when the joke needs it.
+- Main form: pick the strongest line spoken in the clip and write it short, best with a reaction of 1 to 3 words. Examples: "trust me, the brakes work 💀", "I know a shortcut, no way".
+- The line must be found in what is said in the clip, between its start and its end: word for word, or clearly reworded with the same meaning. Shorten it, but never change what it says.
+- The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
+- Pick the line that makes a stranger feel something at once: a laugh, shock, cringe or awe. Set up the payoff, never give it away (bad: "...it was a car the whole time").
+- Do not interpret the picture. Never claim an intent, a feeling or a fact that is not said in the clip. A feeling given to the streamer, such as panic, counts as a claim. No invented facts, numbers or names.
+- If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip title and reason; describe nothing you cannot read.
+- No swear words unless the campaign's rules allow them.
+- Write it like a comment under the clip, in sentence case or lowercase, never a title-case label. Never put the headline in quotation marks.
+- The game's name may be used when it fits naturally, but it is never needed. Name the streamer only when the joke needs it.
 - No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". At most 2 emoji, at the end. No hashtags.
-- Do not just describe the picture; add a reaction, an opinion or a question.
 """
 
 # selection_mode "v2": four part grades instead of one score, plus the payoff. Own text, nothing copied.

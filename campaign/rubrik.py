@@ -53,7 +53,10 @@ WRITE_SYSTEM = (
 SCORE_SYSTEM = (
     "You rate the headline of a short vertical clip, each from 0 to 10. stop: would a stranger scrolling "
     "past stop for it? gap: does it open a question that the clip then closes? truth: is every claim in it "
-    "seen or said in the clip text? A claim that is not in the text gives a low truth."
+    "said in the clip text? You see only the text, not the picture, so a claim, an intent or a feeling that "
+    "is not in the text gives a low truth. A line from the text, word for word or reworded with the same "
+    "meaning, is true. A short reaction to it that is the viewer's own, such as lol, no way or 💀, is not a "
+    "claim and does not lower truth. A feeling given to the streamer, such as panic, is a claim."
 )
 
 
@@ -81,7 +84,7 @@ def headline_problems(headline: str, clip_text: str, avoid: Iterable[str] = ()) 
     - hashtag (#) och fler än MAX_EMOJI emoji.
 
     Den kan inte avgöra om ett påstående utan citattecken är sant, eller om en replik utan citattecken sägs i
-    klippet. Regeln i HEADLINE_RULES att en replik är högst 6 ord kontrolleras inte heller.
+    klippet (ordagrant eller omskriven med samma betydelse). Det bedömer domaren i --live med truth.
     """
     problems = []
     words = len([w for w in EMOJI.sub(" ", headline).split() if re.search(r"\w", w)])
@@ -147,10 +150,21 @@ def _mean(scores: list[dict]) -> str:
     return "  ".join(f"{key} {sum(s[key] for s in scores) / len(scores):.1f}" for key in SCORES)
 
 
+def _truth_verdict(groups: dict[str, list[dict]]) -> str:
+    """Sista raden i --live: truth ok när medel-truth för både new och claude är minst lika högt som för old."""
+    truth = {
+        group: sum(s["truth"] for s in scores) / len(scores) for group, scores in groups.items()
+    }
+    return (
+        "truth ok" if min(truth["new"], truth["claude"]) >= truth["old"] else "truth lower than old"
+    )
+
+
 def live_report(data: dict, brain: Brain, model: str, language: str = "en") -> Iterator[str]:
     """Claude skriver en ny rubrik per klipp, och varje rubrik betygsätts. Raderna kommer en i taget.
 
-    Vid BudgetExceeded kommer medelvärdena för det som hunnit räknas, och sedan kastas felet vidare.
+    Sist kommer medelvärdena och raden "truth ok" eller "truth lower than old". Vid BudgetExceeded kommer
+    bara medelvärdena för det som hunnit räknas, utan truth-raden, och sedan kastas felet vidare.
     """
     avoid = data.get("avoid", [])
     system = WRITE_SYSTEM.format(
@@ -196,6 +210,8 @@ def live_report(data: dict, brain: Brain, model: str, language: str = "en") -> I
         yield f"  {group:6} {_mean(scores)}"
     if stop is not None:
         raise stop
+    if all(groups.values()):  # en facit utan klipp har inga betyg att jämföra
+        yield _truth_verdict(groups)
 
 
 def main(argv: list[str] | None = None) -> int:

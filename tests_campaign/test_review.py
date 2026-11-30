@@ -47,9 +47,19 @@ def test_prompt_tells_the_stacked_layout(settings, monkeypatch, tmp_path) -> Non
     assert set(call["schema"]["required"]) >= {"facecam_visible", "text_visible", "face_covered", "notes"}
 
 
+def test_in_stacked_the_campaigns_headline_on_top_is_not_text_over_the_face(
+    settings, monkeypatch, tmp_path
+) -> None:
+    # I stacked syns rubriken hela klippet ovanpå kameran (Robin 30/11), så den finns i alla fyra bildrutorna.
+    call, text = _ask(settings, monkeypatch, tmp_path, 0.4)
+    assert "headline" in text and "is not text over the face" in text
+    assert "hides the streamer's eyes or mouth" in text  # text som verkligen täcker ansiktet räknas fortfarande
+    assert "cover the streamer's face" in call["schema"]["properties"]["face_covered"]["description"]
+
+
 def test_prompt_without_a_stacked_layout_has_no_panels(settings, monkeypatch, tmp_path) -> None:
     _, text = _ask(settings, monkeypatch, tmp_path, None)
-    assert "top 40%" not in text
+    assert "top 40%" not in text and "headline" not in text
 
 
 def test_split_ratio_comes_from_the_campaigns_stacked_config(settings) -> None:

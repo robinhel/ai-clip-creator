@@ -183,3 +183,101 @@ def test_a_budget_stop_prints_what_was_counted_before_the_message(
 def test_there_is_no_profile_option() -> None:
     with pytest.raises(SystemExit):
         rubrik.main([str(FACIT), "--profile", "skiimasktimmy"])
+
+
+CLAUDE_HEADLINE = "she forgot her own car"
+
+
+class _Judge(FakeClient):
+    """Låtsas-domare: de gamla rubrikerna får truth old, de nya i facit truth new och Claudes rubrik truth claude."""
+
+    def __init__(self, old: int, new: int, claude: int):
+        super().__init__({})
+        olds = {clip["old"] for clip in json.loads(FACIT.read_text(encoding="utf-8"))["clips"]}
+        create = self.messages.create
+
+        def judge(**kwargs):
+            content = str(kwargs["messages"])
+            if "Headline:" not in content:
+                self.messages.answer = {"headline": CLAUDE_HEADLINE}
+            else:
+                if f"Headline: {CLAUDE_HEADLINE}" in content:
+                    truth = claude
+                elif any(f"Headline: {headline}" in content for headline in olds):
+                    truth = old
+                else:
+                    truth = new
+                self.messages.answer = {"stop": 5, "gap": 5, "truth": truth}
+            return create(**kwargs)
+
+        self.messages.create = judge  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "claude", "verdict"),
+    [
+        (8, 5, 5, "truth lower than old"),
+        (7, 8, 5, "truth lower than old"),  # Claudes rubrik ljuger fast facits nya håller
+        (7, 5, 8, "truth lower than old"),  # facits nya ljuger fast Claudes rubrik håller
+        (7, 7, 7, "truth ok"),
+        (6, 9, 8, "truth ok"),
+    ],
+)
+def test_the_live_run_ends_with_whether_truth_held(
+    settings, monkeypatch, capsys, old: int, new: int, claude: int, verdict: str
+) -> None:
+    judge = _Judge(old, new, claude)
+    monkeypatch.setattr(rubrik, "load_settings", lambda: settings)
+    monkeypatch.setattr(
+        rubrik, "Brain", lambda settings, budget: Brain(settings, budget, client=judge)
+    )
+    assert rubrik.main([str(FACIT), "--live"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == verdict
+    assert [line.split()[0] for line in lines[-4:-1]] == ["old", "new", "claude"]
+    for line, truth in zip(lines[-4:-1], (old, new, claude), strict=True):
+        assert line.endswith(f"truth {truth:.1f}"), line
+
+
+def test_the_judge_and_the_facit_give_the_streamer_no_feeling() -> None:
+    assert "full panic" not in rubrik.SCORE_SYSTEM
+    assert "no way" in rubrik.SCORE_SYSTEM and "A feeling given to the streamer" in rubrik.SCORE_SYSTEM
+    clips = json.loads(FACIT.read_text(encoding="utf-8"))["clips"]
+    assert not [h for clip in clips for h in clip["new"] if "panic" in h]
+
+
+def test_the_new_headlines_in_the_facit_have_no_swear_words() -> None:
+    clips = json.loads(FACIT.read_text(encoding="utf-8"))["clips"]
+    swears = ("fuck", "shit", "bitch", "damn")
+    assert not [h for clip in clips for h in clip["new"] if any(s in h.lower() for s in swears)]
+
+
+def test_the_examples_in_the_rules_are_not_taken_from_the_facit() -> None:
+    # Exempel ur facit gör provet riggat: Claude skulle bara skriva av dem.
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    examples = [match.group(1) for match in rubrik.QUOTED.finditer(HEADLINE_RULES)]
+    assert examples
+    clips = json.loads(FACIT.read_text(encoding="utf-8"))["clips"]
+    said = " ".join(rubrik._plain(" ".join([clip["text"], clip["old"], *clip["new"]])) for clip in clips)
+    for example in examples:
+        words = rubrik._plain(example).split()
+        for i in range(len(words) - 3):
+            assert " ".join(words[i : i + 4]) not in said, example
+    assert "{" not in HEADLINE_RULES and "GTA 6" not in HEADLINE_RULES
+
+
+def test_a_budget_stop_gives_no_truth_line(settings, monkeypatch, capsys) -> None:
+    _live(settings, monkeypatch, {"headline": "she forgot her own car", "stop": 8, "gap": 6, "truth": 9})
+    checks = []
+
+    def stop(self) -> None:
+        checks.append(1)
+        if len(checks) > 5:  # #97 hinner räknas helt, så alla grupper har betyg
+            raise BudgetExceeded("The daily cap is reached: 10.00 of 10.00 dollars.")
+
+    monkeypatch.setattr(Budget, "check", stop)
+    assert rubrik.main([str(FACIT), "--live"]) == 1
+    out = capsys.readouterr().out
+    assert "  claude " in out.split("Mean scores")[1]  # alla grupper fick medelvärden
+    assert "truth ok" not in out and "truth lower" not in out
