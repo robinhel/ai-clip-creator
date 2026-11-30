@@ -196,9 +196,9 @@ def test_no_title_gives_no_bar() -> None:
     )
 
 
-# ---------- Stacked: rubriken bara de första sekunderna, utan fält ----------
-# I stacked ligger facecam överst. Ett fält hela klippet skulle täcka ansiktena, så rubriken ritas som före
-# fältet: svart kant runt bokstäverna och bara de första 3 sekunderna.
+# ---------- Stacked: rubriken hela klippet, utan fält ----------
+# I stacked ligger facecam överst. Ett fält hela klippet skulle täcka ansiktena, så rubriken ritas med svart
+# kant runt bokstäverna i stället. Den syns hela klippet, som i de andra bildlägena (Robin 30/11).
 
 STACKED_TITLE = "Ett galet skott från andra sidan banan"
 
@@ -208,14 +208,14 @@ def _hook_options(graph: str) -> list[dict[str, str]]:
 
 
 @pytest.mark.parametrize("style", ["sans", "serif"])
-def test_in_stacked_the_title_has_a_black_border_for_three_seconds_and_no_bar(tmp_path, style) -> None:
+def test_in_stacked_the_title_has_a_black_border_the_whole_clip_and_no_bar(tmp_path, style) -> None:
     profile = _profile(style)
     graph = build_filter(profile, False, True, None, title=STACKED_TITLE, frame="stacked")
     assert "drawbox" not in graph
     options = _hook_options(graph)
     assert options and len(_hook_texts(graph)) == len(options)
     for o in options:
-        assert o["enable"] == "'lt(t,3)'"
+        assert "enable" not in o  # ingen tidsgräns: rubriken syns hela klippet
         assert (o["borderw"], o["bordercolor"]) == ("5", "black@0.9")
     rows = [y for _font, _text, y in _hook_texts(graph)]
     assert rows[0] == int(1920 * profile.safe_top)  # samma plats som i fit
