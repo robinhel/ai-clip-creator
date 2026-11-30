@@ -55,8 +55,8 @@ SCORE_SYSTEM = (
     "past stop for it? gap: does it open a question that the clip then closes? truth: is every claim in it "
     "said in the clip text? You see only the text, not the picture, so a claim, an intent or a feeling that "
     "is not in the text gives a low truth. A line from the text, word for word or reworded with the same "
-    "meaning, is true. A short reaction to it, such as lol or full panic, is not a claim and does not lower "
-    "truth."
+    "meaning, is true. A short reaction to it that is the viewer's own, such as lol, no way or 💀, is not a "
+    "claim and does not lower truth. A feeling given to the streamer, such as panic, is a claim."
 )
 
 

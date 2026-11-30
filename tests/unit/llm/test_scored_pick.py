@@ -209,3 +209,12 @@ def test_the_headline_rules_survive_format() -> None:
 
     # Föreslå hook och rubriktestet .format()-ar en text med reglerna i, så de får inte ha { }.
     assert HEADLINE_RULES.format() == HEADLINE_RULES
+
+
+def test_the_reaction_is_the_viewers_and_a_feeling_for_the_streamer_is_a_claim() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    # "full panic" ger streamern en känsla, och det förbjuder reglerna själva.
+    assert "full panic" not in HEADLINE_RULES
+    assert "no way" in HEADLINE_RULES and "💀" in HEADLINE_RULES
+    assert "A feeling given to the streamer, such as panic, counts as a claim." in HEADLINE_RULES

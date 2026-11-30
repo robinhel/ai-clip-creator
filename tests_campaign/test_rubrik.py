@@ -222,3 +222,10 @@ def test_the_live_run_ends_with_whether_truth_held(
     lines = capsys.readouterr().out.splitlines()
     assert lines[-1] == verdict
     assert f"truth {old_truth:.1f}" in lines[-4]  # old-raden bland medelvärdena
+
+
+def test_the_judge_and_the_facit_give_the_streamer_no_feeling() -> None:
+    assert "full panic" not in rubrik.SCORE_SYSTEM
+    assert "no way" in rubrik.SCORE_SYSTEM and "A feeling given to the streamer" in rubrik.SCORE_SYSTEM
+    clips = json.loads(FACIT.read_text(encoding="utf-8"))["clips"]
+    assert not [h for clip in clips for h in clip["new"] if "panic" in h]
