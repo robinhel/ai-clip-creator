@@ -32,6 +32,7 @@ from .pipeline import clipsmith_config
 from .profile import Profile
 from .rules import check_clip
 from .subtitles import load_words, pick_words, save_words, words_path
+from .taste import candidate_payoff
 from .workflow import _raw_clips, title_from_name
 
 if TYPE_CHECKING:
@@ -84,16 +85,6 @@ def _log_fields(pick: dict, title: str, mall: Mall, job: Run) -> dict:
         clip_format=pick.get("format"), signals=pick.get("signals"), score=pick.get("score"),
         reason=pick.get("reason", ""), subscores=pick.get("subscores"), viral_format=mall.name,
     )
-
-
-def candidate_payoff(path: Path, start: float | None, end: float | None) -> float | None:
-    """Payoffen i ett råklipp som är start–end i VOD:en, i sekunder från råklippets start: mitten (t_center; för
-    ett Twitch-klipp är det klippets mitt) av den kandidat i candidates.json som har högst poäng och ligger i
-    klippet. None: filen saknas, eller ingen kandidat ligger i klippet."""
-    if None in (start, end) or not path.exists():
-        return None
-    inside = [c for c in json.loads(path.read_text(encoding="utf-8")) if start <= c["t_center"] <= end]
-    return max(inside, key=lambda c: c["score"])["t_center"] - start if inside else None
 
 
 def _model_middle(pick: dict) -> float | None:
