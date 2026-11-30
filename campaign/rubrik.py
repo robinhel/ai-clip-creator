@@ -20,11 +20,16 @@ from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .config import load_settings
 
+MIN_WORDS = 3
 MAX_WORDS = 7
 MAX_CHARS = 40
+MAX_EMOJI = 2
 BAIT = ("wait for it", "watch till the end", "agree or disagree", "part 2", "follow for")
-QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”')
-EMOJI = re.compile("[\U0001f000-\U0001faff\u2600-\u27bf\ufe0f]")
+# "…", “…”, ”…”, „…“ (eller „…”), «…» och ‘…’. ’ inne i ett ord (don’t) avslutar inte ett ‘…’-citat.
+QUOTED = re.compile(r'"([^"]+)"|“([^”]+)”|”([^”]+)”|„([^“”]+)[“”]|«([^»]+)»|‘(.+?)’(?!\w)')
+_EMOJI = "[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff]"
+# En emoji med sin variant (U+FE0F), hudton eller ZWJ-sammansättning räknas som en.
+EMOJI = re.compile(rf"{_EMOJI}(?:[\ufe0f\U0001f3fb-\U0001f3ff]|\u200d{_EMOJI})*")
 PURPOSE = "headline_test"
 SCORES = ("stop", "gap", "truth")
 HEADLINE_SCHEMA = {
@@ -63,26 +68,40 @@ def _has(text: str, phrase: str) -> bool:
 def headline_problems(headline: str, clip_text: str, avoid: Iterable[str] = ()) -> list[str]:
     """En kort engelsk text per fel i rubriken. Tom lista = inga fel.
 
-    Kontrollen ser bara citat inom citattecken ("…" eller “…”): de ska sägas i klippet. Den kan inte avgöra om ett
-    påstående utan citattecken är sant, eller om en replik utan citattecken sägs i klippet.
+    Kontrollen ser exakt det här:
+    - längd: MIN_WORDS–MAX_WORDS ord och högst MAX_CHARS tecken. Emoji och ord utan bokstäver eller siffror är
+      inga ord.
+    - citat inom citattecken ("…", “…”, ”…”, „…“, «…» eller ‘…’): de ska sägas ordagrant i clip_text, utan
+      skiftläge och skiljetecken och som hela ord.
+    - orden i avoid (det som overlayn redan visar), som hela ord och utan skiftläge.
+    - bete i BAIT, som hela ord och utan skiftläge.
+    - hashtag (#) och fler än MAX_EMOJI emoji.
+
+    Den kan inte avgöra om ett påstående utan citattecken är sant, eller om en replik utan citattecken sägs i
+    klippet.
     """
     problems = []
-    words = len(headline.split())
+    words = len([w for w in EMOJI.sub(" ", headline).split() if re.search(r"\w", w)])
     if words > MAX_WORDS or len(headline) > MAX_CHARS:
         problems.append(
             f"too long: {words} words, {len(headline)} characters (at most {MAX_WORDS} and {MAX_CHARS})"
         )
+    if words < MIN_WORDS:
+        problems.append(f"too short: {words} words (at least {MIN_WORDS})")
     said = f" {_plain(clip_text)} "
     for match in QUOTED.finditer(headline):
-        quote = match.group(1) or match.group(2)
+        quote = next(group for group in match.groups() if group)
         if f" {_plain(quote)} " not in said:
             problems.append(f"the quote is not said in the clip: {quote.strip()}")
     problems += [
         f"uses a word the overlay already shows: {word}" for word in avoid if _has(headline, word)
     ]
     problems += [f"bait: {phrase}" for phrase in BAIT if _has(headline, phrase)]
-    if "#" in headline or EMOJI.search(headline):
-        problems.append("hashtag or emoji")
+    if "#" in headline:
+        problems.append("hashtag")
+    emoji = len(EMOJI.findall(headline))
+    if emoji > MAX_EMOJI:
+        problems.append(f"too many emoji: {emoji} (at most {MAX_EMOJI})")
     return problems
 
 

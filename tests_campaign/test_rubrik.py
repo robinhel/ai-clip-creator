@@ -43,9 +43,9 @@ def test_avoided_words_without_case_and_as_whole_words() -> None:
 
 
 def test_forty_characters_are_fine_and_forty_one_are_not() -> None:
-    forty = "a" * 18 + " " + "b" * 21
+    forty = "a" * 18 + " " + "b" * 10 + " " + "c" * 10
     assert len(forty) == 40 and rubrik.headline_problems(forty, "") == []
-    assert len(forty + "b") == 41 and len(rubrik.headline_problems(forty + "b", "")) == 1
+    assert len(forty + "c") == 41 and len(rubrik.headline_problems(forty + "c", "")) == 1
 
 
 def test_seven_words_are_fine_and_eight_are_not() -> None:
@@ -62,11 +62,38 @@ def test_seven_words_are_fine_and_eight_are_not() -> None:
         "part 2 soon",
         "Follow for more",
         "she lost it #gta",
-        "she lost it 😭",
+        "she lost it 😭😭😭",
+        "she lost it ⭐⭐⭐",
     ],
 )
 def test_bait_hashtags_and_emojis_are_problems(headline: str) -> None:
     assert len(rubrik.headline_problems(headline, "")) == 1
+
+
+@pytest.mark.parametrize("headline", ["she lost it 😭", "she lost it 😭😭", "she lost it ⭐️👍🏽"])
+def test_at_most_two_emoji_are_fine(headline: str) -> None:
+    assert rubrik.headline_problems(headline, "") == []
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "”I parked at another gate”",
+        "„oh my god I parked“",
+        "«no there was another gate»",
+        "‘I don’t know’ wow",
+    ],
+)
+def test_other_quotation_marks_are_quotes(headline: str) -> None:
+    text = "Oh my god, I parked at another gate. No, there was another gate. I don't know."
+    assert rubrik.headline_problems(headline, text) == []
+    assert rubrik.headline_problems(headline, "Shut up, Billy.") != []
+
+
+def test_fewer_than_three_words_is_a_problem_and_emoji_are_not_words() -> None:
+    assert rubrik.headline_problems("she lost it", "") == []
+    assert len(rubrik.headline_problems("lost it", "")) == 1
+    assert len(rubrik.headline_problems("lost it 😭 😭", "")) == 1
 
 
 def test_the_facit_file_can_be_read() -> None:
