@@ -62,12 +62,23 @@ def _frame(t: float, fps: float) -> float:
     return round(round(t * fps) / fps, 6)
 
 
+def _within(pieces: list[tuple[float, float]], keep: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Snittet av bitarna och keep. För korta bitar tas bort."""
+    out = [(max(s, a), min(e, b)) for s, e in pieces for a, b in keep]
+    return [(s, e) for s, e in out if e - s >= MIN_PIECE_S - EPS]
+
+
 def plan(duration: float, fps: float, words: list[dict], silences: list[tuple[float, float]],
-         hook: list[float] | None, min_s: float, max_s: float, cut_fillers: bool = True) -> dict | None:
-    """Bitarna för källan. Ord, tystnader och hook har källans tider. Hooken blir första biten, utan att något
-    tas bort i den, om den ligger helt i källan och hook plus klipp ryms i max_s. None: inget att ändra."""
+         hook: list[float] | None, min_s: float, max_s: float, cut_fillers: bool = True,
+         keep: list[tuple[float, float]] | None = None) -> dict | None:
+    """Bitarna för källan. Ord, tystnader, hook och keep har källans tider. Hooken blir första biten, utan att något
+    tas bort i den, om den ligger helt i källan och hook plus klipp ryms i max_s. keep (efterlikna: förebildens
+    bitar) är det enda som får vara med; tystnad och utfyllnadsord tas bort inom det, om klippet inte blir kortare
+    än min_s. None: inget att ändra."""
+    spans = [(_frame(max(0.0, a), fps), _frame(min(b, duration), fps)) for a, b in keep or [] if a < duration]
     removed = [(start + PAD_S, end - PAD_S) for start, end in silences if end - start > 2 * PAD_S]
-    silence_cut = sum(min(end, duration) - start for start, end in removed if start < duration)
+    silence_cut = sum(max(0.0, min(end, b) - max(start, a)) for start, end in removed
+                      for a, b in spans or [(0.0, duration)])
     fillers = [w for w in words if cut_fillers and is_filler(w)]
     removed += [(w["start"], w["end"]) for w in fillers]
 
@@ -86,17 +97,19 @@ def plan(duration: float, fps: float, words: list[dict], silences: list[tuple[fl
         else:
             joined.append((start, end))
     main = [(start, end) for start, end in joined if end - start >= MIN_PIECE_S - EPS]
-    length = sum(end - start for start, end in main)
     whole = [(0.0, _frame(duration, fps))]
+    if spans:
+        main, whole = _within(main, spans), _within(whole, spans)
+    length = sum(end - start for start, end in main)
     cut = main != whole and length >= min_s  # annars blir klippet kortare än kampanjen tillåter: ta inget
     if not cut:
-        main, length = whole, whole[0][1]
+        main, length = whole, sum(end - start for start, end in whole)
     first = None
     if hook and 0 <= hook[0] and hook[1] <= duration:
         first = (_frame(hook[0], fps), _frame(hook[1], fps))
         if length + first[1] - first[0] > max_s:
             first = None
-    if not cut and first is None:
+    if not cut and not spans and first is None:
         return None
     return {"pieces": [first, *main] if first else main, "cold_open": first is not None,
             "silence_cut_s": round(silence_cut, 2) if cut else 0.0,
@@ -140,8 +153,9 @@ def prepare(src: Path, data: dict, in_s: float, out_s: float, profile: Profile, 
     words = [{**w, "start": w["start"] - in_s, "end": w["end"] - in_s} for w in data["words"]]
     found = silences(src) if profile.cut_silence and info["has_audio"] else []
     hook = data.get("hook") if profile.cold_open else None
+    keep = [(a - in_s, b - in_s) for a, b in data.get("keep") or []]  # efterlikna: förebildens bitar
     result = plan(info["duration"], info["fps"], words, found, hook and [hook[0] - in_s, hook[1] - in_s],
-                  profile.min_seconds, profile.max_seconds, cut_fillers=profile.cut_fillers)
+                  profile.min_seconds, profile.max_seconds, cut_fillers=profile.cut_fillers, keep=keep)
     if result is None:
         write_ass(data, in_s, out_s, ass)
         return None
