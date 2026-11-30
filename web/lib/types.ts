@@ -584,6 +584,57 @@ export interface YouTubeUpload {
   message?: string;
 }
 
+/** Ett kopplat Instagram-konto. needs_login: inloggningen har gått ut (efter cirka 60 dagar). */
+export interface InstagramAccount {
+  ig_user_id: string;
+  /** Utan @. */
+  username: string | null;
+  name: string | null;
+  avatar_url: string | null;
+  /** Facebook-sidan som kontot hör till. */
+  page_name: string | null;
+  connected: boolean;
+  needs_login: boolean;
+  /** ISO-tid då inloggningen går ut. */
+  expires_at: string | null;
+}
+
+/** GET /campaign/instagram/status. Aldrig någon token. */
+export interface InstagramStatus {
+  configured: boolean;
+  /** Adressen som ska stå i Meta-appen. */
+  redirect_uri: string;
+  accounts: InstagramAccount[];
+}
+
+/** GET /campaign/instagram/accounts/{ig_user_id}/limit: kontots inlägg via API:t det senaste dygnet. */
+export interface InstagramLimit {
+  ig_user_id: string;
+  quota_usage: number;
+  quota_total: number;
+}
+
+/** POST /campaign/clips/{id}/instagram. ig_user_id null: det enda kopplade kontot. caption null: klippets egen caption. */
+export interface InstagramSendBody {
+  ig_user_id: string | null;
+  caption: string | null;
+}
+
+/** Senaste uppladdningen till Instagram. Servern publicerar själv när Instagram har behandlat videon. */
+export interface InstagramUpload {
+  clip_id: number;
+  status: "uploading" | "processing" | "published" | "failed";
+  error: string | null;
+  created: string;
+  ig_user_id: string;
+  username: string | null;
+  media_id: string | null;
+  /** Inläggets länk när status är published. Kan saknas i sällsynta fall. */
+  permalink: string | null;
+  /** Bara i svaret på POST. */
+  message?: string;
+}
+
 export type SchedulePlatform = "youtube" | "tiktok";
 export type ScheduleStatus = "waiting" | "running" | "done" | "reminded" | "failed" | "cancelled";
 

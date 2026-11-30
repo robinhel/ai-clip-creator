@@ -35,6 +35,8 @@ GROUPS = [
     ("berget", "Berget (transcription)", [("BERGET_API_KEY", "API key")]),
     ("tiktok", "TikTok", [("TIKTOK_CLIENT_KEY", "Client key"), ("TIKTOK_CLIENT_SECRET", "Client secret")]),
     ("youtube", "YouTube", [("YOUTUBE_CLIENT_ID", "Client ID"), ("YOUTUBE_CLIENT_SECRET", "Client secret")]),
+    ("instagram", "Instagram", [("INSTAGRAM_APP_ID", "App ID"), ("INSTAGRAM_APP_SECRET", "App secret"),
+                                ("INSTAGRAM_LOGIN_CONFIG_ID", "Login configuration ID (optional)")]),
 ]
 NAMES = {name: label for _, _, keys in GROUPS for name, label in keys}
 TWITCH = ("TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET")

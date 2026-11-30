@@ -202,3 +202,37 @@ def test_the_transcript_rule_comes_before_the_headline_rules() -> None:
     assert prompt.index("Choose start and end from what is said") < prompt.index("Headline rules:")
     # en kampanjs egna instruktioner säger själva hur start och slut väljs
     assert "Choose start and end" not in get_system_prompt("v1", "Campaign rules.", mode="v2")
+
+
+def test_the_headline_rules_survive_format() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    # Föreslå hook (campaign/variant.py) .format()-ar en text med reglerna i, så de får inte ha { }.
+    # Rubriktestet ger dem bara som värde till .format(), och där spelar { } ingen roll.
+    assert HEADLINE_RULES.format() == HEADLINE_RULES
+
+
+def test_the_reaction_is_the_viewers_and_a_feeling_for_the_streamer_is_a_claim() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    # "full panic" ger streamern en känsla, och det förbjuder reglerna själva.
+    assert "full panic" not in HEADLINE_RULES
+    assert "no way" in HEADLINE_RULES and "💀" in HEADLINE_RULES
+    assert "A feeling given to the streamer, such as panic, counts as a claim." in HEADLINE_RULES
+
+
+def test_a_clip_without_speech_gets_what_is_at_stake_from_the_text_only() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    # Modellen ser bara text, så den kan inte se en "tip the clip clearly shows".
+    assert "tip the clip clearly shows" not in HEADLINE_RULES
+    assert (
+        "- If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip "
+        "title and reason; describe nothing you cannot read." in HEADLINE_RULES
+    )
+
+
+def test_no_swear_words_unless_the_campaign_allows_them() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    assert "- No swear words unless the campaign's rules allow them." in HEADLINE_RULES
