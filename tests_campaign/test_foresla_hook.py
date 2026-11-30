@@ -150,8 +150,8 @@ def test_a_suggested_hook_gets_the_words_said_in_the_clip(vclip, settings, monke
     _trimmed(client, log, clip_id)  # klippet är nu 4–10 s av originalet
     fake = _claude_hook(monkeypatch, "Bro really said no wei")
     assert _suggest(client, clip_id).status_code == 200
-    sent = str(fake.messages.calls[0]["messages"])
-    assert "wow" in sent and "Bro, no wei" not in sent  # orden före klippets start skickas inte
+    sent = fake.messages.calls[0]["messages"][0]["content"]
+    assert "word for word:\nwow" in sent and "Bro, no wei" not in sent  # orden före klippets start skickas inte
 
 
 @needs_ffmpeg

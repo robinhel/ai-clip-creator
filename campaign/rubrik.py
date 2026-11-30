@@ -81,7 +81,7 @@ def headline_problems(headline: str, clip_text: str, avoid: Iterable[str] = ()) 
     - hashtag (#) och fler än MAX_EMOJI emoji.
 
     Den kan inte avgöra om ett påstående utan citattecken är sant, eller om en replik utan citattecken sägs i
-    klippet.
+    klippet. Regeln i HEADLINE_RULES att en replik är högst 6 ord kontrolleras inte heller.
     """
     problems = []
     words = len([w for w in EMOJI.sub(" ", headline).split() if re.search(r"\w", w)])

@@ -30,7 +30,8 @@ def test_a_quote_that_is_not_said_is_a_problem() -> None:
 
 
 def test_a_quote_must_be_whole_words_of_the_text() -> None:
-    assert rubrik.headline_problems('"park"', "I parked at another gate") != []
+    problems = rubrik.headline_problems('"park at another"', "I parked at another gate")
+    assert len(problems) == 1 and "quote" in problems[0]
 
 
 def test_avoided_words_without_case_and_as_whole_words() -> None:
