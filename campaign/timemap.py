@@ -15,7 +15,7 @@ from clipsmith.llm.base import ClipPick
 
 from .media import need, probe
 from .profile import Profile
-from .subtitles import write_ass
+from .subtitles import mask_words, write_ass
 
 SILENCE_DB, SILENCE_S = -40, 0.6  # spelljud räknas som ljud; bara riktig tystnad tas bort
 PAD_S = 0.15  # så mycket tystnad som blir kvar på varje sida
@@ -150,6 +150,8 @@ def prepare(src: Path, data: dict, in_s: float, out_s: float, profile: Profile, 
     """Planen för källan src och undertexten i ass. Samma för körningen (finish_vod) och redigeraren.
     None: klippet renderas som förut, med undertexten för in_s–out_s."""
     info = probe(src)
+    if profile.mask_swears:
+        data = {**data, "words": mask_words(data["words"])}  # bara undertexten; ordfilen ändras inte
     words = [{**w, "start": w["start"] - in_s, "end": w["end"] - in_s} for w in data["words"]]
     found = silences(src) if profile.cut_silence and info["has_audio"] else []
     hook = data.get("hook") if profile.cold_open else None

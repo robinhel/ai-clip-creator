@@ -57,6 +57,7 @@ class Profile:
     cut_silence: bool = True
     cut_fillers: bool = True
     cold_open: bool = True
+    mask_swears: bool = False  # svordomar i den inbrända undertexten blir f***; bara om kampanjen vill det
     # Kontots fasta stil för en ny version: konto (id eller namn som i accounts) -> font, overlay, sticker,
     # start_cut_s. Saknas kontot: standardvärden.
     accounts_style: dict[str, dict] = field(default_factory=dict)
@@ -174,6 +175,16 @@ def _edit(data: dict) -> dict[str, bool]:
     return flags
 
 
+def _mask_swears(data: dict) -> bool:
+    section = data.get("subtitles") or {}
+    if not isinstance(section, dict):
+        raise SystemExit("subtitles must be a map, for example subtitles: {mask_swears: true}.")
+    value = section.get("mask_swears", False)
+    if not isinstance(value, bool):
+        raise SystemExit(f"subtitles.mask_swears must be true or false, not {value!r}.")
+    return value
+
+
 def _accounts_style(data: dict) -> dict[str, dict]:
     value = data.get("accounts_style") or {}
     if not isinstance(value, dict) or not all(isinstance(style, dict) for style in value.values()):
@@ -262,6 +273,7 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         max_posts_per_day=_number(data.get("posting") or {}, "max_per_day", 3, "posting.max_per_day", int),
         min_gap_minutes=_number(data.get("posting") or {}, "min_gap_minutes", 120, "posting.min_gap_minutes", int),
         **_edit(data),
+        mask_swears=_mask_swears(data),
         accounts_style=_accounts_style(data),
         search_default_scope=_search_scope(data),
         style=_style(data),
