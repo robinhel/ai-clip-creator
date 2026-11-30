@@ -137,3 +137,47 @@ def test_a_suggested_hook_without_a_key_is_400_in_swedish(vclip, settings) -> No
     answer = _suggest(client, clip_id)
     assert answer.status_code == 400 and "key" in answer.json()["detail"].lower()
     assert _suggest(client, 999).status_code == 404
+
+
+@needs_ffmpeg
+def test_a_suggested_hook_gets_the_words_said_in_the_clip(vclip, settings, monkeypatch) -> None:  # noqa: F811
+    from .test_ny_version import _trimmed
+
+    client, log, clip_id = vclip
+    fake = _claude_hook(monkeypatch, "Bro really said no wei")
+    assert _suggest(client, clip_id).status_code == 200
+    assert "Bro, no wei wow" in str(fake.messages.calls[0]["messages"])  # orden i ordfilen, hela klippet
+    _trimmed(client, log, clip_id)  # klippet är nu 4–10 s av originalet
+    fake = _claude_hook(monkeypatch, "Bro really said no wei")
+    assert _suggest(client, clip_id).status_code == 200
+    sent = str(fake.messages.calls[0]["messages"])
+    assert "wow" in sent and "Bro, no wei" not in sent  # orden före klippets start skickas inte
+
+
+@needs_ffmpeg
+def test_without_a_word_file_claude_is_told_the_transcript_is_missing(vclip, settings, monkeypatch) -> None:  # noqa: F811
+    from campaign import editor
+    from campaign.subtitles import words_path
+
+    client, log, clip_id = vclip
+    words_path(editor.raw_path(log.get(clip_id), settings)).unlink()
+    fake = _claude_hook(monkeypatch, "Nobody saw that coming")
+    assert _suggest(client, clip_id).status_code == 200
+    sent = str(fake.messages.calls[0]["messages"])
+    assert "transcript is missing" in sent and "Do not quote" in sent and "wei" not in sent
+
+
+@needs_ffmpeg
+def test_a_suggested_hook_that_breaks_the_headline_rules_is_tried_again_then_400(vclip, monkeypatch) -> None:  # noqa: F811
+    from campaign.rubrik import headline_problems
+
+    client, _, clip_id = vclip
+    assert headline_problems("Wait for it, bro", "Bro, no wei wow", ())  # lockbete
+    fake = _claude_hook(monkeypatch, "Wait for it, bro", "Bro really said no wei")
+    answer = _suggest(client, clip_id)
+    assert answer.status_code == 200 and answer.json() == {"hook": "Bro really said no wei"}, answer.text
+    assert len(fake.messages.calls) == 2
+    fake = _claude_hook(monkeypatch, "Wait for it, bro")
+    answer = _suggest(client, clip_id)
+    assert answer.status_code == 400 and "Try again" in answer.json()["detail"], answer.text
+    assert len(fake.messages.calls) == 2

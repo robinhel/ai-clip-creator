@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
+from pathlib import Path
 from typing import Any
 
 from clipsmith.llm.prompts import HEADLINE_RULES
@@ -22,6 +23,7 @@ from .config import Settings
 from .editor import _game
 from .finish import hook_fits
 from .profile import Profile, load_profile
+from .rubrik import headline_problems
 from .schedule import NAMES, Schedule, _norm
 from .subtitles import load_words
 from .versions import hook_problem, hooks_used, plain_spaces
@@ -119,17 +121,42 @@ def _clean_hook(answer: dict) -> str:
     return _clean(plain_spaces(str(answer.get("hook") or "")).strip(QUOTES), TITLE_MAX).strip(QUOTES).strip()
 
 
-def _new_hook(hook: str, taken: list[str], fits: Callable[[str], bool]) -> bool:
-    """Hooken är inte tom, ryms i bilden (hook_problem med fits) och finns inte redan (samma jämförelse som
-    schemat, _norm)."""
-    return bool(hook) and hook_problem(hook, fits) is None and _norm(hook) not in {_norm(text) for text in taken}
+def _new_hook(hook: str, taken: list[str], fits: Callable[[str], bool], clip_text: str = "") -> bool:
+    """Hooken är inte tom, ryms i bilden (hook_problem med fits), följer rubrikkontrollen (headline_problems mot
+    det som sägs i klippet) och finns inte redan (samma jämförelse som schemat, _norm)."""
+    return (bool(hook) and hook_problem(hook, fits) is None and not headline_problems(hook, clip_text, ())
+            and _norm(hook) not in {_norm(text) for text in taken})
+
+
+def _word_file(settings: Settings, clip: dict) -> tuple[Path | None, dict | None]:
+    """Råklippet och ordfilen, som versions._ready läser den. Ordfilen är None när den saknas."""
+    raw = editor.raw_path(clip, settings)
+    return raw, load_words(raw, editor.source_path(raw)) if raw is not None and raw.is_file() else None
 
 
 def _frame(settings: Settings, clip: dict) -> str:
-    """Klippets bildläge ur ordfilen, som versions._ready läser den. Tomt när ordfilen saknas."""
-    raw = editor.raw_path(clip, settings)
-    data = load_words(raw, editor.source_path(raw)) if raw is not None and raw.is_file() else None
+    """Klippets bildläge ur ordfilen. Tomt när ordfilen saknas."""
+    data = _word_file(settings, clip)[1]
     return data["reframe"]["mode"] if data else ""
+
+
+def _clip_text(settings: Settings, clip: dict) -> str | None:
+    """Det som sägs i klippet: orden i ordfilen mellan klippets start och slut (trimningen i redigeraren, annars
+    hela källan). None när ordfilen saknas."""
+    raw, data = _word_file(settings, clip)
+    if raw is None or data is None:
+        return None
+    meta = editor.edit_meta(raw) or {}
+    start, end = float(meta.get("in_s", 0.0)), float(meta.get("out_s", float("inf")))
+    return " ".join(str(w["word"]) for w in data["words"] if start <= float(w["start"]) and float(w["end"]) <= end)
+
+
+def _said(text: str | None) -> str:
+    """Klippets text till Claude, eller att den saknas och att Claude då varken får citera eller hitta på."""
+    if text is None:
+        return ("The clip's transcript is missing. Do not quote any line, and claim nothing that the clip title and "
+                "the reason above do not say.\n")
+    return f"What is said in the clip, word for word:\n{text or '(nothing is said)'}\n"
 
 
 def suggest_hook(settings: Settings, clip: dict) -> dict:
@@ -141,14 +168,18 @@ def suggest_hook(settings: Settings, clip: dict) -> dict:
     taken = hooks_used(log, root)
     game = _game(log, root)
     frame = _frame(settings, root)
+    text = _clip_text(settings, root)
     tried: list[str] = []
     for _ in range(TRIES):
-        content = f"{_about(root, game)}Hooks already used for this clip:\n{_listed([*taken, *tried])}"
+        content = (f"{_about(root, game)}{_said(text)}"
+                   f"Hooks already used for this clip:\n{_listed([*taken, *tried])}")
         answer = _ask(brain, purpose="version_hook", model=settings.review_model,
                       system=HOOK_SYSTEM.format(language=profile.language), content=content, schema=HOOK_SCHEMA,
                       max_tokens=150)
         hook = _clean_hook(answer)
-        if _new_hook(hook, taken, partial(hook_fits, profile, settings.root, frame=frame)):  # stil, overlay, bildläge
+        fits = partial(hook_fits, profile, settings.root, frame=frame)  # stil, overlay, bildläge
+        if _new_hook(hook, taken, fits, text or ""):
             return {"hook": hook}
         tried.append(hook)
-    raise VariantError("Claude suggested a hook that already exists or does not fit in the frame. Try again.")
+    raise VariantError("Claude suggested a hook that already exists, does not fit in the frame or breaks the headline "
+                       "rules. Try again.")
