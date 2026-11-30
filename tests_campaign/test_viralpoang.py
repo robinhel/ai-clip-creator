@@ -56,6 +56,14 @@ def test_why_without_headline_or_subscores() -> None:
     assert viralpoang.why({"subscores": None, "headline": "x"}) == ""
 
 
+def test_why_names_no_weak_part_when_all_are_strong() -> None:
+    strong = {"hook": 24, "engagement": 18, "value": 20, "shareability": 19}
+    text = viralpoang.why({"subscores": strong, "headline": "x", "length_s": 20.0})
+    assert text == "Stark hook (24/25), inga svaga delar. Rubrik finns, 20 s som virala klipp."
+    almost = {**strong, "engagement": 17}
+    assert "okej engagemang (17/25)" in viralpoang.why({"subscores": almost, "headline": "x"})
+
+
 def test_why_counts_the_title_as_headline_when_headline_is_empty() -> None:
     clip = {"subscores": SUBS, "headline": "", "title": "He got banned", "length_s": 20.0}
     assert "Rubrik finns" in viralpoang.why(clip)

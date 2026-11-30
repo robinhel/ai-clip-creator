@@ -4,6 +4,9 @@ Samma skala som clipsmiths urval (SCORED_SYSTEM_PROMPT): fyra delar 0-25, summan
 poäng (till exempel från efterlikna, eller äldre klipp) får den av Haiku via Brain, så att budgeten loggas.
 Meningen (why) räknas utan anrop ur delpoängen, rubriken och längden. Rubrik och längd ändrar inte talet.
 
+Poängen här är Haikus råa summa av de fyra delarna för ett klipp i taget. Pipelinens poäng är kalibrerad inom
+VOD:en (RANK_PROMPT jämför klippen sida vid sida), så samma tal betyder inte exakt samma sak i de två.
+
     python -m campaign.viralpoang             sätter poäng på klipp som saknar den
     python -m campaign.viralpoang --provkor   visar vad som skulle göras, utan anrop
     python -m campaign.viralpoang --jamfor    poäng mot visningar för postade klipp, utan anrop
@@ -83,6 +86,8 @@ def why(clip: dict) -> str:
     worst = min(PARTS, key=lambda p: values[p])
     if values[best] == values[worst]:
         parts = f"jämna delar ({values[best]}/25 var)"
+    elif values[worst] >= STRONG:  # den svagaste är också stark: nämn bara den starkaste
+        parts = f"{_part(best, values[best])}, inga svaga delar"
     else:
         parts = f"{_part(best, values[best])}, {_part(worst, values[worst])}"
     # texten i bilden: rubriken, annars titeln (caption.headline_text)
