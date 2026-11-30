@@ -310,7 +310,8 @@ def _caps_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
 def _size_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
     """Versalhöjden mot mallens. Bedöms inte när versalerna skiljer sig från mallen (se CAPTION_SHARES)."""
     size, is_size = captions["size_px"], measures.get("caption_size_px")
-    if captions["caps"] != measures.get("caption_caps") or not size or is_size is None:
+    measured = bool(size) and is_size is not None
+    if not (measured and captions["caps"] == measures.get("caption_caps")):
         return None
     gap = _share(abs(is_size - size) / size - SIZE_SLACK, SIZE_WRONG - SIZE_SLACK)
     return gap, f"Undertextens versalhöjd är {is_size:g} px, mallen vill ha {size:g} px."
