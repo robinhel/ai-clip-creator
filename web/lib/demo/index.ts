@@ -66,6 +66,8 @@ export function resetDemo() {
 }
 
 const TIKTOK_SCOPES = ["user.info.basic", "video.upload", "video.publish"];
+// Inloggningen på Instagram gäller i cirka 60 dagar.
+const INSTAGRAM_EXPIRES = new Date(Date.parse(DEMO_NOW) + 52 * 24 * 60 * 60 * 1000).toISOString();
 
 const runs = () => makeRuns(state().clips);
 
@@ -195,6 +197,7 @@ const GET: [RegExp, Handler][] = [
   [/^\/campaign\/clips$/, (_, query) => clipList(query)],
   [/^\/campaign\/clips\/(\d+)\/transcript$/, ([id]) => ({ text: findClip(Number(id)).title, segments: [] })],
   [/^\/campaign\/clips\/(\d+)\/(tiktok|youtube)$/, () => null],
+  [/^\/campaign\/clips\/(\d+)\/instagram$/, () => null],
   [/^\/campaign\/clips\/(\d+)\/accounts$/, () => ({ multi: false, max_accounts: 1, accounts: [{ account: "demo-tiktok", name: "Sample TikTok account", state: "free", at: null, text: null }] })],
   [/^\/campaign\/clips\/(\d+)\/edit$/, ([id]) => ({ clip_id: Number(id), title: findClip(Number(id)).title, original: null, trim: null, min_s: 20, max_s: 60, editable: false, reason: DEMO_OFF })],
   [/^\/campaign\/schedule$/, () => []],
@@ -219,6 +222,12 @@ const GET: [RegExp, Handler][] = [
     privacy_level_options: ["PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "SELF_ONLY"], comment_disabled: false, duet_disabled: false, stitch_disabled: false, max_video_post_duration_sec: 600,
   })],
   [/^\/campaign\/youtube\/status$/, () => ({ configured: false, accounts: [], uploads_today: 0 })],
+  // Ett kopplat exempelkonto, så att Upload to Instagram går att välja i demon. Själva uppladdningen är avstängd som de andra.
+  [/^\/campaign\/instagram\/status$/, () => ({
+    configured: true, redirect_uri: "http://127.0.0.1:8000/campaign/instagram/callback/",
+    accounts: [{ ig_user_id: "demo-instagram", username: "nova_plays", name: "Nova", avatar_url: null, page_name: "Nova Plays", connected: true, needs_login: false, expires_at: INSTAGRAM_EXPIRES }],
+  })],
+  [/^\/campaign\/instagram\/accounts\/([^/]+)\/limit$/, ([id]) => ({ ig_user_id: decodeURIComponent(id), quota_usage: 3, quota_total: 50 })],
   [/^\/campaign\/live$/, () => []],
   [/^\/campaign\/uploads\/options$/, () => ({ fonts: [], stickers: [], overlays: [], overlay_locked: false, max_start_cut_s: 0, min_seconds: 10, hook_text: true, framings: ["fill"], music: [] })],
 ];

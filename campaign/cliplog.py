@@ -168,10 +168,44 @@ class UploadRunning(Exception):
     """Ett godkänt klipp laddas upp just nu. Det får inte lämna godkänt förrän uppladdningen är klar. Ger 409."""
 
 
+# Felet på en Instagram-uppladdning som avbryts för att klippet lämnade godkänt (instagram.py visar det).
+INSTAGRAM_CANCELLED = "The clip was changed or rejected before Instagram was ready. Nothing was posted."
+
+
+def _has_table(db: sqlite3.Connection, name: str) -> bool:
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone())
+
+
+def add_instagram_mark(db: sqlite3.Connection) -> None:
+    """Kolumnen cancelled i instagram_uploads. En tabell från en äldre version saknar den."""
+    if "cancelled" in {row[1] for row in db.execute("PRAGMA table_info(instagram_uploads)")}:
+        return
+    try:
+        db.execute("ALTER TABLE instagram_uploads ADD COLUMN cancelled INTEGER DEFAULT 0")
+    except sqlite3.OperationalError as error:
+        if "duplicate column" not in str(error):  # en annan tråd hann före
+            raise
+
+
+def _cancel_instagram(db: sqlite3.Connection, clip_id: int) -> None:
+    """En Instagram-uppladdning som väntar på att Instagram blir klar med videon publiceras aldrig. En rad
+    där publiceringen redan har gått iväg (publishing) behåller sin status, för klippet kan ligga uppe. Den
+    märks i stället (cancelled), så att instagram.py inte försöker en gång till om anropet aldrig gick fram.
+    Tabellen hör till instagram.py."""
+    if not _has_table(db, "instagram_uploads"):
+        return
+    add_instagram_mark(db)
+    db.execute("UPDATE instagram_uploads SET status = 'failed', error = ? WHERE clip_id = ? "
+               "AND status IN ('uploading', 'processing')", (INSTAGRAM_CANCELLED, clip_id))
+    db.execute("UPDATE instagram_uploads SET cancelled = 1 WHERE clip_id = ? AND status = 'publishing'", (clip_id,))
+
+
 def _cancel_uploads(db: sqlite3.Connection, clip_id: int) -> None:
-    """Klippet lämnar godkänt, så ett ja gäller inte längre: väntande schemalagda uppladdningar avbryts.
-    Tabellen hör till schedule.py och finns först när något har schemalagts."""
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_posts'").fetchone():
+    """Klippet lämnar godkänt, så ett ja gäller inte längre: väntande schemalagda uppladdningar och
+    Instagram-uppladdningar avbryts. Tabellen scheduled_posts hör till schedule.py och finns först när något
+    har schemalagts."""
+    _cancel_instagram(db, clip_id)
+    if not _has_table(db, "scheduled_posts"):
         return
     running = db.execute("SELECT platform FROM scheduled_posts WHERE clip_id = ? AND status = 'running'",
                          (clip_id,)).fetchone()

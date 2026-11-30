@@ -21,6 +21,7 @@ from pydantic import ValidationError
 from . import editor
 from .cliplog import POST_STATUSES, ClipLog
 from .config import Settings, load_settings
+from .instagram import Instagram
 from .media import probe
 from .preferences import submit_helper
 from .profile import PLATFORMS, Profile, load_profile
@@ -64,7 +65,13 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="seconds")
 
 
-NAMES = {"youtube": ("youtube_shorts", "YouTube"), "tiktok": ("tiktok", "TikTok")}
+# instagram: bara knappen (instagram_api.py) och spärrarna för konton. Schemat tar inte Instagram ännu.
+NAMES = {"youtube": ("youtube_shorts", "YouTube"), "tiktok": ("tiktok", "TikTok"),
+         "instagram": ("instagram_reels", "Instagram")}
+SCHEDULED = ("youtube", "tiktok")  # det schemat postar; Instagram postas bara med knappen
+# Fälten med kontots namn per plattform, det Robin helst läser först.
+NAME_KEYS = {"youtube": ("title", "handle"), "tiktok": ("username", "display_name"),
+             "instagram": ("username", "name")}
 
 
 def clip_file(settings: Settings, clip: dict, platform: str,
@@ -218,7 +225,7 @@ class Schedule:
             clip = self.clips.get(clip_id)
         except SystemExit as error:
             raise ScheduleError("The clip does not exist.", 404) from error
-        fields = self._check(platform, account, fields, clip_seconds(clip, clip_file(self.settings, clip, platform)))
+        fields = self._check(platform, account, fields, clip_seconds(clip, self._file(clip, platform)))
         self.check_account(clip, platform, account, at)
         self._not_there_yet(clip_id, platform, account)
         self.check_variant(clip, platform, account, fields)
@@ -239,6 +246,12 @@ class Schedule:
         except sqlite3.IntegrityError as error:
             raise ScheduleError(busy, 409) from error
         return self.get(int(post_id))
+
+    def _file(self, clip: dict, platform: str) -> Path:
+        """Klippets fil för en schemalagd post. Utan spärren skulle en annan plattform gå vidare som TikTok."""
+        if platform not in SCHEDULED:
+            raise ScheduleError("Only YouTube and TikTok posts can be scheduled.")
+        return clip_file(self.settings, clip, platform)
 
     def _check(self, platform: str, account: str | None, fields: dict, duration_s: float) -> dict:
         """Fälten som sparas, kontrollerade som vid en direkt uppladdning."""
@@ -362,21 +375,18 @@ class Schedule:
         """Kontots namn för Robin: användarnamn eller kanalnamn, annars id."""
         if account is None:
             return "an account without a name"
-        if platform == "youtube":
-            info = YouTube(self.settings).accounts().get(account) or {}
-            return info.get("title") or info.get("handle") or account
-        info = TikTok(self.settings).accounts().get(account) or {}
-        return info.get("username") or info.get("display_name") or account
+        return next(iter(self._account_names(platform, account)), account)
+
+    def _account_names(self, platform: str, account: str) -> list[str]:
+        """Kontots namn hos plattformen, det Robin helst läser först. Tomt för ett konto som inte är kopplat."""
+        sources = {"youtube": YouTube, "instagram": Instagram}
+        info = sources.get(platform, TikTok)(self.settings).accounts().get(account) or {}
+        return [str(info[key]) for key in NAME_KEYS.get(platform, NAME_KEYS["tiktok"]) if info.get(key)]
 
     def _names(self, platform: str, account: str) -> set[str]:
         """Kontots id och namn, så att profilen kan nämna det med användarnamn eller handle."""
-        if platform == "youtube":
-            info = YouTube(self.settings).accounts().get(account) or {}
-            names = (account, info.get("handle"), info.get("title"))
-        else:
-            info = TikTok(self.settings).accounts().get(account) or {}
-            names = (account, info.get("username"), info.get("display_name"))
-        return {str(n).lstrip("@").lower() for n in names if n}
+        names = (account, *self._account_names(platform, account))
+        return {name.lstrip("@").lower() for name in names}
 
     def _post_times(self, platform: str, account: str | None, start: str, end: str,
                     skip: int | None = None) -> list[str]:
@@ -392,6 +402,10 @@ class Schedule:
         if platform == "youtube":
             with YouTube(self.settings)._db() as db:
                 rows = db.execute("SELECT created FROM youtube_uploads WHERE channel_id = ? AND status != 'failed' "
+                                  "AND created >= ? AND created < ?", (account, start, end)).fetchall()
+        elif platform == "instagram":
+            with Instagram(self.settings)._db() as db:
+                rows = db.execute("SELECT created FROM instagram_uploads WHERE ig_user_id = ? AND status != 'failed' "
                                   "AND created >= ? AND created < ?", (account, start, end)).fetchall()
         else:
             with TikTok(self.settings)._db() as db:
@@ -555,6 +569,10 @@ def _loop(settings: Settings) -> None:
             Schedule(settings).run_due()
         except Exception:
             log.exception("Schemat")
+        try:  # ett klipp som Robin har klickat på publiceras när Instagram är klar med videon
+            Instagram(settings).follow()
+        except Exception:
+            log.exception("Instagram")
         time.sleep(STEP_S)
 
 
