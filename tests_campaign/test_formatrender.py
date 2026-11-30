@@ -228,7 +228,8 @@ def test_the_hook_style_of_the_campaign_yaml_goes_before_the_format() -> None:
     serif = _profile(hook_style="serif", raw={"on_screen_text": {"hook_style": "serif"}})
     sans = _profile(hook_style="sans", raw={"on_screen_text": {"hook_style": "sans"}})
     assert formatrender.hook_text(_mall(hook={"style": "sans"}), serif, "No way, dude!") == "NO WAY, DUDE!"
-    assert formatrender.hook_text(_mall(hook={"style": "serif"}), sans, "No way, dude!") == "No way, dude!"
+    # sans i YAML är formulärets standard, inget val: ett serif-format behåller serif
+    assert formatrender.hook_text(_mall(hook={"style": "serif"}), sans, "No way, dude!") == "NO WAY, DUDE!"
     # utan hook_style i YAML (eller null) bestämmer mallen, fast profilens standard är sans
     unset = _profile(raw={"on_screen_text": {"hook_style": None}})
     assert formatrender.hook_text(_mall(hook={"style": "serif"}), unset, "No way, dude!") == "NO WAY, DUDE!"
