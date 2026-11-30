@@ -67,7 +67,7 @@ def fake_steps(settings, log: ClipLog, skip: int | None = None):
                 continue
             clip_id = log.add(vod_id=VOD, profile="skiimasktimmy", file=str(clip_dir / f"clip_{n:02d}_x.mp4"),
                               title=pick["title"], caption="", start_s=pick["start"], end_s=pick["end"],
-                              headline=pick["headline"])
+                              headline=pick["headline"], score=pick.get("score"))  # som finish_vod: valets 0
             results.append({"id": clip_id, "file": f"clip_{n:02d}_x.mp4", "problems": [], "warnings": ["varm"]})
         return results
 
@@ -199,7 +199,8 @@ def test_the_note_has_the_model_clips_url_and_the_headline_comes_from_haiku(sett
     assert clip["note"] == "Förebild: https://www.tiktok.com/@x/video/b (9000 visningar)"
     assert (clip["headline"], clip["title"]) == ("she said ord300 ord301 twice", "Egen titel")
     assert HEADLINE_RULES in brain.calls[0]["system"]
-    assert len(brain.calls) == 1 and "haiku" in brain.calls[0]["model"]
+    assert [c["purpose"] for c in brain.calls] == ["efterlikna", "viralpoang"]  # rubriken, sedan viralpoängen
+    assert "haiku" in brain.calls[0]["model"]
     assert "ord300" in str(brain.calls[0]["content"])  # transkriptet för momentet
     assert "Titel b" not in str(brain.calls[0]["content"]) + brain.calls[0]["system"]  # inte förebildens titel
 
@@ -322,3 +323,44 @@ def test_without_haiku_the_spoken_line_comes_only_from_the_pieces(settings, vod)
     run(settings, FakeBrain(error=BudgetExceeded("slut")), log, max_n=1)
     title = log.list()[0]["title"]
     assert title.startswith("Ord100 ord101") and "ord102" not in title and "ord120" not in title
+
+
+def test_each_clip_gets_a_viral_score_or_none_when_it_is_missing(settings, vod, monkeypatch) -> None:
+    """Efter finish får varje klipp viralpoängen (viralpoang.grade). Saknas den blir score None, inte valets 0."""
+    from campaign import viralpoang
+
+    seen = []
+
+    def grade(clip, brain, settings_):
+        seen.append(clip)
+        if clip["start_s"] > 600:  # momentet vid 700 s: inget betyg
+            raise ValueError("inget sägs i klippet")
+        return {"score": 73, "subscores": {"hook": 20, "engagement": 18, "value": 17, "shareability": 18}}
+
+    monkeypatch.setattr(viralpoang, "grade", grade)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": "", "title": "Egen titel"}), log, max_n=2)
+    clips = {c["start_s"] < 600: c for c in log.list()}
+    assert clips[True]["score"] == 73 and clips[True]["subscores"]["hook"] == 20
+    assert clips[False]["score"] is None
+    assert {c["vod_id"] for c in seen} == {VOD} and all(c["title"] for c in seen)
+
+
+def test_a_network_error_or_no_key_gives_no_score_and_the_run_goes_on(settings, vod, monkeypatch, capsys) -> None:
+    """Ett nätverksfel från Claude (här ConnectionError) får inte stoppa körningen: alla klipp får sin anteckning
+    och score None. Utan Claude-nyckel blir score också None, utan anrop."""
+    from campaign import viralpoang
+
+    def down(clip, brain, settings_):
+        raise ConnectionError("nätet är nere")
+
+    monkeypatch.setattr(viralpoang, "grade", down)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": "", "title": "Egen titel"}), log, max_n=2)
+    assert [(c["score"], bool(c["note"])) for c in log.list()] == [(None, True), (None, True)]
+    assert "Råklippen ligger i" in capsys.readouterr().out
+    no_key = FakeBrain({"headline": "", "title": "x"})
+    no_key.available = False
+    log2 = ClipLog(settings.data_dir / "klipp2.db")
+    run(settings, no_key, log2, max_n=1)
+    assert log2.list()[0]["score"] is None and no_key.calls == []
