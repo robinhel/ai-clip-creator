@@ -174,9 +174,10 @@ def _short_texts(events: list[dict]) -> list[dict]:
 
 
 def _text_band(texts: list[dict]) -> list[dict]:
-    """Det största bandet av texter vars mitt ligger högst WORD_BAND_SLACK från en av dem."""
+    """Bandet av texter vars mitt ligger högst WORD_BAND_SLACK från en av dem, med flest texter som avlöser
+    varandra (_in_turn). Många namn som står samtidigt slår alltså inte ut undertexten."""
     near = ([other for other in texts if abs(_centre(other) - _centre(text)) <= WORD_BAND_SLACK] for text in texts)
-    return max(near, key=len, default=[])
+    return max(near, key=lambda band: len(_in_turn(band)), default=[])
 
 
 def _in_turn(texts: list[dict]) -> list[dict]:

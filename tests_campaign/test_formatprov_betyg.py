@@ -390,6 +390,11 @@ def test_check_builds_the_captions_from_the_short_texts_in_one_band_when_the_tit
     hud = [{**_chunk(0, name), "end": 4.0} for name in ["Ana", "Bo", "Cid", "Dag", "Eva", "Fia"]]
     monkeypatch.setattr(subprocess, "run", fake_measure({**raw, "text_events": [title, *hud]}))
     assert formatprov.check(video, mall)["measures"]["caption_words"] is None
+    # fler namn samtidigt högre upp än undertexten har bitar: undertexten vinner ändå
+    crowd = [{**_chunk(0, f"Name{i}", 0.4), "end": 4.0} for i in range(10)]
+    events = [title, *crowd, *(_chunk(i, text) for i, text in enumerate(words))]
+    monkeypatch.setattr(subprocess, "run", fake_measure({**raw, "text_events": events}))
+    assert formatprov.check(video, mall)["measures"]["caption_position"] == "bottom"
 
 
 
