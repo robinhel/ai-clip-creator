@@ -241,29 +241,29 @@ def _emoji_png(line: str, font: str, border: bool, path: Path) -> int:
     width = sum(text_font.getlength(part) for part in parts[::2]) + len(parts[1::2]) * EMOJI_PX
     size = (int(width) + 2 * HOOK_FONT_SIZE, 4 * HOOK_FONT_SIZE)
     base = 2 * HOOK_FONT_SIZE  # baslinjen
-    fill, edge = Image.new("L", size), Image.new("L", size)
-    emoji = Image.new("RGBA", size)
+    image = Image.new("RGBA", size)
+    draw = ImageDraw.Draw(image)
+    top = None
     x = float(HOOK_FONT_SIZE)
     for i, part in enumerate(parts):
         if i % 2 == 0:
-            ImageDraw.Draw(fill).text((x, base), part, 255, text_font, "ls")
-            if border:
-                ImageDraw.Draw(edge).text((x, base), part, 230, text_font, "ls", stroke_width=5, stroke_fill=230)
+            draw.text((x, base), part, (255, 255, 255, 255), text_font, "ls", stroke_width=5 if border else 0,
+                      stroke_fill=(0, 0, 0, 230))
+            if part.strip():
+                part_top = draw.textbbox((x, base), part, text_font, "ls")[1]
+                top = part_top if top is None else min(top, part_top)
             x += text_font.getlength(part)
             continue
         one = Image.new("RGBA", (round(EMOJI_PX / scale), ascent + descent))
         glyph = part if features.check("raqm") else part[0]
         ImageDraw.Draw(one).text((0, ascent), glyph, font=_emoji_font(), anchor="ls", embedded_color=True)
         one = one.resize((round(one.width * scale), round(one.height * scale)), Image.Resampling.LANCZOS)
-        emoji.alpha_composite(one, (round(x), base - round(ascent * scale)))
+        image.alpha_composite(one, (round(x), base - round(ascent * scale)))
         x += EMOJI_PX
-    image = Image.new("RGBA", size)
-    image.alpha_composite(Image.merge("RGBA", (*[Image.new("L", size)] * 3, edge)))
-    image.alpha_composite(Image.merge("RGBA", (*[Image.new("L", size, 255)] * 3, fill)))
-    image.alpha_composite(emoji)
     image.save(path)
-    top = fill.getbbox() or ImageDraw.Draw(fill).textbbox((0, base), "H", text_font, "ls")  # raden bara emoji
-    return -top[1]
+    if top is None:  # raden bara emoji
+        top = draw.textbbox((0, base), "H", text_font, "ls")[1]
+    return -top
 
 
 def _hook(
