@@ -33,6 +33,7 @@ HOOK_MIN_S = 0.5
 # högst WORD_BAND_SLACK av höjden från varandra är då undertexten, som measure.py:s band (±0,05). Versalhöjden
 # räknas som i measure.py: textens höjd gånger CAP_HEIGHT, vid 1080 px bredd.
 WORD_BAND_MIN, WORD_BAND_SLACK, CAP_HEIGHT = 5, 0.05, 0.72
+WORD_BAND_OVERLAP_S = 0.1  # två bitar undertext får överlappa så här mycket (measure.py läser bildrutor i steg)
 # Hookens rader: minst så stor del av den största radens höjd, och högst så många radhöjder från nästa rad
 HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
 # En hook är stor text: minst så stor del av bildens höjd. I provet mättes en rubrik på 64 px till
@@ -178,10 +179,20 @@ def _text_band(texts: list[dict]) -> list[dict]:
     return max(near, key=len, default=[])
 
 
+def _in_turn(texts: list[dict]) -> list[dict]:
+    """Texterna som avlöser varandra i tid, som undertext gör. Text som står samtidigt (namn över gubbar, HUD,
+    chatt) räknas en gång: en text som börjar innan den förra har slutat hoppas över."""
+    shown: list[dict] = []
+    for text in sorted(texts, key=lambda event: event["start"]):
+        if not shown or text["start"] >= shown[-1]["end"] - WORD_BAND_OVERLAP_S:
+            shown.append(text)
+    return shown
+
+
 def _word_band(raw: dict) -> dict | None:
     """Undertexten byggd av de korta texterna i ett gemensamt band (WORD_BAND_MIN): ord per bit, plats, versaler
     och versalhöjd vid 1080 px bredd, med samma namn som undertextens fält. None utan ett sådant band."""
-    band = _text_band(_short_texts(raw.get("text_events") or []))
+    band = _in_turn(_text_band(_short_texts(raw.get("text_events") or [])))
     if len(band) < WORD_BAND_MIN:
         return None
     upper = [event["text"] == event["text"].upper() for event in band]

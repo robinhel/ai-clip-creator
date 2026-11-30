@@ -386,6 +386,10 @@ def test_check_builds_the_captions_from_the_short_texts_in_one_band_when_the_tit
     few = {**raw, "text_events": [title, *(_chunk(i, text) for i, text in enumerate(words[:2]))]}
     monkeypatch.setattr(subprocess, "run", fake_measure(few))
     assert formatprov.check(video, mall)["measures"]["caption_words"] is None  # två texter är inget band
+    # text som står samtidigt i samma band (namn över gubbar, HUD) avlöser inte varandra: ingen undertext
+    hud = [{**_chunk(0, name), "end": 4.0} for name in ["Ana", "Bo", "Cid", "Dag", "Eva", "Fia"]]
+    monkeypatch.setattr(subprocess, "run", fake_measure({**raw, "text_events": [title, *hud]}))
+    assert formatprov.check(video, mall)["measures"]["caption_words"] is None
 
 
 
