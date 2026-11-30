@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
+from .caption import headline_text
 from .cliplog import ClipLog
 from .config import Settings, load_settings
 from .profile import load_profile
@@ -84,7 +85,8 @@ def why(clip: dict) -> str:
         parts = f"jämna delar ({values[best]}/25 var)"
     else:
         parts = f"{_part(best, values[best])}, {_part(worst, values[worst])}"
-    extra = ["Rubrik finns" if (clip.get("headline") or "").strip() else "Ingen rubrik"]
+    # texten i bilden: rubriken, annars titeln (caption.headline_text)
+    extra = ["Rubrik finns" if headline_text(clip) else "Ingen rubrik"]
     length = _length(clip)
     if length is not None:
         seconds = f"{length:.0f} s"
@@ -142,7 +144,7 @@ def grade(clip: dict, brain: Brain, settings: Settings) -> dict:
     length = _length(clip)
     content = (
         f"Title: {clip.get('title') or 'none'}\n"
-        f"Headline on screen: {(clip.get('headline') or '').strip() or 'none'}\n"
+        f"Headline on screen: {headline_text(clip) or 'none'}\n"
         f"Length: {f'{length:.0f} s' if length is not None else 'unknown'}\n"
         + (f"\nWhat makes clips spread in this campaign:\n{taste}\n" if taste else "")
         + f"\nWhat is said in the clip:\n{text}"

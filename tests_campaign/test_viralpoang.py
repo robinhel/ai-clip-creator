@@ -52,6 +52,12 @@ def test_why_without_headline_or_subscores() -> None:
     assert viralpoang.why({"subscores": None, "headline": "x"}) == ""
 
 
+def test_why_counts_the_title_as_headline_when_headline_is_empty() -> None:
+    clip = {"subscores": SUBS, "headline": "", "title": "He got banned", "length_s": 20.0}
+    assert "Rubrik finns" in viralpoang.why(clip)
+    assert "Ingen rubrik" in viralpoang.why({**clip, "title": ""})
+
+
 def test_why_does_not_change_the_score() -> None:
     clip = {"score": 65, "subscores": SUBS, "headline": "", "length_s": 50.0}
     viralpoang.why(clip)
