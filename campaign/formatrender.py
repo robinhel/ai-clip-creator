@@ -365,9 +365,16 @@ def blocked(mall: Mall, profile: Profile) -> str | None:
     return f"Formatet {mall.title} bygger på en rubrik i bilden, men kampanjen {profile.name} visar ingen rubrik."
 
 
+def hook_style(mall: Mall, profile: Profile) -> str:
+    """Rubrikens stil: sans eller serif. Kampanjen går före mallen när on_screen_text.hook_style står i
+    kampanjens YAML."""
+    chosen = (profile.raw.get("on_screen_text") or {}).get("hook_style")
+    return profile.hook_style if chosen else mall.hook["style"]
+
+
 def hook_text(mall: Mall, profile: Profile, headline: str) -> str:
     """Rubriken som den står i bilden: rensad som i finish och högst hook.max_words ord. En avkortad rubrik
-    slutar med "…". Stilen serif skrivs i versaler, som i finish. Tom: ingen rubrik, eller den visas inte
+    slutar med "…". Stilen serif (hook_style) skrivs i versaler, som i finish. Tom: ingen rubrik, eller den visas inte
     (hook_seconds 0)."""
     hook = mall.hook
     most = int(hook["max_words"]) if hook_seconds(mall, profile) > 0 else 0
@@ -375,7 +382,7 @@ def hook_text(mall: Mall, profile: Profile, headline: str) -> str:
     if not words[: max(0, most)]:
         return ""
     text = " ".join(words) if len(words) <= most else " ".join(words[:most]).rstrip(",;:.") + "…"
-    return text.upper() if hook["style"] == "serif" else text
+    return text.upper() if hook_style(mall, profile) == "serif" else text
 
 
 @dataclass(frozen=True)
@@ -398,13 +405,14 @@ class _Shot:
         """Bildläget klippet får. Ett stående råklipp är redan lagt i sitt bildläge av clipsmith (reframe.mode i
         ordfilen) och behåller det. Ett liggande får mallens, utom när kameran avgör: stacked utan kameraruta
         (reframe.webcam_rect) blir center, eftersom båda delarna annars visar samma bild, och center blir stacked
-        när kampanjen kräver facecam och rutan finns, eftersom center skär bort kameran."""
+        när kampanjen kräver facecam och rutan finns, eftersom center skär bort kameran. Så blir också zoom,
+        som bara visar bildens mitt."""
         if self.tall:
             return self.reframe.mode if self.reframe.mode in LAYOUTS else "center"
         layout, camera = self.mall.layout, bool(self.reframe.webcam_rect)
         if layout == "stacked" and not camera:
             return "center"
-        cut_away = camera and layout == "center"
+        cut_away = camera and layout in ("center", "zoom")
         return "stacked" if cut_away and self.profile.facecam_required else layout
 
     @property
@@ -413,7 +421,7 @@ class _Shot:
         if self.frame == self.mall.layout:
             return []
         why = {"center": "the campaign has no camera box, so stacked would show the same picture twice.",
-               "stacked": "the campaign requires the facecam, and center would cut the camera away."}
+               "stacked": f"the campaign requires the facecam, and {self.mall.layout} would cut the camera away."}
         kept = "the raw clip already has that layout. Cut the raw clip wide (make_cut) to follow the format."
         return [f"The format {self.mall.name} has the layout {self.mall.layout}, but the clip has {self.frame}: "
                 + (kept if self.tall else why[self.frame])]
@@ -486,7 +494,7 @@ def _headline(shot: _Shot, headline: str) -> _Headline:
     if not text:
         return _Headline([])
     boxed = bool(shot.mall.hook["box"])
-    font = finish.HOOK_FONTS[shot.mall.hook["style"]].name
+    font = finish.HOOK_FONTS[hook_style(shot.mall, shot.profile)].name
     first, last, align = _hook_space(shot)
     # rutan håller sig inom finish.HOOK_LINE_PX, så texten i den får smalare rader
     lines, size = _hook_fit(text, font, (finish.HOOK_LINE_PX - 2 * HOOK_BOX_PAD[0] * boxed, last - first))
@@ -502,7 +510,7 @@ def _hook_draws(shot: _Shot, head: _Headline) -> list[str]:
     klippet (hook.seconds når formatets längsta längd) får ingen sluttid."""
     if not head.lines:
         return []
-    style = shot.mall.hook["style"]
+    style = hook_style(shot.mall, shot.profile)
     seconds = hook_seconds(shot.mall, shot.profile)
     shown = "" if seconds >= float(shot.mall.length_s[1]) else f":enable='lt(t,{seconds:.3f})'"
     pad_x, pad_y = HOOK_BOX_PAD
