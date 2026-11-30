@@ -335,6 +335,35 @@ def test_measure_sees_whether_the_hook_stands_in_a_light_box(tmp_path, monkeypat
     assert formatprov.measure(video)["hook_box"] is boxed
 
 
+# Två rader mitt i en färgrik bild, som rubriken i D:s klipp 8, 12, 20 och 23 (matningar.json 2026-11-30).
+# TIGHT_EVENT är OCR:s ruta som measure.py läste den i _tight_clip med tät ruta. Utan ruta läste den samma ruta.
+TIGHT_EVENT = {"kind": "title", "start": 0.0, "end": 3.0, "text": "Millionaire breaks the iPhone of a fan",
+               "box": {"x0": 0.2056, "x1": 0.7986, "y0": 0.4625, "y1": 0.5477, "h": 0.0383}}
+
+
+def _tight_clip(path: Path, boxed: bool) -> Path:
+    """5 s färgrik bild (testsrc) med två rader i mitten: svart text i en tät vit ruta per rad (8 px luft, som
+    textrutan i appen) eller vit text med svart kant. Raderna är olika breda."""
+    look = "fontcolor=black:box=1:boxcolor=white:boxborderw=8" if boxed else "fontcolor=white:borderw=4:bordercolor=black"
+    draws = [f"drawtext=fontfile={HOOK_FONTS['sans']}:text='{line}':fontsize=60:x=(w-text_w)/2:y={900 + i * 90}:{look}"
+             for i, line in enumerate(["Millionaire breaks", "the iPhone of a fan"])]
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", "5", "-i", "testsrc=size=1080x1920:rate=10",
+         "-vf", ",".join(draws), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)],
+        check=True)
+    return path
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("boxed", [True, False], ids=["i en tät vit ruta per rad", "utan ruta"])
+def test_a_tight_box_around_each_line_is_seen_inside_the_text(tmp_path, monkeypatch, boxed) -> None:
+    """Granskningen 2026-11-30: hook_box missade en tät vit ruta i fyra av D:s klipp. OCR:s ruta är lika bred som
+    den bredaste raden, så bredvid den smalare raden syns bilden. Inuti OCR:s ruta är det mest vitt."""
+    video = _tight_clip(tmp_path / "klipp.mp4", boxed)
+    monkeypatch.setattr(subprocess, "run", fake_measure({**RAW, "text_events": [TIGHT_EVENT]}))
+    assert formatprov.measure(video)["hook_box"] is boxed
+
+
 @needs_ffmpeg
 def test_the_box_of_a_title_that_stands_still_is_seen_around_the_longest_caption(tmp_path, monkeypatch) -> None:
     """En rubrik som står still läses som undertext som hålls länge, och blir hooken (title_as_hook). Rutan
