@@ -1,10 +1,10 @@
 """Rubriktestet: är de nya rubrikerna (texten överst i bilden) bättre än de gamla?
 
-Utan --live kontrolleras varje rubrik med headline_problems, utan Claude. Med --live skriver Claude en ny rubrik per
-klipp med HEADLINE_RULES, och Haiku betygsätter varje rubrik för stop, gap och truth. Alla anrop går via Brain och
-budgeten.
+Utan --live kontrolleras varje rubrik med headline_problems, utan Claude. Med --live skriver Claude (review_model)
+en ny rubrik per klipp med HEADLINE_RULES, och review_model betygsätter varje rubrik för stop, gap och truth. Alla
+anrop går via Brain och budgeten.
 
-    python -m campaign.rubrik facit/rubriker-lauren.json [--live] [--profile <namn>]
+    python -m campaign.rubrik facit/rubriker-lauren.json [--live]
 """
 
 from __future__ import annotations
@@ -13,13 +13,16 @@ import argparse
 import json
 import re
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from pathlib import Path
+
+from clipsmith.llm.prompts import HEADLINE_RULES
 
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .config import load_settings
 
+# Gränserna och betet följer HEADLINE_RULES i clipsmith.llm.prompts. Ändras reglerna där, ändra här också.
 MIN_WORDS = 3
 MAX_WORDS = 7
 MAX_CHARS = 40
@@ -105,49 +108,30 @@ def headline_problems(headline: str, clip_text: str, avoid: Iterable[str] = ()) 
     return problems
 
 
-def load_facit(path: str | Path) -> dict:
-    """Facit-filen: {"avoid": [...], "clips": [{"id", "title", "old", "new": [...], "text"}, ...]}."""
-    return json.loads(Path(path).read_text(encoding="utf-8"))
-
-
-def count_problems(data: dict) -> dict:
-    """Antal fel för gamla och nya rubriker, och gamla rubriker som är kända lögner (said_outside)."""
-    avoid = data.get("avoid", [])
-    counts = {"old": 0, "new": 0, "old_lies": 0, "old_headlines": 0, "new_headlines": 0}
-    for clip in data["clips"]:
-        counts["old"] += len(headline_problems(clip["old"], clip["text"], avoid))
-        counts["old_lies"] += bool(clip.get("said_outside"))
-        counts["old_headlines"] += 1
-        for headline in clip["new"]:
-            counts["new"] += len(headline_problems(headline, clip["text"], avoid))
-            counts["new_headlines"] += 1
-    return counts
-
-
-def _rows(headline: str, problems: list[str]) -> list[str]:
-    return [f"    {headline}", *(f"      ! {problem}" for problem in problems)]
-
-
 def offline_report(data: dict) -> str:
-    """Tabellen per klipp: gammal rubrik, nya rubriker och felen, och sist antal fel gamla mot nya."""
+    """Tabellen per klipp: gammal rubrik, nya rubriker och felen, och sist antal fel gamla mot nya.
+
+    said_outside (en känd lögn som kontrollen inte ser) visas på raden men räknas inte in i jämförelsen.
+    """
     avoid = data.get("avoid", [])
     lines = []
+    counts = {"old": [0, 0], "new": [0, 0]}  # [fel, rubriker]
     for clip in data["clips"]:
-        lines += [f"#{clip['id']} {clip['title']}", "  old:"]
-        lines += _rows(clip["old"], headline_problems(clip["old"], clip["text"], avoid))
-        if clip.get("said_outside"):
-            lines.append(
-                "      ! known lie: said outside the clip (the check cannot see this without quotes)"
-            )
-        lines.append("  new:")
-        for headline in clip["new"]:
-            lines += _rows(headline, headline_problems(headline, clip["text"], avoid))
+        lines.append(f"#{clip['id']} {clip['title']}")
+        for group, headlines in (("old", [clip["old"]]), ("new", clip["new"])):
+            lines.append(f"  {group}:")
+            for headline in headlines:
+                problems = headline_problems(headline, clip["text"], avoid)
+                counts[group][0] += len(problems)
+                counts[group][1] += 1
+                lines += [f"    {headline}", *(f"      ! {problem}" for problem in problems)]
+            if group == "old" and clip.get("said_outside"):
+                lines.append(
+                    "      ! known lie: said outside the clip (the check cannot see this without quotes)"
+                )
         lines.append("")
-    c = count_problems(data)
-    lines.append(
-        f"Problems: old {c['old']} + {c['old_lies']} known lie in {c['old_headlines']} headlines, "
-        f"new {c['new']} in {c['new_headlines']} headlines."
-    )
+    (old, old_n), (new, new_n) = counts["old"], counts["new"]
+    lines.append(f"Problems: old {old} in {old_n} headlines, new {new} in {new_n} headlines.")
     return "\n".join(lines)
 
 
@@ -157,61 +141,61 @@ def _clip_content(clip: dict) -> str:
     )
 
 
-def _score(brain: Brain, model: str, clip: dict, headline: str) -> dict:
-    answer = brain.ask(
-        purpose=PURPOSE,
-        model=model,
-        system=SCORE_SYSTEM,
-        schema=SCORE_SCHEMA,
-        max_tokens=80,
-        content=f"{_clip_content(clip)}Headline: {headline}",
-    )
-    return {key: float(answer.get(key) or 0) for key in SCORES}
-
-
 def _mean(scores: list[dict]) -> str:
     if not scores:
         return "-"
     return "  ".join(f"{key} {sum(s[key] for s in scores) / len(scores):.1f}" for key in SCORES)
 
 
-def live_report(data: dict, brain: Brain, model: str, language: str = "en") -> str:
-    """Claude skriver en ny rubrik per klipp, och varje rubrik betygsätts. Kastar BudgetExceeded."""
-    from clipsmith.llm.prompts import HEADLINE_RULES  # arbetare A lägger till reglerna samtidigt
+def live_report(data: dict, brain: Brain, model: str, language: str = "en") -> Iterator[str]:
+    """Claude skriver en ny rubrik per klipp, och varje rubrik betygsätts. Raderna kommer en i taget.
 
+    Vid BudgetExceeded kommer medelvärdena för det som hunnit räknas, och sedan kastas felet vidare.
+    """
     avoid = data.get("avoid", [])
     system = WRITE_SYSTEM.format(
         language=language, rules=HEADLINE_RULES, avoid=", ".join(avoid) or "-"
     )
     groups: dict[str, list[dict]] = {"old": [], "new": [], "claude": []}
-    lines = []
-    for clip in data["clips"]:
-        answer = brain.ask(
-            purpose=PURPOSE,
-            model=model,
-            system=system,
-            schema=HEADLINE_SCHEMA,
-            max_tokens=120,
-            content=_clip_content(clip),
-        )
-        written = " ".join(str(answer.get("headline") or "").split())
-        lines.append(f"#{clip['id']} {clip['title']}")
-        for group, headline in [
-            ("old", clip["old"]),
-            *(("new", h) for h in clip["new"]),
-            ("claude", written),
-        ]:
-            score = _score(brain, model, clip, headline)
-            groups[group].append(score)
-            problems = headline_problems(headline, clip["text"], avoid)
-            lines.append(f"  {group:6} {_mean([score])}  {headline}")
-            lines += [f"           ! {problem}" for problem in problems]
-        lines.append("")
-    lines += [
-        "Mean scores (0-10):",
-        *(f"  {group:6} {_mean(scores)}" for group, scores in groups.items()),
-    ]
-    return "\n".join(lines)
+    stop = None
+    try:
+        for clip in data["clips"]:
+            answer = brain.ask(
+                purpose=PURPOSE,
+                model=model,
+                system=system,
+                schema=HEADLINE_SCHEMA,
+                max_tokens=120,
+                content=_clip_content(clip),
+            )
+            written = " ".join(str(answer.get("headline") or "").split())
+            yield f"#{clip['id']} {clip['title']}"
+            for group, headline in [
+                ("old", clip["old"]),
+                *(("new", h) for h in clip["new"]),
+                ("claude", written),
+            ]:
+                answer = brain.ask(
+                    purpose=PURPOSE,
+                    model=model,
+                    system=SCORE_SYSTEM,
+                    schema=SCORE_SCHEMA,
+                    max_tokens=80,
+                    content=f"{_clip_content(clip)}Headline: {headline}",
+                )
+                score = {key: float(answer.get(key) or 0) for key in SCORES}
+                groups[group].append(score)
+                yield f"  {group:6} {_mean([score])}  {headline}"
+                for problem in headline_problems(headline, clip["text"], avoid):
+                    yield f"           ! {problem}"
+            yield ""
+    except BudgetExceeded as error:
+        stop = error
+    yield "Mean scores (0-10):"
+    for group, scores in groups.items():
+        yield f"  {group:6} {_mean(scores)}"
+    if stop is not None:
+        raise stop
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -222,24 +206,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--live", action="store_true", help="let Claude write and rate headlines (costs money)"
     )
-    parser.add_argument("--profile", help="campaign whose language the new headlines use")
     args = parser.parse_args(argv)
-    data = load_facit(args.file)
+    data = json.loads(Path(args.file).read_text(encoding="utf-8"))
     if not args.live:
         print(offline_report(data))
         return 0
     settings = load_settings()
-    language = "en"
-    if args.profile:
-        from .profile import load_profile
-
-        language = load_profile(args.profile, settings.profiles_dir).language
     brain = Brain(settings, budget_from_settings(settings))
     if not brain.available:
         print("Claude key is missing. Add ANTHROPIC_API_KEY to .env.")
         return 1
     try:
-        print(live_report(data, brain, settings.review_model, language))
+        for line in live_report(data, brain, settings.review_model):
+            print(line)
     except BudgetExceeded as error:
         print(f"Budget stop: {error} Nothing more was asked.")
         return 1

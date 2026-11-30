@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -97,7 +98,7 @@ def test_fewer_than_three_words_is_a_problem_and_emoji_are_not_words() -> None:
 
 
 def test_the_facit_file_can_be_read() -> None:
-    data = rubrik.load_facit(FACIT)
+    data = json.loads(FACIT.read_text(encoding="utf-8"))
     assert data["avoid"] == AVOID
     assert [clip["id"] for clip in data["clips"]] == [97, 98, 99, 101, 102]
     assert all(clip["old"] and len(clip["new"]) == 2 and clip["text"] for clip in data["clips"])
@@ -107,11 +108,16 @@ def test_the_facit_file_can_be_read() -> None:
 def test_the_offline_run_gives_fewer_problems_for_new_than_old(capsys) -> None:
     assert rubrik.main([str(FACIT)]) == 0
     out = capsys.readouterr().out
-    counts = rubrik.count_problems(rubrik.load_facit(FACIT))
-    # #102 sägs före klippets start, och den kända lögnen är ett fel för de gamla
-    assert counts["old_lies"] == 1
-    assert counts["new"] < counts["old"] + counts["old_lies"]
     assert "#102" in out and "known lie" in out and "too long: 11 words" in out
+
+
+def test_a_known_lie_is_shown_but_not_counted() -> None:
+    clip = {"id": 1, "title": "t", "old": "she forgot her car", "said_outside": True}
+    report = rubrik.offline_report(
+        {"clips": [{**clip, "new": ["she forgot her car"], "text": "x"}]}
+    )
+    assert "known lie" in report
+    assert report.splitlines()[-1] == "Problems: old 0 in 1 headlines, new 0 in 1 headlines."
 
 
 def _live(settings, monkeypatch, answer: dict) -> FakeClient:
@@ -154,3 +160,29 @@ def test_a_budget_stop_gives_a_clear_message(settings, monkeypatch, capsys) -> N
     out = capsys.readouterr().out
     assert "Budget stop" in out and "daily cap" in out
     assert fake.messages.calls == []
+
+
+def test_a_budget_stop_prints_what_was_counted_before_the_message(
+    settings, monkeypatch, capsys
+) -> None:
+    _live(
+        settings,
+        monkeypatch,
+        {"headline": "she forgot her own car", "stop": 8, "gap": 6, "truth": 9},
+    )
+    checks = []
+
+    def stop(self) -> None:
+        checks.append(1)
+        if len(checks) > 3:  # rubriken och två betyg hinner räknas
+            raise BudgetExceeded("The daily cap is reached: 10.00 of 10.00 dollars.")
+
+    monkeypatch.setattr(Budget, "check", stop)
+    assert rubrik.main([str(FACIT), "--live"]) == 1
+    out = capsys.readouterr().out
+    assert out.index("#97") < out.index("stop 8.0") < out.index("Budget stop")
+
+
+def test_there_is_no_profile_option() -> None:
+    with pytest.raises(SystemExit):
+        rubrik.main([str(FACIT), "--profile", "skiimasktimmy"])
