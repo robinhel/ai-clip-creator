@@ -20,6 +20,7 @@ from .finish import finish_clip, hook_clean
 from .media import probe
 from .profile import Profile
 from .review import review_clip, stacked_split
+from .rubrik import headline_problems
 from .rules import check_clip, check_source
 from .subtitles import load_words
 from .timemap import prepare
@@ -136,8 +137,13 @@ def finish_vod(
         pick = picks[index - 1] if 0 < index <= len(picks) else {}
         title = pick.get("title") or title_from_name(src)
         headline = hook_clean(pick.get("headline") or "")  # "" utan headline
-        hook = headline_text(pick)  # captionen byggs av title nedan, aldrig av headline
         start, end = pick.get("start"), pick.get("end")
+        from .efterlikna import _said  # här: efterlikna importerar workflow
+        transcript = settings.work_dir / vod_id / "transcript.json"
+        said = _said(transcript, start, end) if None not in (start, end) and transcript.exists() else ""
+        if headline_problems(headline, said, ()):  # en rubrik med fel blir ingen, och titeln visas
+            headline = ""
+        hook = headline_text({**pick, "headline": headline})  # captionen byggs av title nedan, aldrig av headline
         # rubrik och caption utan platshållaren, men ingen hook-text av talet. efterlikna (källan viral) satte
         # platshållaren för att repliken var förebildens titel: den ska inte tillbaka.
         if PLACEHOLDER.search(title) and "viral" not in (pick.get("signals") or []):
