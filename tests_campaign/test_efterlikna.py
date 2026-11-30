@@ -7,6 +7,8 @@ import json
 import pytest
 import yaml
 
+from clipsmith.llm.prompts import HEADLINE_RULES
+
 from campaign import efterlikna
 from campaign.budget import BudgetExceeded
 from campaign.cliplog import ClipLog
@@ -65,7 +67,7 @@ def fake_steps(settings, log: ClipLog, skip: int | None = None):
                 continue
             clip_id = log.add(vod_id=VOD, profile="skiimasktimmy", file=str(clip_dir / f"clip_{n:02d}_x.mp4"),
                               title=pick["title"], caption="", start_s=pick["start"], end_s=pick["end"],
-                              headline=pick["headline"])
+                              headline=pick["headline"], score=pick.get("score"))  # som finish_vod: valets 0
             results.append({"id": clip_id, "file": f"clip_{n:02d}_x.mp4", "problems": [], "warnings": ["varm"]})
         return results
 
@@ -79,17 +81,76 @@ def run(settings, brain, log, skip: int | None = None, **kwargs):
 
 
 def test_start_and_end_move_and_the_length_stays_within_min_and_max() -> None:
-    assert efterlikna.own_span(100.0, 102.0, 7, 60, 1000.0) == (98.0, 105.0)  # 5,5 s är för kort: slutet förlängs
-    assert efterlikna.own_span(100.0, 200.0, 7, 60, 1000.0) == (98.0, 158.0)  # 101,5 s är för långt: slutet kortas
-    assert efterlikna.own_span(1.0, 3.0, 7, 60, 1000.0) == (0.0, 7.0)  # klämt till 0
-    assert efterlikna.own_span(990.0, 999.0, 7, 60, 1000.0) == (988.0, 1000.0)  # och till VOD:ens längd
+    own = efterlikna.own_span
+    assert own([(100.0, 102.0)], 7, 60, 1000.0) == [(99.5, 106.5)]  # 3,5 s är för kort: slutet förlängs
+    # 102 s är för långt: mitten tas bort, de första och sista 29,7 s blir kvar (marginal till max)
+    assert own([(100.0, 200.0)], 7, 60, 1000.0) == [(99.5, 129.2), (171.8, 201.5)]
+    assert own([(0.2, 3.0)], 7, 60, 1000.0) == [(0.0, 7.0)]  # klämt till 0
+    assert own([(995.0, 999.0)], 7, 60, 1000.0) == [(993.0, 1000.0)]  # och till VOD:ens längd
+
+
+def test_the_gap_between_the_model_clips_pieces_goes_and_a_short_clip_gets_a_longer_end() -> None:
+    assert efterlikna.own_span([(100.0, 103.0), (120.0, 122.0)], 9, 60, 1000.0) == [(99.5, 103.0), (120.0, 125.5)]
+
+
+def test_a_too_long_clip_loses_its_middle_and_keeps_the_question_and_the_answer() -> None:
+    """Bitar 100–110 och 140–160 blir 99,5–110 och 140–161,5, alltså 32 s. Max 25: de första och sista 12,2 s (marginal till max)."""
+    assert efterlikna.own_span([(100.0, 110.0), (140.0, 160.0)], 7, 25, 1000.0) == [
+        (99.5, 110.0), (140.0, 141.7), (149.3, 161.5)]
+
+
+def test_many_pieces_with_odd_times_stay_under_max_after_rounding() -> None:
+    """Varje bit avrundas till tiondelar och sedan till hela bildrutor. Med fem bitar kan det bli 0,3 s över max,
+    och då blir regelkontrollen röd. Klippet ska ha marginal till max."""
+    pieces = [(40.1202, 48.2626), (50.9312, 55.6607), (57.8339, 88.1596), (89.3189, 103.1632)]
+    out = efterlikna.own_span(pieces, 15, 45, 10000.0)
+    assert out[0][0] == 39.6 and out[-1][1] == 104.7  # början och slutet är kvar
+    assert sum(b - a for a, b in out) <= 45 - 0.2
+
+
+def test_the_radio_clip_102_keeps_both_pieces_or_loses_its_middle() -> None:
+    pieces = [(5276.0, 5310.0), (5319.0, 5346.0)]
+    assert efterlikna.own_span(pieces, 7, 75, 9000.0) == [(5275.5, 5310.0), (5319.0, 5347.5)]
+    assert efterlikna.own_span(pieces, 7, 45, 9000.0) == [(5275.5, 5297.7), (5325.3, 5347.5)]
+
+
+def test_the_pieces_are_read_in_time_order_and_an_old_facit_is_one_span(settings, vod) -> None:
+    facit = vod / "viral" / "facit.yaml"
+    data = yaml.safe_load(facit.read_text(encoding="utf-8"))
+    data["moments"].append({**moment(600, 660, 99999, "e"), "pieces": [[640, 660], [600, 610]]})  # cold open
+    facit.write_text(yaml.safe_dump(data), encoding="utf-8")
+    moments = efterlikna.load_moments(vod)
+    assert moments[0]["pieces"] == [(100.0, 110.0)]
+    assert moments[-1]["pieces"] == [(600.0, 610.0), (640.0, 660.0)]
+    chosen = efterlikna.choose(moments, 1, 7, 60, 1000.0)
+    assert chosen[0]["own"] == (599.5, 661.5) and chosen[0]["keep"] == [(599.5, 610.0), (640.0, 661.5)]
+
+
+def test_the_raw_clip_is_one_span_and_its_word_file_gets_the_pieces_to_keep(settings, vod) -> None:
+    facit = vod / "viral" / "facit.yaml"
+    data = yaml.safe_load(facit.read_text(encoding="utf-8"))
+    data["moments"] = [{**moment(300, 360, 9000, "b"), "pieces": [[300, 310], [340, 360]]}]
+    facit.write_text(yaml.safe_dump(data), encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    _, finish = fake_steps(settings, log)
+
+    def cut(picks, clip_dir):
+        assert [(p.pick.start_offset_s, p.pick.end_offset_s) for p in picks] == [(299.5, 361.5)]
+        (clip_dir / "clip_01_x.mp4").write_bytes(b"")
+        (clip_dir / "clip_01_x.words.json").write_text(json.dumps({"words": [], "raw_size": 0}), encoding="utf-8")
+
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    efterlikna.run(VOD, profile, settings, log=log, brain=FakeBrain({"headline": "x", "title": "y"}), cut=cut,
+                   finish=finish)
+    words = json.loads(next(settings.out_dir.glob(f"{VOD}/efterlikna/*/clip_01_x.words.json")).read_text())
+    assert words == {"words": [], "raw_size": 0, "keep": [[0.0, 10.5], [40.5, 62.0]]}  # från råklippets start
 
 
 def test_max_two_of_four_gives_the_two_with_most_views(settings, vod, capsys) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": "Egen rubrik", "title": "Egen titel"}), log, max_n=2)
     clips = log.list()
-    assert [(c["start_s"], c["end_s"]) for c in clips] == [(298.0, 311.5), (698.0, 711.5)]
+    assert [(c["start_s"], c["end_s"]) for c in clips] == [(299.5, 311.5), (699.5, 711.5)]
     assert [c["note"] for c in clips] == ["Förebild: https://www.tiktok.com/@x/video/b (9000 visningar)",
                                           "Förebild: https://www.tiktok.com/@x/video/d (4000 visningar)"]
     assert "    obs: varm" in capsys.readouterr().out
@@ -100,7 +161,7 @@ def test_a_skipped_clip_does_not_move_the_notes(settings, vod, capsys) -> None:
     run(settings, FakeBrain({"headline": "Egen rubrik", "title": "Egen titel"}), log, max_n=2, skip=1)
     clips = log.list()
     assert [(c["start_s"], c["note"]) for c in clips] == [
-        (698.0, "Förebild: https://www.tiktok.com/@x/video/d (4000 visningar)")]
+        (699.5, "Förebild: https://www.tiktok.com/@x/video/d (4000 visningar)")]
     assert "HOPPAR ÖVER clip_01_x.mp4" in capsys.readouterr().out
 
 
@@ -126,50 +187,68 @@ def test_overlapping_moments_become_one(settings, vod) -> None:
 
 def test_overlap_is_judged_on_the_own_times() -> None:
     moments = [{"start": 100.0, "end": 102.0, "views": 9}, {"start": 103.0, "end": 105.0, "views": 5}]
-    chosen = efterlikna.choose(moments, 5, 7, 60, 1000.0)  # egna tider 98-105 och 101-108 överlappar
-    assert [(m["start"], m["own"]) for m in chosen] == [(100.0, (98.0, 105.0))]
+    chosen = efterlikna.choose(moments, 5, 7, 60, 1000.0)  # egna tider 99,5-106,5 och 102,5-109,5 överlappar
+    assert [(m["start"], m["own"]) for m in chosen] == [(100.0, (99.5, 106.5))]
 
 
 def test_the_note_has_the_model_clips_url_and_the_headline_comes_from_haiku(settings, vod) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
-    brain = FakeBrain({"headline": '"Egen rubrik"', "title": "Egen titel"})
+    brain = FakeBrain({"headline": "she said ord300 ord301 twice", "title": "Egen titel"})
     run(settings, brain, log, max_n=1)
     clip = log.list()[0]
     assert clip["note"] == "Förebild: https://www.tiktok.com/@x/video/b (9000 visningar)"
-    assert (clip["headline"], clip["title"]) == ('"Egen rubrik"', "Egen titel")
-    assert len(brain.calls) == 1 and "haiku" in brain.calls[0]["model"]
+    assert (clip["headline"], clip["title"]) == ("she said ord300 ord301 twice", "Egen titel")
+    assert HEADLINE_RULES in brain.calls[0]["system"]
+    assert [c["purpose"] for c in brain.calls] == ["efterlikna", "viralpoang"]  # rubriken, sedan viralpoängen
+    assert "haiku" in brain.calls[0]["model"]
     assert "ord300" in str(brain.calls[0]["content"])  # transkriptet för momentet
     assert "Titel b" not in str(brain.calls[0]["content"]) + brain.calls[0]["system"]  # inte förebildens titel
+
+
+def test_a_headline_with_a_quote_that_is_not_said_in_the_clip_is_not_used(settings, vod) -> None:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": "her own good title"}), log,
+        max_n=1)
+    assert (log.list()[0]["headline"], log.list()[0]["title"]) == ("", "her own good title")
+
+
+def test_a_title_with_problems_is_not_used_either(settings, vod, capsys) -> None:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": 'he said "ord902" again'}),
+        log, max_n=1)
+    assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord300")  # reserven: repliken
+    out = capsys.readouterr().out
+    assert "the quote is not said in the clip" in out and "förebildens titel" not in out
 
 
 def test_without_budget_a_line_from_the_transcript_is_the_headline(settings, vod) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain(error=BudgetExceeded("slut")), log, max_n=1)
     clip = log.list()[0]
-    assert clip["title"].startswith("Ord298 ord299")
+    assert clip["title"].startswith("Ord300 ord301")
     assert clip["title"] != "Titel b"
 
 
 def test_the_model_clips_title_is_never_used_as_it_is(settings, vod) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": "titel b", "title": "Titel b"}), log, max_n=1)
-    assert log.list()[0]["title"].startswith("Ord298")
+    assert log.list()[0]["title"].startswith("Ord300")
 
 
 def test_a_headline_that_contains_the_model_clips_title_is_not_used(settings, vod) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": "Wow, TITEL B!", "title": "Egen titel"}), log, max_n=1)
-    assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord298")
+    assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord300")
 
 
 def test_a_spoken_line_that_is_the_model_clips_title_becomes_moment(settings, vod) -> None:
     facit = vod / "viral" / "facit.yaml"
     data = yaml.safe_load(facit.read_text(encoding="utf-8"))
-    data["moments"] = [{**moment(300, 310, 9000, "b"), "note": "ord298 ord299 (9000 visningar) https://x/b"}]
+    data["moments"] = [{**moment(300, 310, 9000, "b"), "note": "ord300 ord301 (9000 visningar) https://x/b"}]
     facit.write_text(yaml.safe_dump(data), encoding="utf-8")
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain(error=BudgetExceeded("slut")), log, max_n=1)
-    assert log.list()[0]["title"] == "Moment 0:04:58"
+    assert log.list()[0]["title"] == "Moment 0:04:59"
 
 
 def test_dry_run_calls_no_brain_and_writes_nothing(settings, vod, capsys) -> None:
@@ -185,7 +264,7 @@ def test_dry_run_calls_no_brain_and_writes_nothing(settings, vod, capsys) -> Non
 def already_cut(log: ClipLog) -> None:
     """b (flest visningar) är redan klippt: samma egna tider som efterlikna ger b."""
     log.add(vod_id=VOD, profile="skiimasktimmy", file="gammalt.mp4", title="Gammalt", caption="",
-            start_s=298.0, end_s=311.5)
+            start_s=299.5, end_s=311.5)
 
 
 def test_max_counts_only_moments_that_are_not_already_cut(settings, vod, capsys) -> None:
@@ -193,7 +272,7 @@ def test_max_counts_only_moments_that_are_not_already_cut(settings, vod, capsys)
     already_cut(log)
     run(settings, FakeBrain({"headline": "Egen rubrik", "title": "Egen titel"}), log, max_n=2)
     new = [c for c in log.list() if c["file"] != "gammalt.mp4"]
-    assert sorted(c["start_s"] for c in new) == [98.0, 698.0]  # d och a, inte bara d
+    assert sorted(c["start_s"] for c in new) == [99.5, 699.5]  # d och a, inte bara d
     shown = capsys.readouterr().out
     assert "video/b" in shown and "HOPPAR ÖVER: samma del av VOD:en är redan klippt" in shown
 
@@ -218,3 +297,70 @@ def test_without_facit_the_error_says_to_run_viral_first(settings) -> None:
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     with pytest.raises(SystemExit, match=f"python -m campaign viral vod {VOD} <källor>"):
         efterlikna.run(VOD, profile, settings, dry_run=True)
+
+
+def test_a_quote_from_the_cut_middle_is_not_said_in_the_clip(settings, vod) -> None:
+    """Radiofallet: förebilden har bitarna 100–105 och 140–150, så 105–140 kapas bort. Ett citat därifrån
+    (\"ord120 ord121\") hörs inte i klippet och ska underkännas, och Haiku ska bara få orden i bitarna."""
+    path = vod / "viral" / "facit.yaml"
+    m = {**moment(100, 150, 9000, "radio"), "pieces": [[100.0, 105.0], [140.0, 150.0]]}
+    path.write_text(yaml.safe_dump({"vod": VOD, "moments": [m]}), encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = FakeBrain({"headline": 'she said "ord120 ord121" twice', "title": "her own good title"})
+    run(settings, brain, log, max_n=1)
+    assert (log.list()[0]["headline"], log.list()[0]["title"]) == ("", "her own good title")
+    content = str(brain.calls[0]["content"])
+    assert "ord100" in content and "ord145" in content and "ord120" not in content
+
+
+def test_without_haiku_the_spoken_line_comes_only_from_the_pieces(settings, vod) -> None:
+    """Reservvägen: utan Haiku blir en replik ur transkriptet titeln. Bitarna är 99,5–102 och 140–151,5, så
+    repliken får bara ord100 och ord101, inte ord102 och framåt ur den kapade mitten."""
+    path = vod / "viral" / "facit.yaml"
+    m = {**moment(100, 150, 9000, "radio"), "pieces": [[100.0, 102.0], [140.0, 150.0]]}
+    path.write_text(yaml.safe_dump({"vod": VOD, "moments": [m]}), encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain(error=BudgetExceeded("slut")), log, max_n=1)
+    title = log.list()[0]["title"]
+    assert title.startswith("Ord100 ord101") and "ord102" not in title and "ord120" not in title
+
+
+def test_each_clip_gets_a_viral_score_or_none_when_it_is_missing(settings, vod, monkeypatch) -> None:
+    """Efter finish får varje klipp viralpoängen (viralpoang.grade). Saknas den blir score None, inte valets 0."""
+    from campaign import viralpoang
+
+    seen = []
+
+    def grade(clip, brain, settings_):
+        seen.append(clip)
+        if clip["start_s"] > 600:  # momentet vid 700 s: inget betyg
+            raise ValueError("inget sägs i klippet")
+        return {"score": 73, "subscores": {"hook": 20, "engagement": 18, "value": 17, "shareability": 18}}
+
+    monkeypatch.setattr(viralpoang, "grade", grade)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": "", "title": "Egen titel"}), log, max_n=2)
+    clips = {c["start_s"] < 600: c for c in log.list()}
+    assert clips[True]["score"] == 73 and clips[True]["subscores"]["hook"] == 20
+    assert clips[False]["score"] is None
+    assert {c["vod_id"] for c in seen} == {VOD} and all(c["title"] for c in seen)
+
+
+def test_a_network_error_or_no_key_gives_no_score_and_the_run_goes_on(settings, vod, monkeypatch, capsys) -> None:
+    """Ett nätverksfel från Claude (här ConnectionError) får inte stoppa körningen: alla klipp får sin anteckning
+    och score None. Utan Claude-nyckel blir score också None, utan anrop."""
+    from campaign import viralpoang
+
+    def down(clip, brain, settings_):
+        raise ConnectionError("nätet är nere")
+
+    monkeypatch.setattr(viralpoang, "grade", down)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": "", "title": "Egen titel"}), log, max_n=2)
+    assert [(c["score"], bool(c["note"])) for c in log.list()] == [(None, True), (None, True)]
+    assert "Råklippen ligger i" in capsys.readouterr().out
+    no_key = FakeBrain({"headline": "", "title": "x"})
+    no_key.available = False
+    log2 = ClipLog(settings.data_dir / "klipp2.db")
+    run(settings, no_key, log2, max_n=1)
+    assert log2.list()[0]["score"] is None and no_key.calls == []

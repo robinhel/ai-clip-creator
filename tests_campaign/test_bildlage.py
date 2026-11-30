@@ -70,7 +70,7 @@ def test_reframe_clip_makes_an_old_clip_again_in_the_new_mode_and_keeps_title_an
     subprocess.run(_build_ffmpeg_cmd(source, 2.0, 14.0, None, ReframeConfig(mode="fit"), raw),
                    check=True, capture_output=True)
     words = [{"start": 0.5, "end": 1.0, "word": "Hello"}, {"start": 1.2, "end": 1.8, "word": "Azeroth"}]
-    save_words(raw, words, CaptionConfig(enabled=True), ReframeConfig(mode="fit"), raw)
+    save_words(raw, words, CaptionConfig(enabled=True), ReframeConfig(mode="fit"), raw, keep=[[0.0, 5.0], [7.0, 12.0]])
     assert _black_top(raw) > 20  # fit: a blurred copy of the picture, not black
     log = ClipLog(settings.data_dir / "klipp.db")
     clip_id = log.add(vod_id="vid", profile="blizzard_nordics", file=str(raw.parent / "klara" / raw.name),
@@ -84,6 +84,7 @@ def test_reframe_clip_makes_an_old_clip_again_in_the_new_mode_and_keeps_title_an
     assert _black_top(raw) < 5  # zoom: black above the picture
     data = load_words(raw, editor.source_path(raw))
     assert data is not None and data["words"] == words and data["reframe"]["mode"] == "zoom"
+    assert data["keep"] == [[0.0, 5.0], [7.0, 12.0]]  # efterlikna: förebildens bitar är kvar
     clip = log.get(clip_id)
     assert clip["title"] == "Meet the Skyborne"
     assert (clip["start_s"], clip["end_s"]) == (2.0, 14.0)

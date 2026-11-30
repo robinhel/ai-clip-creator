@@ -607,7 +607,11 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
       data-active={active || undefined}
       className="relative scroll-mt-16 before:absolute before:inset-y-6 before:-left-4 before:w-[3px] before:rounded-full before:bg-brand before:opacity-0 data-active:before:opacity-100 grid grid-cols-[56px_minmax(0,1fr)] gap-x-4 gap-y-4 border-b border-line py-6 md:scroll-mt-4 lg:grid-cols-[56px_230px_minmax(0,1fr)_200px] lg:gap-x-5"
     >
-      <div className="row-span-2 pt-0.5 text-center" aria-label={clip.score == null ? "No score" : `Score ${clip.score} of 100`}>
+      <div
+        className="row-span-2 pt-0.5 text-center"
+        aria-label={clip.score == null ? "No score" : `Score ${clip.score} of 100`}
+        title={clip.score_why || undefined}
+      >
         <p className={cn("text-[32px] leading-none font-extrabold tabular-nums", scoreTone(clip.score))}>
           {clip.score ?? "–"}
         </p>
@@ -651,6 +655,13 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
           <p role="status" className="flex items-start gap-2 rounded-[10px] border border-[#174a2a] bg-[#0d1a12] px-3 py-2.5 text-[13px] text-good">
             <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />
             {notice}
+          </p>
+        )}
+        {/* Meningen från servern som förklarar poängen, som den kommer. Saknas hos äldre servrar. */}
+        {clip.score_why && (
+          <p className="text-[13px] text-muted-foreground" data-testid="score-why">
+            <span className="font-medium text-foreground">Why this score: </span>
+            {clip.score_why}
           </p>
         )}
         {clip.reason && (

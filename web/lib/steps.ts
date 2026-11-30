@@ -57,6 +57,9 @@ export function bySubmitTime(now = Date.now()) {
   return (a: CampaignClip, b: CampaignClip) => key(a) - key(b) || 0;
 }
 
+/** Ordningen i Att granska och Att posta: högst poäng först, klipp utan poäng sist. Lika poäng: nyast först. */
+export const byScore = (a: CampaignClip, b: CampaignClip) => (b.score ?? -1) - (a.score ?? -1) || b.id - a.id;
+
 // Texterna från serverns regelkontroll (rules.py och caption.py). Gamla klipp har svensk text: englishProblem
 // gör om den först, så de gamla mönstren finns bara i oldProblems.ts. Efter englishProblem har talen punkt.
 const isCaption = (p: string) => p.startsWith("Caption ") || isOldCaptionProblem(p);

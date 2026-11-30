@@ -8,7 +8,9 @@ import pytest
 from campaign.brain import Brain
 from campaign.caption import build_caption
 from campaign.profile import load_profile
+from campaign.variant import HOOK_SYSTEM
 from campaign.versions import NO_OWN
+from clipsmith.llm.prompts import HEADLINE_RULES
 
 from .conftest import needs_ffmpeg, needs_subtitles
 from .test_ny_version import _hook_on, _make, _spy, vclip  # noqa: F401
@@ -96,6 +98,13 @@ def test_a_suggested_hook_differs_from_the_used_ones_and_fits(vclip, settings, m
     assert len(fake.messages.calls) == 2
     sent = str(fake.messages.calls[0]["messages"])
     assert "No way" in sent and "Nobody saw that coming" in sent  # hookarna som redan finns skickas med
+    assert HEADLINE_RULES in str(fake.messages.calls[0]["system"])  # samma regler som rubriken i urvalet
+
+
+def test_the_hook_prompt_has_the_headline_rules_and_the_language() -> None:
+    text = HOOK_SYSTEM.format(language="sv")
+    assert HEADLINE_RULES in text and "code sv" in text
+    assert "60 characters" not in text and "already used" in text
 
 
 @needs_ffmpeg
@@ -128,3 +137,47 @@ def test_a_suggested_hook_without_a_key_is_400_in_swedish(vclip, settings) -> No
     answer = _suggest(client, clip_id)
     assert answer.status_code == 400 and "key" in answer.json()["detail"].lower()
     assert _suggest(client, 999).status_code == 404
+
+
+@needs_ffmpeg
+def test_a_suggested_hook_gets_the_words_said_in_the_clip(vclip, settings, monkeypatch) -> None:  # noqa: F811
+    from .test_ny_version import _trimmed
+
+    client, log, clip_id = vclip
+    fake = _claude_hook(monkeypatch, "Bro really said no wei")
+    assert _suggest(client, clip_id).status_code == 200
+    assert "Bro, no wei wow" in str(fake.messages.calls[0]["messages"])  # orden i ordfilen, hela klippet
+    _trimmed(client, log, clip_id)  # klippet är nu 4–10 s av originalet
+    fake = _claude_hook(monkeypatch, "Bro really said no wei")
+    assert _suggest(client, clip_id).status_code == 200
+    sent = fake.messages.calls[0]["messages"][0]["content"]
+    assert "word for word:\nwow" in sent and "Bro, no wei" not in sent  # orden före klippets start skickas inte
+
+
+@needs_ffmpeg
+def test_without_a_word_file_claude_is_told_the_transcript_is_missing(vclip, settings, monkeypatch) -> None:  # noqa: F811
+    from campaign import editor
+    from campaign.subtitles import words_path
+
+    client, log, clip_id = vclip
+    words_path(editor.raw_path(log.get(clip_id), settings)).unlink()
+    fake = _claude_hook(monkeypatch, "Nobody saw that coming")
+    assert _suggest(client, clip_id).status_code == 200
+    sent = str(fake.messages.calls[0]["messages"])
+    assert "transcript is missing" in sent and "Do not quote" in sent and "wei" not in sent
+
+
+@needs_ffmpeg
+def test_a_suggested_hook_that_breaks_the_headline_rules_is_tried_again_then_400(vclip, monkeypatch) -> None:  # noqa: F811
+    from campaign.rubrik import headline_problems
+
+    client, _, clip_id = vclip
+    assert headline_problems("Wait for it, bro", "Bro, no wei wow", ())  # lockbete
+    fake = _claude_hook(monkeypatch, "Wait for it, bro", "Bro really said no wei")
+    answer = _suggest(client, clip_id)
+    assert answer.status_code == 200 and answer.json() == {"hook": "Bro really said no wei"}, answer.text
+    assert len(fake.messages.calls) == 2
+    fake = _claude_hook(monkeypatch, "Wait for it, bro")
+    answer = _suggest(client, clip_id)
+    assert answer.status_code == 400 and "Try again" in answer.json()["detail"], answer.text
+    assert len(fake.messages.calls) == 2

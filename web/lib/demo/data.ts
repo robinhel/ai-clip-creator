@@ -115,7 +115,7 @@ export function profileDetail(p: CampaignProfile): CampaignProfileDetail {
     clipsmith_config: null,
     search_default_scope: "latest",
     material: { allowed: "Only the streamer's own Twitch streams.", banned: [] },
-    platforms: ["tiktok", "youtube_shorts"],
+    platforms: ["tiktok", "youtube_shorts", "instagram_reels"],
     accounts: { tiktok: [{ id: "demo-tiktok", name: "Sample TikTok account" }], youtube_shorts: [] },
     posting: { max_per_day: 3, min_gap_minutes: 120 },
     engagement: [{ views_up_to: null, min: 1 }],
@@ -251,7 +251,7 @@ export function makeClips(): CampaignClip[] {
       subscores: { hook, engagement: Math.round(c.score / 4) - 1, value: 20, shareability: Math.round(c.score / 4) - 3 },
       posts,
       content_rewards_url: null,
-      platforms: ["tiktok", "youtube_shorts"],
+      platforms: ["tiktok", "youtube_shorts", "instagram_reels"],
       version_of: null,
       headline: c.title,
       length_s: c.length,
@@ -515,6 +515,15 @@ export const KEY_GROUPS: KeyGroup[] = [
     keys: [
       { name: "YOUTUBE_CLIENT_ID", label: "Client ID", set: false },
       { name: "YOUTUBE_CLIENT_SECRET", label: "Client secret", set: false },
+    ],
+  },
+  {
+    id: "instagram",
+    label: "Instagram",
+    keys: [
+      { name: "INSTAGRAM_APP_ID", label: "App ID", set: true },
+      { name: "INSTAGRAM_APP_SECRET", label: "App secret", set: true },
+      { name: "INSTAGRAM_LOGIN_CONFIG_ID", label: "Login configuration ID (optional)", set: false },
     ],
   },
 ];

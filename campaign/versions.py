@@ -23,6 +23,7 @@ from .finish import HEIGHT, WIDTH, finish_clip, hook_clean, hook_fits, top_text_
 from .media import probe
 from .profile import Profile, load_profile
 from .profile_edit import overlay_target
+from .rubrik import SWEAR
 from .rules import check_clip
 from .schedule import NAMES, Schedule, ScheduleError, _norm
 from .subtitles import load_words
@@ -40,6 +41,7 @@ NO_WORDS = "A new version needs a clip that the app cut with a word file."
 HARD_SPACES = str.maketrans({"\xa0": " ", "\u202f": " "})
 HOOK_CONTROL = "The hook cannot have line breaks or other control characters."
 HOOK_TOO_LONG = "The hook does not fit in the frame. Make it shorter."
+HOOK_SWEAR = "The hook has a swear word. Write it without one."
 NO_OWN = ("The version has no new hook and no new start point. Only mirroring, speed, filter or font can get a "
           "strike on YouTube and keep the clip out of For You on TikTok.")
 NO_ACCOUNT = ("The clip has a post without an account on {}. It may already be on this account. Check before "
@@ -132,9 +134,11 @@ def plain_spaces(text: str) -> str:
 def hook_problem(hook: str, fits: Callable[[str], bool]) -> str | None:
     """Varför hooken inte går att använda, eller None. fits: finish.hook_fits med klippets profil, overlay,
     bildläge och font, så att samma radbrytning som i bilden gäller, men utan att korta: det som inte ryms utan
-    "…" stoppas."""
+    "…" stoppas. En svordom (rubrik.SWEAR) stoppas också: annars blir bilden tom men titeln och captionen får den."""
     if not hook.isprintable():
         return HOOK_CONTROL
+    if SWEAR.search(hook):
+        return HOOK_SWEAR
     if not fits(hook):
         return HOOK_TOO_LONG
     return None
@@ -152,9 +156,18 @@ def _files(folder: Path, url: str, prefix: str = "") -> list[dict]:
             for p in sorted(folder.glob("*.png")) if p.is_file()]
 
 
+def _root(log: ClipLog, clip: dict) -> dict:
+    """Originalet: klippet självt, eller det som versionen kommer från. Ett klipp i ett viralt format får ingen
+    version än, eftersom versionen renderas med finish_clip, utan formatet."""
+    root = log.get(clip["version_of"]) if clip.get("version_of") else clip
+    if editor.in_format(root):
+        raise VersionError(editor.FORMAT_CLIP)
+    return root
+
+
 def _ready(settings: Settings, log: ClipLog, clip: dict, platform: str, account: str) -> dict:
     """Klippet (originalet, om det är en version) och allt som behövs, efter kontraktets regler."""
-    root = log.get(clip["version_of"]) if clip.get("version_of") else clip
+    root = _root(log, clip)
     if root["status"] not in ("godkand", *POST_STATUSES) or root["problems"]:
         raise VersionError("Only approved clips without problems can get a new version.")
     raw = editor.raw_path(root, settings)
@@ -300,7 +313,7 @@ def _hook(hook: str | None, fits: Callable[[str], bool]) -> str | None:
     if problem := hook_problem(hook, fits):
         raise VersionError(problem)
     if not hook_clean(hook):  # bara emoji eller tecken utan glyf: inget kvar i bilden
-        raise VersionError("The hook must have letters or digits. Emoji do not show in the frame.")
+        raise VersionError("The hook must have letters or digits, not only emoji.")
     return hook
 
 
@@ -384,4 +397,4 @@ def make(settings: Settings, log: ClipLog, clip: dict, platform: str, account: s
         end_s=root["end_s"], clip_format=root["format"], signals=root["signals"], problems=problems,
         warnings=[*warnings, *_own_warnings(log, ready, shown, new_start)],
         review=root["review"], score=root["score"], reason=root["reason"] or "", subscores=root["subscores"],
-        version_of=root["id"])
+        version_of=root["id"], viral_format=root["viral_format"])

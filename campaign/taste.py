@@ -16,6 +16,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -99,8 +100,9 @@ def pick(m: dict) -> dict:
     }
 
 
-def measure(video_path: Path | str) -> dict:
-    """Kör measure.py på en lokal video. Arbetsmappen (som fetch.py gör den) raderas efteråt."""
+def measure(video_path: Path | str, picker: Callable[[dict], dict] | None = None) -> dict:
+    """Kör measure.py på en lokal video. Arbetsmappen (som fetch.py gör den) raderas efteråt.
+    picker väljer fälten ur measures.json. Utan picker används pick."""
     video = Path(video_path).resolve()
     with tempfile.TemporaryDirectory(prefix="smak-") as tmp:
         wd = Path(tmp)
@@ -127,9 +129,19 @@ def measure(video_path: Path | str) -> dict:
         raw = wd / "measures.json"
         if result.returncode or not raw.exists():
             raise RuntimeError(
-                f"measure.py misslyckades: {(result.stderr or result.stdout)[-600:]}"
+                f"Measuring the clip failed: {(result.stderr or result.stdout)[-600:]}"
             )
-        return pick(json.loads(raw.read_text(encoding="utf-8")))
+        return (picker or pick)(json.loads(raw.read_text(encoding="utf-8")))
+
+
+def candidate_payoff(path: Path, start: float | None, end: float | None) -> float | None:
+    """Payoffen i ett råklipp som är start–end i VOD:en, i sekunder från råklippets start: mitten (t_center; för
+    ett Twitch-klipp är det klippets mitt) av den kandidat i candidates.json som har högst poäng och ligger i
+    klippet. None: filen saknas, eller ingen kandidat ligger i klippet."""
+    if None in (start, end) or not path.exists():
+        return None
+    inside = [c for c in json.loads(path.read_text(encoding="utf-8")) if start <= c["t_center"] <= end]
+    return max(inside, key=lambda c: c["score"])["t_center"] - start if inside else None
 
 
 def _payoff(location: dict | None, work_dir: Path) -> float | None:
@@ -137,15 +149,7 @@ def _payoff(location: dict | None, work_dir: Path) -> float | None:
     if not location:
         return None
     path = work_dir / str(location.get("vod_id")) / "candidates.json"
-    if not path.exists():
-        return None
-    start, end = float(location["start_s"]), float(location["end_s"])
-    inside = [
-        c for c in json.loads(path.read_text(encoding="utf-8")) if start <= c["t_center"] <= end
-    ]
-    if not inside:
-        return None
-    return max(inside, key=lambda c: c["score"])["t_center"] - start
+    return candidate_payoff(path, float(location["start_s"]), float(location["end_s"]))
 
 
 def _mean(values: list) -> float | None:
@@ -310,7 +314,7 @@ def analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
     moments = _moments(clips, top_n, settings.work_dir)
     if not measured and not moments:
         raise ValueError(
-            "Inget av de största virala klippen är mätt än, och inga Twitch-klipp finns."
+            "None of the top viral clips is measured yet, and there are no Twitch clips."
         )
     numbers = _numbers(measured, settings.work_dir)
     answer = _ask(brain, numbers, measured, moments)
@@ -418,7 +422,7 @@ def write_skills(profile, root: Path | None = None) -> list[Path]:
     .agents/skills. Kastar ValueError utan smakfil."""
     data = load_taste(profile)
     if not data:
-        raise ValueError("Smakfilen saknas. Kör analyse först.")
+        raise ValueError("The taste file is missing. Run Analyse first.")
     name = _name(profile)
     numbers = data.get("numbers") or {}
     rules = [f"- {r}" for r in data.get("rules") or []]

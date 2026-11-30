@@ -384,6 +384,7 @@ def test_a_version_cuts_the_start_shifts_the_words_and_changes_only_its_own_font
     ({"hook": "Två\nrader"}, "control characters"),
     ({"hook": "THIS HOOK IS FAR TOO LONG TO FIT IN THREE SHORT LINES AT THE TOP OF THE CLIP"},
      "Make it shorter"),  # fyra rader i Montserrat
+    ({"hook": "what the f*ck"}, "swear word"),  # annars tom bild, men svordomen i titeln och captionen
     ({"font": "Wingdings"}, "The font"),
     ({"overlay": "overlays/annan.png"}, "requires its own overlay"),
     ({"sticker": {"file": "../overlays/skiimasktimmy.png", "position": "center", "start_s": 0, "duration_s": 2}},

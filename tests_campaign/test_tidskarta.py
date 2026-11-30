@@ -82,6 +82,34 @@ def test_a_clip_without_silence_fillers_or_hook_has_no_plan() -> None:
     assert _plan(words=[_w(1.0, 1.5, "hello")]) is None
 
 
+def test_only_the_parts_to_keep_stay_and_the_words_follow() -> None:
+    """keep är förebildens bitar (efterlikna): mitten 3–6 går, liksom tystnaden 1–2,5 inuti en bit."""
+    words = [_w(0.5, 0.9, "question"), _w(4.0, 4.5, "middle"), _w(7.0, 7.5, "answer")]
+    plan = timemap.plan(10.0, 100.0, words, [(1.0, 2.5)], None, 3.0, 60.0, keep=[(0.0, 3.0), (6.0, 10.0)])
+    assert plan["pieces"] == [(0.0, 1.15), (2.35, 3.0), (6.0, 10.0)]
+    assert timemap.move_words(words, plan) == [_w(0.5, 0.9, "question"), _w(2.8, 3.3, "answer")]
+
+
+def test_parts_to_keep_without_silence_still_give_a_plan_and_the_silence_stays_when_too_short() -> None:
+    assert timemap.plan(10.0, 100.0, [], [], None, 3.0, 60.0, keep=[(0.0, 3.0), (6.0, 10.0)])["pieces"] == [
+        (0.0, 3.0), (6.0, 10.0)]
+    plan = timemap.plan(10.0, 100.0, [], [(1.0, 2.5)], None, 7.0, 60.0, keep=[(0.0, 3.0), (6.0, 10.0)])
+    assert plan["pieces"] == [(0.0, 3.0), (6.0, 10.0)]  # utan tystnaden 5,8 s, kortare än 7
+
+
+def test_the_parts_to_keep_are_read_from_the_word_file_and_moved_by_in_s(tmp_path, monkeypatch) -> None:
+    seen = {}
+    monkeypatch.setattr(timemap, "probe", lambda path: {"duration": 10.0, "fps": 100.0, "has_audio": True})
+    monkeypatch.setattr(timemap, "silences", lambda path: [])
+    monkeypatch.setattr(timemap, "write_ass", lambda data, a, b, out: seen.update(words=data["words"], span=(a, b)))
+    data = {"words": [_w(3.0, 3.5, "first"), _w(6.0, 6.5, "gone"), _w(9.0, 9.5, "last")], "caption": {},
+            "reframe": {}, "keep": [[2.0, 5.0], [8.0, 12.0]]}
+    plan = timemap.prepare(tmp_path / "x.mp4", data, 2.0, 12.0, Profile(name="x", streamer="y"), tmp_path / "a.ass")
+    assert plan["pieces"] == [(0.0, 3.0), (6.0, 10.0)]
+    assert seen["words"] == [_w(1.0, 1.5, "first"), _w(4.0, 4.5, "last")]
+    assert seen["span"] == (0.0, pytest.approx(7.0))
+
+
 def test_a_trimmed_clip_moves_the_words_by_in_s_and_the_silence(tmp_path, monkeypatch) -> None:
     """Orden har originalets tider. Källan börjar vid in_s = 2."""
     seen = {}
