@@ -200,8 +200,14 @@ def list_formats(profile_id: str, settings: Settings = Depends(get_settings)) ->
     from . import formatmall, formatrender
 
     profile = _load(profile_id, settings)
+    malls = []
+    for path in sorted((formatmall.REPO / formatmall.FOLDER).glob("*.yaml")):  # som all_malls, en mall i taget
+        try:
+            malls.append(formatmall.load(path.stem, formatmall.REPO))
+        except ValueError as error:  # en trasig mall syns inte i listan, de andra går att välja
+            log.warning("The format %s is left out of the list: %s", path.stem, error)
     return [{"name": mall.name, "title": mall.title, "blocked": formatrender.blocked(mall, profile) is not None}
-            for mall in formatmall.all_malls()]
+            for mall in malls]
 
 
 @router.post("/profiles/{profile_id}/efterlikna", status_code=202,
