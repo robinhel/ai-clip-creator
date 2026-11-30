@@ -22,6 +22,7 @@ import type {
   CampaignRunInfo,
   Platform,
   ScheduledPost,
+  InstagramStatus,
   TikTokStatus,
   YouTubeStatus,
 } from "@/lib/types";
@@ -127,6 +128,8 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   const [scheduleDone, setScheduleDone] = useState(false);
   const [youtube, setYoutube] = useState<YouTubeStatus | null>(null);
   const [tiktok, setTiktok] = useState<TikTokStatus | null>(null);
+  // null hos äldre servrar utan Instagram: då postas Reels bara för hand.
+  const [instagram, setInstagram] = useState<InstagramStatus | null>(null);
   // Statusanropet misslyckades. Då är läget okänt, inte att inget konto är kopplat.
   const [tiktokFailed, setTiktokFailed] = useState(false);
   const tiktokRef = useRef(tiktok);
@@ -184,6 +187,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       loadSchedule();
       // Kontonas namn i schemat och valen i Publicera.
       api.campaign.youtube.status().then(setYoutube).catch(() => setYoutube(null));
+      api.campaign.instagram.status().then(setInstagram).catch(() => setInstagram(null));
       loadTiktok();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the clips");
@@ -315,6 +319,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     pending,
     youtube,
     tiktok,
+    instagram,
     tiktokFailed,
     onRetryTikTok: loadTiktok,
     campaign: details.find((d) => d.name === clip.profile) ?? null,

@@ -9,18 +9,21 @@ import { Input } from "@/components/ui/input";
 import { PLATFORM_LABEL } from "@/components/CampaignStatusBadge";
 import { AccountList, pickAccount, SuggestText, useClipAccounts } from "@/components/ClipAccounts";
 import { CopyButton } from "@/components/CopyButton";
+import { InstagramFields, useInstagramForm, useInstagramUpload } from "@/components/InstagramSend";
 import { PLATFORM_NAME, ScheduleLines, stockholmIso, WhenField } from "@/components/ScheduleDialog";
 import { accountName, tiktokAccounts } from "@/components/TikTokCard";
 import { NEED_DISCLOSURE, PRIVATE_UNTIL_AUDITED, TIKTOK_AUDITED, TikTokFields, useCreatorInfo, useTikTokForm } from "@/components/TikTokDirectPost";
 import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, tiktokUploadText, useTikTokUpload } from "@/components/TikTokSend";
 import { useYouTubeForm, useYouTubeUpload, YouTubeFields, youtubeUploadText } from "@/components/YouTubeSend";
 import { api } from "@/lib/api";
+import { instagramBusy, instagramUploadText, usableAccounts } from "@/lib/instagram";
 import { PUBLISH_PREFS, readPrefs, type Way, type When } from "@/lib/publishPrefs";
 import { allows, cn } from "@/lib/utils";
 import type {
   CampaignClip,
   CampaignProfileDetail,
   ClipAccounts,
+  InstagramStatus,
   Platform,
   ScheduleCreate,
   ScheduledPost,
@@ -45,6 +48,8 @@ export interface Posting {
   pending: ScheduledPost[];
   youtube: YouTubeStatus | null;
   tiktok: TikTokStatus | null;
+  /** null innan svaret har kommit och hos äldre servrar utan Instagram: då finns bara Post yourself. */
+  instagram?: InstagramStatus | null;
   /** Statusanropet för TikTok misslyckades: läget är okänt, inte att inget konto är kopplat. */
   tiktokFailed?: boolean;
   /** Fråga servern om TikTok-kontot igen. Klart när svaret har kommit. */
@@ -181,6 +186,8 @@ type TikTokForm = ReturnType<typeof useTikTokForm>;
 type YouTubeForm = ReturnType<typeof useYouTubeForm>;
 type TikTokUploadState = ReturnType<typeof useTikTokUpload>;
 type YouTubeUploadState = ReturnType<typeof useYouTubeUpload>;
+type InstagramForm = ReturnType<typeof useInstagramForm>;
+type InstagramUploadState = ReturnType<typeof useInstagramUpload>;
 
 interface DialogProps {
   clip: CampaignClip;
@@ -188,6 +195,7 @@ interface DialogProps {
   posting: Posting;
   tt: TikTokUploadState;
   yt: YouTubeUploadState;
+  ig: InstagramUploadState;
   onUpdate: (clip: CampaignClip) => void;
   onClose: (changed: boolean) => void;
 }
@@ -293,9 +301,24 @@ function youtubeOptions(channels: number): Option[] {
   ];
 }
 
-function optionsFor(platform: Platform | undefined, tiktok: TikTokState, channels: number): Option[] {
+/** accounts null: servern har inte svarat om Instagram. Då finns bara Post yourself, som förut. */
+function instagramOptions(accounts: number | null): Option[] {
+  if (accounts == null) return [selfOption("instagram_reels")];
+  return [
+    {
+      way: "direkt",
+      label: "Upload to Instagram",
+      text: "The app posts the clip as a Reel on the account. Instagram needs a few minutes to process the video.",
+      off: accounts === 0 ? <ConnectLink name="Instagram" /> : null,
+    },
+    selfOption("instagram_reels"),
+  ];
+}
+
+function optionsFor(platform: Platform | undefined, tiktok: TikTokState, channels: number, instagram: number | null): Option[] {
   if (platform === "tiktok") return tiktokOptions(tiktok);
   if (platform === "youtube_shorts") return youtubeOptions(channels);
+  if (platform === "instagram_reels") return instagramOptions(instagram);
   return platform ? [selfOption(platform)] : [];
 }
 
@@ -307,12 +330,14 @@ function whenReason(when: When, at: string | null): string | null {
 
 interface FieldsCheck {
   youtube: string | null;
+  /** null när posten inte är en uppladdning till Instagram. */
+  instagram: string | null;
   /** null när posten inte är ett direkt inlägg på TikTok. */
   tiktok: { creatorError: string | null; creator: TikTokCreatorInfo | null; form: TikTokForm } | null;
 }
 
-function fieldsReason({ youtube, tiktok }: FieldsCheck): string | null {
-  if (!tiktok) return youtube;
+function fieldsReason({ youtube, instagram, tiktok }: FieldsCheck): string | null {
+  if (!tiktok) return youtube ?? instagram;
   if (tiktok.creatorError != null) return tiktok.creatorError;
   if (!tiktok.creator) return "Loading the account from TikTok…";
   return tiktok.form.reason ?? (tiktok.form.needDisclosure ? NEED_DISCLOSURE : null);
@@ -343,6 +368,7 @@ function actionFor(when: When, way: Way | undefined, platform: Platform | undefi
   if (way === "utkast") return { icon: <Upload aria-hidden />, text: draftAgain ? "Send the draft again" : "Send as draft" };
   if (way === "sjalv") return { icon: <Monitor aria-hidden />, text: `Copy caption, download and open ${platform ? STUDIO[platform][1] : ""}` };
   if (platform === "youtube_shorts") return { icon: <SquarePlay aria-hidden />, text: "Upload to YouTube" };
+  if (platform === "instagram_reels") return { icon: <Upload aria-hidden />, text: "Upload to Instagram" };
   return { icon: <Send aria-hidden />, text: TIKTOK_AUDITED ? "Publish on TikTok" : "Publish privately on TikTok" };
 }
 
@@ -473,6 +499,43 @@ function YouTubeDirectDone({ clip, upload, helper, onSaved }: {
   );
 }
 
+/** Direkt till Instagram. Servern publicerar när Instagram har behandlat videon; raden läser om läget var 10:e sekund. */
+function InstagramDirectDone({ clip, upload, helper, onSaved }: {
+  clip: CampaignClip;
+  upload: InstagramUploadState["upload"];
+  helper: boolean;
+  onSaved: (clip: CampaignClip) => void;
+}) {
+  if (!upload) return null;
+  if (upload.status === "failed") return <Failed>{instagramUploadText(upload)}</Failed>;
+  if (upload.status !== "published") {
+    return (
+      <div className="space-y-1">
+        <Waiting>{instagramUploadText(upload)} The app asks every 10 seconds.</Waiting>
+        <p className="text-xs text-muted-foreground">
+          This can take a few minutes. You can close this window: the app posts the clip when Instagram is done.
+        </p>
+      </div>
+    );
+  }
+  if (upload.permalink) {
+    return (
+      <div className="space-y-3">
+        <Good>Published on Instagram.</Good>
+        <PostedLink url={upload.permalink} label="Open on Instagram" saveable={!helper} clip={clip} platform="instagram_reels" onSaved={onSaved} />
+      </div>
+    );
+  }
+  // Sällsynt: Instagram gav ingen länk. Då klistrar Robin in den själv.
+  return (
+    <div className="space-y-3">
+      <Good>Published on Instagram. Instagram did not give the app a link to the post.</Good>
+      <Steps items={["Open the Reel on Instagram.", "Copy the link to the post and paste it here."]} />
+      <LinkStep clip={clip} platform="instagram_reels" onSaved={onSaved} />
+    </div>
+  );
+}
+
 /** Direkt till TikTok. Utan granskning blir inlägget privat och får ingen länk förrän Robin gör det offentligt. */
 function TikTokDirectDone({ clip, upload, helper, onSaved }: {
   clip: CampaignClip;
@@ -507,12 +570,13 @@ function TikTokDirectDone({ clip, upload, helper, onSaved }: {
 }
 
 /** Det som hände efter klicket, med nästa steg. */
-function DoneView({ done, platform, clip, tt, yt, helper, onSaved, onClose }: {
+function DoneView({ done, platform, clip, tt, yt, ig, helper, onSaved, onClose }: {
   done: Done;
   platform: Platform;
   clip: CampaignClip;
   tt: TikTokUploadState;
   yt: YouTubeUploadState;
+  ig: InstagramUploadState;
   helper: boolean;
   onSaved: (clip: CampaignClip) => void;
   onClose: () => void;
@@ -521,6 +585,7 @@ function DoneView({ done, platform, clip, tt, yt, helper, onSaved, onClose }: {
   if (done.kind === "draft") return <DraftDone clip={clip} done={done} upload={tt.upload} onSaved={onSaved} />;
   if (done.kind === "self") return <SelfDone clip={clip} platform={platform} done={done} onSaved={onSaved} />;
   if (platform === "youtube_shorts") return <YouTubeDirectDone clip={clip} upload={yt.upload} helper={helper} onSaved={onSaved} />;
+  if (platform === "instagram_reels") return <InstagramDirectDone clip={clip} upload={ig.upload} helper={helper} onSaved={onSaved} />;
   return <TikTokDirectDone clip={clip} upload={tt.upload} helper={helper} onSaved={onSaved} />;
 }
 
@@ -741,7 +806,7 @@ async function postYourself(clip: CampaignClip, p: Platform): Promise<Done> {
 const isFuture = (local: string) => Date.parse(stockholmIso(local) ?? "") > Date.now();
 
 /** Ett fönster för all postning: plattform, konto, hur och när. Senaste valen sparas och väljs nästa gång, om de går. */
-function PublishDialog({ clip, preset, posting, tt, yt, onUpdate, onClose }: DialogProps) {
+function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }: DialogProps) {
   const { pending, youtube, tiktok, campaign } = posting;
   const [prefs] = useState(() => readPrefs(localStorage.getItem(PUBLISH_PREFS), isFuture));
   const helper = useSubmitHelper();
@@ -759,6 +824,8 @@ function PublishDialog({ clip, preset, posting, tt, yt, onUpdate, onClose }: Dia
   const ttAcc = useTikTokAccount(tiktok, ttInfo);
   const channels = youtube?.accounts.filter((c) => c.connected && !c.needs_login) ?? [];
   const ytForm = useYouTubeForm(clip, channels, ytInfo);
+  const igAccounts = usableAccounts(posting.instagram ?? null);
+  const igForm = useInstagramForm(clip, igAccounts);
 
   const tiktokFailed = !tiktok && !!posting.tiktokFailed;
   const ttState: TikTokState = {
@@ -768,7 +835,7 @@ function PublishDialog({ clip, preset, posting, tt, yt, onUpdate, onClose }: Dia
     checked: !!tiktok,
     failed: tiktokFailed,
   };
-  const options = optionsFor(platform, ttState, channels.length);
+  const options = optionsFor(platform, ttState, channels.length, posting.instagram ? igAccounts.length : null);
   const [wayChosen, setWay] = useState<Way | null>(preset.later && platform !== "instagram_reels" ? "direkt" : (prefs.way ?? null));
   // Ett sparat sätt som inte går nu, till exempel utkast utan kopplat konto, ger standardvalet.
   const option = options.find((o) => o.way === wayChosen && !o.off) ?? options.find((o) => !o.off);
@@ -797,13 +864,20 @@ function PublishDialog({ clip, preset, posting, tt, yt, onUpdate, onClose }: Dia
   const busyHere = pendingHere.length > 0 && !!platform && !multi(platform) && (way === "direkt" || when === "senare");
   const at = stockholmIso(local);
   const ytDirect = way === "direkt" && platform === "youtube_shorts";
+  const igDirect = way === "direkt" && platform === "instagram_reels";
+  // En uppladdning som redan är på väg får inte startas en gång till: då kunde klippet postas två gånger.
+  const igReason = instagramBusy(ig.upload) ? "The clip is already on its way to Instagram. Wait until it is done." : igForm.reason;
   const reason = blockReason({
     platform,
     option,
     when,
     at,
     scheduledOn: busyHere ? PLATFORM_NAME[schedulePlatform!] : null,
-    fields: { youtube: ytDirect ? ytForm.reason : null, tiktok: directTt ? { creatorError, creator, form: ttForm } : null },
+    fields: {
+      youtube: ytDirect ? ytForm.reason : null,
+      instagram: igDirect ? igReason : null,
+      tiktok: directTt ? { creatorError, creator, form: ttForm } : null,
+    },
   });
 
   const [sending, setSending] = useState(false);
@@ -833,6 +907,7 @@ function PublishDialog({ clip, preset, posting, tt, yt, onUpdate, onClose }: Dia
   async function sendDirect(): Promise<Done> {
     if (ytDirect && ytForm.body) yt.setUpload(await api.campaign.clips.sendToYouTube(clip.id, ytForm.body));
     else if (directTt && ttForm.fields) tt.setUpload(await api.campaign.clips.sendToTikTok(clip.id, { open_id: ttAcc.openId, mode: "direct", ...ttForm.fields }));
+    else if (igDirect && igForm.body) ig.setUpload(await api.campaign.clips.sendToInstagram(clip.id, igForm.body));
     return { kind: "direct" };
   }
 
@@ -920,12 +995,13 @@ function PublishDialog({ clip, preset, posting, tt, yt, onUpdate, onClose }: Dia
                 />
               )}
               {ytDirect && <YouTubeDirect clip={clip} channels={channels} form={ytForm} info={ytInfo} />}
+              {igDirect && <InstagramFields accounts={igAccounts} form={igForm} />}
 
               {campaign && <CampaignRules detail={campaign} />}
             </fieldset>
 
             {done && platform ? (
-              <DoneView done={done} platform={platform} clip={clip} tt={tt} yt={yt} helper={helper} onSaved={saved} onClose={() => onClose(true)} />
+              <DoneView done={done} platform={platform} clip={clip} tt={tt} yt={yt} ig={ig} helper={helper} onSaved={saved} onClose={() => onClose(true)} />
             ) : (
               <SendArea
                 clip={clip}
@@ -1032,6 +1108,17 @@ function YouTubeLine({ upload }: { upload: YouTubeUploadState["upload"] }) {
   );
 }
 
+/** Läget för klippets senaste uppladdning till Instagram, under knappen Publicera. */
+function InstagramLine({ upload }: { upload: InstagramUploadState["upload"] }) {
+  if (!upload) return null;
+  return (
+    <p className={uploadTone(upload.status === "failed")}>
+      Instagram: {instagramUploadText(upload)}
+      {upload.status === "published" && upload.permalink && <OpenLink href={upload.permalink}>Open on Instagram</OpenLink>}
+    </p>
+  );
+}
+
 /** Fönstret för klippet är öppet, med förval. Schemalägg igen i listan Schemalagt öppnar det med en begäran. */
 function useRequestedOpen(clipId: number, { request, onRequestDone }: Posting) {
   const [open, setOpen] = useState<DialogProps["preset"] | null>(null);
@@ -1052,6 +1139,7 @@ export function PublishFor({ clip, posting, onUpdate, onClose }: {
 }) {
   const tt = useTikTokUpload(clip.id, allows(clip, "tiktok"));
   const yt = useYouTubeUpload(clip.id, allows(clip, "youtube_shorts"));
+  const ig = useInstagramUpload(clip.id, allows(clip, "instagram_reels"));
   return (
     <PublishDialog
       clip={clip}
@@ -1059,6 +1147,7 @@ export function PublishFor({ clip, posting, onUpdate, onClose }: {
       posting={posting}
       tt={tt}
       yt={yt}
+      ig={ig}
       onUpdate={onUpdate}
       onClose={(changed) => {
         onClose();
@@ -1079,6 +1168,7 @@ export function PublishButton({ clip, posting, block, onUpdate }: {
   const [open, setOpen] = useRequestedOpen(clip.id, posting);
   const tt = useTikTokUpload(clip.id, allows(clip, "tiktok"));
   const yt = useYouTubeUpload(clip.id, allows(clip, "youtube_shorts"));
+  const ig = useInstagramUpload(clip.id, allows(clip, "instagram_reels"));
   const free = freePlatforms(clip);
   const first = clip.status === "godkand";
 
@@ -1097,6 +1187,7 @@ export function PublishButton({ clip, posting, block, onUpdate }: {
       <ScheduleLines pending={posting.pending} onChange={posting.onChanged} />
       <TikTokLine upload={tt.upload} />
       <YouTubeLine upload={yt.upload} />
+      <InstagramLine upload={ig.upload} />
       {open && (
         <PublishDialog
           clip={clip}
@@ -1104,6 +1195,7 @@ export function PublishButton({ clip, posting, block, onUpdate }: {
           posting={posting}
           tt={tt}
           yt={yt}
+          ig={ig}
           onUpdate={onUpdate}
           onClose={(changed) => {
             setOpen(null);
