@@ -15,7 +15,7 @@ import pytest
 import yaml
 
 from campaign import viral
-from campaign.facit import compare
+from campaign.facit import compare, load_facit
 from campaign.profile import Profile
 from campaign.transcribe import transcribe_vod
 from clipsmith.models.transcript import Segment, Transcript, Word
@@ -838,6 +838,32 @@ def test_a_second_run_does_not_call_berget_again_and_facit_keeps_earlier_clips(
     facit = yaml.safe_load((vod_dir / "viral" / "facit.yaml").read_text(encoding="utf-8"))
     assert sorted(m["start"] for m in facit["moments"]) == [t(20), t(40)]
     assert "picks.json saknas" in capsys.readouterr().out
+
+
+@needs_ffmpeg
+def test_facit_keeps_the_model_clips_pieces_in_time_order(settings, budget) -> None:
+    """Ett cold open (slutet först) sparas i tidsordning: frågan först. load_facit läser filen som förut."""
+    vod_dir = settings.work_dir / "779"
+    vod_dir.mkdir(parents=True)
+    words = vod_words(VOD)
+    transcript = Transcript("779", "sv", [Segment(words[0].start, words[-1].end, TEXT, words)])
+    (vod_dir / "transcript.json").write_text(transcript.to_json(), encoding="utf-8")
+    mp4 = make_clip(settings.root / "klipp" / "kallt.mp4", size="320x180", seconds=3)
+    said = VOD[50:58] + VOD[12:22]
+
+    def post(audio: bytes, fields: dict) -> dict:
+        clip = [{"word": w, "start": i * 0.4, "end": i * 0.4 + 0.3, "score": 0.9} for i, w in enumerate(said)]
+        return {"segments": [{"start": 0.0, "end": 8.0, "text": " ".join(said)}], "words": clip}
+
+    def transcribe(path, out):
+        return transcribe_vod(path, "klipp", out, post=post, model="m", language="sv", budget=budget)
+
+    viral.run("779", [str(mp4)], settings.work_dir, transcribe)
+    path = vod_dir / "viral" / "facit.yaml"
+    moment = yaml.safe_load(path.read_text(encoding="utf-8"))["moments"][0]
+    assert moment["pieces"] == [[t(12), t(21) + 1.0], [t(50), t(57) + 1.0]]
+    assert (moment["start"], moment["end"]) == (t(12), t(57) + 1.0)
+    assert len(load_facit(path)["moments"]) == 1
 
 
 @needs_ffmpeg

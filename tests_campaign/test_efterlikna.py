@@ -81,17 +81,67 @@ def run(settings, brain, log, skip: int | None = None, **kwargs):
 
 
 def test_start_and_end_move_and_the_length_stays_within_min_and_max() -> None:
-    assert efterlikna.own_span(100.0, 102.0, 7, 60, 1000.0) == (98.0, 105.0)  # 5,5 s är för kort: slutet förlängs
-    assert efterlikna.own_span(100.0, 200.0, 7, 60, 1000.0) == (98.0, 158.0)  # 101,5 s är för långt: slutet kortas
-    assert efterlikna.own_span(1.0, 3.0, 7, 60, 1000.0) == (0.0, 7.0)  # klämt till 0
-    assert efterlikna.own_span(990.0, 999.0, 7, 60, 1000.0) == (988.0, 1000.0)  # och till VOD:ens längd
+    own = efterlikna.own_span
+    assert own([(100.0, 102.0)], 7, 60, 1000.0) == [(99.5, 106.5)]  # 3,5 s är för kort: slutet förlängs
+    # 102 s är för långt: mitten tas bort, de första och sista 30 s blir kvar
+    assert own([(100.0, 200.0)], 7, 60, 1000.0) == [(99.5, 129.5), (171.5, 201.5)]
+    assert own([(0.2, 3.0)], 7, 60, 1000.0) == [(0.0, 7.0)]  # klämt till 0
+    assert own([(995.0, 999.0)], 7, 60, 1000.0) == [(993.0, 1000.0)]  # och till VOD:ens längd
+
+
+def test_the_gap_between_the_model_clips_pieces_goes_and_a_short_clip_gets_a_longer_end() -> None:
+    assert efterlikna.own_span([(100.0, 103.0), (120.0, 122.0)], 9, 60, 1000.0) == [(99.5, 103.0), (120.0, 125.5)]
+
+
+def test_a_too_long_clip_loses_its_middle_and_keeps_the_question_and_the_answer() -> None:
+    """Bitar 100–110 och 140–160 blir 99,5–110 och 140–161,5, alltså 32 s. Max 25: de första och sista 12,5 s."""
+    assert efterlikna.own_span([(100.0, 110.0), (140.0, 160.0)], 7, 25, 1000.0) == [
+        (99.5, 110.0), (140.0, 142.0), (149.0, 161.5)]
+
+
+def test_the_radio_clip_102_keeps_both_pieces_or_loses_its_middle() -> None:
+    pieces = [(5276.0, 5310.0), (5319.0, 5346.0)]
+    assert efterlikna.own_span(pieces, 7, 75, 9000.0) == [(5275.5, 5310.0), (5319.0, 5347.5)]
+    assert efterlikna.own_span(pieces, 7, 45, 9000.0) == [(5275.5, 5298.0), (5325.0, 5347.5)]
+
+
+def test_the_pieces_are_read_in_time_order_and_an_old_facit_is_one_span(settings, vod) -> None:
+    facit = vod / "viral" / "facit.yaml"
+    data = yaml.safe_load(facit.read_text(encoding="utf-8"))
+    data["moments"].append({**moment(600, 660, 99999, "e"), "pieces": [[640, 660], [600, 610]]})  # cold open
+    facit.write_text(yaml.safe_dump(data), encoding="utf-8")
+    moments = efterlikna.load_moments(vod)
+    assert moments[0]["pieces"] == [(100.0, 110.0)]
+    assert moments[-1]["pieces"] == [(600.0, 610.0), (640.0, 660.0)]
+    chosen = efterlikna.choose(moments, 1, 7, 60, 1000.0)
+    assert chosen[0]["own"] == (599.5, 661.5) and chosen[0]["keep"] == [(599.5, 610.0), (640.0, 661.5)]
+
+
+def test_the_raw_clip_is_one_span_and_its_word_file_gets_the_pieces_to_keep(settings, vod) -> None:
+    facit = vod / "viral" / "facit.yaml"
+    data = yaml.safe_load(facit.read_text(encoding="utf-8"))
+    data["moments"] = [{**moment(300, 360, 9000, "b"), "pieces": [[300, 310], [340, 360]]}]
+    facit.write_text(yaml.safe_dump(data), encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    _, finish = fake_steps(settings, log)
+
+    def cut(picks, clip_dir):
+        assert [(p.pick.start_offset_s, p.pick.end_offset_s) for p in picks] == [(299.5, 361.5)]
+        (clip_dir / "clip_01_x.mp4").write_bytes(b"")
+        (clip_dir / "clip_01_x.words.json").write_text(json.dumps({"words": [], "raw_size": 0}), encoding="utf-8")
+
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    efterlikna.run(VOD, profile, settings, log=log, brain=FakeBrain({"headline": "x", "title": "y"}), cut=cut,
+                   finish=finish)
+    words = json.loads(next(settings.out_dir.glob(f"{VOD}/efterlikna/*/clip_01_x.words.json")).read_text())
+    assert words == {"words": [], "raw_size": 0, "keep": [[0.0, 10.5], [40.5, 62.0]]}  # från råklippets start
 
 
 def test_max_two_of_four_gives_the_two_with_most_views(settings, vod, capsys) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": "Egen rubrik", "title": "Egen titel"}), log, max_n=2)
     clips = log.list()
-    assert [(c["start_s"], c["end_s"]) for c in clips] == [(298.0, 311.5), (698.0, 711.5)]
+    assert [(c["start_s"], c["end_s"]) for c in clips] == [(299.5, 311.5), (699.5, 711.5)]
     assert [c["note"] for c in clips] == ["Förebild: https://www.tiktok.com/@x/video/b (9000 visningar)",
                                           "Förebild: https://www.tiktok.com/@x/video/d (4000 visningar)"]
     assert "    obs: varm" in capsys.readouterr().out
@@ -102,7 +152,7 @@ def test_a_skipped_clip_does_not_move_the_notes(settings, vod, capsys) -> None:
     run(settings, FakeBrain({"headline": "Egen rubrik", "title": "Egen titel"}), log, max_n=2, skip=1)
     clips = log.list()
     assert [(c["start_s"], c["note"]) for c in clips] == [
-        (698.0, "Förebild: https://www.tiktok.com/@x/video/d (4000 visningar)")]
+        (699.5, "Förebild: https://www.tiktok.com/@x/video/d (4000 visningar)")]
     assert "HOPPAR ÖVER clip_01_x.mp4" in capsys.readouterr().out
 
 
@@ -128,8 +178,8 @@ def test_overlapping_moments_become_one(settings, vod) -> None:
 
 def test_overlap_is_judged_on_the_own_times() -> None:
     moments = [{"start": 100.0, "end": 102.0, "views": 9}, {"start": 103.0, "end": 105.0, "views": 5}]
-    chosen = efterlikna.choose(moments, 5, 7, 60, 1000.0)  # egna tider 98-105 och 101-108 överlappar
-    assert [(m["start"], m["own"]) for m in chosen] == [(100.0, (98.0, 105.0))]
+    chosen = efterlikna.choose(moments, 5, 7, 60, 1000.0)  # egna tider 99,5-106,5 och 102,5-109,5 överlappar
+    assert [(m["start"], m["own"]) for m in chosen] == [(100.0, (99.5, 106.5))]
 
 
 def test_the_note_has_the_model_clips_url_and_the_headline_comes_from_haiku(settings, vod) -> None:
