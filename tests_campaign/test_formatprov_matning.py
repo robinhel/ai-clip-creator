@@ -460,12 +460,12 @@ def _stream(path: Path, seconds: int) -> Path:
 @pytest.mark.slow
 @real_measure
 @needs_ffmpeg
-@pytest.mark.parametrize(("name", "headline", "boxed"), [
-    ("rubrik-over-bilden", "He missed it", True),  # ryms på en rad
-    ("rubrik-over-bilden", "He did not see that coming", True),  # två rader i rutan
-    ("text-pa-bilden", "He missed it", False),
+@pytest.mark.parametrize(("name", "headline"), [
+    ("rubrik-over-bilden", "He missed it"),  # ruta, ryms på en rad
+    ("rubrik-over-bilden", "He did not see that coming"),  # ruta, två rader
+    ("text-pa-bilden", "He missed it"),  # ingen ruta
 ])
-def test_a_headline_rendered_by_formatrender_gets_the_malls_box(tmp_path, monkeypatch, name, headline, boxed) -> None:
+def test_a_headline_rendered_by_formatrender_gets_the_malls_box(tmp_path, monkeypatch, name, headline) -> None:
     """Granskningen 2026-11-30: en rubrik i rubrik-over-bilden fick hook_box False. Rutan har bara 18 px luft
     uppåt och nedåt (formatrender.HOOK_BOX_PAD), så ramen ovanför texten låg på det svarta. Med två rader var
     ramen 54 % ljus i provet."""
@@ -477,4 +477,4 @@ def test_a_headline_rendered_by_formatrender_gets_the_malls_box(tmp_path, monkey
     video = formatrender.render(raw, tmp_path / "klipp.mp4", mall, words=[], payoff_s=None,
                                 headline=headline, profile=profile)
     measures = formatprov.check(video, mall, profile)["measures"]
-    assert (measures["hook_words"], measures["hook_box"]) == (len(headline.split()), boxed)
+    assert (measures["hook_words"], measures["hook_box"]) == (len(headline.split()), mall.hook["box"])
