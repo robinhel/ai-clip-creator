@@ -223,8 +223,9 @@ OLD_FILTERS = [
 ]
 
 
-@pytest.mark.parametrize("frame, title, old", OLD_FILTERS)
-def test_a_title_without_emoji_gives_the_same_filter_as_before(tmp_path, blizzard, frame, title, old) -> None:
+@pytest.mark.parametrize("case", OLD_FILTERS)
+def test_a_title_without_emoji_gives_the_same_filter_as_before(tmp_path, blizzard, case) -> None:
+    frame, title, old = case
     folder = tmp_path / "hook"
     folder.mkdir()
     for hook_dir in (None, folder):
