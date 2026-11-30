@@ -195,11 +195,11 @@ def test_no_hook_from_the_file_name_when_the_clip_is_edited_in_the_app(
 
 
 # Emoji i rubriken: högst två, ritade i färg som en PNG (movie + overlay). Rader utan emoji ritas som förut.
-# Filtren nedan är tagna ur den gamla koden (före emoji), med fontmappen som FONTS.
+# Filtren nedan är tagna ur koden före emoji (ombyggnad-fas1 med rubrik-replik), med fontmappen som FONTS.
 _BAR = "[0:v]setsar=1[base];[base]drawbox=x=0:y=216:w=iw:h={h}:color=black:t=fill[hookbar];"
 _LINE = "drawtext=fontfile='FONTS/Montserrat-ExtraBold.ttf':expansion=none:text={text}:x=(w-text_w)/2:y={y}:fontsize=64:"
 _END = "[withhook];[withhook]format=yuv420p[vout];[0:a]loudnorm=I=-14.0:TP=-1.5:LRA=11[aout]"
-_BORDER = ":borderw=5:bordercolor=black@0.9:enable='lt(t,3)'"
+_BORDER = ":borderw=5:bordercolor=black@0.9"  # stacked: rubriken syns hela klippet, utan enable
 _LONG = "This boss fight went completely sideways for everyone, ok?"
 OLD_FILTERS = [
     ("", "Bro really did that",

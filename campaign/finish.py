@@ -294,7 +294,7 @@ def _hook(
                 raise ValueError(f"The hook line {line!r} has emoji and needs hook_dir for its PNG.")
             png = hook_dir / f"hook{i}.png"
             y += _emoji_png(line, font, frame == "stacked", png)
-            # Ingen enable: rubriken syns hela klippet (branch rubrik-replik tar bort enable för drawtext).
+            # Ingen enable: rubriken syns hela klippet.
             # yuv444: i yuv420 avrundar overlay läget till jämna pixlar, och raden hamnade 1 px fel.
             parts += [f"movie=filename='{_esc(str(png))}'[hookpng{i}]",
                       f"[{last}][hookpng{i}]overlay=x=(W-w)/2:y={y}:format=yuv444[{out}]"]
