@@ -44,7 +44,7 @@ POST_VIEWS_TABLE = """CREATE TABLE IF NOT EXISTS post_views (
 COLUMNS = (
     "id, vod_id, profile, start_s, end_s, title, format, signals, file, caption, status, "
     "problems, warnings, review, platform, url, views, likes, comments, shares, note, "
-    "created, updated, score, reason, subscores, version_of, headline, length_s"
+    "created, updated, score, reason, subscores, version_of, headline, length_s, score_why"
 )
 
 # Kolumner som kom till efter första versionen. Saknas de läggs de till när loggen öppnas.
@@ -52,7 +52,8 @@ NEW_COLUMNS = {
     "clips": {"score": "INTEGER", "reason": "TEXT", "subscores": "TEXT",
               "version_of": "INTEGER",  # en ny version för ett annat konto: originalets id
               "headline": "TEXT",  # texten i bilden; tom ger titeln (caption.headline_text), NULL i gamla klipp
-              "length_s": "REAL"},  # den färdiga filens längd, räknas första gången Statistik behöver den
+              "length_s": "REAL",  # den färdiga filens längd, räknas första gången Statistik behöver den
+              "score_why": "TEXT"},  # en mening om poängen (viralpoang.why); NULL: räknas när klippet visas
     "runs": {"focus": "TEXT", "min_s": "INTEGER", "max_s": "INTEGER", "title": "TEXT",
              "channel_name": "TEXT", "thumbnail_url": "TEXT", "duration_s": "INTEGER", "created": "TEXT",
              "start_s": "REAL", "end_s": "REAL",
@@ -400,7 +401,7 @@ class ClipLog:
             raise ValueError(f"Unknown status: {fields['status']}")
         allowed = {"status", "platform", "url", "views", "likes", "comments", "shares",
                    "note", "format", "title", "caption", "problems", "warnings", "review", "file",
-                   "start_s", "end_s", "score", "reason", "subscores", "headline"}
+                   "start_s", "end_s", "score", "reason", "subscores", "headline", "score_why"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Fields that cannot be changed: {sorted(unknown)}")
@@ -492,6 +493,14 @@ class ClipLog:
         """Inläggets sparade visningar med tiden (UTC) de sparades, äldst först."""
         with self._db() as db:
             return db.execute("SELECT views, at FROM post_views WHERE post_id = ? ORDER BY id", (post_id,)).fetchall()
+
+    def set_grade(self, clip_id: int, score: int, subscores: dict, score_why: str) -> None:
+        """Spara viralpoängen: talet, delpoängen och meningen om den. Klippets updated ändras inte: ett betyg är
+        ingen ändring av klippet."""
+        self.get(clip_id)
+        with self._db() as db:
+            db.execute("UPDATE clips SET score = ?, subscores = ?, score_why = ? WHERE id = ?",
+                       (score, json.dumps(subscores), score_why, clip_id))
 
     def set_length(self, clip_id: int, length_s: float, updated: str | None) -> None:
         """Spara den färdiga filens längd. updated: klippets updated när längden räknades. Bara när längden
