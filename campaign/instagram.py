@@ -15,6 +15,10 @@ Så går en postning till
    klipploggen. Därifrån räknar appen ner 30 minuter för inskicket i Whop Content Rewards.
 3. Blir videon inte klar inom PUBLISH_WINDOW_S efter klicket blir försöket misslyckat, och inget postas.
    Annars kunde en post gå ut långt efter att Robin klickade.
+4. Precis före publiceringen läses klippet om. Är det nekat, ändrat eller har det problem postas inget.
+5. Tappas svaret på publiceringen publicerar appen aldrig en gång till. Den väntar på att Instagram säger
+   PUBLISHED. Efter en timme utan besked får Robin titta på profilen, och appen laddar inte upp klippet
+   till det kontot igen. Bara när anslutningen till Meta aldrig gick upp försöker appen på nytt.
 
 Kontrollerat mot Metas dokument (Content Publishing, IG User Media, Content Publishing Limit, Facebook Login
 manual flow och Long-lived access tokens), läst 2026-11-29 och 2026-11-30: värdarna, dialog/oauth med state,
@@ -30,8 +34,7 @@ Inte kontrollerat mot ett riktigt konto, bara mot dokumenten och en låtsad Meta
 - att http://localhost godtas som redirect-adress
 - att scope fungerar i en app med Facebook Login for Business (annars sätts INSTAGRAM_LOGIN_CONFIG_ID)
 - att användarens token räcker för publicering (ett av dokumenten säger sidans token)
-- att en container bara kan publiceras en gång (appen försöker igen när svaret på media_publish tappades och
-  containern fortfarande är FINISHED).
+- om Meta nekar en andra publicering av samma container. Appen litar inte på det, se punkt 5 ovan.
 
 Kvar att bygga: schemaläggning till Instagram, olika text per konto när kampanjen har flera konton,
 förnyelse av token före 60 dagar, och inskick till Whop (fråga Robin först).
@@ -41,6 +44,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import math
 import os
 import re
@@ -54,7 +58,7 @@ from typing import Any
 
 import httpx
 
-from .cliplog import POST_STATUSES
+from .cliplog import POST_STATUSES, ClipLog
 from .config import Settings
 from .preferences import add_post
 
@@ -90,6 +94,9 @@ PUBLISHING = "Instagram is publishing the clip. Look at the profile in Instagram
 ABORTED = "The upload was aborted. Nothing was posted. Try again."
 TOO_SLOW = "Instagram did not finish the video in time. Nothing was posted. Try again."
 STUCK = "Instagram has not answered about the post for an hour. Look at the profile in Instagram."
+CHANGED = "The clip was changed or rejected before Instagram was ready. Nothing was posted."
+UNKNOWN = ("The app does not know if the clip was posted on that Instagram account. Look at the profile in "
+           "Instagram. If the clip is not there, post it yourself.")
 NO_ACCOUNT = ("The Facebook login has no Page with a professional Instagram account. Make the Instagram account "
               "a Creator or Business account, connect it to a Facebook Page and sign in again.")
 NO_PERMISSION = ("The app did not get permission to publish on Instagram. Sign in again and allow everything "
@@ -99,6 +106,8 @@ REFUSED = {"published": ALREADY, "publishing": PUBLISHING}
 GAVE_UP = {"uploading": ABORTED, "processing": TOO_SLOW}
 # När appen slutar vänta på ett svar från Instagram: (sekunder efter klicket, felet).
 GIVE_UP = {"processing": (PUBLISH_WINDOW_S, TOO_SLOW), "publishing": (STUCK_S, STUCK)}
+
+log = logging.getLogger(__name__)
 
 # Läsa och spara konton sker ett anrop i taget. RLock: accounts() tar låset själv och anropas inifrån låset.
 _token_lock = threading.RLock()
@@ -114,6 +123,10 @@ class InstagramError(Exception):
     def __init__(self, message: str, status: int = 502):
         super().__init__(message)
         self.status = status
+
+
+class NotSent(InstagramError):
+    """Anslutningen till Meta gick aldrig upp. Då är det säkert att anropet inte gjorde något."""
 
 
 def _now() -> datetime:
@@ -180,9 +193,11 @@ def _body(response: httpx.Response) -> dict:
 
 
 def _id(body: dict) -> str:
-    if not body.get("id"):
+    """Ett id från Meta. Det sätts in i adresser, så bara bokstäver, siffror och _ godtas."""
+    value = str(body.get("id") or "")
+    if not re.fullmatch(r"\w+", value):
         raise InstagramError(UNREACHABLE)
-    return str(body["id"])
+    return value
 
 
 def _only(connected: list[str]) -> str:
@@ -192,6 +207,15 @@ def _only(connected: list[str]) -> str:
     if len(connected) > 1:
         raise InstagramError("Choose which Instagram account the clip goes to.", 400)
     return connected[0]
+
+
+def _refusal(last: dict) -> str | None:
+    """Varför det senaste försöket på kontot stoppar ett nytt klick, eller None när klicket får gå vidare."""
+    if last["error"] == STUCK:  # okänt om klippet ligger uppe: aldrig en andra post på kontot
+        return UNKNOWN
+    if last["status"] in GAVE_UP and _age_s(last) < RECENT_S:
+        return JUST_SENT
+    return REFUSED.get(last["status"])
 
 
 def _due(upload: dict) -> bool:
@@ -217,7 +241,9 @@ class Meta:
         headers = {**self.auth("Bearer"), **kwargs.pop("headers", {})}
         try:
             response = self.http.request(method, url, headers=headers, **kwargs)
-        except httpx.HTTPError as error:
+        except (httpx.ConnectError, httpx.ConnectTimeout) as error:
+            raise NotSent(UNREACHABLE) from error
+        except httpx.HTTPError as error:  # anropet kan ha gått fram, men svaret kom aldrig
             raise InstagramError(UNREACHABLE) from error
         body = _body(response)
         self._refuse(body, response.status_code, refused)
@@ -232,12 +258,12 @@ class Meta:
         if status_code != 200:
             raise InstagramError(f"Instagram {refused} (response {status_code}).")
 
+    def safe(self, text: str, fallback: str) -> str:
+        """En text från Meta till Robin. En text som nämner en token eller hemlighet visas aldrig."""
+        return fallback if any(secret in text for secret in self.hidden) else text[:200]
+
     def _reason(self, failure: dict) -> str:
-        """Metas feltext till Robin. En text som nämner en token eller hemlighet visas aldrig."""
-        text = str(failure.get("message") or failure.get("code"))
-        if any(secret in text for secret in self.hidden):
-            return f"error {failure.get('code')}"
-        return text[:200]
+        return self.safe(str(failure.get("message") or failure.get("code")), f"error {failure.get('code')}")
 
 
 # ---------- stegen hos Meta ----------
@@ -291,7 +317,7 @@ def upload_file(meta: Meta, container_id: str, content: bytes) -> None:
                      headers={**meta.auth("OAuth"), "offset": "0", "file_size": str(len(content))})
     if body.get("success") is not True:  # Metas svar vid lyckad uppladdning är {"success": true, ...}
         reason = (body.get("debug_info") or {}).get("type") or body.get("message") or "unknown error"
-        raise InstagramError(f"Instagram did not accept the file ({reason}).")
+        raise InstagramError(f"Instagram did not accept the file ({meta.safe(str(reason), 'unknown error')}).")
 
 
 def status_code(meta: Meta, container_id: str) -> str:
@@ -411,7 +437,8 @@ class Instagram:
         with http_client() as http:
             login = Meta(http, hidden=(self.settings.instagram_app_secret,))
             short = self._token_request(login, code=code, redirect_uri=self.settings.instagram_redirect_uri)
-            long = self._token_request(login, grant_type="fb_exchange_token",
+            exchange = Meta(http, hidden=(*login.hidden, short["access_token"]))  # den korta token är också hemlig
+            long = self._token_request(exchange, grant_type="fb_exchange_token",
                                        fb_exchange_token=short["access_token"])
             meta = Meta(http, long["access_token"])
             granted = _granted(meta)
@@ -519,14 +546,14 @@ class Instagram:
     def _check_last(self, clip_id: int, ig_user_id: str) -> None:
         """Stoppa ett dubbelklick och ett klipp som redan ligger på kontot. Samma klipp till ett annat konto
         är inget dubbelklick. Ett gammalt försök som aldrig blev klart stängs, så att det aldrig publiceras."""
-        last = self._latest_row(clip_id, ig_user_id) or {"status": None}
-        status = last["status"]
-        if status in REFUSED:
-            raise InstagramError(REFUSED[status], 409)
-        if status in GAVE_UP:
-            if _age_s(last) < RECENT_S:
-                raise InstagramError(JUST_SENT, 409)
-            self._set(last, status="failed", error=GAVE_UP[status])
+        last = self._latest_row(clip_id, ig_user_id)
+        if last is None:
+            return
+        refused = _refusal(last)
+        if refused:
+            raise InstagramError(refused, 409)
+        if last["status"] in GAVE_UP:
+            self._set(last, status="failed", error=GAVE_UP[last["status"]])
 
     @staticmethod
     def _check_quota(meta: Meta, ig_user_id: str) -> None:
@@ -556,7 +583,10 @@ class Instagram:
         """Ett steg för alla uppladdningar som väntar på Instagram. Schemats tråd anropar den, så att ett klipp
         som Robin har klickat på blir postat också när han har stängt sidan."""
         for row in self._rows(f"status IN {FOLLOWED}"):
-            self._follow(row)
+            try:
+                self._follow(row)
+            except Exception:  # en trasig rad får inte stoppa de andra
+                log.exception("Instagram-uppladdning %s", row["id"])
 
     def _follow(self, row: dict) -> None:
         """Fråga Instagram högst en gång per minut, och en uppladdning i taget, så att två frågor samtidigt
@@ -589,10 +619,23 @@ class Instagram:
             self._set(upload, status="failed", error=f"Instagram could not process the video ({code}).")
         elif code == "PUBLISHED" or upload["media_id"]:
             self._finish(meta, upload)
+        elif upload["status"] == "publishing":
+            # Ett publiceringsanrop har gått iväg och svaret kom aldrig. Appen publicerar aldrig en gång till:
+            # den väntar på PUBLISHED, och efter en timme får Robin titta på profilen.
+            self._give_up(upload)
         elif _age_s(upload) >= PUBLISH_WINDOW_S:  # för sent: en post nu vore en överraskning
             self._set(upload, status="failed", error=TOO_SLOW)
-        elif code == "FINISHED":
+        elif code == "FINISHED" and self._still_ready(upload):
             self._publish(meta, upload)
+
+    def _still_ready(self, upload: dict) -> bool:
+        """Klippet läses om precis före publiceringen: Robin kan ha nekat eller ändrat det efter klicket."""
+        try:
+            check_ready(ClipLog(self.db_path).get(upload["clip_id"]))
+        except (InstagramError, SystemExit):  # SystemExit: klippet finns inte längre
+            self._set(upload, status="failed", error=CHANGED)
+            return False
+        return True
 
     def _give_up(self, upload: dict) -> None:
         """Instagram svarar inte. Efter fönstret publiceras inget, och efter en timme frågar appen inte mer."""
@@ -608,10 +651,13 @@ class Instagram:
         self._set(upload, status="publishing")  # sparas före anropet: tappas svaret postas klippet inte en gång till
         try:
             media_id = publish_container(meta, upload["ig_user_id"], upload["container_id"])
+        except NotSent:
+            self._set(upload, status="processing")  # anropet gick aldrig iväg: nästa fråga försöker igen
+            raise
         except InstagramError as error:
             if str(error) != UNREACHABLE:  # Instagram sa nej: inget är postat
                 self._set(upload, status="failed", error=str(error))
-            raise  # inget svar: okänt om det gick fram, så nästa fråga läser containerns status
+            raise  # inget svar: okänt om det gick fram, så raden står kvar som publishing
         self._set(upload, media_id=media_id)
         self._finish(meta, upload)
 
