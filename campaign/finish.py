@@ -37,7 +37,9 @@ HOOK_FONTS = {"sans": FONTS / "Montserrat-ExtraBold.ttf", "serif": FONTS / "DMSe
 NO_GLYPH = re.compile("[\U00010000-\U0010ffff\u2190-\u2bff\u200d\u20e3\ufe0f]")
 EMOJI_FONT = FONTS / "NotoColorEmoji.ttf"
 EMOJI_SIZE = 109  # Noto Color Emoji är en bitmapfont med bara den här storleken; bilden skalas ner till raden
-EMOJI_PX = 135.71875 * HOOK_FONT_SIZE / EMOJI_SIZE  # en emojis bredd i raden: Notos 135,72 px vid 109, skalad
+# En emojis bredd i raden: Notos advance vid storlek 109 är 135,71875 px för varje emoji
+# (ImageFont.truetype(EMOJI_FONT, 109).getlength("😭")), skalad till HOOK_FONT_SIZE.
+EMOJI_PX = 135.71875 * HOOK_FONT_SIZE / EMOJI_SIZE
 EMOJI_SPLIT = re.compile(f"({EMOJI.pattern})")  # re.split med emojin kvar, varannan del
 
 
@@ -246,7 +248,7 @@ def _emoji_png(line: str, font: str, border: bool, path: Path) -> int:
     top = None
     x = float(HOOK_FONT_SIZE)
     for i, part in enumerate(parts):
-        if i % 2 == 0:
+        if i % 2 == 0:  # kanten (stroke 5, alpha 230) motsvarar borderw=5:bordercolor=black@0.9 i stacked
             draw.text((x, base), part, (255, 255, 255, 255), text_font, "ls", stroke_width=5 if border else 0,
                       stroke_fill=(0, 0, 0, 230))
             if part.strip():
