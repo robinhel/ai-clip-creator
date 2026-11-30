@@ -712,3 +712,15 @@ def test_the_hook_stays_when_words_are_corrected_and_comes_first_when_it_fits(se
     assert client.post(f"/campaign/clips/{clip_id}/edit", json={"in_s": 0.5, "out_s": 6.5}).status_code == 200
     assert plans[-1]["cold_open"] and plans[-1]["pieces"] == [(3.0, 4.5), (0.0, plans[-1]["pieces"][1][1])]
     assert json.loads(subtitles.words_path(raw).read_text())["hook"] == [3.5, 5.0]
+
+
+def test_the_parts_to_keep_stay_when_words_are_corrected(setup, settings, monkeypatch) -> None:
+    """efterlikna: keep (förebildens bitar) får inte försvinna när Robin rättar ord, då kommer mitten tillbaka."""
+    client, _, clip_id = setup
+    raw = _paths(settings)[0]
+    subtitles.save_words(raw, WORDS, CaptionConfig(enabled=True, style="box"), ReframeConfig(mode="center"), raw,
+                         keep=[[0.0, 4.0], [6.0, 10.0]])
+    _plans(editor, monkeypatch)
+    fixed = [*WORDS[:2], {"start": 2.0, "end": 2.6, "word": "way!"}, WORDS[3]]
+    assert client.post(f"/campaign/clips/{clip_id}/edit", json={"words": fixed}).status_code == 200
+    assert json.loads(subtitles.words_path(raw).read_text())["keep"] == [[0.0, 4.0], [6.0, 10.0]]
