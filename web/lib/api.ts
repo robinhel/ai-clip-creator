@@ -49,6 +49,8 @@ import type { CampaignChat, ChatSummary, MaterialItem } from "./types";
 import type { CampaignSettingsBody, ConnectedAccounts } from "./types";
 // Ta bort VOD-filen på ett projekt (projekt-ta-bort).
 import type { FreedSpace } from "./types";
+// Instagram Reels som tredje plattform.
+import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUpload } from "./types";
 import type { Timeline } from "./timeline";
 // Demoläget (NEXT_PUBLIC_DEMO=1): påhittad data ur lib/demo i stället för API:t. Växlas bara här och i de andra fetch-hjälparna.
 import { DEMO, DEMO_OFF, demoFetch, picture } from "./demo";
@@ -209,6 +211,10 @@ export const api = {
       youtube: (id: number) => apiFetch<YouTubeUpload | null>(`/campaign/clips/${id}/youtube`),
       sendToYouTube: (id: number, body: YouTubeSendBody) =>
         apiFetch<YouTubeUpload>(`/campaign/clips/${id}/youtube`, { method: "POST", body: JSON.stringify(body) }),
+      instagram: (id: number) => apiFetch<InstagramUpload | null>(`/campaign/clips/${id}/instagram`),
+      /** 202 med status processing. Servern publicerar när Instagram har behandlat videon. Fel 400, 409, 429 eller 502 med engelsk text. */
+      sendToInstagram: (id: number, body: InstagramSendBody) =>
+        apiFetch<InstagramUpload>(`/campaign/clips/${id}/instagram`, { method: "POST", body: JSON.stringify(body) }),
       /** 201 med posten, 400 med svensk text, 409 om plattformen redan har en väntande post. */
       schedule: (id: number, body: ScheduleCreate) =>
         apiFetch<ScheduledPost>(`/campaign/clips/${id}/schedule`, { method: "POST", body: JSON.stringify(body) }),
@@ -243,6 +249,15 @@ export const api = {
         apiFetch<unknown>(`/campaign/youtube/accounts/${encodeURIComponent(channelId)}/disconnect`, { method: "POST" }),
       // Direkt mot servern som TikTok: Google leder tillbaka till :8000.
       connectUrl: DEMO ? "#" : `${DIRECT}/campaign/youtube/connect`,
+    },
+    instagram: {
+      status: () => apiFetch<InstagramStatus>("/campaign/instagram/status"),
+      disconnect: (igUserId: string) =>
+        apiFetch<InstagramStatus>(`/campaign/instagram/accounts/${encodeURIComponent(igUserId)}/disconnect`, { method: "POST" }),
+      limit: (igUserId: string) =>
+        apiFetch<InstagramLimit>(`/campaign/instagram/accounts/${encodeURIComponent(igUserId)}/limit`),
+      // Direkt mot servern som YouTube: Meta leder tillbaka till :8000.
+      connectUrl: DEMO ? "#" : `${DIRECT}/campaign/instagram/connect`,
     },
     tiktok: {
       status: () => apiFetch<TikTokStatus>("/campaign/tiktok/status"),
