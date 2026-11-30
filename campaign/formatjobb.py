@@ -8,6 +8,7 @@ klipploggen (Att granska). Run är körningen som båda hör till.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import unicodedata
@@ -95,6 +96,24 @@ def candidate_payoff(path: Path, start: float | None, end: float | None) -> floa
     return max(inside, key=lambda c: c.score).t_center - start if inside else None
 
 
+def _model_middle(pick: dict) -> float | None:
+    """Förebildens mitt, i sekunder från råklippets start: valets kandidat, som efterlikna.run lägger mitt i det
+    egna spannet runt förebilden. None: valet saknar tider eller kandidat, eller mitten ligger utanför klippet."""
+    start, end, middle = pick.get("start"), pick.get("end"), pick.get("model_middle")
+    if None in (start, end, middle) or not start <= middle <= end:
+        return None
+    return middle - start
+
+
+def _with_middles(picks: list[dict], path: Path) -> list[dict]:
+    """Valen (workflow.load_picks) med model_middle: kandidatens tid (t_center) för samma rad i picks.json, som
+    load_picks inte tar med. Utan körningens picks.json lämnas valen som de är."""
+    if not path.exists():
+        return picks
+    items = json.loads(path.read_text(encoding="utf-8"))
+    return [{**pick, "model_middle": item.get("candidate", {}).get("t_center")} for pick, item in zip(picks, items)]
+
+
 def _clipsmith(job: Run):
     """clipsmiths inställningar för kampanjen, eller None när kampanjen inte har några."""
     try:
@@ -122,12 +141,14 @@ def _wide_reframe(src: Path, seconds: float, job: Run) -> ReframeConfig:
 def _clip(src: Path, pick: dict, job: Run) -> Clip:
     """Det render_clip behöver för ett råklipp i körningens mapp. Orden kommer ur ordfilen, som finns när
     råklippet är skuret utan undertext. Payoffen är Claudes (ordfilens hook), annars den bästa kandidaten i
-    klippet. Ett liggande råklipp (make_cut) får kampanjens rutor. Ett stående har redan ett bildläge, som
+    klippet, annars förebildens mitt (_model_middle). Ett liggande råklipp (make_cut) får kampanjens rutor. Ett stående har redan ett bildläge, som
     står i ordfilen."""
     data = load_words(src, src) or {}
     hook = data.get("hook")
     candidates = job.settings.work_dir / job.vod_id / "candidates.json"
     payoff = hook[0] if hook else candidate_payoff(candidates, pick.get("start"), pick.get("end"))
+    if payoff is None:
+        payoff = _model_middle(pick)
     info = probe(src)
     if info["height"] <= info["width"]:
         reframe = _wide_reframe(src, info["duration"], job)
@@ -186,7 +207,8 @@ def make_finish(mall: Mall, job: Run) -> Callable[[str], list[dict]]:
     {file, skipped: "rendering failed: …"}, och nästa klipp görs ändå."""
 
     def finish_in_format(subdir: str) -> list[dict]:
-        _, files, picks = _raw_clips(job.vod_id, job.settings, subdir)
+        clip_dir, files, picks = _raw_clips(job.vod_id, job.settings, subdir)
+        picks = _with_middles(picks, clip_dir / "picks.json")
         results = []
         for src in files:
             index = int(re.match(r"clip_(\d+)", src.name).group(1))  # clip_03_*.mp4 är rad 3 i picks.json
