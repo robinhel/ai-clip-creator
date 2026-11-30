@@ -168,10 +168,12 @@ def test_load_refuses_a_path_as_name_and_a_missing_file(tmp_path: Path) -> None:
 
 def test_all_malls_gives_every_yaml_in_name_order_and_nothing_else(tmp_path: Path) -> None:
     assert formatmall.all_malls(tmp_path) == []  # mappen format/ finns inte än
+    assert formatmall.names(tmp_path) == []
     _write(tmp_path, "ren-film", _changed(name="ren-film"))
     _write(tmp_path, "rubrik-over-bild")
     (tmp_path / "format" / "matningar.json").write_text("[]", encoding="utf-8")
     assert [m.name for m in formatmall.all_malls(tmp_path)] == ["ren-film", "rubrik-over-bild"]
+    assert formatmall.names(tmp_path) == ["ren-film", "rubrik-over-bild"]
 
 
 def test_from_measures_takes_length_from_the_shortest_and_longest_clip() -> None:

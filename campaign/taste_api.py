@@ -160,8 +160,7 @@ def _mall(name: str):
         return formatmall.load(name)
     except ValueError:
         # filernas namn, utan att läsa mallarna: en annan trasig mall ska inte ge 500 här
-        files = (formatmall.REPO / formatmall.FOLDER).glob("*.yaml")
-        names = ", ".join(sorted(path.stem for path in files)) or "none"
+        names = ", ".join(formatmall.names(formatmall.REPO)) or "none"
         raise HTTPException(400, f"There is no format named {name!r}. The formats are: {names}.") from None
 
 
@@ -201,11 +200,11 @@ def list_formats(profile_id: str, settings: Settings = Depends(get_settings)) ->
 
     profile = _load(profile_id, settings)
     malls = []
-    for path in sorted((formatmall.REPO / formatmall.FOLDER).glob("*.yaml")):  # som all_malls, en mall i taget
+    for name in formatmall.names(formatmall.REPO):  # som all_malls, en mall i taget
         try:
-            malls.append(formatmall.load(path.stem, formatmall.REPO))
+            malls.append(formatmall.load(name, formatmall.REPO))
         except ValueError as error:  # en trasig mall syns inte i listan, de andra går att välja
-            log.warning("The format %s is left out of the list: %s", path.stem, error)
+            log.warning("The format %s is left out of the list: %s", name, error)
     return [{"name": mall.name, "title": mall.title, "blocked": formatrender.blocked(mall, profile) is not None}
             for mall in malls]
 

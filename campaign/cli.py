@@ -460,8 +460,7 @@ def _format_steps(args, profile: Profile, settings: Settings, log: ClipLog | Non
         mall = formatmall.load(args.format)
     except ValueError as error:
         # filernas namn, utan att läsa mallarna: en annan trasig mall ska inte ge en traceback här
-        files = (formatmall.REPO / formatmall.FOLDER).glob("*.yaml")
-        names = ", ".join(sorted(path.stem for path in files)) or "inga"
+        names = ", ".join(formatmall.names(formatmall.REPO)) or "inga"
         raise SystemExit(f"{error}. Formaten som finns: {names}.") from None
     reason = formatrender.blocked(mall, profile)
     if reason:

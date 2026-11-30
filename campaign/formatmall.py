@@ -160,9 +160,14 @@ def load(name: str, root: Path = REPO) -> Mall:
     return _mall(data, name)
 
 
+def names(root: Path = REPO) -> list[str]:
+    """Namnen på mallarna i format/ (filnamnen utan .yaml), sorterade, utan att läsa dem. Tom när mappen saknas."""
+    return sorted(path.stem for path in (Path(root) / FOLDER).glob("*.yaml"))
+
+
 def all_malls(root: Path = REPO) -> list[Mall]:
     """Alla mallar i format/, i namnordning. Tom lista när mappen saknas."""
-    return [load(path.stem, root) for path in sorted((Path(root) / FOLDER).glob("*.yaml"))]
+    return [load(name, root) for name in names(root)]
 
 
 def save(mall: Mall, root: Path = REPO) -> Path:
