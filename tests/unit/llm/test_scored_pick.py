@@ -202,3 +202,10 @@ def test_the_transcript_rule_comes_before_the_headline_rules() -> None:
     assert prompt.index("Choose start and end from what is said") < prompt.index("Headline rules:")
     # en kampanjs egna instruktioner säger själva hur start och slut väljs
     assert "Choose start and end" not in get_system_prompt("v1", "Campaign rules.", mode="v2")
+
+
+def test_the_headline_rules_survive_format() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    # Föreslå hook och rubriktestet .format()-ar en text med reglerna i, så de får inte ha { }.
+    assert HEADLINE_RULES.format() == HEADLINE_RULES

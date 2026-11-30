@@ -183,3 +183,42 @@ def test_a_budget_stop_prints_what_was_counted_before_the_message(
 def test_there_is_no_profile_option() -> None:
     with pytest.raises(SystemExit):
         rubrik.main([str(FACIT), "--profile", "skiimasktimmy"])
+
+
+class _Judge(FakeClient):
+    """Låtsas-domare: de gamla rubrikerna får truth old_truth, alla andra truth other_truth."""
+
+    def __init__(self, old_truth: int, other_truth: int):
+        super().__init__({})
+        olds = {clip["old"] for clip in json.loads(FACIT.read_text(encoding="utf-8"))["clips"]}
+        create = self.messages.create
+
+        def judge(**kwargs):
+            content = str(kwargs["messages"])
+            if "Headline:" not in content:
+                self.messages.answer = {"headline": "she forgot her own car"}
+            else:
+                old = any(f"Headline: {headline}" in content for headline in olds)
+                truth = old_truth if old else other_truth
+                self.messages.answer = {"stop": 5, "gap": 5, "truth": truth}
+            return create(**kwargs)
+
+        self.messages.create = judge  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize(
+    ("old_truth", "other_truth", "verdict"),
+    [(8, 5, "truth lower than old"), (7, 7, "truth ok"), (6, 9, "truth ok")],
+)
+def test_the_live_run_ends_with_whether_truth_held(
+    settings, monkeypatch, capsys, old_truth: int, other_truth: int, verdict: str
+) -> None:
+    judge = _Judge(old_truth, other_truth)
+    monkeypatch.setattr(rubrik, "load_settings", lambda: settings)
+    monkeypatch.setattr(
+        rubrik, "Brain", lambda settings, budget: Brain(settings, budget, client=judge)
+    )
+    assert rubrik.main([str(FACIT), "--live"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[-1] == verdict
+    assert f"truth {old_truth:.1f}" in lines[-4]  # old-raden bland medelvärdena
