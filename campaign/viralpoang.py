@@ -104,7 +104,11 @@ def said(transcript: Path, start: float, end: float) -> str:
     out = []
     for s in segments:
         if s.get("words"):
-            out += [w["word"].strip() for w in s["words"] if start <= w["start"] < end and w["word"].strip()]
+            out += [
+                w["word"].strip()
+                for w in s["words"]
+                if start <= w["start"] < end and w["word"].strip()
+            ]
         elif start <= s.get("start", -1) < end and (s.get("text") or "").strip():
             out.append(s["text"].strip())
     return " ".join(out)
@@ -125,7 +129,9 @@ def grade(clip: dict, brain: Brain, settings: Settings) -> dict:
     problem = _problem(clip, settings)
     if problem:
         raise ValueError(problem)
-    text = said(settings.work_dir / clip["vod_id"] / "transcript.json", clip["start_s"], clip["end_s"])
+    text = said(
+        settings.work_dir / clip["vod_id"] / "transcript.json", clip["start_s"], clip["end_s"]
+    )
     if not text:
         raise ValueError("inget sägs i klippet")
     try:
@@ -141,8 +147,14 @@ def grade(clip: dict, brain: Brain, settings: Settings) -> dict:
         + (f"\nWhat makes clips spread in this campaign:\n{taste}\n" if taste else "")
         + f"\nWhat is said in the clip:\n{text}"
     )
-    answer = brain.ask(purpose="viralpoang", model=MODEL, system=SYSTEM, content=content, schema=SCHEMA,
-                       max_tokens=200)
+    answer = brain.ask(
+        purpose="viralpoang",
+        model=MODEL,
+        system=SYSTEM,
+        content=content,
+        schema=SCHEMA,
+        max_tokens=200,
+    )
     subscores = {part: max(0, min(25, int(answer.get(part) or 0))) for part in PARTS}
     return {"score": sum(subscores.values()), "subscores": subscores}
 
@@ -178,8 +190,10 @@ def spearman(xs: list[float], ys: list[float]) -> float | None:
 
 def compare(clips: list[dict]) -> tuple[list[dict], float | None]:
     """Postade klipp med poäng och visningar, bäst poäng först, och Spearman mellan poäng och visningar."""
-    rows = sorted((c for c in clips if c.get("views") is not None and not needs_grade(c)),
-                  key=lambda c: -c["score"])
+    rows = sorted(
+        (c for c in clips if c.get("views") is not None and not needs_grade(c)),
+        key=lambda c: -c["score"],
+    )
     return rows, spearman([c["score"] for c in rows], [c["views"] for c in rows])
 
 
@@ -198,7 +212,10 @@ def _run(log: ClipLog, settings: Settings, dry_run: bool) -> int:
     for clip in todo:
         problem = _problem(clip, settings)
         if dry_run:
-            print(f"#{clip['id']}: " + (f"hoppas över, {problem}" if problem else "får poäng av Haiku"))
+            print(
+                f"#{clip['id']}: "
+                + (f"hoppas över, {problem}" if problem else "får poäng av Haiku")
+            )
             continue
         try:
             result = grade(clip, brain, settings)
@@ -224,16 +241,25 @@ def _compare(log: ClipLog) -> int:
         return 0
     for c in rows:
         print(f"#{c['id']}  poäng {c['score']:>3}  visningar {c['views']}")
-    print(f"Spearman: {rho:.2f} ({len(rows)} klipp)" if rho is not None
-          else f"Spearman: går inte att räkna ({len(rows)} klipp)")
+    print(
+        f"Spearman: {rho:.2f} ({len(rows)} klipp)"
+        if rho is not None
+        else f"Spearman: går inte att räkna ({len(rows)} klipp)"
+    )
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="python -m campaign.viralpoang", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="python -m campaign.viralpoang", description=__doc__.split("\n")[0]
+    )
     group = parser.add_mutually_exclusive_group()
-    group.add_argument("--provkor", action="store_true", help="Visa vad som skulle göras, utan anrop")
-    group.add_argument("--jamfor", action="store_true", help="Poäng mot visningar för postade klipp")
+    group.add_argument(
+        "--provkor", action="store_true", help="Visa vad som skulle göras, utan anrop"
+    )
+    group.add_argument(
+        "--jamfor", action="store_true", help="Poäng mot visningar för postade klipp"
+    )
     args = parser.parse_args(argv)
     settings = load_settings()
     log = ClipLog(settings.data_dir / "klipp.db")
