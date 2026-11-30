@@ -15,12 +15,15 @@ function twitchTime(text: string): number | null {
 
 /**
  * Siffrorna ur en Twitch-länk, eller texten om den bara är siffror. Förstår twitch.tv/videos/123 och
- * twitch.tv/kanal/v/123, och ?t=1h2m3s som start.
+ * twitch.tv/kanal/v/123, spelaren player.twitch.tv/?video=v123 (också utan v), och ?t=1h2m3s som start.
  */
 export function parseTwitchLink(text: string): TwitchLink {
   const value = text.trim();
   if (/^\d+$/.test(value)) return { vodId: value, startS: null };
-  const vodId = value.match(/twitch\.tv\/(?:videos|[\w-]+\/v(?:ideo)?)\/(\d+)/i)?.[1] ?? null;
+  const vodId =
+    value.match(/twitch\.tv\/(?:videos|[\w-]+\/v(?:ideo)?)\/(\d+)/i)?.[1] ??
+    value.match(/^(?:https?:\/\/)?player\.twitch\.tv\/\?(?:[^#]*&)?video=v?(\d+)(?:[&#]|$)/i)?.[1] ??
+    null;
   const t = value.match(/[?&#]t=([0-9hms]+)/i)?.[1];
   return { vodId, startS: vodId && t ? twitchTime(t) : null };
 }
