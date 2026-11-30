@@ -344,3 +344,23 @@ def test_each_clip_gets_a_viral_score_or_none_when_it_is_missing(settings, vod, 
     assert clips[True]["score"] == 73 and clips[True]["subscores"]["hook"] == 20
     assert clips[False]["score"] is None
     assert {c["vod_id"] for c in seen} == {VOD} and all(c["title"] for c in seen)
+
+
+def test_a_network_error_or_no_key_gives_no_score_and_the_run_goes_on(settings, vod, monkeypatch, capsys) -> None:
+    """Ett nätverksfel från Claude (här ConnectionError) får inte stoppa körningen: alla klipp får sin anteckning
+    och score None. Utan Claude-nyckel blir score också None, utan anrop."""
+    from campaign import viralpoang
+
+    def down(clip, brain, settings_):
+        raise ConnectionError("nätet är nere")
+
+    monkeypatch.setattr(viralpoang, "grade", down)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": "", "title": "Egen titel"}), log, max_n=2)
+    assert [(c["score"], bool(c["note"])) for c in log.list()] == [(None, True), (None, True)]
+    assert "Råklippen ligger i" in capsys.readouterr().out
+    no_key = FakeBrain({"headline": "", "title": "x"})
+    no_key.available = False
+    log2 = ClipLog(settings.data_dir / "klipp2.db")
+    run(settings, no_key, log2, max_n=1)
+    assert log2.list()[0]["score"] is None and no_key.calls == []
