@@ -113,7 +113,7 @@
    "note": "Liggande, oredigerat streamklipp på X. Inget stående format. width och height är satta för hand till 1920x1080: klippet är liggande, men den exakta storleken är inte mätt."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "705f6e21-38af-408c-9e55-c77e4611bf09",
    "platform": "youtube",
    "url": "https://www.youtube.com/watch?v=Js_TmNEGEB4",
@@ -231,7 +231,7 @@
    "note": "Texten på bilden syns 0 till 8,7 s. Mätningens hook var en skylt i bilden."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "1db63081-715e-4e04-9b11-fbc1d4e8e700",
    "platform": "youtube",
    "url": "https://youtube.com/shorts/wwZ3tEbPdq4",
@@ -394,7 +394,7 @@
    "note": "Rubrik uppe de första sekunderna och ett ord i taget uppe, ovanpå Roblox Studio. measure.py läste inte rubriken eller orden, bara verktygsradens text, så siffrorna beskriver inte klippet. Ingen mall."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "7e5c4c7a-1d93-49bb-8214-ca3a4ba60c62",
    "platform": "tiktok",
    "url": "https://www.tiktok.com/@malleprime/video/7698402202146131222",
@@ -548,7 +548,7 @@
    "note": "Rubriken i versaler uppe syns de första 3 s. Undertext med hela fraser i versaler mitt i bilden, som tänds ord för ord."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "14f743b2-c5ca-4f3e-8c0d-3010c485005d",
    "platform": "youtube",
    "url": "https://youtube.com/shorts/D9GO9S0FvQ4",
@@ -700,7 +700,7 @@
    "note": "Rubriken i vit ruta ovanför bilden står kvar hela klippet. Ingen undertext."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "1db63081-715e-4e04-9b11-fbc1d4e8e700",
    "platform": "youtube",
    "url": "https://www.youtube.com/watch?v=Mrzj_jVp7bE",
@@ -744,7 +744,7 @@
    "note": "Rubriken i versaler uppe står kvar hela klippet. Ett ord i taget i versaler, vitt, gult eller grönt. Mätningen tog rubriken som undertext och orden som annan text; undertexten är räknad på orden vid 70 procent av höjden."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "14f743b2-c5ca-4f3e-8c0d-3010c485005d",
    "platform": "youtube",
    "url": "https://youtube.com/shorts/XiRcc8K_70o",
@@ -946,7 +946,7 @@
    "note": "Ett stort ord i versaler i taget. Ingen rubrik. Mätningens hook var texten i appens textruta, inte en rubrik."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "2886f500-f062-48dd-a9b4-9de5725f8186",
    "platform": "tiktok",
    "url": "https://www.tiktok.com/@nupsclips/video/7707785908296158482",
@@ -990,7 +990,7 @@
    "note": "Rubriken uppe står kvar hela klippet, med röda nyckelord. Undertext med 2–3 ord i versaler mitt i bilden, ett gult nyckelord. Mätningen tog rubriken som undertext och undertexten som annan text; undertexten är räknad på texterna vid 57 procent av höjden."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": null,
    "campaign": "14f743b2-c5ca-4f3e-8c0d-3010c485005d",
    "platform": "tiktok",
    "url": "https://www.tiktok.com/@yomi_fvx/video/7703169480104414496",
@@ -1032,7 +1032,7 @@
     "hook_seconds",
     "hook_words"
    ],
-   "note": "Rubriken i vit ruta mitt i bilden syns de första 21 s. Undertext med 1–2 små ord ovanför den. Mätningen tog rubriken som undertext; den syns 0 till 21 s i en vit ruta. Undertexten är räknad på texterna vid 50 procent av höjden. Mätningen av rutan (hook_box) gav false: rutan sitter tätt kring texten."
+   "note": "Rubriken i vit ruta mitt i bilden syns de första 21 s. Undertext med 1–2 små ord ovanför den. Mätningen tog rubriken som undertext; den syns 0 till 21 s i en vit ruta. Undertexten är räknad på texterna vid 50 procent av höjden. Mätningen av rutan (hook_box) gav false: rutan sitter tätt kring texten. Blandform: rubriken i vit ruta står kvar 21 av 50 s, varken en kort rubrik eller en som står kvar hela klippet. Ingen mall."
   },
   {
    "format": "ett-ord-i-taget",
@@ -1243,7 +1243,7 @@
    "note": "Texten står mitt på bilden hela klippet, utan ruta och utan undertext."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "bc8f7d6a-3a31-4a4a-88ea-bb88245e418e",
    "platform": "tiktok",
    "url": "https://www.tiktok.com/@randomclipz_01/video/7706588496634465542",
@@ -1712,7 +1712,7 @@
    "note": "Delad bild utan text, 96 s. Bara ett klipp."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "051002dd-5c46-43d0-a446-43f2957ba3a9",
    "platform": "youtube",
    "url": "https://www.youtube.com/watch?v=eFDqyeWubuQ",
@@ -1790,7 +1790,7 @@
    "note": "Rubrikkortet syns 0 till 1,8 s och har 7 ord. Mätningen räknade också loggan på talarens tröja. Hör inte till ett-ord-i-taget: klippet har ett rubrikkort, gemener och undertext nere, och mallen har ingen rubrik, versaler och undertext i mitten."
   },
   {
-   "format": "rubrik-och-ordtext",
+   "format": "rubrik-kvar-och-ordtext",
    "campaign": "6d896f33-152f-42a9-92f4-662199228349",
    "platform": "youtube",
    "url": "https://www.youtube.com/watch?v=WK-MUv00wlU",

@@ -1,66 +1,26 @@
 name: rubrik-och-ordtext
 title: Rubrik och ordtext
-why: 'En rubrik som står kvar en stor del av klippet säger vad det handlar om, och
-  undertext med få ord mitt i bilden gör att talet går att följa utan ljud. (underlag:
-  14 klipp med minst 1 miljon visningar)'
+why: 'En kort rubrik de första sekunderna säger vad som kommer, och undertext med
+  få ord gör att talet går att följa utan ljud. (underlag: 5 klipp med minst 1 miljon
+  visningar)'
 source_clips:
-- url: https://www.youtube.com/watch?v=Js_TmNEGEB4
-  views: 5868426
-  views_per_day: null
-  outlier: null
-  campaign: 705f6e21-38af-408c-9e55-c77e4611bf09
-- url: https://youtube.com/shorts/wwZ3tEbPdq4
-  views: 4459798
-  views_per_day: null
-  outlier: null
-  campaign: 1db63081-715e-4e04-9b11-fbc1d4e8e700
 - url: https://tiktok.com/@quality.clipssz/video/7678706404546596099
   views: 3200000
   views_per_day: null
   outlier: null
   campaign: 1db63081-715e-4e04-9b11-fbc1d4e8e700
-- url: https://www.tiktok.com/@malleprime/video/7698402202146131222
-  views: 3015677
-  views_per_day: null
-  outlier: null
-  campaign: 7e5c4c7a-1d93-49bb-8214-ca3a4ba60c62
 - url: https://www.tiktok.com/@clipwerkhq/video/7707278014157049110
   views: 2700000
   views_per_day: null
   outlier: null
   campaign: bc8f7d6a-3a31-4a4a-88ea-bb88245e418e
-- url: https://youtube.com/shorts/D9GO9S0FvQ4
-  views: 2593042
-  views_per_day: null
-  outlier: null
-  campaign: 14f743b2-c5ca-4f3e-8c0d-3010c485005d
 - url: https://www.instagram.com/p/DgKdTc4vpKT/
   views: 2523713
   views_per_day: null
   outlier: null
   campaign: 4a70ba91-44be-4dc8-946c-47e45a2403ea
-- url: https://www.youtube.com/watch?v=Mrzj_jVp7bE
-  views: 2461415
-  views_per_day: null
-  outlier: null
-  campaign: 1db63081-715e-4e04-9b11-fbc1d4e8e700
-- url: https://youtube.com/shorts/XiRcc8K_70o
-  views: 2400639
-  views_per_day: null
-  outlier: null
-  campaign: 14f743b2-c5ca-4f3e-8c0d-3010c485005d
 - url: https://www.tiktok.com/@notyomi.edit/video/7690867948025597217
   views: 2200000
-  views_per_day: null
-  outlier: null
-  campaign: 14f743b2-c5ca-4f3e-8c0d-3010c485005d
-- url: https://www.tiktok.com/@nupsclips/video/7707785908296158482
-  views: 2200000
-  views_per_day: null
-  outlier: null
-  campaign: 2886f500-f062-48dd-a9b4-9de5725f8186
-- url: https://www.tiktok.com/@yomi_fvx/video/7703169480104414496
-  views: 2100000
   views_per_day: null
   outlier: null
   campaign: 14f743b2-c5ca-4f3e-8c0d-3010c485005d
@@ -69,27 +29,22 @@ source_clips:
   views_per_day: null
   outlier: null
   campaign: 1db63081-715e-4e04-9b11-fbc1d4e8e700
-- url: https://www.tiktok.com/@randomclipz_01/video/7706588496634465542
-  views: 1600000
-  views_per_day: null
-  outlier: null
-  campaign: bc8f7d6a-3a31-4a4a-88ea-bb88245e418e
 length_s:
 - 19
-- 78
+- 61
 cold_open: false
-layout: stacked
+layout: center
 hook:
-  seconds: 25.5
+  seconds: 3.2
   position: top
-  max_words: 11
+  max_words: 9
   style: sans
-  box: false
+  box: true
 captions:
   words_per_chunk: 2
   position: middle
-  caps: false
-  size_px: 56
+  caps: true
+  size_px: 57
   highlight: false
 zoom:
   on_payoff: false
