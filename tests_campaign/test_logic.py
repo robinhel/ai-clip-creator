@@ -129,6 +129,24 @@ def test_caption_check_finds_missing_parts(settings):
     assert any("#skiimasktimmy" in p for p in problems)
 
 
+@pytest.mark.parametrize("title, word", [("What the fuck", "fuck"), ("What the f*ck", "f*ck"),
+                                         ("That was close #bullshit", "#bullshit")])
+def test_caption_with_a_swear_word_is_a_problem(settings, title, word):
+    """Ingen kampanj tillåter svordomar i captionen, inte heller maskerade eller som hashtag."""
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    caption = build_caption(title, profile, game="Arc Raiders")
+    problems = check_caption(caption, profile)
+    assert any(p.startswith("Caption ") and word.lstrip("#") in p for p in problems)
+    rule_problems, _ = check_clip(GOOD_INFO, GOOD_MANIFEST, profile, caption, "clutch")
+    assert any("swear word" in p for p in rule_problems)
+
+
+def test_caption_without_swear_words_has_no_new_problem(settings):
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    for title in ("Being stalked by the lobby @LaurenHamden #GTA6", "A classic Scunthorpe moment"):
+        assert check_caption(build_caption(title, profile, game="Arc Raiders"), profile) == []
+
+
 # --- regler ---------------------------------------------------------------
 
 
