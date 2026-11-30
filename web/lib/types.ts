@@ -234,6 +234,8 @@ export interface CampaignClip {
   reason: string;
   /** Claudes delpoäng 0–25 vardera. null när Claude inte gav dem (äldre klipp, snabbläget). Saknas hos äldre servrar. */
   subscores?: ClipSubscores | null;
+  /** En mening på svenska som förklarar poängen, till exempel "Stark hook (22/25) ...". null eller saknas: ingen förklaring. */
+  score_why?: string | null;
   /** Ett inlägg per plattform. Klippets status, länk och siffror räknas fram ur dem. Saknas hos äldre servrar. */
   posts?: ClipPost[];
   /** Kampanjens sida i Content Rewards (https), annars null. Saknas hos äldre servrar. */
