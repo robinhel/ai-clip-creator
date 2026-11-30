@@ -17,6 +17,7 @@ from pathlib import Path
 import yaml
 
 from clipsmith.llm.base import ClipPick
+from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.models.transcript import Transcript
 from clipsmith.pipeline import save_picks
@@ -28,6 +29,7 @@ from .config import Settings
 from .media import probe
 from .profile import Profile
 from .repliker import MODEL
+from .rubrik import headline_problems
 from .smak import load_taste
 from .viral import clock
 from .workflow import finish_vod, spoken_title
@@ -41,7 +43,9 @@ SUBDIR = "efterlikna"  # råklippen hamnar i out/<VOD>/efterlikna/<tid>/
 
 SYSTEM = """You write the on-screen headline and the title for a short vertical clip cut from a livestream. \
 Another clipper already posted a clip of the same moment; write your own words, never their title. \
-Base it only on what is said in the transcript. No invented facts. Write in the language given."""
+Base it only on what is said in the transcript. No invented facts. Write in the language given.
+Rules for the headline:
+""" + HEADLINE_RULES
 
 SCHEMA = {
     "type": "object",
@@ -122,18 +126,25 @@ def _same(text: str, title: str) -> bool:
 def headline(brain, profile: Profile, settings: Settings, transcript: Path, moment: dict,
              start: float, end: float) -> tuple[str, str]:
     """(headline, title) från Haiku. Utan Claude, vid slut budget, fel eller förebildens titel: en replik ur
-    transkriptet som titel och ingen headline (då blir titeln texten i bilden)."""
+    transkriptet som titel och ingen headline (då blir titeln texten i bilden). En headline med fel enligt
+    headline_problems (t.ex. ett citat som inte sägs i klippet) blir ingen headline, och Haikus titel behålls."""
     reason = "ingen Claude-nyckel"
     if brain is not None and brain.available:
         taste = load_taste(profile.style, settings.root)
         system = SYSTEM + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
-        content = f"Language: {profile.language}\nTranscript of the clip:\n{_said(transcript, start, end)}"
+        said = _said(transcript, start, end)
+        content = f"Language: {profile.language}\nTranscript of the clip:\n{said}"
         try:
             answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content,
                                schema=SCHEMA, max_tokens=300)
             head, title = str(answer.get("headline") or "").strip(), str(answer.get("title") or "").strip()
             if head and not _same(head, moment["title"]) and not _same(title, moment["title"]):
-                return head, title or head
+                problems = headline_problems(head, said, ())
+                if not problems:
+                    return head, title or head
+                if title:  # som reserven: ingen headline, och titeln blir texten i bilden
+                    print(f"  {moment['time']}: ingen rubrik, {'; '.join(problems)}.")
+                    return "", title
             reason = "Haiku gav förebildens titel eller ingen rubrik"
         except BudgetExceeded as error:
             reason = f"budgeten är slut ({error})"

@@ -7,6 +7,8 @@ import json
 import pytest
 import yaml
 
+from clipsmith.llm.prompts import HEADLINE_RULES
+
 from campaign import efterlikna
 from campaign.budget import BudgetExceeded
 from campaign.cliplog import ClipLog
@@ -132,14 +134,21 @@ def test_overlap_is_judged_on_the_own_times() -> None:
 
 def test_the_note_has_the_model_clips_url_and_the_headline_comes_from_haiku(settings, vod) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
-    brain = FakeBrain({"headline": '"Egen rubrik"', "title": "Egen titel"})
+    brain = FakeBrain({"headline": 'she said "ord300 ord301" twice', "title": "Egen titel"})
     run(settings, brain, log, max_n=1)
     clip = log.list()[0]
     assert clip["note"] == "Förebild: https://www.tiktok.com/@x/video/b (9000 visningar)"
-    assert (clip["headline"], clip["title"]) == ('"Egen rubrik"', "Egen titel")
+    assert (clip["headline"], clip["title"]) == ('she said "ord300 ord301" twice', "Egen titel")
+    assert HEADLINE_RULES in brain.calls[0]["system"]
     assert len(brain.calls) == 1 and "haiku" in brain.calls[0]["model"]
     assert "ord300" in str(brain.calls[0]["content"])  # transkriptet för momentet
     assert "Titel b" not in str(brain.calls[0]["content"]) + brain.calls[0]["system"]  # inte förebildens titel
+
+
+def test_a_headline_with_a_quote_that_is_not_said_in_the_clip_is_not_used(settings, vod) -> None:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": "Egen titel"}), log, max_n=1)
+    assert (log.list()[0]["headline"], log.list()[0]["title"]) == ("", "Egen titel")
 
 
 def test_without_budget_a_line_from_the_transcript_is_the_headline(settings, vod) -> None:
