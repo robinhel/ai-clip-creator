@@ -40,8 +40,10 @@ class Settings:
     youtube_client_id: str = ""
     youtube_client_secret: str = ""
     youtube_redirect_uri: str = "http://127.0.0.1:8000/campaign/youtube/callback/"
-    instagram_access_token: str = ""  # långlivad token för Instagram Graph API (campaign/instagram.py)
-    instagram_user_id: str = ""  # Instagram-kontots id i Graph API
+    instagram_app_id: str = ""  # Meta-appens id (Facebook Login, campaign/instagram.py)
+    instagram_app_secret: str = ""
+    instagram_login_config_id: str = ""  # valfri: Facebook Login for Business vill ha config_id i stället för scope
+    instagram_redirect_uri: str = "http://localhost:8000/campaign/instagram/callback/"
     web_url: str = "http://localhost:3000"  # dit TikTok- och YouTube-inloggningen leder tillbaka
     apify_token: str = ""  # för samla mat; tom: Apify hoppas över
 
@@ -111,8 +113,11 @@ def load_settings(root: str | Path | None = None) -> Settings:
         youtube_client_secret=os.environ.get("YOUTUBE_CLIENT_SECRET", "").strip(),
         youtube_redirect_uri=os.environ.get("YOUTUBE_REDIRECT_URI", "").strip()
         or "http://127.0.0.1:8000/campaign/youtube/callback/",
-        instagram_access_token=os.environ.get("INSTAGRAM_ACCESS_TOKEN", "").strip(),
-        instagram_user_id=os.environ.get("INSTAGRAM_USER_ID", "").strip(),
+        instagram_app_id=os.environ.get("INSTAGRAM_APP_ID", "").strip(),
+        instagram_app_secret=os.environ.get("INSTAGRAM_APP_SECRET", "").strip(),
+        instagram_login_config_id=os.environ.get("INSTAGRAM_LOGIN_CONFIG_ID", "").strip(),
+        instagram_redirect_uri=os.environ.get("INSTAGRAM_REDIRECT_URI", "").strip()
+        or "http://localhost:8000/campaign/instagram/callback/",
         web_url=os.environ.get("KLIPP_WEB_URL", "").strip().rstrip("/") or "http://localhost:3000",
         apify_token=os.environ.get("APIFY_TOKEN", "").strip(),
     )
