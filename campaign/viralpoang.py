@@ -22,8 +22,8 @@ from .cliplog import ClipLog
 from .config import Settings, load_settings
 from .profile import load_profile
 from .smak import load_taste
-from .viral_analys import MODEL  # samma Haiku
 
+MODEL = "claude-haiku-5-5"  # samma Haiku som viral_analys.py och repliker.py
 PARTS = ("hook", "engagement", "value", "shareability")
 NAMES = {"hook": "hook", "engagement": "engagemang", "value": "värde", "shareability": "delbarhet"}
 NEUTER = {"engagement", "value"}  # ett engagemang, ett värde: starkt, svagt
