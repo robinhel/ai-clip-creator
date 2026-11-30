@@ -186,7 +186,6 @@ type TikTokForm = ReturnType<typeof useTikTokForm>;
 type YouTubeForm = ReturnType<typeof useYouTubeForm>;
 type TikTokUploadState = ReturnType<typeof useTikTokUpload>;
 type YouTubeUploadState = ReturnType<typeof useYouTubeUpload>;
-type InstagramForm = ReturnType<typeof useInstagramForm>;
 type InstagramUploadState = ReturnType<typeof useInstagramUpload>;
 
 interface DialogProps {
