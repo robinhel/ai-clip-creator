@@ -67,3 +67,43 @@ def _profile(tmp_path, extra: dict):
 def test_the_profile_field_is_off_unless_the_campaign_turns_it_on(tmp_path) -> None:
     assert _profile(tmp_path, {}).mask_swears is False
     assert _profile(tmp_path, {"subtitles": {"mask_swears": True}}).mask_swears is True
+
+
+def _drawtext(tmp_path, monkeypatch, profile: Profile) -> str:
+    """Filtergrafen som render_clip ger ffmpeg (formatvägen), med ffmpeg utbytt."""
+    from campaign import formatrender
+    from campaign.formatmall import Mall
+
+    seen = {}
+    monkeypatch.setattr(formatrender, "probe", lambda path: {"duration": 6.0, "fps": 30.0, "has_audio": False,
+                                                             "width": 1080, "height": 1920})
+    monkeypatch.setattr(formatrender, "run", lambda args: seen.update(graph=args[args.index("-filter_complex") + 1]))
+    mall = Mall(name="prov", title="Prov", why="", source_clips=[], length_s=[1.0, 60.0], cold_open=False,
+                layout="center", hook={"seconds": 0.0, "position": "top", "max_words": 8, "style": "sans",
+                                       "box": False},
+                captions={"words_per_chunk": 1, "position": "bottom", "caps": True, "size_px": 80,
+                          "highlight": False},
+                zoom={"on_payoff": False, "scale": 1.15})
+    words = copy.deepcopy(WORDS)
+    clip = formatrender.Clip(words=words, payoff_s=None, headline="", profile=profile, root=tmp_path)
+    formatrender.render_clip(tmp_path / "x.mp4", tmp_path / "out.mp4", mall, clip)
+    assert words == WORDS  # orden i ordfilen ändras inte
+    return seen["graph"]
+
+
+def test_the_format_path_masks_the_drawtext_when_the_campaign_wants_it(tmp_path, monkeypatch) -> None:
+    graph = _drawtext(tmp_path, monkeypatch, Profile(name="x", streamer="y", mask_swears=True, cut_silence=False))
+    assert "drawtext" in graph and ("F***" in graph or "f***" in graph)
+    assert "FUCK" not in graph.upper() and "SHIT" not in graph.upper() and "CLASSIC" in graph.upper()
+
+
+def test_the_format_path_is_unchanged_by_default(tmp_path, monkeypatch) -> None:
+    graph = _drawtext(tmp_path, monkeypatch, Profile(name="x", streamer="y", cut_silence=False))
+    assert "FUCK" in graph.upper() and "SHIT" in graph.upper()
+
+
+def test_mask_swears_must_be_true_or_false(tmp_path) -> None:
+    import pytest
+
+    with pytest.raises(SystemExit, match="subtitles.mask_swears"):
+        _profile(tmp_path, {"subtitles": {"mask_swears": "yes"}})
