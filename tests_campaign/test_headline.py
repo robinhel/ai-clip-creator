@@ -84,7 +84,7 @@ def test_finish_vod_saves_the_cleaned_headline_and_nothing_without_one(settings,
     ]))
     log = ClipLog(settings.data_dir / "klipp.db")
     first, second = finish_vod("123", _profile(settings), settings, log, game="Bodycam", review=False)
-    assert log.get(first["id"])["headline"] == "What a play"
+    assert log.get(first["id"])["headline"] == "What a ❤️ play"
     assert log.get(second["id"])["headline"] == ""
     assert log.get(first["id"])["caption"] == build_caption("No way", _profile(settings), "Bodycam")
 
