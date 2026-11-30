@@ -212,6 +212,35 @@ ONLY_HOOK = {"captions": {"words_per_chunk": 0}}  # rubriken är mallens enda te
 NO_TEXT = {**GOOD, **NO_HOOK, **NO_CAPTIONS}
 
 
+def test_the_length_follows_the_mall_within_the_campaigns_limits() -> None:
+    """formatrender.length_s: klippet görs inom kampanjens min och max, så betyget räknar med samma spann."""
+    def length(seconds: float, profile: Profile | None) -> float:
+        return formatprov.distance({**GOOD, "length_s": seconds}, make_mall(), profile)["parts"]["length"]
+
+    short = Profile(name="prov", streamer="x", max_seconds=25.0)
+    assert length(28.0, None) == 0.0
+    assert length(28.0, short) > 0
+    assert length(24.0, short) == 0.0
+    late = Profile(name="prov", streamer="x", min_seconds=22.0)
+    assert (length(21.0, None), length(21.0, late) > 0) == (0.0, True)
+    note = formatprov.distance({**GOOD, "length_s": 28.0}, make_mall(), short)["notes"]
+    assert note == ["Längden är 28 s, mallen vill ha 20–25 s."]
+
+
+def test_a_hook_the_campaign_requires_is_not_judged_as_a_hook_the_mall_lacks() -> None:
+    """formatrender.hook_seconds: kräver kampanjen rubrik (on_screen_text.hook_text: true) visas den i
+    finish.HOOK_SECONDS, också när mallen inte har någon. Den ska då inte kosta som en hook mallen saknar."""
+    from campaign.finish import HOOK_SECONDS
+
+    required = Profile(name="prov", streamer="x", raw={"on_screen_text": {"hook_text": True}})
+    mall = make_mall(hook={"seconds": 0})
+    hooked = {**GOOD, "hook_seconds": float(HOOK_SECONDS)}
+    assert formatprov.distance(hooked, mall)["parts"]["hook"] == 1.0
+    assert formatprov.distance(hooked, mall, Profile(name="prov", streamer="x"))["parts"]["hook"] == 1.0
+    result = formatprov.distance(hooked, mall, required)
+    assert (result["parts"]["hook"], result["score"]) == (0.0, 100)
+
+
 def test_the_hook_is_not_judged_when_the_campaign_says_no_to_a_hook() -> None:
     """Kampanjen går före mallen om rubriken (formatrender.hook_seconds): med hook_text av renderas ingen
     rubrik, och då ska den inte kosta 25 poäng mot en mall som har en."""

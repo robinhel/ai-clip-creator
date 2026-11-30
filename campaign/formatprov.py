@@ -11,6 +11,7 @@ from __future__ import annotations
 import statistics
 import subprocess
 import tempfile
+from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 
@@ -30,17 +31,21 @@ HOOK_ROW_HEIGHT, HOOK_ROW_GAP = 0.7, 2.0
 # 0,032–0,035 per rad, och streamens chatt och HUD på 34 px till 0,021–0,026.
 HOOK_MIN_HEIGHT = 0.03
 # Kampanjens fasta text döljs före mätningen. Den vita texten får TEXT_PAD px luft uppåt, och radhöjden är
-# 1,6 gånger storleken, som finish.py räknar när hooken ställs under den. I en overlay är ett textband
+# finish.TEXT_LINE gånger storleken, som finish.py räknar när hooken ställs under den. I en overlay är ett textband
 # rader med täckande bildpunkter: minst BAND_MIN av bildens höjd (measure.py räknar mindre text som
 # småtext) och högst BAND_MAX (ett högre fält är en ram eller en bild, och att dölja det döljer klippet).
-TEXT_PAD, TEXT_LINE = 8, 1.6
+TEXT_PAD = 8
 BAND_MIN, BAND_MAX = 0.018, 1 / 3
 OPAQUE = bytes(255 if alpha >= 128 else 0 for alpha in range(256))
-# Rutan bakom hooken (hook.box): en bildruta läses i FRAME_W px bredd medan hooken syns. Runt textens ruta
-# läses en ram, BOX_PAD av radhöjden bred. Hooken står i en ljus ruta när minst BOX_SHARE av ramens
-# bildpunkter är ljusare än BOX_LIGHT (0–255). formatrender ger rutan 18 px luft uppåt och nedåt runt en
-# rad på cirka 64 px, alltså mer än en femtedel av radhöjden.
-FRAME_W, BOX_PAD, BOX_LIGHT, BOX_SHARE = 360, 0.2, 200, 0.6
+# Rutan bakom hooken (hook.box): en bildruta läses i FRAME_W px bredd medan hooken syns. En bildpunkt är ljus
+# från BOX_LIGHT (0–255). Hooken står i en ljus ruta när minst SIDE_SHARE av banden till vänster och höger om
+# textens ruta är ljusa (banden är BOX_PAD av radhöjden breda), eller minst INSIDE_SHARE av textens ruta.
+# Sidorna: formatrender ger rutan 28 px luft åt sidorna men bara 18 px uppåt och nedåt, så OCR:s ruta kan gå
+# nästan ut till den vita rutans över- och underkant. En ram runt hela texten var 54 % ljus i provet 2026-11-30,
+# sidorna 100 %. Inuti: en tät ruta per rad (textrutan i appen) är lika bred som raden, men OCR:s ruta är lika
+# bred som den bredaste raden, så bredvid en smalare rad syns bilden. Med riktig OCR var sidorna 8–16 % ljusa
+# och textens ruta 53–73 % med vit ruta, och 31 % för vit text med svart kant utan ruta.
+FRAME_W, BOX_PAD, BOX_LIGHT, SIDE_SHARE, INSIDE_SHARE = 360, 0.2, 200, 0.6, 0.45
 SIZE_SLACK, SIZE_WRONG = 0.1, 0.5  # undertextens storlek: 10 procent ifrån är rätt, 50 procent helt fel
 POSITIONS = ("top", "middle", "bottom")
 
@@ -180,33 +185,35 @@ def _gray_frame(video: Path, seconds: float) -> np.ndarray | None:
 
 
 def _span(boxes: list[dict], axis: str, size: int) -> tuple[int, int]:
-    """Boxarnas gemensamma spann längs axis (x eller y) i bildpunkter. En box utan spannet täcker hela bilden."""
-    start = min(box.get(f"{axis}0", 0.0) for box in boxes)
-    return round(start * size), round(max(box.get(f"{axis}1", 1.0) for box in boxes) * size)
+    """Boxarnas gemensamma spann längs axis (x eller y) i bildpunkter."""
+    start = min(box[f"{axis}0"] for box in boxes)
+    return round(start * size), round(max(box[f"{axis}1"] for box in boxes) * size)
 
 
-def _ring(frame: np.ndarray, shown: list[dict]) -> np.ndarray:
-    """Bildpunkterna i en ram runt texternas gemensamma ruta, BOX_PAD av radhöjden bred. En text utan
-    x0 och x1 räknas som hela bildens bredd."""
+def _light(pixels: np.ndarray) -> float:
+    """Andelen ljusa bildpunkter (BOX_LIGHT), 0 utan bildpunkter."""
+    return float((pixels >= BOX_LIGHT).mean()) if pixels.size else 0.0
+
+
+def _boxed(frame: np.ndarray, shown: list[dict]) -> bool:
+    """Om texternas gemensamma ruta står i en ljus ruta: banden till vänster och höger om den (BOX_PAD av
+    radhöjden breda och lika höga som texten) eller rutan själv är ljus nog (SIDE_SHARE, INSIDE_SHARE)."""
     height, width = frame.shape
     boxes = [event["box"] for event in shown]
-    line = min(box.get("h", box["y1"] - box["y0"]) for box in boxes)
-    pad = max(1, round(BOX_PAD * line * height))
+    pad = max(1, round(BOX_PAD * min(box["h"] for box in boxes) * height))
     (x0, x1), (y0, y1) = _span(boxes, "x", width), _span(boxes, "y", height)
-    ring = np.zeros(frame.shape, bool)
-    ring[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad] = True
-    ring[y0:y1, x0:x1] = False
-    return frame[ring]
+    rows = frame[y0:y1]
+    sides = np.concatenate([rows[:, max(0, x0 - pad):x0].ravel(), rows[:, x1:x1 + pad].ravel()])
+    return _light(sides) >= SIDE_SHARE or _light(rows[:, x0:x1]) >= INSIDE_SHARE
 
 
 def hook_box(video: Path, shown: list[dict]) -> bool | None:
-    """Om hooken står i en ljus ruta: minst BOX_SHARE av ramen runt texterna i shown är ljus i bildrutan mitt
-    i tiden då alla syns. None utan hook eller när bildrutan inte går att läsa."""
+    """Om hooken står i en ljus ruta (_boxed) i bildrutan mitt i tiden då alla texter i shown syns. None utan
+    hook eller när bildrutan inte går att läsa."""
     if not shown:
         return None
     frame = _gray_frame(video, (max(e["start"] for e in shown) + min(e["end"] for e in shown)) / 2)
-    ring = _ring(frame, shown) if frame is not None else np.empty(0)
-    return bool((ring >= BOX_LIGHT).mean() >= BOX_SHARE) if ring.size else None
+    return None if frame is None else _boxed(frame, shown)
 
 
 def measure(video: Path | str) -> dict:
@@ -294,7 +301,7 @@ def _hook(measures: dict, mall: Mall) -> tuple[float | None, list[str]]:
     return HOOK_SECONDS_SHARE * late + HOOK_WORDS_SHARE * wordy + HOOK_BOX_SHARE * unboxed, notes
 
 
-def _words_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
+def _words_gap(measures: dict, captions: dict) -> tuple[float, str]:
     """Skillnaden i ord per bit, delad med mallens antal: dubbelt så många ord är helt fel."""
     words, wanted = measures["caption_words"], captions["words_per_chunk"]
     note = f"Undertexten har {words:g} ord per bit, mallen vill ha {wanted:g}."
@@ -311,9 +318,8 @@ def _caps_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
 def _size_gap(measures: dict, captions: dict) -> tuple[float, str] | None:
     """Versalhöjden mot mallens. Bedöms inte när versalerna skiljer sig från mallen (se CAPTION_SHARES)."""
     size, is_size = captions["size_px"], measures.get("caption_size_px")
-    if captions["caps"] != measures.get("caption_caps"):
-        return None
-    if not size or is_size is None:
+    measured = bool(size) and is_size is not None
+    if not (measured and captions["caps"] == measures.get("caption_caps")):
         return None
     gap = _share(abs(is_size - size) / size - SIZE_SLACK, SIZE_WRONG - SIZE_SLACK)
     return gap, f"Undertextens versalhöjd är {is_size:g} px, mallen vill ha {size:g} px."
@@ -371,6 +377,17 @@ def _landscape(measures: dict) -> str | None:
     return f"Klippet är liggande ({width}x{height}). Mallarna gäller stående klipp."
 
 
+def _as_made(mall: Mall, profile: Profile | None) -> Mall:
+    """Mallen som formatrender gör den för kampanjen: längden inom kampanjens min och max (formatrender.length_s)
+    och rubrikens tid som kampanjen bestämmer den (formatrender.hook_seconds). Utan kampanj: mallen som den är."""
+    if profile is None:
+        return mall
+    from . import formatrender  # först här: formatrender drar in clipsmiths pipeline
+
+    hook = {**mall.hook, "seconds": formatrender.hook_seconds(mall, profile)}
+    return replace(mall, length_s=list(formatrender.length_s(mall, profile)), hook=hook)
+
+
 def _blocked(mall: Mall, profile: Profile | None) -> str | None:
     """Skälet när formatet inte går att göra för kampanjen (formatrender.blocked), annars None."""
     if profile is None:
@@ -410,8 +427,9 @@ def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict
     mallen. En del som inte bedöms räknas bort ur vikterna. score är 0–100, där 100 betyder att klippet
     stämmer med mallen. notes säger på svenska vad som skiljer. Två spärrar ger score 0, och då står bara
     skälen i notes: klippet är liggande (mallarna är stående klipp), eller formatet går inte att göra för
-    kampanjen (formatrender.blocked). parts räknas som vanligt också då."""
-    judged, notes = _judge(measures, mall, _campaign_decides(profile))
+    kampanjen (formatrender.blocked). parts räknas som vanligt också då. Med kampanj jämförs klippet med
+    mallen som formatrender gör den för kampanjen (_as_made)."""
+    judged, notes = _judge(measures, _as_made(mall, profile), _campaign_decides(profile))
     total = sum(WEIGHTS[name] for name in judged)
     lost = sum(WEIGHTS[name] * value for name, value in judged.items())
     stops = _stops(measures, mall, profile)
@@ -428,7 +446,7 @@ Box = tuple[int, int, int, int]  # x, y, bredd och höjd i en bild på finish.WI
 def _text_box(profile: Profile) -> Box:
     """Fältet där finish.py ritar kampanjens vita text: på safe_top uppe, eller med slutet på safe_bottom
     nere. Texten är centrerad och bredden är inte känd, så fältet är hela bildens bredd."""
-    height = int(profile.text_font_size * TEXT_LINE)
+    height = int(profile.text_font_size * finish.TEXT_LINE)
     if profile.text_position == "top":
         return 0, int(finish.HEIGHT * profile.safe_top) - TEXT_PAD, finish.WIDTH, height
     end = finish.HEIGHT - int(finish.HEIGHT * profile.safe_bottom) + TEXT_PAD
