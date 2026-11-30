@@ -89,6 +89,11 @@ def _choice(name: str, allowed: tuple[str, ...], default: str) -> str:
     return raw if raw in allowed else default
 
 
+def _text(name: str, default: str) -> str:
+    """Variabeln utan blanktecken runt. Saknas den, eller är den tom, gäller default."""
+    return os.environ.get(name, "").strip() or default
+
+
 def load_settings(root: str | Path | None = None) -> Settings:
     """Läs .env i projektmappen och bygg Settings."""
     root_path = Path(root or os.environ.get("KLIPP_ROOT") or Path.cwd()).resolve()
@@ -116,8 +121,7 @@ def load_settings(root: str | Path | None = None) -> Settings:
         instagram_app_id=os.environ.get("INSTAGRAM_APP_ID", "").strip(),
         instagram_app_secret=os.environ.get("INSTAGRAM_APP_SECRET", "").strip(),
         instagram_login_config_id=os.environ.get("INSTAGRAM_LOGIN_CONFIG_ID", "").strip(),
-        instagram_redirect_uri=os.environ.get("INSTAGRAM_REDIRECT_URI", "").strip()
-        or "http://localhost:8000/campaign/instagram/callback/",
+        instagram_redirect_uri=_text("INSTAGRAM_REDIRECT_URI", "http://localhost:8000/campaign/instagram/callback/"),
         web_url=os.environ.get("KLIPP_WEB_URL", "").strip().rstrip("/") or "http://localhost:3000",
         apify_token=os.environ.get("APIFY_TOKEN", "").strip(),
     )
