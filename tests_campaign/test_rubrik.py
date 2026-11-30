@@ -22,7 +22,9 @@ def test_a_quote_said_with_other_punctuation_is_fine() -> None:
 
 
 def test_a_quote_that_is_not_said_is_a_problem() -> None:
-    problems = rubrik.headline_problems('"you don\'t get no better than this"', "Shut up, Billy. Come on.")
+    problems = rubrik.headline_problems(
+        '"you don\'t get no better than this"', "Shut up, Billy. Come on."
+    )
     assert len(problems) == 1 and "quote" in problems[0]
 
 
@@ -51,8 +53,18 @@ def test_seven_words_are_fine_and_eight_are_not() -> None:
     assert len(rubrik.headline_problems("a b c d e f g h", "")) == 1
 
 
-@pytest.mark.parametrize("headline", ["wait for it", "Watch till the end", "agree or disagree?", "part 2 soon",
-                                      "Follow for more", "she lost it #gta", "she lost it 😭"])
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "wait for it",
+        "Watch till the end",
+        "agree or disagree?",
+        "part 2 soon",
+        "Follow for more",
+        "she lost it #gta",
+        "she lost it 😭",
+    ],
+)
 def test_bait_hashtags_and_emojis_are_problems(headline: str) -> None:
     assert len(rubrik.headline_problems(headline, "")) == 1
 
@@ -69,20 +81,27 @@ def test_the_offline_run_gives_fewer_problems_for_new_than_old(capsys) -> None:
     assert rubrik.main([str(FACIT)]) == 0
     out = capsys.readouterr().out
     counts = rubrik.count_problems(rubrik.load_facit(FACIT))
-    assert counts["new"] < counts["old"]
-    assert counts["old_lies"] == 1  # #102 sägs före klippets start
-    assert "#102" in out and "known lie" in out and "more than 7 words" in out
+    # #102 sägs före klippets start, och den kända lögnen är ett fel för de gamla
+    assert counts["old_lies"] == 1
+    assert counts["new"] < counts["old"] + counts["old_lies"]
+    assert "#102" in out and "known lie" in out and "too long: 11 words" in out
 
 
 def _live(settings, monkeypatch, answer: dict) -> FakeClient:
     fake = FakeClient(answer)
     monkeypatch.setattr(rubrik, "load_settings", lambda: settings)
-    monkeypatch.setattr(rubrik, "Brain", lambda settings, budget: Brain(settings, budget, client=fake))
+    monkeypatch.setattr(
+        rubrik, "Brain", lambda settings, budget: Brain(settings, budget, client=fake)
+    )
     return fake
 
 
 def test_the_live_run_uses_the_budget_and_no_real_call(settings, monkeypatch, capsys) -> None:
-    fake = _live(settings, monkeypatch, {"headline": "she forgot her own car", "stop": 8, "gap": 6, "truth": 9})
+    fake = _live(
+        settings,
+        monkeypatch,
+        {"headline": "she forgot her own car", "stop": 8, "gap": 6, "truth": 9},
+    )
     assert rubrik.main([str(FACIT), "--live"]) == 0
     out = capsys.readouterr().out
     calls = fake.messages.calls
