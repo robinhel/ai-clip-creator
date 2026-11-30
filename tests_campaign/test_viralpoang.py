@@ -175,6 +175,20 @@ def test_api_sends_score_why(client, settings) -> None:  # noqa: F811  fixturen 
     assert clips[none]["score_why"] is None
 
 
+def test_api_sends_no_score_without_a_real_grade(client, settings) -> None:  # noqa: F811  fixturen från test_api
+    log = ClipLog(settings.data_dir / "klipp.db")
+    zero = _add(log, score=0)  # ClipPicks standardvärde, som klipp från efterlikna
+    real_zero = _add(
+        log, score=0, subscores={"hook": 0, "engagement": 0, "value": 0, "shareability": 0}
+    )
+    graded = _add(log, score=65, subscores=SUBS)
+    clips = {c["id"]: c for c in client.get("/campaign/clips").json()}
+    assert clips[zero]["score"] is None
+    assert clips[real_zero]["score"] == 0
+    assert clips[graded]["score"] == 65
+    assert log.get(zero)["score"] == 0  # bara svaret ändras, inte loggen
+
+
 def test_api_score_why_follows_a_new_length(client, settings) -> None:  # noqa: F811  fixturen från test_api
     log = ClipLog(settings.data_dir / "klipp.db")
     clip_id = _add(log)

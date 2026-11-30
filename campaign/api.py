@@ -714,6 +714,8 @@ def _public(clip: dict, settings: Settings) -> dict:
     out["length_s"] = clip_length(log, clip)
     # Meningen om viralpoängen räknas varje gång ur delpoängen, rubriken och längden, så att den aldrig blir gammal.
     out["score_why"] = viralpoang.why({**clip, "length_s": out["length_s"]}) or None
+    if viralpoang.needs_grade(clip):  # 0 utan delpoäng är inget betyg: appen visar "–" och sorterar klippet sist
+        out["score"] = None
     try:
         profile = load_profile(clip["profile"], settings.profiles_dir)
         out["engagement_min"] = profile.engagement_min(clip["views"] or 0)
