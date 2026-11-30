@@ -135,4 +135,5 @@ markers = [
     "integration: mocked external services or subprocess",
     "smoke: CLI runner or real config/YAML loading",
     "e2e: full pipeline against real infrastructure; skipped unless --run-e2e",
+    "slow: runs the real measure.py (about a minute per clip); skipped unless KLIPP_SLOW=1",
 ]

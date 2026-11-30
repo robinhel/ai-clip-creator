@@ -64,6 +64,7 @@ def client(settings, fake, monkeypatch) -> TestClient:
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     monkeypatch.delenv("CLIPSMITH_API_KEY", raising=False)
     monkeypatch.setattr(taste_api, "JOBS", {}, raising=False)
+    monkeypatch.setattr(taste_api, "EFTERLIKNA", {}, raising=False)
     app = FastAPI()
     app.include_router(profiles_api.router)
     app.dependency_overrides[api.get_settings] = lambda: settings
@@ -78,7 +79,7 @@ LINK = "https://www.tiktok.com/@a/video/1"
 
 
 TEXT = "Viral clips taste: open on the payoff."
-IDLE = {"taste": TASTE, "clips": [CLIP], "text": TEXT, "running": False, "error": None}
+IDLE = {"taste": TASTE, "clips": [CLIP], "text": TEXT, "running": False, "error": None, "efterlikna": None}
 
 
 def test_get_taste_gives_the_taste_the_clips_the_text_and_the_job(client, fake) -> None:

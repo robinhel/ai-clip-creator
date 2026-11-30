@@ -27,8 +27,11 @@ HOOK_FONT_SIZE = 64
 HOOK_LINE_PX = 960  # bredaste raden, så att texten inte når bildens kanter (1080 px)
 HOOK_MAX_LINES = 3
 HOOK_GAP = 24  # zoom: luft mellan hookens sista rad och bilden
-HOOK_LINE_H = int(HOOK_FONT_SIZE * 1.25)  # en rad hook, med luft
+HOOK_LINE = 1.25  # hookens radavstånd som del av storleken
+HOOK_LINE_H = int(HOOK_FONT_SIZE * HOOK_LINE)  # en rad hook, med luft
 HOOK_PAD = 24  # det svarta fältets luft ovanför första raden; under sista raden är luften raden ut
+HOOK_SECONDS = 3  # formatmallarna: så länge en rubrik som kampanjen kräver syns (formatrender, formatmall.APP_HOOK)
+TEXT_LINE = 1.6  # kampanjens vita text: höjden den tar, som del av storleken
 FONTS = Path(__file__).parent / "fonts"
 HOOK_FONTS = {"sans": FONTS / "Montserrat-ExtraBold.ttf", "serif": FONTS / "DMSerifDisplay-Regular.ttf"}
 # Emoji, pilar, symboler, dingbats (✨ ❤), ZWJ, keycap och U+FE0F: fonterna saknar dem och ritar tomma rutor.
@@ -112,7 +115,7 @@ def _text_on_top(profile: Profile, has_overlay: bool) -> bool:
 
 def _hook_start(profile: Profile, text_on_top: bool) -> int:
     """Högsta raden hooken får börja på: under den övre säkra zonen och kampanjens text."""
-    return int(HEIGHT * profile.safe_top) + (int(profile.text_font_size * 1.6) if text_on_top else 0)
+    return int(HEIGHT * profile.safe_top) + (int(profile.text_font_size * TEXT_LINE) if text_on_top else 0)
 
 
 def _max_lines(start: int, frame: str) -> int:
@@ -325,6 +328,27 @@ def _pieces(pieces: list[tuple[float, float]], has_audio: bool, cold_open: bool)
     return parts
 
 
+def overlay_parts(profile: Profile, index: int, last: str) -> list[str]:
+    """Kampanjens overlay från ingång index ovanpå [last], till [withov]."""
+    if profile.overlay_mode == "full":
+        size, position = f"{WIDTH}:{HEIGHT}", "0:0"
+    else:
+        size, position = f"{WIDTH}:-1", "0:0" if profile.overlay_mode == "top" else "0:H-h"
+    return [f"[{index}:v]scale={size}[ov]", f"[{last}][ov]overlay={position}[withov]"]
+
+
+def text_part(profile: Profile, font: str | None, last: str) -> str:
+    """Kampanjens vita text ovanpå [last], till [withtext]. font är fontfilen; None ger ffmpegs."""
+    if profile.text_position == "top":
+        y = str(int(HEIGHT * profile.safe_top))
+    else:
+        y = f"h-text_h-{int(HEIGHT * profile.safe_bottom)}"
+    font_part = f"fontfile='{_esc(font)}':" if font else ""
+    return (f"[{last}]drawtext={font_part}text='{_esc(profile.text)}':"
+            f"fontsize={profile.text_font_size}:fontcolor=white:"
+            f"borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y={y}[withtext]")
+
+
 def build_filter(
     profile: Profile, has_overlay: bool, has_audio: bool, font: str | None, title: str = "",
     subtitles: Path | None = None, pieces: list[tuple[float, float]] | None = None, cold_open: bool = False,
@@ -346,13 +370,7 @@ def build_filter(
     parts.append(f"[{video}]setsar=1{look}{burn}[base]")
     last = "base"
     if has_overlay:
-        if profile.overlay_mode == "full":
-            parts.append(f"[{ov}:v]scale={WIDTH}:{HEIGHT}[ov]")
-            position = "0:0"
-        else:
-            parts.append(f"[{ov}:v]scale={WIDTH}:-1[ov]")
-            position = "0:0" if profile.overlay_mode == "top" else "0:H-h"
-        parts.append(f"[{last}][ov]overlay={position}[withov]")
+        parts += overlay_parts(profile, ov, last)
         last = "withov"
     if sticker:
         index = ov + int(has_overlay)
@@ -362,16 +380,7 @@ def build_filter(
         last = "withsticker"
     # Overlayen har redan kanalens text, så den vita texten ritas bara utan overlay.
     if profile.text and not has_overlay:
-        if profile.text_position == "top":
-            y = str(int(HEIGHT * profile.safe_top))
-        else:
-            y = f"h-text_h-{int(HEIGHT * profile.safe_bottom)}"
-        font_part = f"fontfile='{_esc(font)}':" if font else ""
-        parts.append(
-            f"[{last}]drawtext={font_part}text='{_esc(profile.text)}':"
-            f"fontsize={profile.text_font_size}:fontcolor=white:"
-            f"borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y={y}[withtext]"
-        )
+        parts.append(text_part(profile, font, last))
         last = "withtext"
     if _hook_lines(profile, title):
         parts += _hook(profile, title, hook_font, last, _text_on_top(profile, has_overlay), frame, hook_dir)

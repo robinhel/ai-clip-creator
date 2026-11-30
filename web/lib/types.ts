@@ -250,6 +250,8 @@ export interface CampaignClip {
   audience_countries?: string | null;
   /** Kampanjen är avstängd (active: false). Statistik visar då bara klippet om det är postat. Saknas hos äldre servrar. */
   campaign_off?: boolean;
+  /** Namnet på formatmallen klippet gjordes i. null eller "": ingen mall. Inte kampanjens format. Saknas hos äldre servrar. */
+  viral_format?: string | null;
 }
 
 export type StickerPosition = "top_left" | "top_right" | "center" | "bottom_left" | "bottom_right";
@@ -461,6 +463,22 @@ export interface CampaignSummary {
   };
   /** connected är false när work/ eller out/ är en länk till en SSD som inte sitter i. Saknas hos äldre servrar. */
   disk?: { free_gb: number; total_gb: number; connected?: boolean; problem?: string | null };
+}
+
+/** Postade klipp i ett viralt format (GET /campaign/viral-formats). Ett klipps visningar är summan av dess inlägg. */
+export interface FormatStats {
+  /** Formatmallens namn. null: klippen utan format. */
+  viral_format: string | null;
+  posted: number;
+  /** Klipp med visningar ifyllda. Median, snitt och andel gäller dem; null när inget klipp har visningar. */
+  with_views: number;
+  median_views: number | null;
+  avg_views: number | null;
+  /** Klipp med minst 2 000 visningar. */
+  reached: number;
+  reached_pct: number | null;
+  /** Alla gilla, kommentarer och delningar i procent av alla visningar. null utan visningar. */
+  engagement: number | null;
 }
 
 /** Ett kopplat TikTok-konto. connected false: inloggningen har gått ut. */
@@ -830,6 +848,32 @@ export interface CampaignTaste {
   running?: boolean;
   /** Felet från det senaste bakgrundsjobbet, eller null. */
   error?: string | null;
+  /** Det senaste efterlikna-jobbet i kampanjen, eller null. Saknas i 202-svaren från länk och analys. */
+  efterlikna?: EfterliknaJob | null;
+}
+
+/** Ett efterlikna-jobb: de mest visade virala momenten i en VOD görs om till egna klipp i ett viralt format. */
+export interface EfterliknaJob {
+  vod_id: string;
+  /** Formatets namn, som filen i format/ utan .yaml. */
+  format: string;
+  /** Formatets titel, samma som i listan med format. */
+  title: string;
+  state: "running" | "done" | "error";
+  /** Klipp som blev klara och väntar i Att granska. */
+  made: number;
+  /** Moment som inte gick att skära ur VOD:en. */
+  uncut: number;
+  /** Varför jobbet stannade, när state är error. Annars null. */
+  error: string | null;
+}
+
+/** Ett viralt format att välja, från GET /campaign/profiles/{id}/formats. */
+export interface FormatChoice {
+  name: string;
+  title: string;
+  /** true när formatet kräver en rubrik som kampanjen inte tillåter. */
+  blocked: boolean;
 }
 
 /** [x, y, bredd, höjd] i källbildens pixlar (1920x1080). */

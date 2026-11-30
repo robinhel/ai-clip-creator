@@ -451,16 +451,39 @@ def _viral_vod(args, settings: Settings) -> int:
     return viral.run(args.vod_id, args.sources, settings.work_dir, transcribe)
 
 
+def _format_steps(args, profile: Profile, settings: Settings, log: ClipLog | None) -> tuple[object, dict]:
+    """Körningen och stegen (cut, finish) som gör klippen i formatet --format. Stannar med en text när formatet
+    saknas, eller när det kräver en rubrik som kampanjen inte tillåter."""
+    from . import formatjobb, formatmall, formatrender
+
+    try:
+        mall = formatmall.load(args.format, formatmall.REPO)
+    except ValueError as error:
+        # filernas namn, utan att läsa mallarna: en annan trasig mall ska inte ge en traceback här
+        names = ", ".join(formatmall.names(formatmall.REPO)) or "inga"
+        raise SystemExit(f"{error}. Formaten som finns: {names}.") from None
+    reason = formatrender.blocked(mall, profile)
+    if reason:
+        raise SystemExit(reason)
+    job = formatjobb.Run(args.vod_id, profile, settings, log, args.game)
+    return job, {"cut": formatjobb.make_cut(mall, job), "finish": formatjobb.make_finish(mall, job)}
+
+
 def cmd_efterlikna(args, settings: Settings) -> int:
     from . import efterlikna
 
     profile = _profile(settings, args.profile)
+    db = settings.data_dir / "klipp.db"
+    log = None if args.dry_run and not db.exists() else ClipLog(db)  # provkörningen skapar ingen klipplogg
+    # utan --format skär och gör efterlikna klart klippen själv, som kampanjens vanliga klipp
+    job, steps = _format_steps(args, profile, settings, log) if args.format else (None, {})
     if args.dry_run:  # inget anrop till Claude och inget skrivs i klipploggen
-        db = settings.data_dir / "klipp.db"
-        return efterlikna.run(args.vod_id, profile, settings, log=ClipLog(db) if db.exists() else None,
-                              max_n=args.max, dry_run=True)
-    return efterlikna.run(args.vod_id, profile, settings, log=_log(settings),
-                          brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max)
+        return efterlikna.run(args.vod_id, profile, settings, log=log, max_n=args.max, dry_run=True, **steps)
+    code = efterlikna.run(args.vod_id, profile, settings, log=log,
+                          brain=Brain(settings, _budget(settings)), game=args.game, max_n=args.max, **steps)
+    if job:  # formatjobb räknar valen som inte gick att skära ur VOD:en
+        print(f"{job.uncut} klipp gick inte att skära.")
+    return code
 
 
 def cmd_repliker(args, settings: Settings) -> int:
@@ -674,6 +697,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--game", help="Spelets namn, blir en hashtag")
     p.add_argument("--max", type=int, default=5, help="högst så många klipp, flest visningar först (förval 5)")
     p.add_argument("--dry-run", action="store_true", help="Visa bara listan: ingen klippning och ingen Claude")
+    p.add_argument("--format", help="Gör klippen i ett viralt format: namnet på en mall i format/, utan .yaml")
     p.set_defaults(func=cmd_efterlikna)
 
     p = sub.add_parser("repliker", help="Prova bara Haikus roliga repliker på en VOD:s transkript")

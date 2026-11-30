@@ -28,7 +28,7 @@ from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_
                       UploadRunning, card_runs)
 from .config import BERGET_MISSING, Settings, load_settings
 from .media import need, probe, run
-from .metrics import clip_length, reached_min_7d
+from .metrics import clip_length, format_stats, reached_min_7d
 from .pipeline import finish_run, run_campaign_vod
 from .profile import PLATFORMS, Profile, load_profile
 from .rules import NO_CAMPAIGN, NO_FORMAT, OLD_NO_FORMAT
@@ -1024,6 +1024,13 @@ def summary(settings: Settings = Depends(get_settings)) -> dict:
     # Budgeten gäller alla kampanjer, så den räknas som förut.
     return {"budget": budget_from_settings(settings).summary(), "counts": counts, "todo": log.todo(skip=off),
             "disk": storage(settings), "earnings": _earnings(earned, settings, log.posts())}
+
+
+@router.get("/viral-formats", summary="Postade klipp, visningar och engagemang per viralt format")
+def viral_formats(profile: str | None = None, settings: Settings = Depends(get_settings)) -> list[dict]:
+    """profile: bara den kampanjens klipp. Postade klipp från avstängda kampanjer räknas med, som i Statistik."""
+    clips = _log(settings).list()
+    return format_stats([clip for clip in clips if not profile or clip["profile"] == profile])
 
 
 def _payout(views: int, payment: dict) -> float:
