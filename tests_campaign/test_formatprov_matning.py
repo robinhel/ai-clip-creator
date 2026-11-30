@@ -305,15 +305,15 @@ HOOK_EVENT = {"kind": "title", "start": 1.0, "end": 3.0, "text": "WAIT FOR IT",
               "box": {"x0": 0.30, "x1": 0.70, "y0": 0.12, "y1": 0.155, "h": 0.035}}
 
 
-def _hook_clip(path: Path, boxed: bool) -> Path:
-    """4 s mörkblå bild i 1080x1920 med WAIT FOR IT från 1 till 3 s: svart text i en vit ruta (som
+def _hook_clip(path: Path, boxed: bool, seconds: int = 4, shown: tuple[int, int] = (1, 3)) -> Path:
+    """Mörkblå bild i 1080x1920 med WAIT FOR IT medan shown (från 1 till 3 s): svart text i en vit ruta (som
     formatrender ritar hook.box) eller vit text med svart kant. Före 1 s syns ingen text och ingen ruta."""
-    shown = "enable='between(t,1,3)'"
+    shown = f"enable='between(t,{shown[0]},{shown[1]})'"
     text = f"drawtext=fontfile={HOOK_FONTS['sans']}:text='WAIT FOR IT':fontsize=64:x=(w-text_w)/2:y=240:{shown}"
     draws = ([f"drawbox=x=240:y=200:w=600:h=130:color=white:t=fill:{shown}", f"{text}:fontcolor=black"] if boxed
              else [f"{text}:fontcolor=white:borderw=4:bordercolor=black"])
     subprocess.run(
-        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", "4", "-i", "color=c=0x1f3a5f:s=1080x1920:r=10",
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", str(seconds), "-i", "color=c=0x1f3a5f:s=1080x1920:r=10",
          "-vf", ",".join(draws), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)],
         check=True)
     return path
@@ -399,8 +399,14 @@ def test_a_clip_with_the_campaigns_fixed_text_follows_the_mall_when_measured_for
 @pytest.mark.slow
 @real_measure
 @needs_ffmpeg
-def test_a_hook_in_a_white_box_is_seen_when_measured_for_real(tmp_path) -> None:
-    """Rutan letas runt texten som OCR läser, inte runt fasta mått: OCR:s ruta kring texten är lösare eller
-    snävare än HOOK_EVENT. Ett klipp utan ruta mäts i testet ovan."""
-    measures = formatprov.measure(_hook_clip(tmp_path / "klipp.mp4", boxed=True))
+def test_a_title_in_a_white_box_is_seen_when_measured_for_real(tmp_path) -> None:
+    """Som i rubrik-over-bilden: rubriken står kvar i en vit ruta hela klippet och läses som undertext som
+    hålls länge, alltså som en rubrik som står still. Rutan letas runt texten som OCR läser, inte runt fasta
+    mått. Ett klipp utan ruta mäts i testet ovan."""
+    video = _hook_clip(tmp_path / "klipp.mp4", boxed=True, seconds=8, shown=(0, 8))
+    mall = make_mall(length_s=(6, 10), hook={"seconds": 10, "max_words": 4, "box": True},
+                     captions={"words_per_chunk": 0})
+    result = formatprov.check(video, mall)
+    measures = result["measures"]
     assert (measures["hook_words"], measures["hook_position"], measures["hook_box"]) == (3, "top", True)
+    assert result["parts"]["hook"] == 0.0

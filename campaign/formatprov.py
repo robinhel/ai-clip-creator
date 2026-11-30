@@ -179,10 +179,10 @@ def _gray_frame(video: Path, seconds: float) -> np.ndarray | None:
     return np.frombuffer(raw[:rows * FRAME_W], np.uint8).reshape(rows, FRAME_W) if rows else None
 
 
-def _span(boxes: list[dict], low: str, high: str, size: int, default: tuple[float, float]) -> tuple[int, int]:
-    """Från den minsta low till den största high i boxarna, i bildpunkter."""
-    start = min(box.get(low, default[0]) for box in boxes)
-    return round(start * size), round(max(box.get(high, default[1]) for box in boxes) * size)
+def _span(boxes: list[dict], axis: str, size: int) -> tuple[int, int]:
+    """Boxarnas gemensamma spann längs axis (x eller y) i bildpunkter. En box utan spannet täcker hela bilden."""
+    start = min(box.get(f"{axis}0", 0.0) for box in boxes)
+    return round(start * size), round(max(box.get(f"{axis}1", 1.0) for box in boxes) * size)
 
 
 def _ring(frame: np.ndarray, shown: list[dict]) -> np.ndarray:
@@ -192,7 +192,7 @@ def _ring(frame: np.ndarray, shown: list[dict]) -> np.ndarray:
     boxes = [event["box"] for event in shown]
     line = min(box.get("h", box["y1"] - box["y0"]) for box in boxes)
     pad = max(1, round(BOX_PAD * line * height))
-    (x0, x1), (y0, y1) = _span(boxes, "x0", "x1", width, (0.0, 1.0)), _span(boxes, "y0", "y1", height, (0.0, 1.0))
+    (x0, x1), (y0, y1) = _span(boxes, "x", width), _span(boxes, "y", height)
     ring = np.zeros(frame.shape, bool)
     ring[max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad] = True
     ring[y0:y1, x0:x1] = False
