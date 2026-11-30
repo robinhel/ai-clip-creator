@@ -346,14 +346,14 @@ def publish_container(meta: Meta, ig_user_id: str, container_id: str) -> str:
                          json={"creation_id": container_id}))
 
 
-def permalink(meta: Meta, media_id: str) -> str:
+def permalink(meta: Meta, media_id: str) -> str | None:
     """Inläggets adress, den som skickas in i Whop Content Rewards. Den visas som länk i appen, så bara en
-    https-adress hos instagram.com godtas."""
+    https-adress hos instagram.com godtas. En annan adress ger None: den sparas aldrig."""
     body = meta.call("GET", f"{BASE_URL}/{media_id}", "gave no link", params={"fields": "permalink"})
     link = str(body.get("permalink") or "")
-    if not PERMALINK.fullmatch(link):
+    if not link:
         raise InstagramError(UNREACHABLE)
-    return link
+    return link if PERMALINK.fullmatch(link) else None
 
 
 class Instagram:
@@ -558,8 +558,8 @@ class Instagram:
             except InstagramError as error:
                 self._set(upload, status="failed", error=str(error))
                 raise
-            if not self._move(upload, "uploading", "processing"):  # klippet lämnade godkänt under uppladdningen
-                raise InstagramError(CHANGED, 409)
+            if not self._move(upload, "uploading", "processing"):  # avbruten under uppladdningen: radens fel
+                raise InstagramError(upload["error"] or CHANGED, 409)
         return {**self._view(upload), "message": MESSAGE}
 
     def _move(self, upload: dict, before: str, after: str) -> bool:
@@ -705,10 +705,12 @@ class Instagram:
 
     def _finish(self, meta: Meta, upload: dict) -> None:
         """Klippet är publicerat. Spara länken som inlägg direkt: därifrån räknar appen ner 30 minuter för Whop."""
-        if not upload["media_id"]:  # svaret på publiceringen kom aldrig fram, så inläggets id är okänt
+        # Utan media_id kom svaret på publiceringen aldrig fram. Svarar Instagram inte om länken frågar
+        # nästa statusfråga igen.
+        link = permalink(meta, upload["media_id"]) if upload["media_id"] else None
+        if link is None:  # inläggets id är okänt, eller länken är inte Instagrams: Robin sparar länken själv
             self._set(upload, status="published")
             return
-        link = permalink(meta, upload["media_id"])  # går det fel frågar nästa statusfråga igen
         self._set(upload, status="published", permalink=link, error=None)
         add_post(self.settings, upload["clip_id"], PLATFORM, link, account=upload["ig_user_id"])
 
