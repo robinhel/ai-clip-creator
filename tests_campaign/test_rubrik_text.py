@@ -55,6 +55,7 @@ def test_the_placeholder_and_no_title_give_no_headline() -> None:
 
 def test_a_title_with_a_swear_word_gives_no_headline() -> None:
     assert headline_text({"headline": "", "title": "okay, fuck it, back"}) == ""
+    assert headline_text({"headline": "f*ck this", "title": "bullshit call"}) == ""
 
 
 def test_a_headline_with_a_swear_word_gives_the_title() -> None:
