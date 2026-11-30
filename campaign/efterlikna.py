@@ -23,6 +23,7 @@ from clipsmith.models.transcript import Transcript
 from clipsmith.pipeline import save_picks
 from clipsmith.selection.selector import PickResult
 
+from . import viralpoang
 from .budget import BudgetExceeded
 from .cliplog import ClipLog
 from .config import Settings
@@ -236,8 +237,6 @@ def _model(m: dict) -> str:
 def _grade(log: ClipLog, clip_id: int, brain, settings: Settings) -> None:
     """Viralpoängen (campaign.viralpoang) på det färdiga klippet. Utan betyg blir score None, inte valets 0,
     så att klippet inte ser ut att ha fått 0 poäng."""
-    from . import viralpoang  # här: viralpoang läser profilen och smakfilen som efterlikna
-
     try:
         if brain is None or not brain.available:
             raise ValueError("ingen Claude-nyckel")
@@ -246,6 +245,9 @@ def _grade(log: ClipLog, clip_id: int, brain, settings: Settings) -> None:
     except (ValueError, BudgetExceeded, RuntimeError) as error:
         log.update(clip_id, score=None, subscores=None)
         print(f"    ingen viralpoäng: {error}")
+    except Exception as error:  # noqa: BLE001  nätverk, API: klippet finns ändå, som för rubriken ovan
+        log.update(clip_id, score=None, subscores=None)
+        print(f"    ingen viralpoäng: Claude svarade inte ({type(error).__name__})")
 
 
 def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | None = None, brain=None,
