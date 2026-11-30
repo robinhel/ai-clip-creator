@@ -178,7 +178,7 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
     if brain is not None and brain.available:
         taste = load_taste(profile.style, settings.root)
         system = SYSTEM + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
-        said = _said(transcript, start, end)
+        said = " ".join(_said(transcript, a, b) for a, b in moment.get("keep") or [(start, end)])  # bara bitarna
         content = f"Language: {profile.language}\nTranscript of the clip:\n{said}"
         try:
             answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content,
