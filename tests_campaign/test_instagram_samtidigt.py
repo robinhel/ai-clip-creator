@@ -79,6 +79,38 @@ def test_a_clip_that_left_approved_during_a_publish_that_never_went_out_is_not_p
     assert len(fake.calls("publish")) == 1 and _posts(settings, clip_id) == []  # bara försöket som aldrig gick fram
 
 
+def test_another_clip_that_is_rejected_does_not_stop_the_publish(client, settings, fake, monkeypatch) -> None:
+    """Publiceringen når aldrig Meta, och under försöket nekar Robin ett annat klipp. Det här klippet är
+    fortfarande godkänt, så nästa försök postar det."""
+    _connect(settings)
+    clip_id, other = _clip(settings), _clip(settings)
+    _send(client, clip_id)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    fake.down, fake.during = {"publish"}, {"publish": lambda: log.update(other, status="nekad")}
+    _latest(client, clip_id)
+
+    fake.down, fake.during = set(), {}
+    _later(monkeypatch, 1.1)
+    assert _latest(client, clip_id)["status"] == "published" and len(_posts(settings, clip_id)) == 1
+
+
+def test_an_upload_that_was_given_up_during_the_file_upload_says_so(client, settings, fake, monkeypatch) -> None:
+    """Filuppladdningen tar över tio minuter, och under tiden frågar webben efter läget. Raden är då
+    avbruten, och klicket svarar med just det felet, inte med att klippet är nekat."""
+    _connect(settings)
+    clip_id = _clip(settings)
+
+    def ask_much_later() -> None:
+        _later(monkeypatch, 11)
+        instagram.Instagram(settings).latest(clip_id)
+
+    fake.during = {"upload": ask_much_later}
+
+    response = _send(client, clip_id)
+
+    assert response.status_code == 409 and "The upload was aborted" in response.json()["detail"]
+
+
 def test_a_clip_that_left_approved_while_the_status_question_was_out_is_not_posted(client, settings, fake) -> None:
     """Appen har läst raden som väntande och frågar Instagram. Under frågan nekar Robin klippet och godkänner
     det igen. Klippet är alltså godkänt när svaret FINISHED kommer, men raden är avbruten."""

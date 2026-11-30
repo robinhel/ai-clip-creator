@@ -91,7 +91,9 @@ def test_an_instagram_id_from_meta_that_is_not_a_number_is_not_connected(client,
 
 @pytest.mark.parametrize("link", ["https://evil.example/reel/Cabc123/", "javascript:alert(1)",
                                   "https://www.instagram.com.evil.example/reel/Cabc123/",
-                                  "http://www.instagram.com/reel/Cabc123/"])
+                                  "http://www.instagram.com/reel/Cabc123/",
+                                  "https://evilinstagram.com/reel/Cabc123/",
+                                  "javascript:alert(1)//https://www.instagram.com/reel/Cabc123/"])
 def test_a_link_that_is_not_instagrams_is_never_saved(client, settings, fake, link) -> None:
     """Länken visas i appen och skickas in i Whop."""
     _connect(settings)
@@ -102,7 +104,8 @@ def test_a_link_that_is_not_instagrams_is_never_saved(client, settings, fake, li
     upload = _latest(client, clip_id)
 
     assert upload["permalink"] is None and link not in str(upload) and _posts(settings, clip_id) == []
-    assert len(fake.calls("publish")) == 1  # klippet är postat; bara länken saknas
+    assert upload["status"] == "published"  # klippet är postat; bara länken saknas, och Robin sparar den själv
+    assert len(fake.calls("publish")) == 1 and len(fake.calls("permalink")) == 1
 
 
 def test_a_refused_file_with_an_unusual_answer_fails_the_upload(client, settings, fake) -> None:
