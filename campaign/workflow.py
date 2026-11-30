@@ -140,9 +140,14 @@ def finish_vod(
         start, end = pick.get("start"), pick.get("end")
         from .efterlikna import _said  # här: efterlikna importerar workflow
         transcript = settings.work_dir / vod_id / "transcript.json"
-        said = _said(transcript, start, end) if None not in (start, end) and transcript.exists() else ""
-        if headline_problems(headline, said, ()):  # en rubrik med fel blir ingen, och titeln visas
-            headline = ""
+        if headline:
+            try:
+                said = _said(transcript, start, end) if None not in (start, end) and transcript.exists() else ""
+            except ValueError:  # trasigt transkript: kontrollen görs mot tom text
+                said = ""
+            # en rubrik med fel blir ingen: då visas titeln, eller ingen text om titeln är snabblägets platshållare
+            if headline_problems(headline, said, ()):
+                headline = ""
         hook = headline_text({**pick, "headline": headline})  # captionen byggs av title nedan, aldrig av headline
         # rubrik och caption utan platshållaren, men ingen hook-text av talet. efterlikna (källan viral) satte
         # platshållaren för att repliken var förebildens titel: den ska inte tillbaka.
