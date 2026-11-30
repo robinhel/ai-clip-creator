@@ -3,7 +3,6 @@ mot de riktiga mallarna."""
 
 from __future__ import annotations
 
-import json
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
@@ -13,7 +12,23 @@ import pytest
 from campaign import formatprov
 from campaign.profile import Profile
 
-from .formatprov_data import GOOD, NO_CAPTIONS, NO_HOOK, RAW, fake_measure, fake_video, make_mall
+from .formatprov_data import (
+    ALL_CLIPS,
+    BELOW_OWN_SCORE,
+    CLOSER_TO_ANOTHER,
+    FORMAT,
+    GOOD,
+    MARGIN,
+    NO_CAPTIONS,
+    NO_HOOK,
+    OVER_AND_ON_CLOSE,
+    OWN_SCORE,
+    RAW,
+    SOURCE_CLIPS,
+    fake_measure,
+    fake_video,
+    make_mall,
+)
 
 
 @pytest.fixture
@@ -244,7 +259,8 @@ def test_a_format_the_campaign_blocks_scores_0_with_the_reason_as_the_only_note(
 
 @pytest.mark.parametrize(
     ("name", "blocked"),
-    [("rubrik-over-bilden", True), ("text-pa-bilden", True), ("rubrik-och-ordtext", False), ("ett-ord-i-taget", False)],
+    [("rubrik-over-bilden", True), ("text-pa-bilden", True), ("rubrik-och-ordtext", False),
+     ("rubrik-kvar-och-ordtext", False), ("ett-ord-i-taget", False)],
 )
 def test_a_timmy_clip_without_text_scores_0_against_the_formats_timmy_cannot_make(name, blocked) -> None:
     """Kampanjen skiimasktimmy visar ingen rubrik. De två format där rubriken är den enda texten gav 100
@@ -311,19 +327,6 @@ def test_check_counts_a_title_that_stands_still_as_the_hook(video, monkeypatch) 
 
 
 # ---------------------------------------------------------------- källklippen mot de riktiga mallarna
-FORMAT = Path(__file__).resolve().parent.parent / "format"
-ALL_CLIPS = json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))["clips"]
-SOURCE_CLIPS = [clip for clip in ALL_CLIPS if clip["format"]]
-OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
-MARGIN = 10  # och minst så mycket lägre mot varje annan mall
-# Ett källklipp som skiljer sig från sin egen mall i fyra saker. Betyget säger det, och det är inte ett fel
-# i distance. Testet säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
-BELOW_OWN_SCORE = {
-    "https://www.youtube.com/watch?v=eFDqyeWubuQ": "rubrik-och-ordtext: rubriken står kvar hela klippet "
-    "(mallen 4,3 s), ett ord per bit (mallen 2), gemener (mallen versaler) och ingen ruta bakom rubriken "
-    "(mallen en vit ruta): betyg 62",
-}
-CLOSER_TO_ANOTHER: dict[str, str] = {}
 
 
 def _source_clips(known: dict[str, str]) -> list:
@@ -380,8 +383,7 @@ def test_a_source_clip_scores_clearly_lower_against_the_other_malls(clip, video,
 OVER_AND_ON = {"rubrik-over-bilden": "text-pa-bilden", "text-pa-bilden": "rubrik-over-bilden"}
 
 
-@pytest.mark.parametrize("clip", [clip for clip in SOURCE_CLIPS if clip["format"] in OVER_AND_ON],
-                         ids=lambda clip: clip["url"].rsplit("/", 1)[-1])
+@pytest.mark.parametrize("clip", [p for p in _source_clips(OVER_AND_ON_CLOSE) if p.values[0]["format"] in OVER_AND_ON])
 def test_the_box_keeps_rubrik_over_bilden_and_text_pa_bilden_clearly_apart(clip, video, monkeypatch) -> None:
     """Formaten skiljer sig mest i rutan bakom rubriken. Utan den skildes de bara med 10 poäng (klipp 6 och 9)."""
     scores = _scores(clip, video, monkeypatch)

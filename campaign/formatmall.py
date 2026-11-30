@@ -44,6 +44,7 @@ FLAGS = ("hook.box", "captions.highlight")  # true eller false; false när fält
 NUMBERS = ("hook.seconds", "hook.max_words", "captions.words_per_chunk", "captions.size_px", "zoom.scale")
 NO_ZOOM = {"on_payoff": False, "scale": 1.0}
 SOURCE_KEYS = ("url", "views", "views_per_day", "outlier", "campaign")
+MIN_VIEWS = 1_000_000  # bara klipp med minst så många visningar bygger en mall: de virala
 
 PARTS = {
     "hook": ("seconds", "position", "max_words", "style", "box"),
@@ -305,8 +306,15 @@ def from_measures(name: str, measures: list[dict], sources: list[dict]) -> Mall:
     hook_box, hook_style (sans eller serif) och caption_highlight.
     Längden är klippens spann, breddat kring medianen när det är smalare än NARROW_S sekunder.
     En del finns i mallen när fler än hälften av klippen har den. Undertext som hålls minst TITLE_HOLD_S
-    sekunder räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från."""
+    sekunder räknas som en rubrik som står still, alltså som hook. sources är klippen mallen kommer från, i
+    samma ordning som measures. Bara klipp med minst MIN_VIEWS visningar räknas; de andra hoppas över. Utan
+    sources finns inga visningar att gå efter, och alla mätningar räknas."""
     _path(name, REPO)  # samma krav på namnet som när mallen sparas
+    if sources:
+        viral = [i for i, source in enumerate(sources) if (source.get("views") or 0) >= MIN_VIEWS]
+        measures, sources = [measures[i] for i in viral], [sources[i] for i in viral]
+        if not measures:
+            raise ValueError(f"En mall behöver minst ett klipp med {MIN_VIEWS:,} visningar.".replace(",", " "))
     if not measures:
         raise ValueError("En mall behöver minst ett mätt klipp.")
     measures = [title_as_hook(m) for m in measures]
