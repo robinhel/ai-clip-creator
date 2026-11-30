@@ -197,7 +197,8 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
             reason = f"budgeten är slut ({error})"
         except Exception as error:  # nätverk, nyckel: klippet görs ändå
             reason = f"Haiku svarade inte ({type(error).__name__})"
-    line = spoken_title(transcript, start, end)
+    # första biten med tal, inte den kapade mitten
+    line = next((x for a, b in moment.get("keep") or [(start, end)] if (x := spoken_title(transcript, a, b))), "")
     if not line or _same(line, moment["title"]):
         line = f"Moment {clock(start)}"
     log.warning("efterlikna: replik ur transkriptet som rubrik för %s: %s", moment["time"], reason)
