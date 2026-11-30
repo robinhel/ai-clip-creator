@@ -55,7 +55,8 @@ NEW_COLUMNS = {
               "length_s": "REAL"},  # den färdiga filens längd, räknas första gången Statistik behöver den
     "runs": {"focus": "TEXT", "min_s": "INTEGER", "max_s": "INTEGER", "title": "TEXT",
              "channel_name": "TEXT", "thumbnail_url": "TEXT", "duration_s": "INTEGER", "created": "TEXT",
-             "start_s": "REAL", "end_s": "REAL"},
+             "start_s": "REAL", "end_s": "REAL",
+             "source_url": "TEXT"},  # länken som en körning från en länk hämtade videon från, annars NULL
     "posts": {"prev_status": "TEXT",  # statusen före den senaste, så att Ångra på Betald går tillbaka dit
               # Fler mått: genomsnittlig tittartid i sekunder, andel som ser klart, andel från För dig,
               # sparningar, andel visningar från kampanjens länder. Här och inte i POSTS_TABLE:
@@ -534,18 +535,20 @@ class ClipLog:
                 focus: str | None = None, min_s: int | None = None, max_s: int | None = None,
                 title: str | None = None, channel_name: str | None = None,
                 thumbnail_url: str | None = None, duration_s: int | None = None,
-                start_s: float = 0.0, end_s: float = 0.0, origin: str | None = None) -> None:
+                start_s: float = 0.0, end_s: float = 0.0, origin: str | None = None,
+                source_url: str | None = None) -> None:
         """Spara vilken kampanj en körning i appen hör till, och fakta om VOD:en. En egen fil hamnar i
         kampanjens projekt för egna filer, med streamerns namn (channel_name) i titeln. origin: "chat" när
-        kampanjens chatt gör körningen."""
+        kampanjens chatt gör körningen. source_url: länken till videon, när körningen hämtar den från en länk."""
         with self._db() as db:
             project_id = _project_id(db, profile, channel_name or profile) if own_file(vod_id) else None
             db.execute(
                 """INSERT OR REPLACE INTO runs (run_id, vod_id, profile, game, focus, min_s, max_s,
-                   title, channel_name, thumbnail_url, duration_s, created, start_s, end_s, project_id, origin)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   title, channel_name, thumbnail_url, duration_s, created, start_s, end_s, project_id, origin,
+                   source_url)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (run_id, vod_id, profile, game, focus, min_s, max_s, title, channel_name,
-                 thumbnail_url, duration_s, _now(), start_s, end_s, project_id, origin))
+                 thumbnail_url, duration_s, _now(), start_s, end_s, project_id, origin, source_url))
 
     def set_run_facts(self, run_id: int, *, title: str, channel_name: str, thumbnail_url: str | None,
                       duration_s: int) -> None:
