@@ -206,7 +206,7 @@ def test_a_title_with_problems_is_not_used_either(settings, vod, capsys) -> None
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": 'he said "ord902" again'}),
         log, max_n=1)
-    assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord298")  # reserven: repliken
+    assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord300")  # reserven: repliken
     out = capsys.readouterr().out
     assert "the quote is not said in the clip" in out and "förebildens titel" not in out
 
@@ -215,30 +215,30 @@ def test_without_budget_a_line_from_the_transcript_is_the_headline(settings, vod
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain(error=BudgetExceeded("slut")), log, max_n=1)
     clip = log.list()[0]
-    assert clip["title"].startswith("Ord298 ord299")
+    assert clip["title"].startswith("Ord300 ord301")
     assert clip["title"] != "Titel b"
 
 
 def test_the_model_clips_title_is_never_used_as_it_is(settings, vod) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": "titel b", "title": "Titel b"}), log, max_n=1)
-    assert log.list()[0]["title"].startswith("Ord298")
+    assert log.list()[0]["title"].startswith("Ord300")
 
 
 def test_a_headline_that_contains_the_model_clips_title_is_not_used(settings, vod) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": "Wow, TITEL B!", "title": "Egen titel"}), log, max_n=1)
-    assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord298")
+    assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord300")
 
 
 def test_a_spoken_line_that_is_the_model_clips_title_becomes_moment(settings, vod) -> None:
     facit = vod / "viral" / "facit.yaml"
     data = yaml.safe_load(facit.read_text(encoding="utf-8"))
-    data["moments"] = [{**moment(300, 310, 9000, "b"), "note": "ord298 ord299 (9000 visningar) https://x/b"}]
+    data["moments"] = [{**moment(300, 310, 9000, "b"), "note": "ord300 ord301 (9000 visningar) https://x/b"}]
     facit.write_text(yaml.safe_dump(data), encoding="utf-8")
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain(error=BudgetExceeded("slut")), log, max_n=1)
-    assert log.list()[0]["title"] == "Moment 0:04:58"
+    assert log.list()[0]["title"] == "Moment 0:04:59"
 
 
 def test_dry_run_calls_no_brain_and_writes_nothing(settings, vod, capsys) -> None:
@@ -254,7 +254,7 @@ def test_dry_run_calls_no_brain_and_writes_nothing(settings, vod, capsys) -> Non
 def already_cut(log: ClipLog) -> None:
     """b (flest visningar) är redan klippt: samma egna tider som efterlikna ger b."""
     log.add(vod_id=VOD, profile="skiimasktimmy", file="gammalt.mp4", title="Gammalt", caption="",
-            start_s=298.0, end_s=311.5)
+            start_s=299.5, end_s=311.5)
 
 
 def test_max_counts_only_moments_that_are_not_already_cut(settings, vod, capsys) -> None:
@@ -262,7 +262,7 @@ def test_max_counts_only_moments_that_are_not_already_cut(settings, vod, capsys)
     already_cut(log)
     run(settings, FakeBrain({"headline": "Egen rubrik", "title": "Egen titel"}), log, max_n=2)
     new = [c for c in log.list() if c["file"] != "gammalt.mp4"]
-    assert sorted(c["start_s"] for c in new) == [98.0, 698.0]  # d och a, inte bara d
+    assert sorted(c["start_s"] for c in new) == [99.5, 699.5]  # d och a, inte bara d
     shown = capsys.readouterr().out
     assert "video/b" in shown and "HOPPAR ÖVER: samma del av VOD:en är redan klippt" in shown
 
