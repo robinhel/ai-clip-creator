@@ -101,6 +101,14 @@ def test_cold_open_puts_the_payoff_first_and_stays_inside_the_length() -> None:
     assert plan["payoff_s"] == pytest.approx(plan["cold_open_s"] + 30.0 - main[0][0])
 
 
+def test_no_teaser_when_the_campaign_has_cold_open_off() -> None:
+    plan = formatrender.timeline(_source(40.0, 30.0, [], cold_open=False), [], 30.0,
+                                 _mall(length_s=(5.0, 20.0), cold_open=True))
+    assert plan["cold_open"] is False
+    assert plan["cold_open_s"] == 0.0
+    assert plan["pieces"][0][0] < 30.0  # klippet börjar inte med payoffen
+
+
 def test_the_teaser_ends_with_a_whole_word() -> None:
     words = [_w(30.0, 30.4, "no"), _w(30.5, 31.2, "way"), _w(31.3, 32.6, "dude"), _w(32.8, 33.5, "what")]
     plan = formatrender.timeline(_source(40.0, 100.0, []), words, 30.0, _mall(cold_open=True))
@@ -726,6 +734,27 @@ def test_without_candidates_the_payoff_is_the_middle_of_the_model(settings: Sett
     result, = formatjobb.make_finish(load(name), formatjobb.Run("123", profile, settings, log))(SUBDIR)
 
     assert result["payoff_s"] == pytest.approx(30.0)  # mitten, räknat från råklippets start
+
+
+@needs_ffmpeg
+def test_the_middle_of_the_model_goes_before_a_better_candidate_in_the_widened_span(settings: Settings,
+                                                                                     minute: Path) -> None:
+    """Kandidaten med högst poäng ligger i spannet men före förebilden (som börjar 2 s efter spannet). Payoffen
+    är ändå förebildens mitt."""
+    profile = _timmy(settings)
+    raw = settings.out_dir / "123" / SUBDIR / "clip_01_long.mp4"
+    raw.parent.mkdir(parents=True)
+    shutil.copy(minute, raw)
+    save_picks([_pick(100.0, "A long moment", seconds=60.0)], raw.parent / "picks.json")  # kandidaten vid 130 s
+    work = settings.work_dir / "123"
+    work.mkdir(parents=True)
+    save_candidates([CandidateMoment(100.5, 900.0, ["chat"], []), CandidateMoment(140.0, 10.0, ["chat"], [])],
+                    work / "candidates.json")
+    log = ClipLog(settings.data_dir / "klipp.db")
+
+    result, = formatjobb.make_finish(load("text-pa-bilden"), formatjobb.Run("123", profile, settings, log))(SUBDIR)
+
+    assert result["payoff_s"] == pytest.approx(30.0)
 
 
 def test_the_payoff_is_the_best_candidate_inside_the_clip(tmp_path: Path) -> None:
