@@ -23,6 +23,7 @@ from .finish import HEIGHT, WIDTH, finish_clip, hook_clean, hook_fits, top_text_
 from .media import probe
 from .profile import Profile, load_profile
 from .profile_edit import overlay_target
+from .rubrik import SWEAR
 from .rules import check_clip
 from .schedule import NAMES, Schedule, ScheduleError, _norm
 from .subtitles import load_words
@@ -40,6 +41,7 @@ NO_WORDS = "A new version needs a clip that the app cut with a word file."
 HARD_SPACES = str.maketrans({"\xa0": " ", "\u202f": " "})
 HOOK_CONTROL = "The hook cannot have line breaks or other control characters."
 HOOK_TOO_LONG = "The hook does not fit in the frame. Make it shorter."
+HOOK_SWEAR = "The hook has a swear word. Write it without one."
 NO_OWN = ("The version has no new hook and no new start point. Only mirroring, speed, filter or font can get a "
           "strike on YouTube and keep the clip out of For You on TikTok.")
 NO_ACCOUNT = ("The clip has a post without an account on {}. It may already be on this account. Check before "
@@ -132,9 +134,11 @@ def plain_spaces(text: str) -> str:
 def hook_problem(hook: str, fits: Callable[[str], bool]) -> str | None:
     """Varför hooken inte går att använda, eller None. fits: finish.hook_fits med klippets profil, overlay,
     bildläge och font, så att samma radbrytning som i bilden gäller, men utan att korta: det som inte ryms utan
-    "…" stoppas."""
+    "…" stoppas. En svordom (rubrik.SWEAR) stoppas också: annars blir bilden tom men titeln och captionen får den."""
     if not hook.isprintable():
         return HOOK_CONTROL
+    if SWEAR.search(hook):
+        return HOOK_SWEAR
     if not fits(hook):
         return HOOK_TOO_LONG
     return None
