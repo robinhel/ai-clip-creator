@@ -77,16 +77,29 @@ class FakeMeta:
             raise httpx.ConnectError("nere", request=request)
         if step in self.errors:
             return httpx.Response(400, json={"error": self.errors[step]})
-        if step == "token":
-            long = parse_qs(request.content.decode()).get("grant_type") == ["fb_exchange_token"]
-            return httpx.Response(200, json={"access_token": TOKEN if long else SHORT, "token_type": "bearer",
-                                             "expires_in": 5183944 if long else 3600})
-        if step == "status":
-            status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
-            return httpx.Response(200, json={"status_code": status, "id": "c1"})
-        if step == "container":
-            self.containers += 1
-            return httpx.Response(200, json={"id": f"c{self.containers}"})
+        answer = self.answer(step, request)
+        if answer is None:
+            return httpx.Response(404, json={"error": {"message": "Unsupported request", "code": 100}})
+        return httpx.Response(200, json=answer)
+
+    def _token(self, request: httpx.Request) -> dict:
+        long = parse_qs(request.content.decode()).get("grant_type") == ["fb_exchange_token"]
+        return {"access_token": TOKEN if long else SHORT, "token_type": "bearer",
+                "expires_in": 5183944 if long else 3600}
+
+    def _status(self, request: httpx.Request) -> dict:
+        status = self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0]
+        return {"status_code": status, "id": request.url.path.rsplit("/", 1)[-1]}
+
+    def _container(self, request: httpx.Request) -> dict:
+        self.containers += 1
+        return {"id": f"c{self.containers}"}
+
+    def answer(self, step: str, request: httpx.Request) -> dict | None:
+        """Svaret på ett steg, eller None för ett anrop som Meta inte har."""
+        changing = {"token": self._token, "status": self._status, "container": self._container}
+        if step in changing:
+            return changing[step](request)
         answers = {
             "permissions": {"data": [{"permission": p, "status": "granted"} for p in self.granted]},
             "revoke": {"success": True},
@@ -97,9 +110,7 @@ class FakeMeta:
             "publish": {"id": "m1"},
             "permalink": {"permalink": LINK, "id": "m1"},
         }
-        if step in answers:
-            return httpx.Response(200, json=answers[step])
-        return httpx.Response(404, json={"error": {"message": "Unsupported request", "code": 100}})
+        return answers.get(step)
 
     def calls(self, step: str) -> list[httpx.Request]:
         return [r for r in self.requests if self.step(r) == step]
@@ -139,12 +150,12 @@ def _saved(settings) -> dict:
     return json.loads((settings.data_dir / ACCOUNTS).read_text())
 
 
-def _clip(settings, status: str = "godkand", problems=None, caption: str = CAPTION, name: str = "clip") -> int:
-    path = settings.out_dir / "123" / "klara" / f"{name}_{status}.mp4"
+def _clip(settings, status: str = "godkand", problems=None) -> int:
+    path = settings.out_dir / "123" / "klara" / f"clip_{status}.mp4"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(bytes(range(25)))
     return ClipLog(settings.data_dir / "klipp.db").add(
-        vod_id="123", profile="skiimasktimmy", file=str(path), title="No way", caption=caption,
+        vod_id="123", profile="skiimasktimmy", file=str(path), title="No way", caption=CAPTION,
         status=status, clip_format="funny", problems=problems or [], start_s=1.0, end_s=21.0)
 
 
@@ -480,13 +491,14 @@ def test_instagram_saying_no_to_publish_fails_the_upload(client, settings, fake)
 # ---------- spärrar: inget postas som inte ska postas ----------
 
 
-@pytest.mark.parametrize(("status", "problems", "message"), [
+@pytest.mark.parametrize("case", [
     ("godkand", ["Caption is missing '#LaurenHamden'."], "The clip has problems"),
     ("underkand", ["The on-screen text is missing."], "Only approved clips"),
     ("renderad", [], "Only approved clips"),  # Robin har inte sagt ja
     ("nekad", [], "Only approved clips"),
 ])
-def test_nothing_is_sent_when_the_rule_check_is_not_green(client, settings, fake, status, problems, message) -> None:
+def test_nothing_is_sent_when_the_rule_check_is_not_green(client, settings, fake, case) -> None:
+    status, problems, message = case
     _connect(settings)
     response = _send(client, _clip(settings, status=status, problems=problems))
     assert response.status_code == 400
@@ -525,12 +537,13 @@ def test_a_changed_caption_is_the_text_that_is_posted(client, settings, fake) ->
     assert json.loads(fake.calls("container")[0].content)["caption"] == caption
 
 
-@pytest.mark.parametrize(("extra", "message"), [
+@pytest.mark.parametrize("case", [
     (" " + "x" * 2200, "at most 2200 characters"),
     (" " + " ".join(f"#tag{n}" for n in range(27)), "31 hashtags"),  # 4 i captionen och 27 till
     (" " + " ".join(f"@user{n}" for n in range(21)), "21 @ tags"),
 ])
-def test_instagrams_limits_for_the_caption(settings, fake, tmp_path, extra, message) -> None:
+def test_instagrams_limits_for_the_caption(settings, fake, tmp_path, case) -> None:
+    extra, message = case
     settings.instagram_app_id, settings.instagram_app_secret = KEYS
     _connect(settings)
     path = tmp_path / "7.mp4"
