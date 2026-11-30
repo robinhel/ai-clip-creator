@@ -81,8 +81,10 @@ Skip: dead air, filler, anything needing prior context.\
 """  # nosec B608 - prompttext till Claude, ingen SQL
 
 
-# The rules for the line shown on screen (headline, also called the hook). One place, used by
-# SCORED_ANSWER_FORMAT and by campaign.variant.HOOK_SYSTEM. No curly braces: HOOK_SYSTEM is .format()-ed.
+# The rules for the line shown on screen (headline, also called the hook). One place, used by the
+# selection (SCORED_ANSWER_FORMAT), Föreslå hook (campaign.variant.HOOK_SYSTEM), efterlikna
+# (campaign.efterlikna.SYSTEM) and the headline test (campaign.rubrik). No curly braces: HOOK_SYSTEM
+# is .format()-ed.
 HEADLINE_RULES = """\
 - 3 to 7 words and at most 40 characters, so it fits in the picture.
 - Make the viewer feel something at once, a high-arousal feeling: a laugh, shock, cringe, awe or "she is right/wrong". Calm description makes nobody stop.
@@ -91,7 +93,7 @@ HEADLINE_RULES = """\
 - A line spoken in the clip may be used only word for word, at most 6 words, and without quotation marks. Never put the headline in quotation marks.
 - Open a gap that the clip closes: set up the payoff, never give it away (bad: "...it was a car the whole time").
 - Every literal claim must be seen or said inside the clip itself, between its start and its end, not before or after. Irony is allowed only when the clip clearly shows the opposite. No invented facts, numbers or names.
-- Do not name the game when the campaign's fixed text on screen already shows it. Name the streamer only when the joke needs it.
+- The game's name may be used when it fits naturally in the comment, but it is never needed. Name the streamer only when the joke needs it.
 - No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". At most 2 emoji, at the end. No hashtags.
 - Do not just describe the picture; add a reaction, an opinion or a question.
 """

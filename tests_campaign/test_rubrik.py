@@ -101,7 +101,7 @@ def test_fewer_than_three_words_is_a_problem_and_emoji_are_not_words() -> None:
 
 def test_every_new_headline_in_the_facit_has_no_problems() -> None:
     data = json.loads(FACIT.read_text(encoding="utf-8"))
-    assert data["avoid"] == AVOID
+    assert data["avoid"] == ["Lauren"]
     for clip in data["clips"]:
         for headline in clip["new"]:
             assert rubrik.headline_problems(headline, clip["text"], AVOID) == [], headline
@@ -138,7 +138,7 @@ def test_the_live_run_uses_the_budget_and_no_real_call(settings, monkeypatch, ca
     assert len(calls) == 5 * (1 + 4)
     assert all(call["max_tokens"] <= 200 for call in calls)
     assert {call["model"] for call in calls} == {settings.review_model}
-    assert "GTA 6" in calls[0]["system"] or "GTA 6" in calls[0]["messages"][0]["content"]
+    assert "Lauren" in calls[0]["system"] and "GTA 6" not in calls[0]["system"]
     summary = Budget(settings.data_dir / "budget.db", settings.prices_path, 200.0, 10.0).summary()
     assert set(summary["by_purpose"]) == {"headline_test"}
     assert summary["by_purpose"]["headline_test"]["calls"] == len(calls)
