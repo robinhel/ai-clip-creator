@@ -86,12 +86,13 @@ Skip: dead air, filler, anything needing prior context.\
 HEADLINE_RULES = """\
 - 3 to 7 words and at most 40 characters, so it fits in the picture.
 - Make the viewer feel something at once, a high-arousal feeling: a laugh, shock, cringe, awe or "she is right/wrong". Calm description makes nobody stop.
-- Write it like a viewer's comment or a text to a friend, in sentence case or lowercase, never a title-case label.
-- Use one form: ironic understatement ("bit of traffic today" over a huge queue), a viewer's reaction ("the lobby is literally stalking her"), "POV: ...", a question the clip answers, or a spoken line of at most 6 words copied exactly from the clip.
+- Write it as a short viewer's comment, like a comment under the clip or a text to a friend, in sentence case or lowercase, never a title-case label.
+- Angles for the comment: ironic understatement ("bit of traffic today" over a huge queue), a reaction ("the lobby is literally stalking her"), "POV: ...", a question the clip answers, what is at stake, or a tip the clip shows. A clip without a reaction, such as a trailer, needs what is at stake or the tip.
+- A line spoken in the clip may be used only word for word, at most 6 words, and without quotation marks. Never put the headline in quotation marks.
 - Open a gap that the clip closes: set up the payoff, never give it away (bad: "...it was a car the whole time").
 - Every literal claim must be seen or said inside the clip itself, between its start and its end, not before or after. Irony is allowed only when the clip clearly shows the opposite. No invented facts, numbers or names.
-- Never name the game, the campaign's fixed text on screen already shows it. Name the streamer only when the joke needs it.
-- No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". No emoji and no hashtags.
+- Do not name the game when the campaign's fixed text on screen already shows it. Name the streamer only when the joke needs it.
+- No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". At most 2 emoji, at the end. No hashtags.
 - Do not just describe the picture; add a reaction, an opinion or a question.
 """
 
