@@ -181,3 +181,14 @@ def test_legacy_stream_context_still_names_title_es() -> None:
 
     ctx = build_stream_context("timmy", "t", "1h", language="sv")
     assert "Write title_es in sv" in ctx and "headline" not in ctx
+
+
+def test_v2_prompt_carries_the_headline_rules_also_with_campaign_instructions() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES, get_system_prompt
+
+    lines = HEADLINE_RULES.strip().splitlines()
+    assert len(lines) >= 5 and all(line.startswith("- ") for line in lines)
+    assert "40 characters" in HEADLINE_RULES
+    assert HEADLINE_RULES in get_system_prompt(mode="v2")
+    assert HEADLINE_RULES in get_system_prompt("v1", "Campaign rules.", mode="v2")
+    assert HEADLINE_RULES not in get_system_prompt()  # legacy har ingen headline

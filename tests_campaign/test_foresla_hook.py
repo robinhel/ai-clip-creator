@@ -8,7 +8,9 @@ import pytest
 from campaign.brain import Brain
 from campaign.caption import build_caption
 from campaign.profile import load_profile
+from campaign.variant import HOOK_SYSTEM
 from campaign.versions import NO_OWN
+from clipsmith.llm.prompts import HEADLINE_RULES
 
 from .conftest import needs_ffmpeg, needs_subtitles
 from .test_ny_version import _hook_on, _make, _spy, vclip  # noqa: F401
@@ -96,6 +98,13 @@ def test_a_suggested_hook_differs_from_the_used_ones_and_fits(vclip, settings, m
     assert len(fake.messages.calls) == 2
     sent = str(fake.messages.calls[0]["messages"])
     assert "No way" in sent and "Nobody saw that coming" in sent  # hookarna som redan finns skickas med
+    assert HEADLINE_RULES in str(fake.messages.calls[0]["system"])  # samma regler som rubriken i urvalet
+
+
+def test_the_hook_prompt_has_the_headline_rules_and_the_language() -> None:
+    text = HOOK_SYSTEM.format(language="sv")
+    assert HEADLINE_RULES in text and "code sv" in text
+    assert "60 characters" not in text and "already used" in text
 
 
 @needs_ffmpeg
