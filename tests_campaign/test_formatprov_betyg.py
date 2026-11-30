@@ -354,6 +354,40 @@ def test_check_counts_a_title_that_stands_still_as_the_hook(video, monkeypatch) 
     assert judged["caption_words"] is None
 
 
+def _chunk(i: int, text: str, y0: float = 0.75) -> dict:
+    """En bit ordtext som measure.py läser den när rubriken har tagit undertextens band: som title."""
+    return {"kind": "title", "start": 0.25 + i * 0.75, "end": 1.0 + i * 0.75, "text": text,
+            "box": {"x0": 0.4, "x1": 0.6, "y0": y0, "y1": y0 + 0.042, "h": 0.042}}
+
+
+def test_check_builds_the_captions_from_the_short_texts_in_one_band_when_the_title_stands_still(
+    video, monkeypatch
+) -> None:
+    """Granskningen 2026-11-30: i rubrik-kvar-och-ordtext läste measure.py rubriken som står kvar som undertext och
+    ordtexten som rubriker. Klippet fick 70 med "Undertexten saknas". Undertexten är de korta texterna i ett
+    gemensamt band: ord per bit, plats och storlek (0,042 av 1920 px gånger 0,72, som measure.py räknar)."""
+    title = {"kind": "caption", "start": 0.0, "end": 24.0, "text": "He did not see that coming",
+             "box": {"x0": 0.1, "x1": 0.9, "y0": 0.16, "y1": 0.2, "h": 0.044}}
+    words = ["okay so", "we go", "in through", "the door", "on the", "left and", "then up", "the key"]
+    sign = {**_chunk(3, "EXIT"), "box": {"x0": 0.1, "x1": 0.2, "y0": 0.5, "y1": 0.53, "h": 0.03}}
+    still = {"words_per_caption_median": 6.0, "y_centre_pct": 18.4, "all_caps_pct": 0.0,
+             "approx_cap_height_px_at_1080w": 60, "hold_median_s": 24.0}
+    raw = {**RAW, "text": {"captions": still},
+           "text_events": [title, sign, *(_chunk(i, text) for i, text in enumerate(words))]}
+    monkeypatch.setattr(subprocess, "run", fake_measure(raw))
+    mall = make_mall(hook={"seconds": 30, "position": "top", "max_words": 11},
+                     captions={"words_per_chunk": 2, "position": "bottom", "caps": False, "size_px": 58})
+    result = formatprov.check(video, mall)
+    judged = result["measures"]
+    assert (judged["hook_seconds"], judged["hook_words"], judged["hook_position"]) == (24.0, 6, "top")
+    assert (judged["caption_words"], judged["caption_position"], judged["caption_caps"],
+            judged["caption_size_px"]) == (2.0, "bottom", False, 58)
+    assert (result["parts"]["captions"], result["score"]) == (0.0, 100)
+    few = {**raw, "text_events": [title, *(_chunk(i, text) for i, text in enumerate(words[:2]))]}
+    monkeypatch.setattr(subprocess, "run", fake_measure(few))
+    assert formatprov.check(video, mall)["measures"]["caption_words"] is None  # två texter är inget band
+
+
 
 # ---------------------------------------------------------------- källklippen mot de riktiga mallarna
 

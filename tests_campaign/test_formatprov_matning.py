@@ -45,7 +45,7 @@ def test_pick_gives_the_fields_of_taste_and_adds_its_own() -> None:
     assert {key: picked[key] for key in taste.pick(RAW)} == taste.pick(RAW)
     assert sorted(set(picked) - set(taste.pick(RAW))) == [
         "caption_caps", "caption_hold_s", "caption_size_px", "height", "hook_position", "hook_seconds",
-        "hook_words", "width"]
+        "hook_words", "width", "word_captions"]
 
 
 def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monkeypatch) -> None:
@@ -57,7 +57,7 @@ def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monke
         "caption_position": None, "hook_text": False, "has_face": None, "words_per_min": None,
         "hook_seconds": None, "hook_position": None, "hook_words": None, "caption_caps": None,
         "caption_size_px": None, "caption_hold_s": None, "width": None, "height": None,
-        "hook_box": None,
+        "word_captions": None, "hook_box": None,
     }
 
 
