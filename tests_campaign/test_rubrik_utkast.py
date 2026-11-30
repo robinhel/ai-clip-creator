@@ -86,6 +86,12 @@ def test_the_preview_and_the_clip_get_the_same_hook_font(settings, campaign, tmp
     assert set(HOOK_FONT.findall(preview)) == set(HOOK_FONT.findall(clip)) == {finish._esc(str(expected))}
 
 
+def test_the_preview_draws_the_emoji_like_the_clip(settings, campaign, tmp_path, monkeypatch) -> None:
+    plan = _plan(settings, campaign, title="Galet skott 😭")
+    preview, clip = _graphs(monkeypatch, tmp_path, plan)
+    assert "movie=" in preview and "movie=" in clip
+
+
 @needs_ffmpeg
 def test_a_sticker_at_the_top_goes_below_a_hook_in_the_chosen_font(settings, campaign, tmp_path,
                                                                     monkeypatch) -> None:

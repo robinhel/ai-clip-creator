@@ -52,7 +52,10 @@ export interface CampaignProfile {
 
 export interface CampaignRunCreate {
   profile: string;
-  vod_id: string;
+  /** En Twitch-VOD. Annars url. */
+  vod_id?: string;
+  /** En videolänk var som helst. Då får profile vara "_ingen". */
+  url?: string;
   game?: string;
   start_s?: number;
   end_s?: number;
@@ -595,6 +598,57 @@ export interface YouTubeUpload {
   channel_id: string | null;
   /** Kanalens namn, inte videons titel. */
   title: string | null;
+  /** Bara i svaret på POST. */
+  message?: string;
+}
+
+/** Ett kopplat Instagram-konto. needs_login: inloggningen har gått ut (efter cirka 60 dagar). */
+export interface InstagramAccount {
+  ig_user_id: string;
+  /** Utan @. */
+  username: string | null;
+  name: string | null;
+  avatar_url: string | null;
+  /** Facebook-sidan som kontot hör till. */
+  page_name: string | null;
+  connected: boolean;
+  needs_login: boolean;
+  /** ISO-tid då inloggningen går ut. */
+  expires_at: string | null;
+}
+
+/** GET /campaign/instagram/status. Aldrig någon token. */
+export interface InstagramStatus {
+  configured: boolean;
+  /** Adressen som ska stå i Meta-appen. */
+  redirect_uri: string;
+  accounts: InstagramAccount[];
+}
+
+/** GET /campaign/instagram/accounts/{ig_user_id}/limit: kontots inlägg via API:t det senaste dygnet. */
+export interface InstagramLimit {
+  ig_user_id: string;
+  quota_usage: number;
+  quota_total: number;
+}
+
+/** POST /campaign/clips/{id}/instagram. ig_user_id null: det enda kopplade kontot. caption null: klippets egen caption. */
+export interface InstagramSendBody {
+  ig_user_id: string | null;
+  caption: string | null;
+}
+
+/** Senaste uppladdningen till Instagram. Servern publicerar själv när Instagram har behandlat videon. */
+export interface InstagramUpload {
+  clip_id: number;
+  status: "uploading" | "processing" | "published" | "failed";
+  error: string | null;
+  created: string;
+  ig_user_id: string;
+  username: string | null;
+  media_id: string | null;
+  /** Inläggets länk när status är published. Kan saknas i sällsynta fall. */
+  permalink: string | null;
   /** Bara i svaret på POST. */
   message?: string;
 }
@@ -1174,4 +1228,26 @@ export interface UploadOptions {
 export interface ClipEditInfo {
   /** Så mycket längre klippet blir än (ut − in) / speed: 0 eller 0,1 s. Saknas hos äldre servrar. */
   length_extra_s?: number;
+}
+
+// --- Videolänk var som helst, inte bara Twitch (valfri-lank) ---
+
+/** GET /campaign/link?url=: fakta om en video från en länk innan körningen. */
+export interface LinkInfo {
+  /** "link_<hash>": samma länk ger samma id, och samma projekt. */
+  vod_id: string;
+  url: string;
+  title: string;
+  channel_name: string;
+  /** Sidan, till exempel YouTube. */
+  site: string;
+  duration_s: number;
+  thumbnail_url: string | null;
+  live: boolean;
+  downloaded: boolean;
+  estimate: VodInfo["estimate"];
+  /** Kampanjer som passar. Sist alltid "_ingen", ingen kampanj. */
+  campaigns: string[];
+  fast_campaigns: string[];
+  problems: string[];
 }

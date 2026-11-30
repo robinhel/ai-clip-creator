@@ -58,7 +58,8 @@ NEW_COLUMNS = {
               "viral_format": "TEXT"},
     "runs": {"focus": "TEXT", "min_s": "INTEGER", "max_s": "INTEGER", "title": "TEXT",
              "channel_name": "TEXT", "thumbnail_url": "TEXT", "duration_s": "INTEGER", "created": "TEXT",
-             "start_s": "REAL", "end_s": "REAL"},
+             "start_s": "REAL", "end_s": "REAL",
+             "source_url": "TEXT"},  # länken som en körning från en länk hämtade videon från, annars NULL
     "posts": {"prev_status": "TEXT",  # statusen före den senaste, så att Ångra på Betald går tillbaka dit
               # Fler mått: genomsnittlig tittartid i sekunder, andel som ser klart, andel från För dig,
               # sparningar, andel visningar från kampanjens länder. Här och inte i POSTS_TABLE:
@@ -170,10 +171,44 @@ class UploadRunning(Exception):
     """Ett godkänt klipp laddas upp just nu. Det får inte lämna godkänt förrän uppladdningen är klar. Ger 409."""
 
 
+# Felet på en Instagram-uppladdning som avbryts för att klippet lämnade godkänt (instagram.py visar det).
+INSTAGRAM_CANCELLED = "The clip was changed or rejected before Instagram was ready. Nothing was posted."
+
+
+def _has_table(db: sqlite3.Connection, name: str) -> bool:
+    return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone())
+
+
+def add_instagram_mark(db: sqlite3.Connection) -> None:
+    """Kolumnen cancelled i instagram_uploads. En tabell från en äldre version saknar den."""
+    if "cancelled" in {row[1] for row in db.execute("PRAGMA table_info(instagram_uploads)")}:
+        return
+    try:
+        db.execute("ALTER TABLE instagram_uploads ADD COLUMN cancelled INTEGER DEFAULT 0")
+    except sqlite3.OperationalError as error:
+        if "duplicate column" not in str(error):  # en annan tråd hann före
+            raise
+
+
+def _cancel_instagram(db: sqlite3.Connection, clip_id: int) -> None:
+    """En Instagram-uppladdning som väntar på att Instagram blir klar med videon publiceras aldrig. En rad
+    där publiceringen redan har gått iväg (publishing) behåller sin status, för klippet kan ligga uppe. Den
+    märks i stället (cancelled), så att instagram.py inte försöker en gång till om anropet aldrig gick fram.
+    Tabellen hör till instagram.py."""
+    if not _has_table(db, "instagram_uploads"):
+        return
+    add_instagram_mark(db)
+    db.execute("UPDATE instagram_uploads SET status = 'failed', error = ? WHERE clip_id = ? "
+               "AND status IN ('uploading', 'processing')", (INSTAGRAM_CANCELLED, clip_id))
+    db.execute("UPDATE instagram_uploads SET cancelled = 1 WHERE clip_id = ? AND status = 'publishing'", (clip_id,))
+
+
 def _cancel_uploads(db: sqlite3.Connection, clip_id: int) -> None:
-    """Klippet lämnar godkänt, så ett ja gäller inte längre: väntande schemalagda uppladdningar avbryts.
-    Tabellen hör till schedule.py och finns först när något har schemalagts."""
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'scheduled_posts'").fetchone():
+    """Klippet lämnar godkänt, så ett ja gäller inte längre: väntande schemalagda uppladdningar och
+    Instagram-uppladdningar avbryts. Tabellen scheduled_posts hör till schedule.py och finns först när något
+    har schemalagts."""
+    _cancel_instagram(db, clip_id)
+    if not _has_table(db, "scheduled_posts"):
         return
     running = db.execute("SELECT platform FROM scheduled_posts WHERE clip_id = ? AND status = 'running'",
                          (clip_id,)).fetchone()
@@ -539,18 +574,25 @@ class ClipLog:
                 focus: str | None = None, min_s: int | None = None, max_s: int | None = None,
                 title: str | None = None, channel_name: str | None = None,
                 thumbnail_url: str | None = None, duration_s: int | None = None,
-                start_s: float = 0.0, end_s: float = 0.0, origin: str | None = None) -> None:
+                start_s: float = 0.0, end_s: float = 0.0, origin: str | None = None,
+                source_url: str | None = None) -> None:
         """Spara vilken kampanj en körning i appen hör till, och fakta om VOD:en. En egen fil hamnar i
         kampanjens projekt för egna filer, med streamerns namn (channel_name) i titeln. origin: "chat" när
-        kampanjens chatt gör körningen."""
+        kampanjens chatt gör körningen. source_url: länken till videon, när körningen hämtar den från en länk."""
         with self._db() as db:
-            project_id = _project_id(db, profile, channel_name or profile) if own_file(vod_id) else None
+            # En länk är ett eget projekt på Hem, som en Twitch-VOD, inte en fil i kampanjens projekt. Också
+            # chattens körning på en video från en länk (den har ingen source_url, men en tidigare körning har).
+            linked = source_url or db.execute("SELECT 1 FROM runs WHERE vod_id = ? AND source_url IS NOT NULL",
+                                              (vod_id,)).fetchone()
+            in_project = own_file(vod_id) and not linked
+            project_id = _project_id(db, profile, channel_name or profile) if in_project else None
             db.execute(
                 """INSERT OR REPLACE INTO runs (run_id, vod_id, profile, game, focus, min_s, max_s,
-                   title, channel_name, thumbnail_url, duration_s, created, start_s, end_s, project_id, origin)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   title, channel_name, thumbnail_url, duration_s, created, start_s, end_s, project_id, origin,
+                   source_url)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (run_id, vod_id, profile, game, focus, min_s, max_s, title, channel_name,
-                 thumbnail_url, duration_s, _now(), start_s, end_s, project_id, origin))
+                 thumbnail_url, duration_s, _now(), start_s, end_s, project_id, origin, source_url))
 
     def set_run_facts(self, run_id: int, *, title: str, channel_name: str, thumbnail_url: str | None,
                       duration_s: int) -> None:

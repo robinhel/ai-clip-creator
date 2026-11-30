@@ -518,7 +518,10 @@ def test_the_picture_analysis_is_reused_from_another_vod_and_the_times_are_its_o
     assert len(brain.calls) == 1
     viral_analys.analyse("901", setup["work"], brain)
     assert len(brain.calls) == 1  # samma video: ingen ny bildanalys
-    assert read(folder)["bild"] == read(setup["viral"] / "cr-a")["bild"]
+    first, reused = read(setup["viral"] / "cr-a")["bild"], read(folder)["bild"]
+    assert first["fore_poangen"] in ("ja", "nej") and first["varfor"]
+    # fore_poangen och varfor bygger på den första VOD:ens tider, så de blir okända; resten av bilden är kvar
+    assert reused == {**first, "fore_poangen": "oklart", "varfor": ""}
     assert read(folder)["tider"]["bitar"] == 0  # tiderna räknas mot 901:s transkript
 
 

@@ -137,7 +137,7 @@ def _other_picture(folder: Path) -> dict | None:
     """Bilden ur en annan VOD:s analys.json för samma klippmapp (work/*/viral/<namn>/), eller None.
     Det mesta i bildanalysen beskriver videons bild och gäller för alla VOD:er. Men _ask skickar också med var
     klippet låg i den VOD:en som analyserades först, så fore_poangen och varfor kan bygga på den VOD:ens tider.
-    Vi tar den risken för att slippa ett nytt Haiku-anrop för samma video."""
+    De blir därför okända ("oklart" och tom text); resten av bilden används utan ett nytt Haiku-anrop."""
     for other in sorted(folder.parents[2].glob(f"*/viral/{folder.name}/analys.json")):
         if other.parent == folder:
             continue
@@ -146,7 +146,7 @@ def _other_picture(folder: Path) -> dict | None:
         except (OSError, ValueError):  # trasig eller oläslig fil: prova nästa
             continue
         if isinstance(saved, dict) and saved.get("version") == VERSION and isinstance(saved.get("bild"), dict):
-            return saved["bild"]
+            return {**saved["bild"], "fore_poangen": "oklart", "varfor": ""}
     return None
 
 

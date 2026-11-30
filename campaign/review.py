@@ -62,7 +62,9 @@ def _layout(split_ratio: float | None) -> str:
         f"The bottom {100 - top}% is the game. "
         "Judge the facecam only from the top panel. Text or screens inside the game "
         "(for example 'CAM DISCONNECTED', menus, black or static screens) belong to the game "
-        "and say nothing about the streamer's webcam. Captions over the game are fine.\n"
+        "and say nothing about the streamer's webcam. Captions over the game are fine. "
+        "The clip's own headline, white letters with a black outline near the top, is meant to be there "
+        "and is not text over the face unless it hides the streamer's eyes or mouth.\n"
     )
 
 

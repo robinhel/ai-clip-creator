@@ -129,7 +129,7 @@ def measure(video_path: Path | str, picker: Callable[[dict], dict] | None = None
         raw = wd / "measures.json"
         if result.returncode or not raw.exists():
             raise RuntimeError(
-                f"measure.py misslyckades: {(result.stderr or result.stdout)[-600:]}"
+                f"Measuring the clip failed: {(result.stderr or result.stdout)[-600:]}"
             )
         return (picker or pick)(json.loads(raw.read_text(encoding="utf-8")))
 
@@ -314,7 +314,7 @@ def analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
     moments = _moments(clips, top_n, settings.work_dir)
     if not measured and not moments:
         raise ValueError(
-            "Inget av de största virala klippen är mätt än, och inga Twitch-klipp finns."
+            "None of the top viral clips is measured yet, and there are no Twitch clips."
         )
     numbers = _numbers(measured, settings.work_dir)
     answer = _ask(brain, numbers, measured, moments)
@@ -422,7 +422,7 @@ def write_skills(profile, root: Path | None = None) -> list[Path]:
     .agents/skills. Kastar ValueError utan smakfil."""
     data = load_taste(profile)
     if not data:
-        raise ValueError("Smakfilen saknas. Kör analyse först.")
+        raise ValueError("The taste file is missing. Run Analyse first.")
     name = _name(profile)
     numbers = data.get("numbers") or {}
     rules = [f"- {r}" for r in data.get("rules") or []]

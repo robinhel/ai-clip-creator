@@ -17,6 +17,7 @@ from pathlib import Path
 import yaml
 
 from clipsmith.llm.base import ClipPick
+from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.models.transcript import Transcript
 from clipsmith.pipeline import save_picks
@@ -28,20 +29,24 @@ from .config import Settings
 from .media import probe
 from .profile import Profile
 from .repliker import MODEL
+from .rubrik import headline_problems
 from .smak import load_taste
 from .viral import clock
 from .workflow import finish_vod, spoken_title
 
 log = logging.getLogger(__name__)
 
-BEFORE_S = 2.0  # egen start så här mycket före förebildens
+BEFORE_S = 0.5  # egen start så här mycket före förebildens: hooken är det viktigaste
 AFTER_S = 1.5  # eget slut så här mycket efter förebildens
+MARGIN_S = 0.5  # när mitten kapas: så här mycket under max_s, för avrundningen av bitarna
 MAX_CLIPS = 5  # förval för --max
 SUBDIR = "efterlikna"  # råklippen hamnar i out/<VOD>/efterlikna/<tid>/
 
 SYSTEM = """You write the on-screen headline and the title for a short vertical clip cut from a livestream. \
 Another clipper already posted a clip of the same moment; write your own words, never their title. \
-Base it only on what is said in the transcript. No invented facts. Write in the language given."""
+Base it only on what is said in the transcript. No invented facts. Write in the language given.
+Rules for the headline:
+""" + HEADLINE_RULES
 
 SCHEMA = {
     "type": "object",
@@ -57,7 +62,8 @@ Finish = Callable[[str], list[dict]]
 
 
 def load_moments(vod_dir: Path) -> list[dict]:
-    """Momenten i facit.yaml med förebildens titel, visningar och länk utlästa ur note."""
+    """Momenten i facit.yaml med förebildens titel, visningar och länk utlästa ur note, och förebildens bitar i
+    tidsordning (pieces). En äldre facit.yaml utan pieces har en bit: start till end."""
     path = vod_dir / "viral" / "facit.yaml"
     if not path.exists():
         raise SystemExit(f"{path} saknas. Kör först: python -m campaign viral vod {vod_dir.name} <källor>")
@@ -67,7 +73,9 @@ def load_moments(vod_dir: Path) -> list[dict]:
         views = re.search(r"\((\d+) visningar\)", note)
         urls = re.findall(r"https?://\S+", note)
         title = re.split(r" \(\d+ visningar\)| https?://", note)[0].strip()
+        pieces = sorted((float(a), float(b)) for a, b in m.get("pieces") or [(m["start"], m["end"])])
         moments.append({"time": str(m.get("time") or ""), "start": float(m["start"]), "end": float(m["end"]),
+                        "pieces": pieces,
                         "views": int(views.group(1)) if views else 0, "url": urls[-1] if urls else "",
                         "title": "" if title.startswith("http") else title})
     return moments
@@ -77,26 +85,67 @@ def choose(moments: list[dict], max_n: int, min_s: float, max_s: float, vod_s: f
            taken: Callable[[float, float], bool] | None = None) -> list[dict]:
     """Flest visningar först, med de egna tiderna i "own". Ett moment vars egna tider överlappar ett redan valt
     blir samma moment, så att --max inte räknar ett klipp som finish_vod sedan hoppar över. taken(start, end)
-    säger om de egna tiderna redan är klippta: då kommer momentet med "taken": True och räknas inte i max_n."""
+    säger om de egna tiderna redan är klippta: då kommer momentet med "taken": True och räknas inte i max_n.
+    "own" är hela spannet (första bitens start, sista bitens slut) och "keep" de egna bitarna (own_span)."""
     chosen: list[dict] = []
     for m in sorted(moments, key=lambda m: -m["views"]):
         if sum(not c["taken"] for c in chosen) >= max_n:  # före nästa moment, så att --max 0 ger inget
             break
-        s, e = own_span(m["start"], m["end"], min_s, max_s, vod_s)
+        keep = own_span(m.get("pieces") or [(m["start"], m["end"])], min_s, max_s, vod_s)
+        s, e = keep[0][0], keep[-1][1]
         if not any(s < c["own"][1] and c["own"][0] < e for c in chosen):
-            chosen.append({**m, "own": (s, e), "taken": taken is not None and taken(s, e)})
+            chosen.append({**m, "own": (s, e), "keep": keep, "taken": taken is not None and taken(s, e)})
     return chosen
 
 
-def own_span(start: float, end: float, min_s: float, max_s: float, vod_s: float) -> tuple[float, float]:
-    """Egen start och eget slut: BEFORE_S före och AFTER_S efter, inom 0 och VOD:ens längd och inom min/max."""
-    s, e = max(0.0, start - BEFORE_S), min(vod_s, end + AFTER_S)
-    if e - s < min_s:  # för kort: förläng slutet, och vid VOD:ens slut starten
-        e = min(vod_s, s + min_s)
-        s = max(0.0, e - min_s)
-    if e - s > max_s:  # för långt: korta slutet
-        e = s + max_s
-    return round(s, 1), round(e, 1)
+def own_span(pieces: list[tuple[float, float]], min_s: float, max_s: float,
+             vod_s: float) -> list[tuple[float, float]]:
+    """De egna bitarna, i tidsordning, som förebildens: samma början, samma slut och samma mittdelar bortklippta.
+    Mellanrummen mellan förebildens bitar tas bort (bitar som överlappar blir en). Första biten börjar BEFORE_S
+    före förebildens start och sista biten slutar AFTER_S efter förebildens slut, inom 0 och VOD:ens längd.
+    För kort (under min_s): slutet förlängs, och vid VOD:ens slut starten, som förut.
+    För långt (över max_s): mitten tas bort. De första max_s/2 och de sista max_s/2 sekunderna av bitarna blir
+    kvar, så att frågan i början (hooken) och svaret i slutet alltid är med; det som ligger mellan dem i det
+    färdiga klippet går bort, oavsett vilken bit det ligger i."""
+    merged: list[list[float]] = []
+    for a, b in sorted(pieces):
+        if merged and a <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], b)
+        else:
+            merged.append([a, b])
+    merged[0][0] = max(0.0, merged[0][0] - BEFORE_S)
+    merged[-1][1] = min(vod_s, merged[-1][1] + AFTER_S)
+    total = sum(b - a for a, b in merged)
+    if total < min_s:  # för kort: förläng slutet, och vid VOD:ens slut starten
+        merged[-1][1] = min(vod_s, merged[-1][1] + min_s - total)
+        merged[0][0] = max(0.0, merged[0][0] - (min_s - sum(b - a for a, b in merged)))
+    elif total > max_s:  # för långt: ta bort mitten, behåll början och slutet
+        # halva max_s minus MARGIN_S, nedrundat till tiondelar: avrundningen av varje bit till tiondelar och
+        # sedan till hela bildrutor kan lägga till några tiondelar, och klippet får aldrig gå över max_s
+        head = int((max_s - MARGIN_S) * 5 + 1e-6) / 10
+        kept, at = [], 0.0
+        for a, b in merged:  # at: var biten börjar i klippet, med mellanrummen borta
+            for lo, hi in ((0.0, head), (total - head, total)):
+                s, e = max(a, a + lo - at), min(b, a + hi - at)
+                if e > s:
+                    kept.append([s, e])
+            at += b - a
+        merged = kept
+    return [(round(a, 1), round(b, 1)) for a, b in merged]
+
+
+def _save_keep(clip_dir: Path, keeps: list[list[tuple[float, float]]]) -> None:
+    """De egna bitarna i råklippets ordfil (clip_NN_*.words.json) som "keep", i sekunder från råklippets start
+    som orden. Råklippet är hela spannet; finish tar bara med bitarna (timemap.plan). Ett klipp i en bit får
+    inget keep och blir som förut."""
+    for path in sorted(clip_dir.glob("clip_*.words.json")):
+        number = re.match(r"clip_(\d+)", path.name)
+        keep = keeps[int(number.group(1)) - 1] if number and 0 < int(number.group(1)) <= len(keeps) else []
+        if len(keep) < 2:
+            continue
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["keep"] = [[round(a - keep[0][0], 3), round(b - keep[0][0], 3)] for a, b in keep]
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
 def _vod_seconds(vod_dir: Path, transcript: Path) -> float:
@@ -122,19 +171,28 @@ def _same(text: str, title: str) -> bool:
 def headline(brain, profile: Profile, settings: Settings, transcript: Path, moment: dict,
              start: float, end: float) -> tuple[str, str]:
     """(headline, title) från Haiku. Utan Claude, vid slut budget, fel eller förebildens titel: en replik ur
-    transkriptet som titel och ingen headline (då blir titeln texten i bilden)."""
+    transkriptet som titel och ingen headline (då blir titeln texten i bilden). En headline med fel enligt
+    headline_problems (t.ex. ett citat som inte sägs i klippet) blir ingen headline, och Haikus titel behålls om
+    den klarar samma kontroll. Annars blir repliken ur transkriptet titeln."""
     reason = "ingen Claude-nyckel"
     if brain is not None and brain.available:
         taste = load_taste(profile.style, settings.root)
         system = SYSTEM + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
-        content = f"Language: {profile.language}\nTranscript of the clip:\n{_said(transcript, start, end)}"
+        said = _said(transcript, start, end)
+        content = f"Language: {profile.language}\nTranscript of the clip:\n{said}"
         try:
             answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content,
                                schema=SCHEMA, max_tokens=300)
             head, title = str(answer.get("headline") or "").strip(), str(answer.get("title") or "").strip()
-            if head and not _same(head, moment["title"]) and not _same(title, moment["title"]):
-                return head, title or head
             reason = "Haiku gav förebildens titel eller ingen rubrik"
+            if head and not _same(head, moment["title"]) and not _same(title, moment["title"]):
+                problems = headline_problems(head, said, ())
+                if not problems:
+                    return head, title or head
+                if title and not headline_problems(title, said, ()):  # titeln blir texten i bilden
+                    print(f"  {moment['time']}: ingen rubrik, {'; '.join(problems)}.")
+                    return "", title
+                reason = f"rubriken har fel ({'; '.join(problems)}) och Haikus titel saknas eller har fel"
         except BudgetExceeded as error:
             reason = f"budgeten är slut ({error})"
         except Exception as error:  # nätverk, nyckel: klippet görs ändå
@@ -220,6 +278,7 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
     clip_dir.mkdir(parents=True, exist_ok=True)
     save_picks(picks, clip_dir / "picks.json")  # före klippningen: ett klipp som hann klippas före ett fel har sina val
     (cut or _default_cut(vod_id, profile, settings))(picks, clip_dir)
+    _save_keep(clip_dir, [m["keep"] for m, _, _ in todo])
     results = (finish or _default_finish(vod_id, profile, settings, log, brain, game))(subdir)
     for result in results:
         if "skipped" in result:

@@ -179,8 +179,8 @@ def _mark(c: CandidateMoment, line: dict) -> None:
     if SOURCE not in c.sources:
         c.sources.append(SOURCE)
     c.reasons.append(
-        f'Hint (Haiku): possible funny line at {line["t"]:.0f}s: "{line["quote"]}". The viewers\' signals may '
-        "point at a different moment; clip that moment if it is stronger."
+        f'Hint (Haiku): possible funny line at {line["t"]:.0f}s ({round(line["t"] - c.t_center):+d}s from the '
+        "center). The viewers' signals may point at a different moment; clip that moment if it is stronger."
     )
 
 
@@ -197,7 +197,7 @@ def merge(
 
     Så sätts poängen: signalernas topp `max_n - slots` efter spridningen (samma _spread_candidates) är skyddad,
     och golvet är den lägsta poängen bland dem. En replik som redan finns i Claudes fönster för en skyddad
-    kandidat (`pre_s` före, 30 s efter mitten, som Claude får det) lägger bara citatet på den kandidaten. Annars
+    kandidat (`pre_s` före, 30 s efter mitten, som Claude får det) lägger bara ledtråden på den kandidaten. Annars
     lyfts närmaste kandidat inom `gap_s` från repliken (eller en ny läggs till) och poängen blir minst golvet.
     Har den lyftas fönster redan repliken och ligger dess mitt minst `gap_s` från alla tagna, behåller den sin
     mitt: chatten och replikerna kommer efter händelsen, och fönstret före mitten har situationen. Annars flyttas

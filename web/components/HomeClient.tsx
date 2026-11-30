@@ -9,19 +9,22 @@ import { LiveChannelCard } from "@/components/LiveChannelCard";
 import { EntryCard, isActive } from "@/components/ProjectCard";
 import { ScoutMiniCard } from "@/components/ScoutCard";
 import { api } from "@/lib/api";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { DEMO, DEMO_OFF } from "@/lib/demo";
 import { handOverFiles } from "@/lib/handoff";
 import { projectEntries } from "@/lib/projects";
 import { stepCount } from "@/lib/steps";
 import { finishCost } from "@/lib/transcription";
-import { parseTwitchLink } from "@/lib/twitchLink";
+import { parseLinkInput } from "@/lib/linkInput";
 import { clock, cn, duration, parseClock, serverTime } from "@/lib/utils";
-import type { CampaignProfile, CampaignProject, CampaignRunInfo, CampaignSummary, ScoutCampaign, StreamInfo, VodInfo } from "@/lib/types";
+import type { CampaignProfile, CampaignProject, CampaignRunInfo, CampaignSummary, LinkInfo, ScoutCampaign, StreamInfo, VodInfo } from "@/lib/types";
 
 const FOCUS_MAX = 300;
 const RUNS_POLL_MS = 5000;
 const SHOWN_PROJECTS = 6;
 const VIDEO_TYPES = [".mp4", ".mov", ".m4v", ".webm", ".mkv"];
+/** Vänta så länge efter sista tangenten innan länken skickas till servern. */
+const LINK_WAIT_MS = 400;
 const gb = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 /** Ett hinder före start. Med en länk till stället där det rättas, när det finns ett. */
@@ -251,6 +254,10 @@ export function HomeClient() {
   const [vod, setVod] = useState<VodInfo | null>(null);
   const [vodError, setVodError] = useState<string | null>(null);
   const [vodLoading, setVodLoading] = useState(false);
+  // En videolänk som inte är en Twitch-VOD.
+  const [linkVideo, setLinkVideo] = useState<LinkInfo | null>(null);
+  const [linkError, setLinkError] = useState<string | null>(null);
+  const [linkLoading, setLinkLoading] = useState(false);
   const [profiles, setProfiles] = useState<CampaignProfile[]>([]);
   const [summary, setSummary] = useState<CampaignSummary | null>(null);
   const [runs, setRuns] = useState<CampaignRunInfo[] | null>(null);
@@ -280,7 +287,7 @@ export function HomeClient() {
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
-  const parsed = parseTwitchLink(link);
+  const parsed = parseLinkInput(link);
   const candidate = parsed.vodId;
   // Samma gräns som servern: 6–15 siffror.
   const vodId = candidate && /^\d{6,15}$/.test(candidate) ? candidate : null;
@@ -369,19 +376,58 @@ export function HomeClient() {
     };
   }, [vodId, linkStart]);
 
+  // Hämta videon för en länk som inte är en Twitch-VOD, när Robin har slutat skriva.
+  const linkUrl = parsed.url;
+  useEffect(() => {
+    setLinkVideo(null);
+    setLinkError(null);
+    if (!linkUrl) {
+      setLinkLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setLinkLoading(true);
+    setStartError(null);
+    const timer = setTimeout(() => {
+      api.campaign
+        .link(linkUrl)
+        .then((info) => {
+          if (cancelled) return;
+          setLinkVideo(info);
+          setGame("");
+          setStart("");
+          setEnd("");
+        })
+        .catch((err) => !cancelled && setLinkError(err instanceof Error ? err.message : "Could not load the video"))
+        .finally(() => !cancelled && setLinkLoading(false));
+    }, LINK_WAIT_MS);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [linkUrl]);
+
+  // Twitch-VOD:en eller videon från länken. Ordet i texterna följer med.
+  const video: VodInfo | LinkInfo | null = vod ?? linkVideo;
+  const what = linkVideo ? "video" : "VOD";
+  const thing = linkVideo ? "video" : "stream";
+  // En videolänk kan startas utan kampanj.
+  const allowsNone = !!linkVideo?.campaigns.includes(NO_CAMPAIGN);
+
   const matching = useMemo(
-    () => profiles.filter((p) => vod?.campaigns.includes(p.name)),
-    [profiles, vod]
+    () => profiles.filter((p) => video?.campaigns.includes(p.name)),
+    [profiles, video]
   );
 
-  // Förval: den enda kampanjen som passar kanalen.
+  // Förval: den enda kampanjen som passar kanalen. En videolänk utan kampanj som passar får Ingen kampanj.
   useEffect(() => {
-    setProfileName(matching.length === 1 ? matching[0].name : "");
-  }, [matching]);
+    setProfileName(matching.length === 1 ? matching[0].name : matching.length === 0 && allowsNone ? NO_CAMPAIGN : "");
+  }, [matching, allowsNone]);
 
   const profile = matching.find((p) => p.name === profileName) ?? null;
+  const noCampaign = allowsNone && profileName === NO_CAMPAIGN;
   // Snabbläget: signalerna väljer, utan Claude. Då finns inget Leta efter och ingen Claude-kostnad.
-  const fast = !!profile && !!vod?.fast_campaigns?.includes(profile.name);
+  const fast = !!profileName && !!video?.fast_campaigns?.includes(profileName);
 
   useEffect(() => {
     setMinS(profile?.clip_min_s != null ? String(profile.clip_min_s) : "");
@@ -397,30 +443,30 @@ export function HomeClient() {
   const min = Number(minS);
   const max = Number(maxS);
   const blockers: Blocker[] = [];
-  if (vod) {
+  if (video) {
     // Serverns hinder (live-stream, SSD:n saknas). Äldre servrar skickar bara live.
-    blockers.push(...(vod.problems ?? (vod.live ? ["The stream is live. Wait until it ends."] : [])).map((text) => ({ text })));
+    blockers.push(...(video.problems ?? (video.live ? ["The stream is live. Wait until it ends."] : [])).map((text) => ({ text })));
     if (running) {
       blockers.push({
         text:
-          running.vod_id === vod.vod_id
-            ? "The stream is already getting clips. Wait until it is done."
+          running.vod_id === video.vod_id
+            ? `The ${thing} is already getting clips. Wait until it is done.`
             : `Another project is getting clips right now: ${running.title || running.vod_id}. The app does one at a time.`,
         href: `/runs/${running.run_id}`,
         linkText: "Open the project",
       });
     }
-    if (matching.length === 0) {
-      blockers.push({ text: `No campaign fits the channel ${vod.channel_name}. Create a campaign for the channel first.` });
-    } else if (!profile) {
+    if (matching.length === 0 && !allowsNone) {
+      blockers.push({ text: `No campaign fits the channel ${video.channel_name}. Create a campaign for the channel first.` });
+    } else if (!profile && !noCampaign) {
       blockers.push({ text: "Choose a campaign." });
-    } else if (!profile.ready) {
+    } else if (profile && !profile.ready) {
       blockers.push({ text: `The campaign ${profile.streamer || profile.name} is not ready. Fix what is listed below.` });
     }
-    if (!vod.estimate.fits) {
+    if (!video.estimate.fits) {
       blockers.push({
-        text: `Not enough disk. The VOD needs ${gb.format(vod.estimate.download_gb)} GB, but only ${gb.format(
-          vod.estimate.disk_free_gb
+        text: `Not enough disk. The ${what} needs ${gb.format(video.estimate.download_gb)} GB, but only ${gb.format(
+          video.estimate.disk_free_gb
         )} GB is free. Free up space and try again.`,
       });
     }
@@ -431,25 +477,27 @@ export function HomeClient() {
     }
     if (startS === null || endS === null) {
       blockers.push({ text: "Enter start and end as h:mm:ss, for example 1:05:00." });
-    } else if (endS > 0 && (endS <= startS || endS > vod.duration_s)) {
-      blockers.push({ text: `The end must be after the start and within the VOD's length (${clock(vod.duration_s)}).` });
-    } else if (startS >= vod.duration_s) {
-      blockers.push({ text: `The start must be within the VOD's length (${clock(vod.duration_s)}).` });
+    } else if (endS > 0 && (endS <= startS || endS > video.duration_s)) {
+      blockers.push({ text: `The end must be after the start and within the ${what}'s length (${clock(video.duration_s)}).` });
+    } else if (startS >= video.duration_s) {
+      blockers.push({ text: `The start must be within the ${what}'s length (${clock(video.duration_s)}).` });
     }
     if (!fast && focus.length > FOCUS_MAX) blockers.push({ text: `Look for can be at most ${FOCUS_MAX} characters.` });
   }
-  const canStart = !!vod && !!profile && blockers.length === 0 && !starting;
+  const canStart = !!video && (!!profile || noCampaign) && blockers.length === 0 && !starting;
   // Samma stream och kampanj är samma projekt. En ny körning hamnar i det projektet.
-  const existing = vod && profile ? runs?.find((r) => r.vod_id === vod.vod_id && r.profile === profile.name) : undefined;
+  const existing =
+    video && (profile || noCampaign) ? runs?.find((r) => r.vod_id === video.vod_id && r.profile === profileName) : undefined;
 
   async function handleStart() {
-    if (!vod || !profile || !canStart) return;
+    if (!video || !canStart) return;
     setStarting(true);
     setStartError(null);
     try {
       const run = await api.campaign.runs.create({
-        profile: profile.name,
-        vod_id: vod.vod_id,
+        profile: profile?.name ?? NO_CAMPAIGN,
+        // En videolänk skickar länken, en Twitch-VOD sitt id.
+        ...(linkVideo ? { url: linkVideo.url } : { vod_id: video.vod_id }),
         game: game.trim() || undefined,
         start_s: startS ?? 0,
         end_s: endS ?? 0,
@@ -507,7 +555,7 @@ export function HomeClient() {
     <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">
       <section className="mx-auto max-w-[720px] pt-7 pb-2 text-center">
         <h1 className="text-4xl font-bold tracking-tight">Make clips</h1>
-        <p className="mt-1.5 text-muted-foreground">Paste a Twitch link, or drag in your own video. The app does the rest.</p>
+        <p className="mt-1.5 text-muted-foreground">Paste a video link (Twitch, YouTube and more), or drag in your own video. The app does the rest.</p>
 
         <form
           className="mt-6"
@@ -536,14 +584,15 @@ export function HomeClient() {
           >
             <Link2 className="size-5 shrink-0 text-muted-foreground" aria-hidden />
             <input
-              aria-label="Twitch link or VOD ID"
+              aria-label="Video link or Twitch VOD ID"
               value={link}
               onChange={(e) => setLink(e.target.value)}
-              placeholder={dragging ? "Drop the video here" : "https://www.twitch.tv/videos/…"}
+              placeholder={dragging ? "Drop the video here" : "https://… video link or Twitch VOD"}
               className="min-w-0 flex-1 basis-40 bg-transparent text-base outline-none placeholder:text-muted-foreground"
               autoFocus
             />
             {vodLoading && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Loading the VOD" />}
+            {linkLoading && <Loader2 className="size-4 animate-spin text-muted-foreground" aria-label="Loading the video" />}
             {link ? (
               <button
                 type="button"
@@ -582,9 +631,10 @@ export function HomeClient() {
               {fileError}
             </p>
           )}
-          {link.trim() && !candidate && (
+          {link.trim() && !candidate && !linkUrl && (
             <p className="mt-2 text-left text-sm text-warn">
-              That does not look like a Twitch VOD. Paste a link like https://www.twitch.tv/videos/2925991945.
+              That does not look like a video link or a Twitch VOD. Paste a link that starts with https://, like
+              https://www.youtube.com/watch?v=… or https://www.twitch.tv/videos/2925991945.
             </p>
           )}
           {candidate && !vodId && (
@@ -597,37 +647,45 @@ export function HomeClient() {
               {vodError}
             </p>
           )}
+          {linkError && (
+            <p role="alert" className="mt-2 text-left text-sm text-bad">
+              {linkError}
+            </p>
+          )}
 
-          {vod && (
+          {video && (
             <div className="mt-3 flex gap-4 rounded-xl border border-line bg-panel p-3 text-left">
-              {vod.thumbnail_url ? (
-                // eslint-disable-next-line @next/next/no-img-element -- Twitch-bild.
-                <img src={vod.thumbnail_url} alt="" className="aspect-video w-28 shrink-0 rounded-lg object-cover sm:w-40" />
+              {video.thumbnail_url ? (
+                // eslint-disable-next-line @next/next/no-img-element -- Twitch-bild eller videons bild.
+                <img src={video.thumbnail_url} alt="" className="aspect-video w-28 shrink-0 rounded-lg object-cover sm:w-40" />
               ) : (
                 <div className="aspect-video w-28 shrink-0 rounded-lg bg-[#1f1f26] sm:w-40" />
               )}
               <div className="min-w-0 space-y-1">
-                <p className="line-clamp-2 font-semibold leading-snug break-words">{vod.title}</p>
+                <p className="line-clamp-2 font-semibold leading-snug break-words">{video.title}</p>
                 <p className="text-[13px] text-muted-foreground">
-                  {vod.channel_name}, {vod.game ?? "unknown game"}, {duration(vod.duration_s)}
+                  {vod
+                    ? `${vod.channel_name}, ${vod.game ?? "unknown game"}`
+                    : linkVideo?.channel_name || linkVideo?.site}
+                  , {duration(video.duration_s)}
                 </p>
                 <p className="text-[13px] text-muted-foreground">
-                  About {vod.estimate.minutes} min
-                  {finishCost(vod.estimate.cost_usd, vod.estimate.cost, fast)}
+                  About {video.estimate.minutes} min
+                  {finishCost(video.estimate.cost_usd, video.estimate.cost, fast)}
                   .{" "}
-                  {vod.downloaded
-                    ? "The VOD is already on disk."
-                    : `Downloads ${gb.format(vod.estimate.download_gb)} GB, ${gb.format(vod.estimate.disk_free_gb)} GB free.`}
+                  {video.downloaded
+                    ? `The ${what} is already on disk.`
+                    : `Downloads ${gb.format(video.estimate.download_gb)} GB, ${gb.format(video.estimate.disk_free_gb)} GB free.`}
                 </p>
               </div>
             </div>
           )}
 
-          {vod && (
+          {video && (
             <>
               <div className="mt-3.5 flex flex-wrap justify-center gap-2">
-                <Chip label="Campaign:" warn={matching.length === 0}>
-                  {matching.length === 0 ? (
+                <Chip label="Campaign:" warn={matching.length === 0 && !allowsNone}>
+                  {matching.length === 0 && !allowsNone ? (
                     <span className="px-1.5 font-medium text-warn">none fits</span>
                   ) : (
                     <select
@@ -635,7 +693,7 @@ export function HomeClient() {
                       onChange={(e) => setProfileName(e.target.value)}
                       className={cn(chipField, "cursor-pointer [&>option]:bg-panel")}
                     >
-                      {matching.length > 1 && (
+                      {matching.length + (allowsNone ? 1 : 0) > 1 && (
                         <option value="" disabled>
                           Choose…
                         </option>
@@ -645,6 +703,9 @@ export function HomeClient() {
                           {p.streamer}
                         </option>
                       ))}
+                      {allowsNone && (
+                        <option value={NO_CAMPAIGN}>No campaign (clips cannot be posted until you choose a campaign)</option>
+                      )}
                     </select>
                   )}
                 </Chip>
@@ -676,9 +737,9 @@ export function HomeClient() {
                     <span className="pr-1.5">s</span>
                   </Chip>
                 )}
-                <Chip label="Part of the VOD:">
+                <Chip label={`Part of the ${what}:`}>
                   <input
-                    aria-label="Start in the VOD (h:mm:ss)"
+                    aria-label={`Start in the ${what} (h:mm:ss)`}
                     value={start}
                     onChange={(e) => setStart(e.target.value)}
                     placeholder="0:00:00"
@@ -686,10 +747,10 @@ export function HomeClient() {
                   />
                   –
                   <input
-                    aria-label="End in the VOD (h:mm:ss)"
+                    aria-label={`End in the ${what} (h:mm:ss)`}
                     value={end}
                     onChange={(e) => setEnd(e.target.value)}
-                    placeholder={clock(vod.duration_s)}
+                    placeholder={clock(video.duration_s)}
                     className={cn(chipField, "w-[4.5rem] tabular-nums placeholder:text-muted-foreground")}
                   />
                 </Chip>
@@ -729,7 +790,7 @@ export function HomeClient() {
           </button>
 
           {/* Hindren står direkt under knappen, så att Robin ser varför den är grå. */}
-          {vod && (blockers.length > 0 || (profile?.problems.length ?? 0) > 0) && (
+          {video && (blockers.length > 0 || (profile?.problems.length ?? 0) > 0) && (
             <ul className="mt-3 space-y-1.5 text-left text-sm" aria-label="This blocks the start">
               {blockers.map((b) => (
                 <li key={b.text} className="flex gap-2 rounded-lg border border-[#4d1d1d] bg-[#1c0f10] px-3 py-2 text-[#fca5a5]">
@@ -782,7 +843,7 @@ export function HomeClient() {
 
           {existing && (
             <p className="mt-2 text-left text-sm text-muted-foreground">
-              The stream already has a project.{" "}
+              The {thing} already has a project.{" "}
               <Link href={`/runs/${existing.run_id}`} className="font-medium text-foreground underline underline-offset-4">
                 Open the project
               </Link>
@@ -931,7 +992,7 @@ export function HomeClient() {
       {runs === null && !loadError && <p className="text-sm text-muted-foreground">Loading the projects…</p>}
       {runs?.length === 0 && projects.length === 0 && (
         <p className="rounded-2xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted-foreground">
-          No projects yet. Paste a Twitch link or drag in your own video above to make the first one.
+          No projects yet. Paste a video link or drag in your own video above to make the first one.
         </p>
       )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">

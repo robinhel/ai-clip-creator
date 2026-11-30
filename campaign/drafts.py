@@ -20,6 +20,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import uuid
@@ -235,16 +236,18 @@ def frame(path: Path, plan: Plan, t: float) -> bytes:
     campaign = plan.campaign
     overlay = _overlay_used(campaign, plan.settings.root, plan.overlay)
     font = plan.font_file or find_font(campaign.text_font_file)
-    graph = build_filter(campaign, overlay is not None, False, font, plan.hook, sticker=plan.sticker,
-                         look=plan.look, speed=plan.choices.speed, hook_font=plan.font_file)
-    head = f"[0:v]{FRAMINGS[plan.choices.framing]},setpts=PTS-STARTPTS+{r:.6f}/TB[framed]"
-    graph = head + ";" + graph.replace("[0:v]setsar=1", "[framed]setsar=1", 1)
     inputs = [*(["-i", str(overlay)] if overlay else []), *(["-i", str(plan.sticker["path"])] if plan.sticker else [])]
     seek = max(plan.start + r - 0.001, 0.0)  # strax före, så att avrundning inte ger nästa bildruta
-    result = subprocess.run(
-        [need("ffmpeg"), "-v", "error", "-ss", f"{seek:.6f}", "-i", str(source(path, data)), *inputs, "-filter_complex", graph,
-         "-map", "[vout]", "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "-pix_fmt", "yuvj420p",
-         "-q:v", "2", "-"], capture_output=True)
+    with tempfile.TemporaryDirectory(prefix="hook-") as hook_dir:  # rubrikens rader med emoji som PNG, som i klippet
+        graph = build_filter(campaign, overlay is not None, False, font, plan.hook, sticker=plan.sticker,
+                             look=plan.look, speed=plan.choices.speed, hook_font=plan.font_file,
+                             hook_dir=Path(hook_dir))
+        head = f"[0:v]{FRAMINGS[plan.choices.framing]},setpts=PTS-STARTPTS+{r:.6f}/TB[framed]"
+        graph = head + ";" + graph.replace("[0:v]setsar=1", "[framed]setsar=1", 1)
+        result = subprocess.run(
+            [need("ffmpeg"), "-v", "error", "-ss", f"{seek:.6f}", "-i", str(source(path, data)), *inputs,
+             "-filter_complex", graph, "-map", "[vout]", "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg",
+             "-pix_fmt", "yuvj420p", "-q:v", "2", "-"], capture_output=True)
     if result.returncode != 0 or not result.stdout:
         raise RuntimeError(f"ffmpeg misslyckades:\n{result.stderr.decode(errors='replace')[-1500:]}")
     return result.stdout

@@ -9,14 +9,18 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 
 from clipsmith.rendering.clipper import ZOOM_TOP
+from PIL import Image, ImageDraw, ImageFont, features
 
 from .audio import replace_audio
 from .media import find_font, need, probe, run
 from .profile import Profile
+from .rubrik import EMOJI, MAX_EMOJI
 
 WIDTH, HEIGHT = 1080, 1920
 HOOK_FONT_SIZE = 64
@@ -26,12 +30,19 @@ HOOK_GAP = 24  # zoom: luft mellan hookens sista rad och bilden
 HOOK_LINE = 1.25  # hookens radavstånd som del av storleken
 HOOK_LINE_H = int(HOOK_FONT_SIZE * HOOK_LINE)  # en rad hook, med luft
 HOOK_PAD = 24  # det svarta fältets luft ovanför första raden; under sista raden är luften raden ut
-HOOK_SECONDS = 3  # stacked: så länge rubriken syns
+HOOK_SECONDS = 3  # formatmallarna: så länge en rubrik som kampanjen kräver syns (formatrender, formatmall.APP_HOOK)
 TEXT_LINE = 1.6  # kampanjens vita text: höjden den tar, som del av storleken
 FONTS = Path(__file__).parent / "fonts"
 HOOK_FONTS = {"sans": FONTS / "Montserrat-ExtraBold.ttf", "serif": FONTS / "DMSerifDisplay-Regular.ttf"}
-# Emoji, pilar, symboler, dingbats (✨ ❤), ZWJ, keycap och U+FE0F: fonterna saknar dem och ritar tomma rutor
+# Emoji, pilar, symboler, dingbats (✨ ❤), ZWJ, keycap och U+FE0F: fonterna saknar dem och ritar tomma rutor.
+# Emoji (rubrik.EMOJI) som Noto Color Emoji har ritas i stället som en bild (_emoji_png).
 NO_GLYPH = re.compile("[\U00010000-\U0010ffff\u2190-\u2bff\u200d\u20e3\ufe0f]")
+EMOJI_FONT = FONTS / "NotoColorEmoji.ttf"
+EMOJI_SIZE = 109  # Noto Color Emoji är en bitmapfont med bara den här storleken; bilden skalas ner till raden
+# En emojis bredd i raden: Notos advance vid storlek 109 är 135,71875 px för varje emoji
+# (ImageFont.truetype(EMOJI_FONT, 109).getlength("😭")), skalad till HOOK_FONT_SIZE.
+EMOJI_PX = 135.71875 * HOOK_FONT_SIZE / EMOJI_SIZE
+EMOJI_SPLIT = re.compile(f"({EMOJI.pattern})")  # re.split med emojin kvar, varannan del
 
 
 def _load_widths() -> dict[str, tuple[dict[str, float], float]]:
@@ -70,10 +81,31 @@ def _hook_esc(value: str) -> str:
     return value
 
 
+@cache
+def _emoji_font() -> ImageFont.FreeTypeFont:
+    return ImageFont.truetype(str(EMOJI_FONT), EMOJI_SIZE)
+
+
+def _noto_has(emoji: str) -> bool:
+    """Noto Color Emoji har en bild för emojin (annars ritar den en tom ruta)."""
+    _left, top, _right, bottom = _emoji_font().getbbox(emoji)
+    return bottom > top
+
+
 def hook_clean(title: str) -> str:
     """Rubriken som den bränns in: styrtecken blir blanksteg (NUL stoppar ffmpeg-anropet), tecken utan glyf i
-    fonterna tas bort och blanksteg som blir kvar slås ihop."""
-    return " ".join(NO_GLYPH.sub("", re.sub(r"[\x00-\x1f]", " ", title)).split())
+    fonterna tas bort och blanksteg som blir kvar slås ihop. De första MAX_EMOJI emojin som Noto Color Emoji har
+    blir kvar (en emoji med FE0F, hudton eller ZWJ räknas som en, rubrik.EMOJI). Bara emoji ger ""."""
+    parts = EMOJI_SPLIT.split(re.sub(r"[\x00-\x1f]", " ", title))
+    parts[::2] = [NO_GLYPH.sub("", part) for part in parts[::2]]
+    if not "".join(parts[::2]).strip():
+        return ""
+    kept = 0
+    for i in range(1, len(parts), 2):
+        keep = kept < MAX_EMOJI and _noto_has(parts[i])
+        kept += keep
+        parts[i] = parts[i] if keep else ""
+    return " ".join("".join(parts).split())
 
 
 def _text_on_top(profile: Profile, has_overlay: bool) -> bool:
@@ -102,6 +134,11 @@ def _line_px(line: str, fonts: list[str]) -> float:
     """Radens bredd enligt tabellen: det bredaste värdet per tecken i fonterna. Ett okänt tecken räknas som
     fontens bredaste."""
     return sum(max(HOOK_WIDTHS[font][0].get(char, HOOK_WIDTHS[font][1]) for font in fonts) for char in line)
+
+
+def _hook_px(line: str, fonts: list[str]) -> float:
+    """Hookens radbredd: varje emoji EMOJI_PX, resten med _line_px."""
+    return len(EMOJI.findall(line)) * EMOJI_PX + _line_px(EMOJI.sub("", line), fonts)
 
 
 def _split_word(word: str, fits: Callable[[str], bool]) -> list[str]:
@@ -138,12 +175,12 @@ def _wrap(text: str, fits: Callable[[str], bool], max_lines: int) -> list[str]:
 def _hook_wrap(profile: Profile, title: str, own_font: bool, max_lines: int) -> list[str]:
     """Titelns rader, högst HOOK_LINE_PX breda och högst max_lines, också när kampanjen inte visar hooken. Stilen
     serif skrivs och mäts i versaler. Med en egen font (own_font) mäts raden med det bredaste värdet ur båda
-    stilarnas tabeller. Emoji tas bort."""
+    stilarnas tabeller. Emoji mäts med Notos bredd (_hook_px)."""
     title = hook_clean(title)
     if profile.hook_style == "serif":
         title = title.upper()
     fonts = list(HOOK_WIDTHS) if own_font else [_style_font(profile).name]
-    return _wrap(title, lambda line: _line_px(line, fonts) <= HOOK_LINE_PX, max_lines)
+    return _wrap(title, lambda line: _hook_px(line, fonts) <= HOOK_LINE_PX, max_lines)
 
 
 def _hook_lines(
@@ -195,12 +232,51 @@ def hook_fits(
     return len(_hook_wrap(profile, title, font_file is not None, most + 1)) <= most
 
 
+def _emoji_png(line: str, font: str, border: bool, path: Path) -> int:
+    """Raden med emoji som en genomskinlig PNG (path): texten vit i fonten och storleken drawtext har, med samma
+    svarta kant om border, och emojin i färg. Bilden har lika mycket luft på båda sidor om radens bredd, så att
+    overlay x=(W-w)/2 centrerar raden som drawtexts x=(w-text_w)/2. Returnerar bildens överkant mätt från drawtexts
+    y, som är textens översta pixel. Utan raqm ritar Pillow en ZWJ-sammansättning som flera bilder, så då ritas
+    bara första tecknet."""
+    text_font = ImageFont.truetype(font, HOOK_FONT_SIZE)
+    scale = HOOK_FONT_SIZE / EMOJI_SIZE
+    ascent, descent = _emoji_font().getmetrics()
+    parts = EMOJI_SPLIT.split(line)
+    width = sum(text_font.getlength(part) for part in parts[::2]) + len(parts[1::2]) * EMOJI_PX
+    size = (int(width) + 2 * HOOK_FONT_SIZE, 4 * HOOK_FONT_SIZE)
+    base = 2 * HOOK_FONT_SIZE  # baslinjen
+    image = Image.new("RGBA", size)
+    draw = ImageDraw.Draw(image)
+    top = None
+    x = float(HOOK_FONT_SIZE)
+    for i, part in enumerate(parts):
+        if i % 2 == 0:  # kanten (stroke 5, alpha 230) motsvarar borderw=5:bordercolor=black@0.9 i stacked
+            draw.text((x, base), part, (255, 255, 255, 255), text_font, "ls", stroke_width=5 if border else 0,
+                      stroke_fill=(0, 0, 0, 230))
+            if part.strip():
+                part_top = draw.textbbox((x, base), part, text_font, "ls")[1]
+                top = part_top if top is None else min(top, part_top)
+            x += text_font.getlength(part)
+            continue
+        one = Image.new("RGBA", (round(EMOJI_PX / scale), ascent + descent))
+        glyph = part if features.check("raqm") else part[0]
+        ImageDraw.Draw(one).text((0, ascent), glyph, font=_emoji_font(), anchor="ls", embedded_color=True)
+        one = one.resize((round(one.width * scale), round(one.height * scale)), Image.Resampling.LANCZOS)
+        image.alpha_composite(one, (round(x), base - round(ascent * scale)))
+        x += EMOJI_PX
+    image.save(path)
+    if top is None:  # raden bara emoji
+        top = draw.textbbox((0, base), "H", text_font, "ls")[1]
+    return -top
+
+
 def _hook(
-    profile: Profile, title: str, font: str | None, last: str, text_on_top: bool, frame: str = ""
+    profile: Profile, title: str, font: str | None, last: str, text_on_top: bool, frame: str = "",
+    hook_dir: Path | None = None,
 ) -> list[str]:
     """Titeln vit och centrerad under övre säkra zonen hela klippet, på upp till tre rader (_hook_top). Utom i
     zoom, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
-    kamera överst, så där får texten en svart kant i stället för fält och syns bara de första HOOK_SECONDS.
+    kamera överst, så där får texten en svart kant i stället för fält.
     font: stilens font om None."""
     lines = _hook_lines(profile, title, text_on_top, frame, font is not None)
     top = _hook_top(profile, text_on_top, len(lines), frame)
@@ -208,17 +284,28 @@ def _hook(
     parts = []
     color = "fontcolor=white"
     if frame == "stacked":
-        color += f":borderw=5:bordercolor=black@0.9:enable='lt(t,{HOOK_SECONDS})'"
+        color += ":borderw=5:bordercolor=black@0.9"
     elif frame != "zoom":
         height = HOOK_PAD + len(lines) * HOOK_LINE_H
         parts.append(f"[{last}]drawbox=x=0:y={top - HOOK_PAD}:w=iw:h={height}:color=black:t=fill[hookbar]")
         last = "hookbar"
     for i, line in enumerate(lines):
         out = "withhook" if i == len(lines) - 1 else f"hook{i}"
-        parts.append(
-            f"[{last}]drawtext=fontfile='{_esc(font)}':expansion=none:text={_hook_esc(line)}:"
-            f"x=(w-text_w)/2:y={top + i * HOOK_LINE_H}:fontsize={HOOK_FONT_SIZE}:{color}[{out}]"
-        )
+        y = top + i * HOOK_LINE_H
+        if EMOJI.search(line):  # en rad med emoji: en PNG i hook_dir, med movie och overlay
+            if hook_dir is None:
+                raise ValueError(f"The hook line {line!r} has emoji and needs hook_dir for its PNG.")
+            png = hook_dir / f"hook{i}.png"
+            y += _emoji_png(line, font, frame == "stacked", png)
+            # Ingen enable: rubriken syns hela klippet.
+            # yuv444: i yuv420 avrundar overlay läget till jämna pixlar, och raden hamnade 1 px fel.
+            parts += [f"movie=filename='{_esc(str(png))}'[hookpng{i}]",
+                      f"[{last}][hookpng{i}]overlay=x=(W-w)/2:y={y}:format=yuv444[{out}]"]
+        else:
+            parts.append(
+                f"[{last}]drawtext=fontfile='{_esc(font)}':expansion=none:text={_hook_esc(line)}:"
+                f"x=(w-text_w)/2:y={y}:fontsize={HOOK_FONT_SIZE}:{color}[{out}]"
+            )
         last = out
     return parts
 
@@ -266,6 +353,7 @@ def build_filter(
     profile: Profile, has_overlay: bool, has_audio: bool, font: str | None, title: str = "",
     subtitles: Path | None = None, pieces: list[tuple[float, float]] | None = None, cold_open: bool = False,
     sticker: dict | None = None, look: str = "", speed: float = 1.0, frame: str = "", hook_font: str | None = None,
+    hook_dir: Path | None = None,
 ) -> str:
     """Filtergrafen. Ingång 0 är klippet, sedan hooken (cold_open), overlay-bilden och klistermärket om de finns.
     Med bitar (tidskartan) sätts de ihop först. Undertexten bränns in sedan, så att overlayen ligger ovanpå den.
@@ -273,7 +361,8 @@ def build_filter(
     look: filter (",hflip,eq=...") på bilden före undertexten, så att texten inte speglas. speed: hela klippet
     snabbare sist, så att undertexten och hooken följer med. frame: råklippets bildläge (ordfilens reframe.mode),
     som bestämmer var hooken står. hook_font: en egen font till hooken; None ger stilens (profile.hook_style).
-    font är kampanjens vita text."""
+    font är kampanjens vita text. hook_dir: mappen där hookens rader med emoji sparas som PNG (_hook). En
+    rubrik utan emoji behöver ingen mapp och skriver inga filer; en rubrik med emoji utan mapp ger ValueError."""
     burn = f",subtitles=filename='{_esc(str(subtitles))}'" if subtitles else ""
     parts = _pieces(pieces, has_audio, cold_open) if pieces else []
     ov = 2 if pieces and cold_open else 1
@@ -294,7 +383,7 @@ def build_filter(
         parts.append(text_part(profile, font, last))
         last = "withtext"
     if _hook_lines(profile, title):
-        parts += _hook(profile, title, hook_font, last, _text_on_top(profile, has_overlay), frame)
+        parts += _hook(profile, title, hook_font, last, _text_on_top(profile, has_overlay), frame, hook_dir)
         last = "withhook"
     fast = (f",setpts=PTS/{speed:g}", f",atempo={speed:g}") if speed != 1.0 else ("", "")
     parts.append(f"[{last}]format=yuv420p{fast[0]}[vout]")
@@ -339,16 +428,18 @@ def finish_clip(
         cmd += ["-i", str(overlay)]
     if sticker:
         cmd += ["-i", str(sticker["path"])]
-    cmd += [
-        "-filter_complex",
-        build_filter(profile, has_overlay, info["has_audio"], font, title, subtitles,
-                     plan["pieces"] if plan else None, cold_open, sticker, look, speed, frame, font_file),
-        "-map",
-        "[vout]",
-    ]
-    cmd += _output_args(info["has_audio"], encoder, speed)
-    cmd += ["-movflags", "+faststart", str(out)]
-    run(cmd)
+    with tempfile.TemporaryDirectory(prefix="hook-") as hook_dir:  # PNG-raderna med emoji, bara under renderingen
+        cmd += [
+            "-filter_complex",
+            build_filter(profile, has_overlay, info["has_audio"], font, title, subtitles,
+                         plan["pieces"] if plan else None, cold_open, sticker, look, speed, frame, font_file,
+                         hook_dir=Path(hook_dir)),
+            "-map",
+            "[vout]",
+        ]
+        cmd += _output_args(info["has_audio"], encoder, speed)
+        cmd += ["-movflags", "+faststart", str(out)]
+        run(cmd)
     sound = replace_audio(out, profile, audio)  # en egen video: Tyst eller Musik byter ljudet
     return {
         "source": str(src),
