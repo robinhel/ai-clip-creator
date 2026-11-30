@@ -31,15 +31,19 @@ INFO = {
     "duration": 5400.4,
     "thumbnail": "https://i.ytimg.com/abc.jpg",
     "is_live": False,
+    "url": "https://rr1.googlevideo.com/videoplayback?id=abc",  # det valda formatet, efter läsningen
 }
 
 
 class FakeYdl:
-    """Låtsas-yt-dlp. `info` är svaret från extract_info; `download` skriver filen i outtmpl:s mapp."""
+    """Låtsas-yt-dlp. `info` är svaret från extract_info; en hämtning (extract_info med download eller
+    process_ie_result) skriver filen i outtmpl:s mapp och läggs i `fetched`."""
 
     info: dict | Exception = INFO
     calls: list = []
+    fetched: list = []
     write = b"video"
+    progress = {"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100}
 
     def __init__(self, options: dict) -> None:
         self.options = options
@@ -55,14 +59,19 @@ class FakeYdl:
         if isinstance(FakeYdl.info, Exception):
             raise FakeYdl.info
         if download:
-            target = Path(self.options["outtmpl"].replace("%(ext)s", "mp4"))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            (target.parent / "x.part").write_bytes(b"half")
-            for hook in self.options.get("progress_hooks", []):
-                hook({"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100})
-            (target.parent / "x.part").unlink()
-            target.write_bytes(FakeYdl.write)
+            return self.process_ie_result(FakeYdl.info, download=True)
         return FakeYdl.info
+
+    def process_ie_result(self, info: dict, download: bool = True):
+        FakeYdl.fetched.append(info)
+        target = Path(self.options["outtmpl"].replace("%(ext)s", "mp4"))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        (target.parent / "x.part").write_bytes(b"half")
+        for hook in self.options.get("progress_hooks", []):
+            hook(dict(FakeYdl.progress))
+        (target.parent / "x.part").unlink()
+        target.write_bytes(FakeYdl.write)
+        return info
 
 
 PUBLIC_IP = "93.184.216.34"
@@ -85,7 +94,8 @@ def fake_dns(monkeypatch, answers: dict[str, str] | None = None) -> None:
 @pytest.fixture
 def ydl(monkeypatch):
     fake_dns(monkeypatch)
-    FakeYdl.info, FakeYdl.calls = dict(INFO), []
+    FakeYdl.info, FakeYdl.calls, FakeYdl.fetched = dict(INFO), [], []
+    FakeYdl.progress = {"status": "downloading", "downloaded_bytes": 50, "total_bytes": 100}
     monkeypatch.setattr(link, "_ydl", FakeYdl)
     monkeypatch.setattr(link, "_cache", {})
     return FakeYdl
@@ -250,6 +260,52 @@ def test_a_link_to_a_local_or_private_address_is_refused(ydl, monkeypatch, url) 
     with pytest.raises(link.LinkError, match="local or private"):
         link.download_link(url, Path("/nonexistent"), "link_x")
     assert ydl.calls == []
+
+
+# En offentlig sida som pekar ut videon på en privat adress: med <video src>, JSON-LD contentUrl eller 302.
+PRIVATE_MEDIA = [
+    {**INFO, "url": "http://10.0.0.5/a.mp4"},
+    {
+        **INFO,
+        "requested_formats": [
+            {"url": "https://cdn.example.com/v.mp4"},
+            {"url": "http://127.0.0.1/a.m4a"},
+        ],
+    },
+    {**INFO, "formats": [{"url": "https://cdn.example.com/v.mp4"}, {"url": "http://127.0.0.1/"}]},
+]
+
+
+@pytest.mark.parametrize("info", PRIVATE_MEDIA)
+def test_a_public_page_that_points_at_a_private_video_is_refused(ydl, tmp_path, info) -> None:
+    ydl.info = info
+    with pytest.raises(link.LinkError, match="local or private"):
+        link.link_facts(URL)
+    if "formats" not in info:  # hämtningen kollar de valda adresserna, inte alla format
+        with pytest.raises(link.LinkError, match="local or private"):
+            link.download_link(URL, tmp_path, "link_x")
+        assert ydl.fetched == []
+        assert [p for p in (tmp_path / "link_x").rglob("*") if p.is_file()] == []
+
+
+def test_the_download_fetches_what_was_checked(ydl, tmp_path) -> None:
+    ydl.info = {**INFO, "url": "https://cdn.example.com/v.mp4"}
+    link.download_link(URL, tmp_path, "link_x")
+    assert ydl.fetched == [ydl.info]
+    ydl.info, ydl.fetched = {**INFO, "url": None}, []  # inget att kolla: inget hämtas
+    with pytest.raises(link.LinkError, match="No video"):
+        link.download_link(URL, tmp_path, "link_y")
+    assert ydl.fetched == []
+
+
+def test_a_download_without_size_stops_at_the_free_disk(ydl, tmp_path, monkeypatch) -> None:
+    free = link.DISK_MARGIN + 40  # högst 40 byte får hämtas
+    monkeypatch.setattr(link.shutil, "disk_usage", lambda path: SimpleNamespace(free=free))
+    ydl.progress = {"status": "downloading", "downloaded_bytes": 50}  # ingen Content-Length
+    with pytest.raises(link.LinkError, match="disk"):
+        link.download_link(URL, tmp_path, "link_x")
+    assert [p for p in (tmp_path / "link_x").rglob("*") if p.is_file()] == []
+    assert not (tmp_path / "link_x" / link.TMP).exists()
 
 
 def _ffprobe(monkeypatch, out: str = "5400.4\n") -> list:

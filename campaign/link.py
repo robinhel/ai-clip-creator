@@ -36,6 +36,7 @@ NOT_PUBLIC = "The link points to a local or private address. Paste a link to a p
 FFPROBE_S = 60  # längsta tid för ffprobe att läsa längden från en direktlänk
 DISK_MARGIN = 1024**3  # en hämtning lämnar minst 1 GB ledigt
 TMP = ".hamtar"  # mappen i work/<id>/ medan videon hämtas; tas bort när den är klar eller stoppas
+DISK_FULL = "The video is larger than the free disk. Free up space and try again."
 
 
 class LinkError(Exception):
@@ -77,7 +78,13 @@ def _public(ip: str) -> bool:
 
 def _check_url(url: str) -> str:
     """http eller https till en offentlig adress. Servern hämtar aldrig från datorn själv eller det egna nätet
-    (SSRF). Ett namn som inte går att slå upp är ett nätverksfel (OSError) och går vidare."""
+    (SSRF). Ett namn som inte går att slå upp är ett nätverksfel (OSError) och går vidare.
+
+    Kollas på länken, och efter yt-dlp:s läsning på videons adresser (_check_media), innan något hämtas.
+    Känd rest: under läsningen följer yt-dlp omdirigeringar (302) och läser sidor som sidan pekar ut, utan
+    kontroll. Det är blinda GET: svaret visas aldrig, men anropet når adressen. Namnet slås också upp igen
+    när yt-dlp ansluter, så ett namn som byter till en privat adress mellan kollen och hämtningen (DNS
+    rebinding) slinker igenom. Delar i en spellista (m3u8, mpd) kollas inte heller var för sig."""
     url = url.strip()
     parts = urlparse(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -88,6 +95,18 @@ def _check_url(url: str) -> str:
     if not all(_public(info[4][0]) for info in socket.getaddrinfo(host, None)):
         raise LinkError(NOT_PUBLIC)
     return url
+
+
+def _check_media(formats: list[dict]) -> None:
+    """Adresserna som yt-dlp hittade på sidan (videon själv, efter omdirigeringar) är också offentliga.
+    Varje värdnamn slås upp en gång."""
+    seen: set[tuple[str, str | None]] = set()
+    for media in formats:
+        url = str(media.get("url") or "")
+        parts = urlparse(url.strip())
+        if url and (parts.scheme, parts.hostname) not in seen:
+            seen.add((parts.scheme, parts.hostname))
+            _check_url(url)
 
 
 def _direct_length(url: str) -> float:
@@ -143,6 +162,7 @@ def link_facts(url: str, fresh: bool = False) -> dict:
         raise LinkError("The link is a playlist. Paste the link to one video.")
     if not info:
         raise LinkError("No video found at the link.")
+    _check_media([info, *(info.get("requested_formats") or []), *(info.get("formats") or [])])
     live = bool(info.get("is_live")) or info.get("live_status") == "is_live"
     if not info.get("duration") and not live and info.get("direct"):
         info = {**info, "duration": _direct_length(info.get("url") or "")}
@@ -182,15 +202,19 @@ def download_link(
     shutil.rmtree(tmp, ignore_errors=True)  # en hämtning som stoppades förra gången
     tmp.mkdir(parents=True)
     stopped: list[BaseException] = []
+    limit = max(shutil.disk_usage(tmp).free - DISK_MARGIN, 0)
 
     def hook(status: dict) -> None:
-        if on_progress is None or status.get("status") != "downloading":
+        if status.get("status") != "downloading":
             return
         try:
-            on_progress(
-                int(status.get("downloaded_bytes") or 0),
-                int(status.get("total_bytes") or status.get("total_bytes_estimate") or 0),
-            )
+            done = int(status.get("downloaded_bytes") or 0)
+            if done > limit:  # utan Content-Length vet yt-dlp inte storleken i förväg
+                raise LinkError(DISK_FULL)
+            if on_progress is not None:
+                on_progress(
+                    done, int(status.get("total_bytes") or status.get("total_bytes_estimate") or 0)
+                )
         except BaseException as error:  # yt-dlp kan svepa in felet; Avbryt ska gå vidare som det är
             stopped.append(error)
             raise
@@ -205,12 +229,18 @@ def download_link(
         "noprogress": True,
         "progress_hooks": [hook],
         # en video med hög bitrate fyller inte disken; yt-dlp hoppar över en fil som är större
-        "max_filesize": max(shutil.disk_usage(tmp).free - DISK_MARGIN, 0),
+        "max_filesize": limit,
         "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
     }  # en webm blir mp4
     try:
         with _ydl(options) as ydl:
-            ydl.extract_info(url, download=True)
+            # Läs först, kolla videons adresser och hämta sedan just det som kollades.
+            info = ydl.extract_info(url, download=False)
+            chosen = (info or {}).get("requested_formats") or [info or {}]
+            if not all(media.get("url") for media in chosen):
+                raise LinkError("No video found at the link.")
+            _check_media(chosen)
+            ydl.process_ie_result(info, download=True)
         done = tmp / f"{vod_id}.mp4"
         if not done.exists():
             raise LinkError(
