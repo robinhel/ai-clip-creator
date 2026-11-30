@@ -310,5 +310,5 @@ def test_the_emoji_are_drawn_in_colour(tmp_path, blizzard, monkeypatch) -> None:
     png = tmp_path / "frame.png"
     subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", "1", "-i", str(out), "-frames:v", "1", str(png)], check=True)
     bar = Image.open(png).convert("RGB").crop((0, 220, 1080, 316))  # det svarta fältet med rubriken
-    coloured = [p for p in bar.get_flattened_data() if max(p) - min(p) > 80]
+    coloured = [p for p in bar.getdata() if max(p) - min(p) > 80]
     assert len(coloured) > 500  # emojin i färg, inte bara vit text på svart
