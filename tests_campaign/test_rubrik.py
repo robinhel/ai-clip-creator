@@ -235,3 +235,18 @@ def test_the_new_headlines_in_the_facit_have_no_swear_words() -> None:
     clips = json.loads(FACIT.read_text(encoding="utf-8"))["clips"]
     swears = ("fuck", "shit", "bitch", "damn")
     assert not [h for clip in clips for h in clip["new"] if any(s in h.lower() for s in swears)]
+
+
+def test_the_examples_in_the_rules_are_not_taken_from_the_facit() -> None:
+    # Exempel ur facit gör provet riggat: Claude skulle bara skriva av dem.
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    examples = [match.group(1) for match in rubrik.QUOTED.finditer(HEADLINE_RULES)]
+    assert examples
+    clips = json.loads(FACIT.read_text(encoding="utf-8"))["clips"]
+    said = " ".join(rubrik._plain(" ".join([clip["text"], clip["old"], *clip["new"]])) for clip in clips)
+    for example in examples:
+        words = rubrik._plain(example).split()
+        for i in range(len(words) - 3):
+            assert " ".join(words[i : i + 4]) not in said, example
+    assert "{" not in HEADLINE_RULES and "GTA 6" not in HEADLINE_RULES

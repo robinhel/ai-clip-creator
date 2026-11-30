@@ -87,7 +87,7 @@ Skip: dead air, filler, anything needing prior context.\
 # is .format()-ed.
 HEADLINE_RULES = """\
 - 3 to 7 words and at most 40 characters, so it fits in the picture.
-- Main form: pick the strongest line spoken in the clip and write it short, best with a reaction of 1 to 3 words. Examples: "can't even shoot a gun, lol", "parked at the wrong gate, no way".
+- Main form: pick the strongest line spoken in the clip and write it short, best with a reaction of 1 to 3 words. Examples: "trust me, the brakes work 💀", "I know a shortcut, no way".
 - The line must be found in what is said in the clip, between its start and its end: word for word, or clearly reworded with the same meaning. Shorten it, but never change what it says.
 - The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
 - Pick the line that makes a stranger feel something at once: a laugh, shock, cringe or awe. Set up the payoff, never give it away (bad: "...it was a car the whole time").
