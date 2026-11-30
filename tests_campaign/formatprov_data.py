@@ -9,6 +9,8 @@ from pathlib import Path
 
 from campaign.formatmall import Mall
 
+REAL_RUN = subprocess.run
+
 
 HOOK = {"seconds": 3, "position": "top", "max_words": 4, "style": "sans", "box": False}
 CAPTIONS = {"words_per_chunk": 2, "position": "bottom", "caps": True, "size_px": 45, "highlight": False}
@@ -56,6 +58,7 @@ GOOD = {
     "hook_seconds": 3.0,
     "hook_position": "top",
     "hook_words": 3,
+    "hook_box": False,
     "caption_caps": True,
     "caption_size_px": 45,
     "caption_hold_s": 0.83,
@@ -64,13 +67,15 @@ GOOD = {
 }
 NO_CAPTIONS = {"caption_words": None, "caption_position": None, "caption_caps": None,
                "caption_size_px": None, "caption_hold_s": None}
-NO_HOOK = {"hook_seconds": None, "hook_position": None, "hook_words": None}
+NO_HOOK = {"hook_seconds": None, "hook_position": None, "hook_words": None, "hook_box": None}
 
 
 def fake_measure(raw: dict | None = RAW, returncode: int = 0, calls: list | None = None):
     """Låtsas-measure.py: sparar kommandot och skriver measures.json i arbetsmappen."""
 
     def run(cmd, **kwargs):
+        if Path(cmd[2]).name != "measure.py":  # ffmpeg och annat körs som vanligt
+            return REAL_RUN(cmd, **kwargs)
         workdir = Path(cmd[3])
         if calls is not None:
             calls.append({"cmd": cmd, "kwargs": kwargs, "workdir": workdir,

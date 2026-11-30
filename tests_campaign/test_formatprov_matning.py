@@ -29,7 +29,7 @@ def test_measure_runs_measure_py_as_taste_does_and_picks_the_fields(video, monke
     monkeypatch.setenv("KLIPP_ROOT", str(video.parent))
     monkeypatch.setenv("LOCAL_WHISPER_MODEL", "medium")
     monkeypatch.setattr(subprocess, "run", fake_measure(calls=calls))
-    assert formatprov.measure(video) == GOOD
+    assert formatprov.measure(video) == {**GOOD, "hook_box": None}  # låtsasvideon har ingen bild att se rutan i
     (call,) = calls
     cmd = call["cmd"]
     assert cmd[cmd.index("--stems") + 1] == "off"
@@ -57,6 +57,7 @@ def test_measure_without_captions_hook_or_cuts_gives_none_and_false(video, monke
         "caption_position": None, "hook_text": False, "has_face": None, "words_per_min": None,
         "hook_seconds": None, "hook_position": None, "hook_words": None, "caption_caps": None,
         "caption_size_px": None, "caption_hold_s": None, "width": None, "height": None,
+        "hook_box": None,
     }
 
 
@@ -298,6 +299,50 @@ def test_check_measures_the_clip_as_it_is_without_campaign_text(video, measured)
     assert measured["path"] == video
 
 
+# ---------------------------------------------------------------- rutan bakom hooken
+# Hooken som OCR läser den i _hook_clip: texten står på rad 240–290 och i mitten av bredden.
+HOOK_EVENT = {"kind": "title", "start": 1.0, "end": 3.0, "text": "WAIT FOR IT",
+              "box": {"x0": 0.30, "x1": 0.70, "y0": 0.12, "y1": 0.155, "h": 0.035}}
+
+
+def _hook_clip(path: Path, boxed: bool) -> Path:
+    """4 s mörkblå bild i 1080x1920 med WAIT FOR IT från 1 till 3 s: svart text i en vit ruta (som
+    formatrender ritar hook.box) eller vit text med svart kant. Före 1 s syns ingen text och ingen ruta."""
+    shown = "enable='between(t,1,3)'"
+    text = f"drawtext=fontfile={HOOK_FONTS['sans']}:text='WAIT FOR IT':fontsize=64:x=(w-text_w)/2:y=240:{shown}"
+    draws = ([f"drawbox=x=240:y=200:w=600:h=130:color=white:t=fill:{shown}", f"{text}:fontcolor=black"] if boxed
+             else [f"{text}:fontcolor=white:borderw=4:bordercolor=black"])
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-t", "4", "-i", "color=c=0x1f3a5f:s=1080x1920:r=10",
+         "-vf", ",".join(draws), "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path)],
+        check=True)
+    return path
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("boxed", [True, False], ids=["i en vit ruta", "utan ruta"])
+def test_measure_sees_whether_the_hook_stands_in_a_light_box(tmp_path, monkeypatch, boxed) -> None:
+    """Rutan syns bara medan hooken syns (1–3 s). Bilden läses därför när hooken visas, inte i början."""
+    video = _hook_clip(tmp_path / "klipp.mp4", boxed)
+    monkeypatch.setattr(subprocess, "run", fake_measure({**RAW, "text_events": [HOOK_EVENT]}))
+    assert formatprov.measure(video)["hook_box"] is boxed
+
+
+@needs_ffmpeg
+def test_the_box_of_a_title_that_stands_still_is_seen_around_the_longest_caption(tmp_path, monkeypatch) -> None:
+    """En rubrik som står still läses som undertext som hålls länge, och blir hooken (title_as_hook). Rutan
+    letas då runt den bit undertext som syns längst. Utan rubrik och utan egen text finns ingen ruta att se."""
+    video = _hook_clip(tmp_path / "klipp.mp4", boxed=True)
+    title = {**HOOK_EVENT, "kind": "caption", "start": 0.0, "end": 4.0}
+    short = {"kind": "caption", "start": 0.0, "end": 0.5, "text": "OKAY SO",
+             "box": {"x0": 0.4, "x1": 0.6, "y0": 0.76, "y1": 0.80, "h": 0.04}}
+    still = {"captions": {**RAW["text"]["captions"], "hold_median_s": 24.0}}
+    monkeypatch.setattr(subprocess, "run", fake_measure({**RAW, "text": still, "text_events": [short, title]}))
+    assert formatprov.measure(video)["hook_box"] is True
+    monkeypatch.setattr(subprocess, "run", fake_measure({**RAW, "text_events": [short, title]}))
+    assert formatprov.measure(video)["hook_box"] is None  # undertexten hålls 0,83 s: ingen rubrik
+
+
 # ---------------------------------------------------------------- den riktiga measure.py
 FONT = HOOK_FONTS["sans"]
 SPOKEN = "OKAY SO WE GO IN THROUGH THE DOOR ON THE LEFT AND THEN UP THE STAIRS THE KEY SHOULD BE".split()
@@ -344,8 +389,18 @@ def test_a_clip_with_the_campaigns_fixed_text_follows_the_mall_when_measured_for
     result = formatprov.check(video, make_mall(length_s=(6, 10)), profile)
     measures = result["measures"]
     assert (measures["hook_seconds"], measures["hook_words"], measures["hook_position"]) == (3.0, 3, "top")
+    assert measures["hook_box"] is False  # vit text med svart kant
     assert (measures["caption_words"], measures["caption_position"], measures["caption_caps"]) == (
         2.0, "bottom", True)
     assert result["parts"] == {"length": 0.0, "hook": 0.0, "captions": 0.0, "position": 0.0}
     assert result["score"] == 100
 
+
+@pytest.mark.slow
+@real_measure
+@needs_ffmpeg
+def test_a_hook_in_a_white_box_is_seen_when_measured_for_real(tmp_path) -> None:
+    """Rutan letas runt texten som OCR läser, inte runt fasta mått: OCR:s ruta kring texten är lösare eller
+    snävare än HOOK_EVENT. Ett klipp utan ruta mäts i testet ovan."""
+    measures = formatprov.measure(_hook_clip(tmp_path / "klipp.mp4", boxed=True))
+    assert (measures["hook_words"], measures["hook_position"], measures["hook_box"]) == (3, "top", True)

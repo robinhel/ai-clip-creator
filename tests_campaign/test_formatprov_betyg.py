@@ -57,6 +57,22 @@ def test_a_hook_that_is_there_but_too_long_or_too_wordy_costs_at_most_half() -> 
     assert hook(hook_seconds=24.0, hook_words=9) == 0.5
 
 
+def test_a_hook_without_the_malls_box_costs_half_of_the_hook() -> None:
+    """Granskningen 2026-11-30: rutan bakom rubriken syns tydligast i bild men mättes inte, och
+    rubrik-over-bilden (ruta) och text-pa-bilden (ingen ruta) skildes bara med 10 poäng."""
+    def hook(box: bool | None, wanted: bool, **changes) -> dict:
+        return formatprov.distance({**GOOD, "hook_box": box, **changes}, make_mall(hook={"box": wanted}))
+
+    assert hook(True, True)["parts"]["hook"] == hook(False, False)["parts"]["hook"] == 0.0
+    boxed = hook(True, False)
+    assert (boxed["parts"]["hook"], boxed["notes"]) == (0.5, ["Hooken står i en ljus ruta, mallen vill ha den utan ruta."])
+    bare = hook(False, True)
+    assert (bare["parts"]["hook"], bare["notes"]) == (0.5, ["Hooken står inte i en ljus ruta, mallen vill ha en."])
+    assert boxed["score"] == 100 - formatprov.WEIGHTS["hook"] / 2
+    assert hook(None, True)["parts"]["hook"] == 0.0  # rutan gick inte att mäta: den bedöms inte
+    assert hook(True, False, hook_seconds=24.0, hook_words=9)["parts"]["hook"] == 1.0
+
+
 def test_a_hook_that_stays_the_whole_clip_is_compared_with_the_clips_own_length() -> None:
     """hook.seconds lika med length_s[1] betyder att hooken står kvar hela klippet (del F). Ett klipp
     på 22 s med hooken kvar i 22 s följer då mallen, fast mallen säger 44."""
@@ -271,7 +287,7 @@ def test_a_mall_that_says_nothing_about_position_skips_the_part_and_shares_its_w
 def test_check_measures_the_video_and_gives_the_distance(video, monkeypatch) -> None:
     monkeypatch.setattr(subprocess, "run", fake_measure())
     result = formatprov.check(video, make_mall())
-    assert result["measures"] == GOOD
+    assert result["measures"] == {**GOOD, "hook_box": None}  # låtsasvideon har ingen bild att se rutan i
     assert result["score"] == 100
     assert set(result["parts"]) == {"length", "hook", "captions", "position"}
 
@@ -358,6 +374,17 @@ def test_a_source_clip_scores_clearly_lower_against_the_other_malls(clip, video,
     scores = _scores(clip, video, monkeypatch)
     own = scores.pop(clip["format"])
     assert max(scores.values()) <= own - MARGIN
+
+
+OVER_AND_ON = {"rubrik-over-bilden": "text-pa-bilden", "text-pa-bilden": "rubrik-over-bilden"}
+
+
+@pytest.mark.parametrize("clip", [clip for clip in SOURCE_CLIPS if clip["format"] in OVER_AND_ON],
+                         ids=lambda clip: clip["url"].rsplit("/", 1)[-1])
+def test_the_box_keeps_rubrik_over_bilden_and_text_pa_bilden_clearly_apart(clip, video, monkeypatch) -> None:
+    """Formaten skiljer sig mest i rutan bakom rubriken. Utan den skildes de bara med 10 poäng (klipp 6 och 9)."""
+    scores = _scores(clip, video, monkeypatch)
+    assert scores[OVER_AND_ON[clip["format"]]] <= scores[clip["format"]] - 2 * MARGIN
 
 
 @pytest.mark.parametrize("status", ["2123058941253013662", "2123171100314239480"])
