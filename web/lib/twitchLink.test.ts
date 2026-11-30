@@ -10,6 +10,18 @@ describe("parseTwitchLink", () => {
     expect(parseTwitchLink("https://www.twitch.tv/skiimasktimmy").vodId).toBeNull();
   });
 
+  it("läser VOD-id ur spelarlänken, med och utan v och var parametern än står", () => {
+    expect(parseTwitchLink("https://player.twitch.tv/?video=v2925991945").vodId).toBe("2925991945");
+    expect(parseTwitchLink("https://player.twitch.tv/?video=2925991945").vodId).toBe("2925991945");
+    expect(parseTwitchLink("player.twitch.tv/?parent=example.com&video=v2925991945&autoplay=false").vodId).toBe(
+      "2925991945",
+    );
+    expect(parseTwitchLink("https://player.twitch.tv/?video=v2925991945&t=1h2m3s").startS).toBe(3723);
+    // En kanal i spelaren är ingen VOD.
+    expect(parseTwitchLink("https://player.twitch.tv/?channel=skiimasktimmy").vodId).toBeNull();
+    expect(parseTwitchLink("https://player.twitch.tv/?video=abc").vodId).toBeNull();
+  });
+
   it("läser starten ur ?t= och &t=", () => {
     expect(parseTwitchLink("https://www.twitch.tv/videos/2925991945?t=1h2m3s").startS).toBe(3723);
     expect(parseTwitchLink("https://www.twitch.tv/skiimasktimmy/v/2925991945?sr=a&t=05m00s").startS).toBe(300);

@@ -49,6 +49,8 @@ import type { CampaignChat, ChatSummary, MaterialItem } from "./types";
 import type { CampaignSettingsBody, ConnectedAccounts } from "./types";
 // Ta bort VOD-filen på ett projekt (projekt-ta-bort).
 import type { FreedSpace } from "./types";
+// Videolänk var som helst (valfri-lank).
+import type { LinkInfo } from "./types";
 import type { Timeline } from "./timeline";
 // Demoläget (NEXT_PUBLIC_DEMO=1): påhittad data ur lib/demo i stället för API:t. Växlas bara här och i de andra fetch-hjälparna.
 import { DEMO, DEMO_OFF, demoFetch, picture } from "./demo";
@@ -157,6 +159,8 @@ export const api = {
         DEMO ? picture(0, "Sample frame") : `${PROXY}/campaign/profiles/${id}/frame${vodId ? `?vod_id=${vodId}` : ""}`,
     },
     vod: (vodId: string) => apiFetch<VodInfo>(`/campaign/vod/${vodId}`),
+    // En video från en länk var som helst. 400 med texten när länken inte är en video, 502 när sidan inte svarar.
+    link: (url: string) => apiFetch<LinkInfo>(`/campaign/link?url=${encodeURIComponent(url)}`),
     streams: () => apiFetch<StreamInfo[]>("/campaign/streams"),
     // Kampanjens projekt för egna filer och uppladdningar, senaste först.
     projects: {
