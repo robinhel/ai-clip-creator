@@ -29,6 +29,7 @@ from .config import Settings
 from .finish import ENCODER_ARGS, finish_clip, hook_clean
 from .media import need, probe, run
 from .profile import Profile
+from .rubrik import SWEAR
 from .rules import check_clip
 from .subtitles import WORD_CHARS, load_words, save_words, words_path
 from .timemap import prepare
@@ -227,11 +228,15 @@ def _check_trim(state: dict, trim: tuple[float, float], profile: Profile, look: 
 
 def _texts(clip: dict, title: str | None, headline: str | None) -> tuple[str, str | None, str, str]:
     """Klippets nya titel och headline, och texten i bilden före och efter (caption.headline_text). None
-    behåller klippets, och headline "" ger titeln i bilden."""
+    behåller klippets, och headline "" ger titeln i bilden. En ny titel eller headline med svordom (rubrik.SWEAR)
+    ger ValueError, så att API:et svarar 400. Klippets egna kontrolleras inte, så att en trimning alltid går."""
     new_title = clip["title"] if title is None else title.strip()
     if not new_title:
         raise ValueError("The title cannot be empty.")
     new = clip["headline"] if headline is None else hook_clean(headline)
+    for name, text in (("title", title), ("headline", headline)):
+        if text is not None and SWEAR.search(text):
+            raise ValueError(f"The {name} has a swear word. Write it without one.")
     return new_title, new, headline_text(clip), headline_text({"headline": new, "title": new_title})
 
 
