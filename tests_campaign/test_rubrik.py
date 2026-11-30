@@ -185,10 +185,13 @@ def test_there_is_no_profile_option() -> None:
         rubrik.main([str(FACIT), "--profile", "skiimasktimmy"])
 
 
-class _Judge(FakeClient):
-    """Låtsas-domare: de gamla rubrikerna får truth old_truth, alla andra truth other_truth."""
+CLAUDE_HEADLINE = "she forgot her own car"
 
-    def __init__(self, old_truth: int, other_truth: int):
+
+class _Judge(FakeClient):
+    """Låtsas-domare: de gamla rubrikerna får truth old, de nya i facit truth new och Claudes rubrik truth claude."""
+
+    def __init__(self, old: int, new: int, claude: int):
         super().__init__({})
         olds = {clip["old"] for clip in json.loads(FACIT.read_text(encoding="utf-8"))["clips"]}
         create = self.messages.create
@@ -196,10 +199,14 @@ class _Judge(FakeClient):
         def judge(**kwargs):
             content = str(kwargs["messages"])
             if "Headline:" not in content:
-                self.messages.answer = {"headline": "she forgot her own car"}
+                self.messages.answer = {"headline": CLAUDE_HEADLINE}
             else:
-                old = any(f"Headline: {headline}" in content for headline in olds)
-                truth = old_truth if old else other_truth
+                if f"Headline: {CLAUDE_HEADLINE}" in content:
+                    truth = claude
+                elif any(f"Headline: {headline}" in content for headline in olds):
+                    truth = old
+                else:
+                    truth = new
                 self.messages.answer = {"stop": 5, "gap": 5, "truth": truth}
             return create(**kwargs)
 
@@ -207,13 +214,19 @@ class _Judge(FakeClient):
 
 
 @pytest.mark.parametrize(
-    ("old_truth", "other_truth", "verdict"),
-    [(8, 5, "truth lower than old"), (7, 7, "truth ok"), (6, 9, "truth ok")],
+    ("old", "new", "claude", "verdict"),
+    [
+        (8, 5, 5, "truth lower than old"),
+        (7, 8, 5, "truth lower than old"),  # Claudes rubrik ljuger fast facits nya håller
+        (7, 5, 8, "truth lower than old"),  # facits nya ljuger fast Claudes rubrik håller
+        (7, 7, 7, "truth ok"),
+        (6, 9, 8, "truth ok"),
+    ],
 )
 def test_the_live_run_ends_with_whether_truth_held(
-    settings, monkeypatch, capsys, old_truth: int, other_truth: int, verdict: str
+    settings, monkeypatch, capsys, old: int, new: int, claude: int, verdict: str
 ) -> None:
-    judge = _Judge(old_truth, other_truth)
+    judge = _Judge(old, new, claude)
     monkeypatch.setattr(rubrik, "load_settings", lambda: settings)
     monkeypatch.setattr(
         rubrik, "Brain", lambda settings, budget: Brain(settings, budget, client=judge)
@@ -221,7 +234,9 @@ def test_the_live_run_ends_with_whether_truth_held(
     assert rubrik.main([str(FACIT), "--live"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[-1] == verdict
-    assert f"truth {old_truth:.1f}" in lines[-4]  # old-raden bland medelvärdena
+    assert [line.split()[0] for line in lines[-4:-1]] == ["old", "new", "claude"]
+    for line, truth in zip(lines[-4:-1], (old, new, claude), strict=True):
+        assert line.endswith(f"truth {truth:.1f}"), line
 
 
 def test_the_judge_and_the_facit_give_the_streamer_no_feeling() -> None:

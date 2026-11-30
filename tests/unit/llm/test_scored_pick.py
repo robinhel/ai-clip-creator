@@ -207,7 +207,8 @@ def test_the_transcript_rule_comes_before_the_headline_rules() -> None:
 def test_the_headline_rules_survive_format() -> None:
     from clipsmith.llm.prompts import HEADLINE_RULES
 
-    # Föreslå hook och rubriktestet .format()-ar en text med reglerna i, så de får inte ha { }.
+    # Föreslå hook (campaign/variant.py) .format()-ar en text med reglerna i, så de får inte ha { }.
+    # Rubriktestet ger dem bara som värde till .format(), och där spelar { } ingen roll.
     assert HEADLINE_RULES.format() == HEADLINE_RULES
 
 
