@@ -25,7 +25,6 @@ HOOK_MAX_LINES = 3
 HOOK_GAP = 24  # zoom: luft mellan hookens sista rad och bilden
 HOOK_LINE_H = int(HOOK_FONT_SIZE * 1.25)  # en rad hook, med luft
 HOOK_PAD = 24  # det svarta fältets luft ovanför första raden; under sista raden är luften raden ut
-HOOK_SECONDS = 3  # stacked: så länge rubriken syns
 FONTS = Path(__file__).parent / "fonts"
 HOOK_FONTS = {"sans": FONTS / "Montserrat-ExtraBold.ttf", "serif": FONTS / "DMSerifDisplay-Regular.ttf"}
 # Emoji, pilar, symboler, dingbats (✨ ❤), ZWJ, keycap och U+FE0F: fonterna saknar dem och ritar tomma rutor
@@ -198,7 +197,7 @@ def _hook(
 ) -> list[str]:
     """Titeln vit och centrerad under övre säkra zonen hela klippet, på upp till tre rader (_hook_top). Utom i
     zoom, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
-    kamera överst, så där får texten en svart kant i stället för fält och syns bara de första HOOK_SECONDS.
+    kamera överst, så där får texten en svart kant i stället för fält.
     font: stilens font om None."""
     lines = _hook_lines(profile, title, text_on_top, frame, font is not None)
     top = _hook_top(profile, text_on_top, len(lines), frame)
@@ -206,7 +205,7 @@ def _hook(
     parts = []
     color = "fontcolor=white"
     if frame == "stacked":
-        color += f":borderw=5:bordercolor=black@0.9:enable='lt(t,{HOOK_SECONDS})'"
+        color += ":borderw=5:bordercolor=black@0.9"
     elif frame != "zoom":
         height = HOOK_PAD + len(lines) * HOOK_LINE_H
         parts.append(f"[{last}]drawbox=x=0:y={top - HOOK_PAD}:w=iw:h={height}:color=black:t=fill[hookbar]")
