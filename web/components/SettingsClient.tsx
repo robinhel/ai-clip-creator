@@ -532,6 +532,15 @@ function SubmitHelperCard() {
   );
 }
 
+/** Kortet med konton inuti nyckelgruppen, för plattformarna som appen postar på. Andra grupper har inget. */
+function PlatformCard({ group, tiktokResult, tiktokReason }: { group: KeyGroup; tiktokResult?: string; tiktokReason?: string }) {
+  const refresh = group.keys.map((k) => k.set).join(); // läs om läget när nycklarna sparas
+  if (group.id === "tiktok") return <TikTokCard result={tiktokResult} reason={tiktokReason} refresh={refresh} />;
+  if (group.id === "youtube") return <YouTubeCard refresh={refresh} />;
+  if (group.id === "instagram") return <InstagramCard refresh={refresh} />;
+  return null;
+}
+
 /** tiktokResult och tiktokReason: ?tiktok= och ?orsak= från serverns callback efter inloggningen på TikTok. */
 export function SettingsClient({ tiktokResult, tiktokReason }: { tiktokResult?: string; tiktokReason?: string }) {
   const [groups, setGroups] = useState<KeyGroup[] | null>(null);
@@ -595,15 +604,7 @@ export function SettingsClient({ tiktokResult, tiktokReason }: { tiktokResult?: 
                 runSetup(); // nycklarna är en del av kontrollen
               }}
             >
-              {group.id === "tiktok" && (
-                <TikTokCard
-                  result={tiktokResult}
-                  reason={tiktokReason}
-                  refresh={group.keys.map((k) => k.set).join()} // läs om läget när nycklarna sparas
-                />
-              )}
-              {group.id === "youtube" && <YouTubeCard refresh={group.keys.map((k) => k.set).join()} />}
-              {group.id === "instagram" && <InstagramCard refresh={group.keys.map((k) => k.set).join()} />}
+              <PlatformCard group={group} tiktokResult={tiktokResult} tiktokReason={tiktokReason} />
             </GroupCard>
           ))}
         </div>
