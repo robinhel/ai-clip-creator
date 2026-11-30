@@ -147,8 +147,18 @@ def test_the_note_has_the_model_clips_url_and_the_headline_comes_from_haiku(sett
 
 def test_a_headline_with_a_quote_that_is_not_said_in_the_clip_is_not_used(settings, vod) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
-    run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": "Egen titel"}), log, max_n=1)
-    assert (log.list()[0]["headline"], log.list()[0]["title"]) == ("", "Egen titel")
+    run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": "her own good title"}), log,
+        max_n=1)
+    assert (log.list()[0]["headline"], log.list()[0]["title"]) == ("", "her own good title")
+
+
+def test_a_title_with_problems_is_not_used_either(settings, vod, capsys) -> None:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": 'he said "ord902" again'}),
+        log, max_n=1)
+    assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord298")  # reserven: repliken
+    out = capsys.readouterr().out
+    assert "the quote is not said in the clip" in out and "förebildens titel" not in out
 
 
 def test_without_budget_a_line_from_the_transcript_is_the_headline(settings, vod) -> None:

@@ -127,7 +127,8 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
              start: float, end: float) -> tuple[str, str]:
     """(headline, title) från Haiku. Utan Claude, vid slut budget, fel eller förebildens titel: en replik ur
     transkriptet som titel och ingen headline (då blir titeln texten i bilden). En headline med fel enligt
-    headline_problems (t.ex. ett citat som inte sägs i klippet) blir ingen headline, och Haikus titel behålls."""
+    headline_problems (t.ex. ett citat som inte sägs i klippet) blir ingen headline, och Haikus titel behålls om
+    den klarar samma kontroll. Annars blir repliken ur transkriptet titeln."""
     reason = "ingen Claude-nyckel"
     if brain is not None and brain.available:
         taste = load_taste(profile.style, settings.root)
@@ -138,14 +139,15 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
             answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content,
                                schema=SCHEMA, max_tokens=300)
             head, title = str(answer.get("headline") or "").strip(), str(answer.get("title") or "").strip()
+            reason = "Haiku gav förebildens titel eller ingen rubrik"
             if head and not _same(head, moment["title"]) and not _same(title, moment["title"]):
                 problems = headline_problems(head, said, ())
                 if not problems:
                     return head, title or head
-                if title:  # som reserven: ingen headline, och titeln blir texten i bilden
+                if title and not headline_problems(title, said, ()):  # titeln blir texten i bilden
                     print(f"  {moment['time']}: ingen rubrik, {'; '.join(problems)}.")
                     return "", title
-            reason = "Haiku gav förebildens titel eller ingen rubrik"
+                reason = f"rubriken har fel ({'; '.join(problems)}) och Haikus titel saknas eller har fel"
         except BudgetExceeded as error:
             reason = f"budgeten är slut ({error})"
         except Exception as error:  # nätverk, nyckel: klippet görs ändå
