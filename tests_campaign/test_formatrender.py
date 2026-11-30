@@ -818,7 +818,7 @@ def test_make_cut_cuts_the_raw_clip_wide_so_that_the_format_decides_the_layout(s
 
     assert result["problems"] == []
     assert not any("layout" in warning for warning in result["warnings"])  # mallens bildläge gick att lägga på
-    assert result["payoff_s"] == pytest.approx(6.0)  # bästa kandidaten i klippet: 8 s i VOD:en
+    assert result["payoff_s"] == pytest.approx(4.5)  # förebildens mitt (6,5 s i VOD:en) före kandidaten vid 8 s
     out = probe(clip_dir / "klara" / raw.name)
     assert (out["width"], out["height"]) == (W, H)
 
