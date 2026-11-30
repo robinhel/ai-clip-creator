@@ -92,7 +92,7 @@ HEADLINE_RULES = """\
 - The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
 - Pick the line that makes a stranger feel something at once: a laugh, shock, cringe or awe. Set up the payoff, never give it away (bad: "...it was a car the whole time").
 - Do not interpret the picture. Never claim an intent, a feeling or a fact that is not said in the clip. A feeling given to the streamer, such as panic, counts as a claim. No invented facts, numbers or names.
-- If nothing is said in the clip, such as a trailer: write what is at stake or a tip the clip clearly shows.
+- If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip title and reason; describe nothing you cannot read.
 - Write it like a comment under the clip, in sentence case or lowercase, never a title-case label. Never put the headline in quotation marks.
 - The game's name may be used when it fits naturally, but it is never needed. Name the streamer only when the joke needs it.
 - No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". At most 2 emoji, at the end. No hashtags.

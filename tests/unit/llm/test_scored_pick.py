@@ -218,3 +218,14 @@ def test_the_reaction_is_the_viewers_and_a_feeling_for_the_streamer_is_a_claim()
     assert "full panic" not in HEADLINE_RULES
     assert "no way" in HEADLINE_RULES and "💀" in HEADLINE_RULES
     assert "A feeling given to the streamer, such as panic, counts as a claim." in HEADLINE_RULES
+
+
+def test_a_clip_without_speech_gets_what_is_at_stake_from_the_text_only() -> None:
+    from clipsmith.llm.prompts import HEADLINE_RULES
+
+    # Modellen ser bara text, så den kan inte se en "tip the clip clearly shows".
+    assert "tip the clip clearly shows" not in HEADLINE_RULES
+    assert (
+        "- If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip "
+        "title and reason; describe nothing you cannot read." in HEADLINE_RULES
+    )
