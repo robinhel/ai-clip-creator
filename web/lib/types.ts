@@ -52,7 +52,10 @@ export interface CampaignProfile {
 
 export interface CampaignRunCreate {
   profile: string;
-  vod_id: string;
+  /** En Twitch-VOD. Annars url. */
+  vod_id?: string;
+  /** En videolänk var som helst. Då får profile vara "_ingen". */
+  url?: string;
   game?: string;
   start_s?: number;
   end_s?: number;
@@ -1181,4 +1184,26 @@ export interface UploadOptions {
 export interface ClipEditInfo {
   /** Så mycket längre klippet blir än (ut − in) / speed: 0 eller 0,1 s. Saknas hos äldre servrar. */
   length_extra_s?: number;
+}
+
+// --- Videolänk var som helst, inte bara Twitch (valfri-lank) ---
+
+/** GET /campaign/link?url=: fakta om en video från en länk innan körningen. */
+export interface LinkInfo {
+  /** "link_<hash>": samma länk ger samma id, och samma projekt. */
+  vod_id: string;
+  url: string;
+  title: string;
+  channel_name: string;
+  /** Sidan, till exempel YouTube. */
+  site: string;
+  duration_s: number;
+  thumbnail_url: string | null;
+  live: boolean;
+  downloaded: boolean;
+  estimate: VodInfo["estimate"];
+  /** Kampanjer som passar. Sist alltid "_ingen", ingen kampanj. */
+  campaigns: string[];
+  fast_campaigns: string[];
+  problems: string[];
 }

@@ -112,7 +112,7 @@ function NoProjects() {
     <p className="rounded-2xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted-foreground">
       No projects yet.{" "}
       <Link href="/" className="text-brand underline-offset-4 hover:underline">
-        Paste a Twitch link
+        Paste a video link or a Twitch link
       </Link>{" "}
       or{" "}
       <Link href="/uploads" className="text-brand underline-offset-4 hover:underline">
