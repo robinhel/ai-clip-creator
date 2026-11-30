@@ -11,6 +11,7 @@ from __future__ import annotations
 import statistics
 import subprocess
 import tempfile
+from dataclasses import replace
 from itertools import groupby
 from pathlib import Path
 
@@ -371,6 +372,17 @@ def _landscape(measures: dict) -> str | None:
     return f"Klippet är liggande ({width}x{height}). Mallarna gäller stående klipp."
 
 
+def _as_made(mall: Mall, profile: Profile | None) -> Mall:
+    """Mallen som formatrender gör den för kampanjen: längden inom kampanjens min och max (formatrender.length_s)
+    och rubrikens tid som kampanjen bestämmer den (formatrender.hook_seconds). Utan kampanj: mallen som den är."""
+    if profile is None:
+        return mall
+    from . import formatrender  # först här: formatrender drar in clipsmiths pipeline
+
+    hook = {**mall.hook, "seconds": formatrender.hook_seconds(mall, profile)}
+    return replace(mall, length_s=list(formatrender.length_s(mall, profile)), hook=hook)
+
+
 def _blocked(mall: Mall, profile: Profile | None) -> str | None:
     """Skälet när formatet inte går att göra för kampanjen (formatrender.blocked), annars None."""
     if profile is None:
@@ -410,8 +422,9 @@ def distance(measures: dict, mall: Mall, profile: Profile | None = None) -> dict
     mallen. En del som inte bedöms räknas bort ur vikterna. score är 0–100, där 100 betyder att klippet
     stämmer med mallen. notes säger på svenska vad som skiljer. Två spärrar ger score 0, och då står bara
     skälen i notes: klippet är liggande (mallarna är stående klipp), eller formatet går inte att göra för
-    kampanjen (formatrender.blocked). parts räknas som vanligt också då."""
-    judged, notes = _judge(measures, mall, _campaign_decides(profile))
+    kampanjen (formatrender.blocked). parts räknas som vanligt också då. Med kampanj jämförs klippet med
+    mallen som formatrender gör den för kampanjen (_as_made)."""
+    judged, notes = _judge(measures, _as_made(mall, profile), _campaign_decides(profile))
     total = sum(WEIGHTS[name] for name in judged)
     lost = sum(WEIGHTS[name] * value for name, value in judged.items())
     stops = _stops(measures, mall, profile)
