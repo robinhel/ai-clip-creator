@@ -110,6 +110,14 @@ def _one_of(allowed: tuple) -> Callable[[object], bool]:
     return lambda value: value in allowed
 
 
+def _count(value: object) -> bool:
+    """Ett heltal som är 0 eller större. 0.5 är inget antal: renderingen gör det till 0."""
+    return _number(value) and value == int(value) and value >= 0
+
+
+BOOLS = ("cold_open", "zoom.on_payoff", "captions.caps")  # måste finnas och vara true eller false
+COUNTS = ("hook.max_words", "captions.words_per_chunk", "captions.size_px")
+
 # (fält, godkänt värde, fel) i den ordning de kontrolleras. Felet får fältet (key) och värdet (value).
 RULES = (
     *((key, lambda value: value is not MISSING, "fältet {key} saknas") for key in REQUIRED),
@@ -118,6 +126,12 @@ RULES = (
     *((key, lambda value: value is MISSING or isinstance(value, bool),
        "{key} ska vara true eller false, inte {value!r}") for key in FLAGS),
     *((key, _number, "{key} ska vara ett tal, inte {value!r}") for key in NUMBERS),
+    *((key, lambda value: isinstance(value, bool), "{key} ska vara true eller false, inte {value!r}")
+      for key in BOOLS),
+    *((key, _count, "{key} ska vara ett heltal, 0 eller större, inte {value!r}") for key in COUNTS),
+    ("title", lambda value: isinstance(value, str) and bool(value.strip()), "title ska vara en text, inte {value!r}"),
+    # why får vara tom: from_measures sparar den tom, och en människa skriver den efteråt
+    ("why", lambda value: isinstance(value, str), "why ska vara en text, inte {value!r}"),
     ("length_s", _span, "length_s ska vara [kortast, längst] i sekunder, inte {value!r}"),
 )
 

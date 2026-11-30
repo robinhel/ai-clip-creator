@@ -162,8 +162,9 @@ def test_load_refuses_a_number_field_that_is_not_a_number(tmp_path: Path, part: 
         ("captions.size_px", -10),
         ("title", ""),
         ("title", 12),
+        ("title", "   "),
         ("why", None),
-        ("why", "   "),
+        ("why", 12),
     ],
 )
 def test_load_refuses_a_wrong_flag_count_or_text(tmp_path: Path, key: str, value) -> None:
@@ -177,11 +178,12 @@ def test_load_refuses_a_wrong_flag_count_or_text(tmp_path: Path, key: str, value
     assert key in str(error.value)
 
 
-def test_load_takes_zero_as_a_count(tmp_path: Path) -> None:
+def test_load_takes_zero_as_a_count_and_an_empty_why(tmp_path: Path) -> None:
     data = yaml.safe_load(YAML_TEXT)
     data["hook"]["max_words"] = 0  # ingen hook-text
     data["captions"]["words_per_chunk"] = 0  # ingen undertext
     data["captions"]["size_px"] = 0
+    data["why"] = ""  # from_measures sparar why tom, och en människa skriver den efteråt
     _write(tmp_path, "rubrik-over-bild", yaml.safe_dump(data, allow_unicode=True))
     mall = formatmall.load("rubrik-over-bild", tmp_path)
     assert (mall.hook["max_words"], mall.captions["words_per_chunk"], mall.captions["size_px"]) == (0, 0, 0)
