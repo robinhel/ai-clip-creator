@@ -96,8 +96,7 @@ HEADLINE_RULES = """\
 """
 
 # selection_mode "v2": four part grades instead of one score, plus the payoff. Own text, nothing copied.
-SCORED_ANSWER_FORMAT = (
-    """\
+_SCORED_HEAD = """\
 Respond ONLY with a valid JSON object matching this schema (no markdown, no extra text):
 {
   "include": <bool>,           // true = make a clip, false = skip
@@ -134,13 +133,13 @@ Rules:
 - headline is shown on screen for the whole clip, in the language of the title. Follow the
   headline rules below. The campaign's rules for title also apply to headline.
 - Make the clip as long as the moment needs: end right after the payoff, with no wind-down, outro or next topic.
-
-Headline rules:
 """
-    + HEADLINE_RULES
-)
 
-SCORED_SYSTEM_PROMPT = _STREAM_INTRO + SCORED_ANSWER_FORMAT + _TRANSCRIPT_RULE
+_HEADLINE_BLOCK = "\nHeadline rules:\n" + HEADLINE_RULES
+
+SCORED_ANSWER_FORMAT = _SCORED_HEAD + _HEADLINE_BLOCK
+# _TRANSCRIPT_RULE belongs to the rules above, not to the headline rules
+SCORED_SYSTEM_PROMPT = _STREAM_INTRO + _SCORED_HEAD + _TRANSCRIPT_RULE + _HEADLINE_BLOCK
 
 # One extra call per VOD: the accepted clips side by side, so a score means the same in every VOD.
 RANK_PROMPT = """\

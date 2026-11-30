@@ -198,3 +198,13 @@ def test_v2_prompt_carries_the_headline_rules_also_with_campaign_instructions() 
     assert HEADLINE_RULES in get_system_prompt(mode="v2")
     assert HEADLINE_RULES in get_system_prompt("v1", "Campaign rules.", mode="v2")
     assert HEADLINE_RULES not in get_system_prompt()  # legacy har ingen headline
+
+
+def test_the_transcript_rule_comes_before_the_headline_rules() -> None:
+    from clipsmith.llm.prompts import SCORED_SYSTEM_PROMPT, get_system_prompt
+
+    prompt = get_system_prompt(mode="v2")
+    assert prompt == SCORED_SYSTEM_PROMPT
+    assert prompt.index("Choose start and end from what is said") < prompt.index("Headline rules:")
+    # en kampanjs egna instruktioner säger själva hur start och slut väljs
+    assert "Choose start and end" not in get_system_prompt("v1", "Campaign rules.", mode="v2")
