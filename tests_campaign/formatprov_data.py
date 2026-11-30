@@ -7,7 +7,7 @@ import json
 import subprocess
 from pathlib import Path
 
-from campaign.formatmall import Mall
+from campaign.formatmall import MIN_VIEWS, Mall
 
 REAL_RUN = subprocess.run
 
@@ -92,3 +92,21 @@ def fake_video(tmp_path: Path) -> Path:
     path = tmp_path / "klipp.mp4"
     path.write_bytes(b"inte en riktig video")
     return path
+
+
+# ---------------------------------------------------------------- källklippen i format/matningar.json
+FORMAT = Path(__file__).resolve().parent.parent / "format"
+ALL_CLIPS = json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))["clips"]
+# Källklippen: klippen med ett format och minst MIN_VIEWS visningar, de som bygger mallarna. Klipp under gränsen
+# ligger kvar i matningar.json som underlag men räknas inte.
+SOURCE_CLIPS = [clip for clip in ALL_CLIPS if clip["format"] and clip["views"] >= MIN_VIEWS]
+OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
+MARGIN = 10  # och minst så mycket lägre mot varje annan mall
+# Ett källklipp som skiljer sig från sin egen mall i fyra saker. Betyget säger det, och det är inte ett fel
+# i distance. Testet säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
+BELOW_OWN_SCORE = {
+    "https://www.youtube.com/watch?v=eFDqyeWubuQ": "rubrik-och-ordtext: rubriken står kvar hela klippet "
+    "(mallen 4,3 s), ett ord per bit (mallen 2), gemener (mallen versaler) och ingen ruta bakom rubriken "
+    "(mallen en vit ruta): betyg 62",
+}
+CLOSER_TO_ANOTHER: dict[str, str] = {}

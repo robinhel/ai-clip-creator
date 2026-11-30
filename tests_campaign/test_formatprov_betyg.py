@@ -3,7 +3,6 @@ mot de riktiga mallarna."""
 
 from __future__ import annotations
 
-import json
 import subprocess
 from dataclasses import asdict
 from pathlib import Path
@@ -13,7 +12,22 @@ import pytest
 from campaign import formatprov
 from campaign.profile import Profile
 
-from .formatprov_data import GOOD, NO_CAPTIONS, NO_HOOK, RAW, fake_measure, fake_video, make_mall
+from .formatprov_data import (
+    ALL_CLIPS,
+    BELOW_OWN_SCORE,
+    CLOSER_TO_ANOTHER,
+    FORMAT,
+    GOOD,
+    MARGIN,
+    NO_CAPTIONS,
+    NO_HOOK,
+    OWN_SCORE,
+    RAW,
+    SOURCE_CLIPS,
+    fake_measure,
+    fake_video,
+    make_mall,
+)
 
 
 @pytest.fixture
@@ -311,19 +325,6 @@ def test_check_counts_a_title_that_stands_still_as_the_hook(video, monkeypatch) 
 
 
 # ---------------------------------------------------------------- källklippen mot de riktiga mallarna
-FORMAT = Path(__file__).resolve().parent.parent / "format"
-ALL_CLIPS = json.loads((FORMAT / "matningar.json").read_text(encoding="utf-8"))["clips"]
-SOURCE_CLIPS = [clip for clip in ALL_CLIPS if clip["format"]]
-OWN_SCORE = 80  # ett källklipp ska få minst så mycket mot sin egen mall
-MARGIN = 10  # och minst så mycket lägre mot varje annan mall
-# Ett källklipp som skiljer sig från sin egen mall i fyra saker. Betyget säger det, och det är inte ett fel
-# i distance. Testet säger till (strict) när mallen eller klippets format ändras så att kravet hålls.
-BELOW_OWN_SCORE = {
-    "https://www.youtube.com/watch?v=eFDqyeWubuQ": "rubrik-och-ordtext: rubriken står kvar hela klippet "
-    "(mallen 4,3 s), ett ord per bit (mallen 2), gemener (mallen versaler) och ingen ruta bakom rubriken "
-    "(mallen en vit ruta): betyg 62",
-}
-CLOSER_TO_ANOTHER: dict[str, str] = {}
 
 
 def _source_clips(known: dict[str, str]) -> list:
