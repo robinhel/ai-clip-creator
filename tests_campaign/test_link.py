@@ -319,6 +319,10 @@ def test_exactly_one_of_vod_and_url(client, started) -> None:
     assert client.post("/campaign/runs", json={"profile": "skiimasktimmy"}).status_code == 422
     both = {"profile": "skiimasktimmy", "vod_id": VOD, "url": URL}
     assert client.post("/campaign/runs", json=both).status_code == 422
+    assert (
+        client.post("/campaign/runs", json={"profile": "skiimasktimmy", "url": "   "}).status_code
+        == 422
+    )
     long = {"profile": "skiimasktimmy", "url": "https://x.com/" + "a" * 2000}
     assert client.post("/campaign/runs", json=long).status_code == 422
     assert started == []

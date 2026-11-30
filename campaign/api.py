@@ -370,6 +370,7 @@ class CampaignRunCreate(BaseModel):
 
     @model_validator(mode="after")
     def _vod_or_url(self) -> CampaignRunCreate:
+        self.url = (self.url or "").strip() or None  # en tom länk är ingen länk
         if (self.vod_id is None) == (self.url is None):
             raise ValueError("Give either vod_id or url.")
         return self
