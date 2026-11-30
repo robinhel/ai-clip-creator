@@ -52,8 +52,8 @@ FAILED = (RuntimeError, OSError, ValueError)
 class Run:
     """Körningen som klippen hör till: samma vod_id, profile, settings, log och game som efterlikna.run får.
     log är samma klipplogg som ges till efterlikna.run (log=), som skriver förebildens länk på klippen i den.
-    uncut räknas upp av make_cut: så många val gick inte att skära. efterlikna.run får inget resultat från cut=,
-    så den som startade körningen läser det här."""
+    uncut räknas upp av make_cut: så många val gick inte att skära. made räknas upp av make_finish: så många klipp
+    kom in i klipploggen. efterlikna.run ger inget av dem, så den som startade körningen läser dem här."""
 
     vod_id: str
     profile: Profile
@@ -61,6 +61,7 @@ class Run:
     log: ClipLog
     game: str | None = None  # spelets namn, till captionens hashtag
     uncut: int = 0
+    made: int = 0
 
 
 def _skipped(src: Path, out: Path, pick: dict, job: Run) -> str | None:
@@ -193,6 +194,7 @@ def _finish_one(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
     clip_id = job.log.add(**_log_fields(pick, title, mall, job), file=str(out), caption=caption,
                           status="underkand" if problems else "renderad", problems=problems, warnings=warnings,
                           review=None)
+    job.made += 1
     return {"id": clip_id, "file": out.name, "title": title, "caption": caption, "problems": problems,
             "warnings": warnings, "payoff_s": clip.payoff_s}
 

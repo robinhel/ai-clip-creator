@@ -56,7 +56,12 @@ def steps(settings, vod, monkeypatch) -> SimpleNamespace:
 
     def make_finish(mall, job):
         seen.finish = (mall, job)
-        return lambda subdir: MADE
+
+        def finish(subdir):
+            job.made += sum("id" in result for result in MADE)  # som make_finish räknar klippen i klipploggen
+            return MADE
+
+        return finish
 
     monkeypatch.setattr(efterlikna, "run", run)
     monkeypatch.setattr(formatjobb, "make_cut", make_cut)

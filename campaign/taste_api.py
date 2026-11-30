@@ -17,6 +17,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -175,23 +176,17 @@ def _vod_problem(vod_id: str, settings: Settings) -> str | None:
     return None
 
 
-def _efterlikna(status: dict, job, run: Callable[[Callable], object], finish: Callable[[str], list[dict]]) -> None:
-    """Kör efterlikna och skriv hur det gick i status. run får finish-steget, som också räknar klippen.
-    Felet stannar i status: appen visar det under efterlikna, inte som smakjobbets fel."""
-
-    def counted(subdir: str) -> list[dict]:
-        results = finish(subdir)
-        status["made"] = sum("id" in result for result in results)  # övriga hoppades över och finns inte i loggen
-        return results
-
+def _efterlikna(status: dict, job, run: Callable[[], object]) -> None:
+    """Kör efterlikna och skriv hur det gick i status: klippen som gjordes (job.made) och valen som inte gick att
+    skära (job.uncut). Felet stannar i status: appen visar det under efterlikna, inte som smakjobbets fel."""
     try:
-        run(counted)
+        run()
         status["state"] = "done"
     except (Exception, SystemExit) as error:  # SystemExit: så stannar efterlikna, med en text (VOD:en saknas)
         log.warning("Efterlikna for VOD %s failed (%s)", status["vod_id"], type(error).__name__)
         status.update(state="error", error=str(error) or type(error).__name__)
     finally:
-        status["uncut"] = job.uncut
+        status.update(made=job.made, uncut=job.uncut)
 
 
 @router.get("/profiles/{profile_id}/formats", summary="The viral formats, and whether the campaign allows each one")
@@ -232,11 +227,8 @@ def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
     brain = Brain(settings, budget_from_settings(settings))  # utan nyckel blir en replik ur transkriptet titeln
     status = {"vod_id": body.vod_id, "format": mall.name, "title": mall.title, "state": "running", "made": 0,
               "uncut": 0, "error": None}
-
-    def run(counted: Callable) -> object:
-        return efterlikna.run(body.vod_id, profile, settings, log=clips, brain=brain, game=game, max_n=body.max,
-                              cut=cut, finish=counted)
-
-    started = _start(profile, tasks, lambda: _efterlikna(status, job, run, finish))
+    run = partial(efterlikna.run, body.vod_id, profile, settings, log=clips, brain=brain, game=game, max_n=body.max,
+                  cut=cut, finish=finish)
+    started = _start(profile, tasks, partial(_efterlikna, status, job, run))
     EFTERLIKNA[profile.name] = status  # efter _start: ett nekat jobb (409) skriver inte över det som körs
     return {**started, "efterlikna": dict(status)}
