@@ -266,15 +266,6 @@ def _emoji_png(line: str, font: str, border: bool, path: Path) -> int:
     return -top[1]
 
 
-def _text_line(line: str, font: str, y: int, color: str) -> str:
-    """drawtext för en rad, utan emojin (som inte har någon glyf). En rad med bara emoji ritar inget."""
-    text = " ".join(EMOJI.sub("", line).split())
-    if not text:
-        return "null"
-    return (f"drawtext=fontfile='{_esc(font)}':expansion=none:text={_hook_esc(text)}:"
-            f"x=(w-text_w)/2:y={y}:fontsize={HOOK_FONT_SIZE}:{color}")
-
-
 def _hook(
     profile: Profile, title: str, font: str | None, last: str, text_on_top: bool, frame: str = "",
     hook_dir: Path | None = None,
@@ -297,15 +288,20 @@ def _hook(
     for i, line in enumerate(lines):
         out = "withhook" if i == len(lines) - 1 else f"hook{i}"
         y = top + i * HOOK_LINE_H
-        if hook_dir is not None and EMOJI.search(line):  # en rad med emoji: en PNG i hook_dir, med movie och overlay
+        if EMOJI.search(line):  # en rad med emoji: en PNG i hook_dir, med movie och overlay
+            if hook_dir is None:
+                raise ValueError(f"The hook line {line!r} has emoji and needs hook_dir for its PNG.")
             png = hook_dir / f"hook{i}.png"
             y += _emoji_png(line, font, frame == "stacked", png)
             # Ingen enable: rubriken syns hela klippet (branch rubrik-replik tar bort enable för drawtext).
             # yuv444: i yuv420 avrundar overlay läget till jämna pixlar, och raden hamnade 1 px fel.
             parts += [f"movie=filename='{_esc(str(png))}'[hookpng{i}]",
                       f"[{last}][hookpng{i}]overlay=x=(W-w)/2:y={y}:format=yuv444[{out}]"]
-        else:  # utan hook_dir ritas raden med drawtext, utan emojin
-            parts.append(f"[{last}]{_text_line(line, font, y, color)}[{out}]")
+        else:
+            parts.append(
+                f"[{last}]drawtext=fontfile='{_esc(font)}':expansion=none:text={_hook_esc(line)}:"
+                f"x=(w-text_w)/2:y={y}:fontsize={HOOK_FONT_SIZE}:{color}[{out}]"
+            )
         last = out
     return parts
 
@@ -340,8 +336,8 @@ def build_filter(
     look: filter (",hflip,eq=...") på bilden före undertexten, så att texten inte speglas. speed: hela klippet
     snabbare sist, så att undertexten och hooken följer med. frame: råklippets bildläge (ordfilens reframe.mode),
     som bestämmer var hooken står. hook_font: en egen font till hooken; None ger stilens (profile.hook_style).
-    font är kampanjens vita text. hook_dir: mappen där hookens rader med emoji sparas som PNG (_hook); utan
-    mapp ritas emojin inte, och en rubrik utan emoji skriver inga filer."""
+    font är kampanjens vita text. hook_dir: mappen där hookens rader med emoji sparas som PNG (_hook). En
+    rubrik utan emoji behöver ingen mapp och skriver inga filer; en rubrik med emoji utan mapp ger ValueError."""
     burn = f",subtitles=filename='{_esc(str(subtitles))}'" if subtitles else ""
     parts = _pieces(pieces, has_audio, cold_open) if pieces else []
     ov = 2 if pieces and cold_open else 1

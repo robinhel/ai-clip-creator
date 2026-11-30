@@ -282,9 +282,9 @@ def test_a_line_with_emoji_is_a_png_on_top_of_the_frame(blizzard, tmp_path) -> N
     assert [p.name for p in (tmp_path / "hook").iterdir()] == ["hook0.png"]
 
 
-def test_without_a_folder_the_emoji_are_left_out(blizzard) -> None:
-    graph = build_filter(blizzard, False, True, None, "Bro really did that 😭💀")
-    assert "movie=" not in graph and "text=Bro really did that:" in graph
+def test_a_line_with_emoji_needs_a_folder(blizzard) -> None:
+    with pytest.raises(ValueError, match="hook_dir"):
+        build_filter(blizzard, False, True, None, "Bro really did that 😭💀")
 
 
 @needs_ffmpeg
