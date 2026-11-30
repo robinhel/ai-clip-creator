@@ -74,6 +74,7 @@ PUBLISH_SCOPE = "instagram_content_publish"
 # pages_show_list behövs för me/accounts, där appen hittar Instagram-kontot via Facebook-sidan.
 SCOPES = f"instagram_basic,{PUBLISH_SCOPE},pages_read_engagement,pages_show_list"
 PLATFORM = "instagram_reels"
+PERMALINK = re.compile(r"https://([\w-]+\.)*instagram\.com/\S+")  # till exempel https://www.instagram.com/reel/Cabc123/
 
 CAPTION_MAX = 2200  # tecken
 HASHTAG_MAX = 30
@@ -83,6 +84,7 @@ STATUS_CACHE_S = 60  # Meta: fråga efter containerns status en gång per minut
 PUBLISH_WINDOW_S = 600  # Meta råder fem minuters väntan; efter tio publiceras inget längre
 RECENT_S = 600  # samma klipp till samma konto inom 10 minuter är troligen ett dubbelklick
 STUCK_S = 3600  # en publicering utan svar från Instagram på en timme räknas som misslyckad
+SECRET_PART = 8  # så många tecken i rad ur en token eller hemlighet räcker för att en feltext ska döljas
 TOKEN_INVALID = 190  # Graph API:s felkod för en token som gått ut eller dragits in
 FOLLOWED = ("processing", "publishing")  # väntar på Instagram: latest och follow tar ett steg i taget
 
@@ -206,6 +208,11 @@ def _id(body: dict) -> str:
     return value
 
 
+def _names(text: str, secret: str) -> bool:
+    """Om texten nämner hemligheten eller en bit av den. Meta kan korta av en token i en feltext."""
+    return any(secret[start:start + SECRET_PART] in text for start in range(max(1, len(secret) - SECRET_PART + 1)))
+
+
 def _only(connected: list[str]) -> str:
     """Det enda kopplade kontot."""
     if not connected:
@@ -263,8 +270,9 @@ class Meta:
             raise InstagramError(f"Instagram {refused} (response {status_code}).")
 
     def safe(self, text: str, fallback: str) -> str:
-        """En text från Meta till Robin. En text som nämner en token eller hemlighet visas aldrig."""
-        return fallback if any(secret in text for secret in self.hidden) else text[:200]
+        """En text från Meta till Robin. En text som nämner en token eller hemlighet, eller en bit av den,
+        visas aldrig."""
+        return fallback if any(_names(text, secret) for secret in self.hidden) else text[:200]
 
     def _reason(self, failure: dict) -> str:
         return self.safe(str(failure.get("message") or failure.get("code")), f"error {failure.get('code')}")
@@ -284,9 +292,10 @@ def _granted(meta: Meta) -> set[str]:
 
 
 def _instagram_account(page: object) -> dict | None:
-    """Sidans Instagram-konto, när sidan har ett professionellt konto kopplat."""
+    """Sidans Instagram-konto, när sidan har ett professionellt konto kopplat. Kontots id sätts in i
+    adresser dit token skickas, så bara siffror godtas."""
     account = page.get("instagram_business_account") if isinstance(page, dict) else None
-    return account if isinstance(account, dict) and account.get("id") else None
+    return account if isinstance(account, dict) and re.fullmatch(r"\d+", str(account.get("id") or "")) else None
 
 
 def _pages(meta: Meta) -> list[tuple[dict, dict]]:
@@ -320,7 +329,8 @@ def upload_file(meta: Meta, container_id: str, content: bytes) -> None:
     body = meta.call("POST", f"{UPLOAD_URL}/{container_id}", "did not accept the file", content=content,
                      headers={**meta.auth("OAuth"), "offset": "0", "file_size": str(len(content))})
     if body.get("success") is not True:  # Metas svar vid lyckad uppladdning är {"success": true, ...}
-        reason = (body.get("debug_info") or {}).get("type") or body.get("message") or "unknown error"
+        info = body.get("debug_info")
+        reason = (info.get("type") if isinstance(info, dict) else info) or body.get("message") or "unknown error"
         raise InstagramError(f"Instagram did not accept the file ({meta.safe(str(reason), 'unknown error')}).")
 
 
@@ -337,11 +347,13 @@ def publish_container(meta: Meta, ig_user_id: str, container_id: str) -> str:
 
 
 def permalink(meta: Meta, media_id: str) -> str:
-    """Inläggets adress, den som skickas in i Whop Content Rewards."""
+    """Inläggets adress, den som skickas in i Whop Content Rewards. Den visas som länk i appen, så bara en
+    https-adress hos instagram.com godtas."""
     body = meta.call("GET", f"{BASE_URL}/{media_id}", "gave no link", params={"fields": "permalink"})
-    if not body.get("permalink"):
+    link = str(body.get("permalink") or "")
+    if not PERMALINK.fullmatch(link):
         raise InstagramError(UNREACHABLE)
-    return str(body["permalink"])
+    return link
 
 
 class Instagram:
