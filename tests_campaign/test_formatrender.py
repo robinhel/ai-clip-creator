@@ -703,13 +703,15 @@ def test_make_finish_skips_a_broken_raw_clip_and_makes_the_next(settings: Settin
     broken.write_bytes(b"not a video")
     log = ClipLog(settings.data_dir / "klipp.db")
 
-    first, second = formatjobb.make_finish(_mall(layout="stacked"), formatjobb.Run("123", profile, settings, log))(SUBDIR)
+    job = formatjobb.Run("123", profile, settings, log)
+    first, second = formatjobb.make_finish(_mall(layout="stacked"), job)(SUBDIR)
 
     assert first["file"] == "clip_01_broken.mp4"
     assert first["skipped"].startswith("rendering failed: ")
     assert not (good.parent / "klara" / broken.name).exists()
     assert second["problems"] == []
     assert [clip["file"] for clip in log.list()] == [str(good.parent / "klara" / good.name)]
+    assert job.made == 1  # bara klippet som kom in i klipploggen räknas
 
 
 @pytest.fixture(scope="module")
