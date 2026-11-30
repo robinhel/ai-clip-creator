@@ -281,3 +281,40 @@ def test_a_budget_stop_gives_no_truth_line(settings, monkeypatch, capsys) -> Non
     out = capsys.readouterr().out
     assert "  claude " in out.split("Mean scores")[1]  # alla grupper fick medelvärden
     assert "truth ok" not in out and "truth lower" not in out
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "okay, fuck it, back",
+        "what the f*ck is this",
+        "what the f*** is this",
+        "that call was bullshit",
+        "Moby Dick was better",  # dick stoppas alltid, även i ett namn
+        "this is so fucking good",
+        "SHIT, she parked there",
+        "sh*t, she parked there",
+        "he called her a b*tch",
+        "what an a**hole move",
+        "you motherfuckers are fast",
+    ],
+)
+def test_a_swear_word_is_a_problem(headline: str) -> None:
+    problems = rubrik.headline_problems(headline, "")
+    assert len(problems) == 1 and "swear word" in problems[0]
+
+
+@pytest.mark.parametrize(
+    "headline",
+    [
+        "classic shot from her",  # minst tre ord, annars blir rubriken för kort
+        "Scunthorpe drivers again",
+        "assassin creed vibes",
+        "she passed the test",
+        "shitake mushrooms for dinner",
+        "a dickens of a day",
+        "it's!!! no way",  # ! sist är skiljetecken, inte en maskerad bokstav
+    ],
+)
+def test_a_word_that_only_contains_a_swear_word_is_fine(headline: str) -> None:
+    assert rubrik.headline_problems(headline, "") == []

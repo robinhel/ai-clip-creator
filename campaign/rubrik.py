@@ -34,6 +34,20 @@ _EMOJI = "[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff]"
 # En emoji med sin variant (U+FE0F), hudton eller ZWJ-sammansättning räknas som en. En flagga (två regional
 # indicators, 🇸🇪) är också en, och står först så att den inte läses som två.
 EMOJI = re.compile(rf"[\U0001f1e6-\U0001f1ff]{{2}}|{_EMOJI}(?:[\ufe0f\U0001f3fb-\U0001f3ff]|\u200d{_EMOJI})*")
+# Vanliga engelska svordomar. Alla bokstäver utom den första får vara maskerade (f*ck, f***, sh!t, a**hole).
+# Sista bokstaven får inte vara !, så att it's!!! inte läses som s!!! (shit).
+SWEARS = ("fuck", "motherfuck", "shit", "bullshit", "horseshit", "dipshit", "batshit")
+SWEARS += ("bitch", "cunt", "dick", "asshole", "bastard")
+_SWEAR_ENDINGS = "(?:s|es|ed|er|ers|in|ing|ings|y|ty|ted|ter|ting|head|heads)?"
+SWEAR = re.compile(
+    r"(?<![\w*])(?:"
+    + "|".join(
+        w[0] + "".join(f"(?:{c}|[*#@$%!])" for c in w[1:-1]) + f"(?:{w[-1]}|[*#@$%])"
+        for w in SWEARS
+    )
+    + rf"){_SWEAR_ENDINGS}(?![\w*])",
+    re.IGNORECASE,
+)
 PURPOSE = "headline_test"
 SCORES = ("stop", "gap", "truth")
 HEADLINE_SCHEMA = {
@@ -83,6 +97,7 @@ def headline_problems(headline: str, clip_text: str, avoid: Iterable[str] = ()) 
     - orden i avoid (det som overlayn redan visar), som hela ord och utan skiftläge.
     - bete i BAIT, som hela ord och utan skiftläge.
     - hashtag (#) och fler än MAX_EMOJI emoji.
+    - svordomar i SWEARS, som hela ord, utan skiftläge och även maskerade (f*ck).
 
     Den kan inte avgöra om ett påstående utan citattecken är sant, eller om en replik utan citattecken sägs i
     klippet (ordagrant eller omskriven med samma betydelse). Det bedömer domaren i --live med truth.
@@ -104,6 +119,7 @@ def headline_problems(headline: str, clip_text: str, avoid: Iterable[str] = ()) 
         f"uses a word the overlay already shows: {word}" for word in avoid if _has(headline, word)
     ]
     problems += [f"bait: {phrase}" for phrase in BAIT if _has(headline, phrase)]
+    problems += [f"swear word: {match.group()}" for match in SWEAR.finditer(headline)]
     if "#" in headline:
         problems.append("hashtag")
     emoji = len(EMOJI.findall(headline))
