@@ -134,10 +134,18 @@ def measure(video_path: Path | str, picker: Callable[[dict], dict] | None = None
         return (picker or pick)(json.loads(raw.read_text(encoding="utf-8")))
 
 
+def candidate_payoff(path: Path, start: float | None, end: float | None) -> float | None:
+    """Payoffen i ett råklipp som är start–end i VOD:en, i sekunder från råklippets start: mitten (t_center; för
+    ett Twitch-klipp är det klippets mitt) av den kandidat i candidates.json som har högst poäng och ligger i
+    klippet. None: filen saknas, eller ingen kandidat ligger i klippet."""
+    if None in (start, end) or not path.exists():
+        return None
+    inside = [c for c in json.loads(path.read_text(encoding="utf-8")) if start <= c["t_center"] <= end]
+    return max(inside, key=lambda c: c["score"])["t_center"] - start if inside else None
+
+
 def _payoff(location: dict | None, work_dir: Path) -> float | None:
     """Sekunder in i klippet till det starkaste ögonblicket (clipsmiths kandidater) inom klippet."""
-    from .formatjobb import candidate_payoff  # här: formatjobb drar in clipsmiths rendering
-
     if not location:
         return None
     path = work_dir / str(location.get("vod_id")) / "candidates.json"

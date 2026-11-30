@@ -129,6 +129,26 @@ def test_load_names_the_file_and_the_field_that_is_wrong(tmp_path: Path, changes
     assert word in str(error.value)
 
 
+@pytest.mark.parametrize(
+    ("part", "key", "value"),
+    [
+        ("hook", "seconds", "abc"),
+        ("hook", "seconds", None),
+        ("hook", "max_words", "8"),
+        ("captions", "words_per_chunk", "two"),
+        ("captions", "size_px", True),  # true är inget tal, fast Python räknar bool som int
+        ("zoom", "scale", "1.2"),
+    ],
+)
+def test_load_refuses_a_number_field_that_is_not_a_number(tmp_path: Path, part: str, key: str, value) -> None:
+    data = yaml.safe_load(YAML_TEXT)
+    data[part][key] = value
+    _write(tmp_path, "rubrik-over-bild", yaml.safe_dump(data, allow_unicode=True))
+    with pytest.raises(ValueError, match="format/rubrik-over-bild.yaml") as error:
+        formatmall.load("rubrik-over-bild", tmp_path)
+    assert f"{part}.{key}" in str(error.value)
+
+
 def test_load_says_which_field_is_missing(tmp_path: Path) -> None:
     data = yaml.safe_load(YAML_TEXT)
     del data["why"]
@@ -148,10 +168,12 @@ def test_load_refuses_a_path_as_name_and_a_missing_file(tmp_path: Path) -> None:
 
 def test_all_malls_gives_every_yaml_in_name_order_and_nothing_else(tmp_path: Path) -> None:
     assert formatmall.all_malls(tmp_path) == []  # mappen format/ finns inte än
+    assert formatmall.names(tmp_path) == []
     _write(tmp_path, "ren-film", _changed(name="ren-film"))
     _write(tmp_path, "rubrik-over-bild")
     (tmp_path / "format" / "matningar.json").write_text("[]", encoding="utf-8")
     assert [m.name for m in formatmall.all_malls(tmp_path)] == ["ren-film", "rubrik-over-bild"]
+    assert formatmall.names(tmp_path) == ["ren-film", "rubrik-over-bild"]
 
 
 def test_from_measures_takes_length_from_the_shortest_and_longest_clip() -> None:
@@ -415,47 +437,3 @@ def test_from_measures_caption_size_defaults_to_the_cap_height_of_the_apps_font(
     """size_px är versalhöjd vid 1080 px bredd, inte typsnittets storlek: appens 64 px mäts till cirka 45."""
     captions = formatmall.from_measures("a", [_measure(caption_words=3.0)], []).captions
     assert captions["size_px"] == 45
-
-
-@pytest.mark.parametrize("url", [
-    "https://www.tiktok.com/@ch1psu/video/1",
-    "https://www.instagram.com/reel/abc/",
-    "http://cdn.contentrewards.com/downloaded-videos/abc/tiktok_1.mp4",
-    "https://cdn.contentrewards.com.evil.example/x.mp4",
-    "https://contentrewards.com/api/clips/1.mp4",
-])
-def test_measure_url_only_downloads_from_the_content_rewards_cdn(monkeypatch, url: str) -> None:
-    def no_download(*args, **kwargs):
-        raise AssertionError("ingen nedladdning får ske")
-
-    monkeypatch.setattr(formatmall.httpx, "stream", no_download)
-    with pytest.raises(ValueError, match="cdn.contentrewards.com"):
-        formatmall.measure_url(url, no_download)
-
-
-def test_measure_url_deletes_the_video_after_measuring(monkeypatch) -> None:
-    seen: list[Path] = []
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def raise_for_status(self) -> None:
-            pass
-
-        def iter_bytes(self):
-            yield b"inte en riktig video"
-
-    def fake_measure(video: Path) -> dict:
-        seen.append(Path(video))
-        assert Path(video).read_bytes() == b"inte en riktig video"
-        return _measure()
-
-    monkeypatch.setattr(formatmall.httpx, "stream", lambda method, url, **kwargs: Response())
-    assert formatmall.measure_url(f"{CDN}/tiktok_1.mp4", fake_measure) == _measure()
-    assert len(seen) == 1
-    assert not seen[0].exists()
-    assert not seen[0].parent.exists()

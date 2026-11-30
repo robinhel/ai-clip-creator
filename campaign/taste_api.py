@@ -17,6 +17,7 @@ import logging
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from functools import partial
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -160,8 +161,7 @@ def _mall(name: str):
         return formatmall.load(name)
     except ValueError:
         # filernas namn, utan att läsa mallarna: en annan trasig mall ska inte ge 500 här
-        files = (formatmall.REPO / formatmall.FOLDER).glob("*.yaml")
-        names = ", ".join(sorted(path.stem for path in files)) or "none"
+        names = ", ".join(formatmall.names(formatmall.REPO)) or "none"
         raise HTTPException(400, f"There is no format named {name!r}. The formats are: {names}.") from None
 
 
@@ -176,23 +176,17 @@ def _vod_problem(vod_id: str, settings: Settings) -> str | None:
     return None
 
 
-def _efterlikna(status: dict, job, run: Callable[[Callable], object], finish: Callable[[str], list[dict]]) -> None:
-    """Kör efterlikna och skriv hur det gick i status. run får finish-steget, som också räknar klippen.
-    Felet stannar i status: appen visar det under efterlikna, inte som smakjobbets fel."""
-
-    def counted(subdir: str) -> list[dict]:
-        results = finish(subdir)
-        status["made"] = sum("id" in result for result in results)  # övriga hoppades över och finns inte i loggen
-        return results
-
+def _efterlikna(status: dict, job, run: Callable[[], object]) -> None:
+    """Kör efterlikna och skriv hur det gick i status: klippen som gjordes (job.made) och valen som inte gick att
+    skära (job.uncut). Felet stannar i status: appen visar det under efterlikna, inte som smakjobbets fel."""
     try:
-        run(counted)
+        run()
         status["state"] = "done"
     except (Exception, SystemExit) as error:  # SystemExit: så stannar efterlikna, med en text (VOD:en saknas)
         log.warning("Efterlikna for VOD %s failed (%s)", status["vod_id"], type(error).__name__)
         status.update(state="error", error=str(error) or type(error).__name__)
     finally:
-        status["uncut"] = job.uncut
+        status.update(made=job.made, uncut=job.uncut)
 
 
 @router.get("/profiles/{profile_id}/formats", summary="The viral formats, and whether the campaign allows each one")
@@ -201,11 +195,11 @@ def list_formats(profile_id: str, settings: Settings = Depends(get_settings)) ->
 
     profile = _load(profile_id, settings)
     malls = []
-    for path in sorted((formatmall.REPO / formatmall.FOLDER).glob("*.yaml")):  # som all_malls, en mall i taget
+    for name in formatmall.names(formatmall.REPO):  # som all_malls, en mall i taget
         try:
-            malls.append(formatmall.load(path.stem, formatmall.REPO))
+            malls.append(formatmall.load(name, formatmall.REPO))
         except ValueError as error:  # en trasig mall syns inte i listan, de andra går att välja
-            log.warning("The format %s is left out of the list: %s", path.stem, error)
+            log.warning("The format %s is left out of the list: %s", name, error)
     return [{"name": mall.name, "title": mall.title, "blocked": formatrender.blocked(mall, profile) is not None}
             for mall in malls]
 
@@ -233,11 +227,8 @@ def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
     brain = Brain(settings, budget_from_settings(settings))  # utan nyckel blir en replik ur transkriptet titeln
     status = {"vod_id": body.vod_id, "format": mall.name, "title": mall.title, "state": "running", "made": 0,
               "uncut": 0, "error": None}
-
-    def run(counted: Callable) -> object:
-        return efterlikna.run(body.vod_id, profile, settings, log=clips, brain=brain, game=game, max_n=body.max,
-                              cut=cut, finish=counted)
-
-    started = _start(profile, tasks, lambda: _efterlikna(status, job, run, finish))
+    run = partial(efterlikna.run, body.vod_id, profile, settings, log=clips, brain=brain, game=game, max_n=body.max,
+                  cut=cut, finish=finish)
+    started = _start(profile, tasks, partial(_efterlikna, status, job, run))
     EFTERLIKNA[profile.name] = status  # efter _start: ett nekat jobb (409) skriver inte över det som körs
     return {**started, "efterlikna": dict(status)}

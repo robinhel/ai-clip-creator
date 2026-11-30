@@ -32,6 +32,7 @@ from .pipeline import clipsmith_config
 from .profile import Profile
 from .rules import check_clip
 from .subtitles import load_words, pick_words, save_words, words_path
+from .taste import candidate_payoff
 from .workflow import _raw_clips, title_from_name
 
 if TYPE_CHECKING:
@@ -52,8 +53,8 @@ FAILED = (RuntimeError, OSError, ValueError)
 class Run:
     """Körningen som klippen hör till: samma vod_id, profile, settings, log och game som efterlikna.run får.
     log är samma klipplogg som ges till efterlikna.run (log=), som skriver förebildens länk på klippen i den.
-    uncut räknas upp av make_cut: så många val gick inte att skära. efterlikna.run får inget resultat från cut=,
-    så den som startade körningen läser det här."""
+    uncut räknas upp av make_cut: så många val gick inte att skära. made räknas upp av make_finish: så många klipp
+    kom in i klipploggen. efterlikna.run ger inget av dem, så den som startade körningen läser dem här."""
 
     vod_id: str
     profile: Profile
@@ -61,6 +62,7 @@ class Run:
     log: ClipLog
     game: str | None = None  # spelets namn, till captionens hashtag
     uncut: int = 0
+    made: int = 0
 
 
 def _skipped(src: Path, out: Path, pick: dict, job: Run) -> str | None:
@@ -83,16 +85,6 @@ def _log_fields(pick: dict, title: str, mall: Mall, job: Run) -> dict:
         clip_format=pick.get("format"), signals=pick.get("signals"), score=pick.get("score"),
         reason=pick.get("reason", ""), subscores=pick.get("subscores"), viral_format=mall.name,
     )
-
-
-def candidate_payoff(path: Path, start: float | None, end: float | None) -> float | None:
-    """Payoffen i ett råklipp som är start–end i VOD:en, i sekunder från råklippets start: mitten (t_center; för
-    ett Twitch-klipp är det klippets mitt) av den kandidat i candidates.json som har högst poäng och ligger i
-    klippet. None: filen saknas, eller ingen kandidat ligger i klippet."""
-    if None in (start, end) or not path.exists():
-        return None
-    inside = [c for c in json.loads(path.read_text(encoding="utf-8")) if start <= c["t_center"] <= end]
-    return max(inside, key=lambda c: c["score"])["t_center"] - start if inside else None
 
 
 def _model_middle(pick: dict) -> float | None:
@@ -139,15 +131,16 @@ def _wide_reframe(src: Path, seconds: float, job: Run) -> ReframeConfig:
 
 def _clip(src: Path, pick: dict, job: Run) -> Clip:
     """Det render_clip behöver för ett råklipp i körningens mapp. Orden kommer ur ordfilen, som finns när
-    råklippet är skuret utan undertext. Payoffen är Claudes (ordfilens hook), annars den bästa kandidaten i
-    klippet, annars förebildens mitt (_model_middle). Ett liggande råklipp (make_cut) får kampanjens rutor. Ett stående har redan ett bildläge, som
-    står i ordfilen."""
+    råklippet är skuret utan undertext. Payoffen är Claudes (ordfilens hook), annars förebildens mitt
+    (_model_middle), annars den bästa kandidaten i klippet. Förebilden går före en kandidat som bara ligger i
+    spannet runt den. Ett liggande råklipp (make_cut) får kampanjens rutor. Ett stående har redan ett bildläge,
+    som står i ordfilen."""
     data = load_words(src, src) or {}
     hook = data.get("hook")
-    candidates = job.settings.work_dir / job.vod_id / "candidates.json"
-    payoff = hook[0] if hook else candidate_payoff(candidates, pick.get("start"), pick.get("end"))
+    payoff = hook[0] if hook else _model_middle(pick)
     if payoff is None:
-        payoff = _model_middle(pick)
+        candidates = job.settings.work_dir / job.vod_id / "candidates.json"
+        payoff = candidate_payoff(candidates, pick.get("start"), pick.get("end"))
     info = probe(src)
     if info["height"] <= info["width"]:
         reframe = _wide_reframe(src, info["duration"], job)
@@ -192,6 +185,7 @@ def _finish_one(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
     clip_id = job.log.add(**_log_fields(pick, title, mall, job), file=str(out), caption=caption,
                           status="underkand" if problems else "renderad", problems=problems, warnings=warnings,
                           review=None)
+    job.made += 1
     return {"id": clip_id, "file": out.name, "title": title, "caption": caption, "problems": problems,
             "warnings": warnings, "payoff_s": clip.payoff_s}
 
