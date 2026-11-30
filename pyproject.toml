@@ -72,6 +72,7 @@ ollama = [
 ]
 viral = [
     "yt-dlp>=2025.1",  # python -m campaign viral vod med länkar till TikTok, Instagram, YouTube
+    "yt-dlp-ejs>=0.8.0",  # löser YouTubes n-challenge tillsammans med deno
 ]
 publish = [
     "google-api-python-client>=2",
