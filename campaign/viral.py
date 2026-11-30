@@ -740,6 +740,8 @@ def run(vod_id: str, sources: list[str], work_dir: Path, transcribe: Transcribe)
             "time": clock(m["time"]),
             "start": round(m["start"], 1),
             "end": round(m["end"], 1),
+            # förebildens bitar i tidsordning (ett cold open också), så att efterlikna klipper som förebilden
+            "pieces": sorted([round(p["start"], 1), round(p["end"], 1)] for p in r["pieces"]),
             "note": " ".join(
                 str(x)
                 for x in (
