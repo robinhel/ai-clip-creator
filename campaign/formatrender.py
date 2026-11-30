@@ -236,6 +236,12 @@ def _moved_chunks(words: list[dict], plan: dict, mall: Mall) -> list[dict]:
     return first + caption_chunks([w for w in moved if w["start"] >= lead], mall)
 
 
+def _px(font: str, size: int) -> Callable[[str], float]:
+    """Bredden i pixlar av en rad i fonten och storleken."""
+    scale = size / finish.HOOK_FONT_SIZE
+    return lambda line: finish._line_px(line, [font]) * scale
+
+
 def _balance(text: str, px: Callable[[str], float], limit: int, max_lines: int) -> list[str]:
     """Raderna som finish._wrap bryter dem i limit pixlar, men ungefär lika breda: bredden krymper så länge
     raderna är lika många och ingen text delas eller försvinner. Så står inte ett ensamt ord på sista raden."""
@@ -252,10 +258,7 @@ def _fit(text: str, size: int) -> tuple[list[str], int]:
     """Bitens rader och storlek: högst CAPTION_MAX_LINES rader som ryms i CAPTION_LINE_PX. Ryms den inte krymper
     texten, men inte under CAPTION_MIN_PX."""
     while True:
-
-        def px(line: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
-            return finish._line_px(line, [CAPTION_FONT.name]) * scale
-
+        px = _px(CAPTION_FONT.name, size)
         lines = _balance(text, px, CAPTION_LINE_PX, len(text))
         fits = len(lines) <= CAPTION_MAX_LINES and all(px(word) <= CAPTION_LINE_PX for word in text.split())
         if fits or size <= CAPTION_MIN_PX:
@@ -328,10 +331,7 @@ def _caption_draws(chunks: list[dict], mall: Mall, room: _Room) -> list[str]:
         look = (f"fontfile='{finish._esc(str(CAPTION_FONT))}':expansion=none:y_align=baseline:fontsize={size}:"
                 f"borderw={max(4, size // 12)}:bordercolor=black:"
                 f"enable='gte(t,{chunk['start']:.3f})*lt(t,{chunk['end']:.3f})'")
-
-        def px(text: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
-            return finish._line_px(text, [CAPTION_FONT.name]) * scale
-
+        px = _px(CAPTION_FONT.name, size)
         for row, line in enumerate(lines):
             y = top + int(size * CAPTION_ASCENT) + row * line_h
             draws += [f"drawtext=text={finish._hook_esc(text)}:x={x}:y={y}:fontcolor={colour}:{look}"
@@ -476,10 +476,7 @@ def _hook_fit(text: str, font: str, room: tuple[int, int]) -> tuple[list[str], i
     width, height = room
     size = finish.HOOK_FONT_SIZE
     while True:
-
-        def px(line: str, scale: float = size / finish.HOOK_FONT_SIZE) -> float:
-            return finish._line_px(line, [font]) * scale
-
+        px = _px(font, size)
         most = max(1, 1 + (height - size) // int(size * finish.HOOK_LINE))
         lines = _balance(text, px, width, most)
         if " ".join(lines) == text or size <= HOOK_MIN_PX:
@@ -497,7 +494,7 @@ def _headline(shot: _Shot, headline: str) -> _Headline:
     first, last, align = _hook_space(shot)
     # rutan håller sig inom finish.HOOK_LINE_PX, så texten i den får smalare rader
     lines, size = _hook_fit(text, font, (finish.HOOK_LINE_PX - 2 * HOOK_BOX_PAD[0] * boxed, last - first))
-    widest = max(finish._line_px(line, [font]) for line in lines) * size / finish.HOOK_FONT_SIZE
+    widest = max(map(_px(font, size), lines))
     head = _Headline(lines, first, size, round(widest), boxed)
     top = {"top": first, "bottom": max(first, last - head.height), "middle": (first + last - head.height) // 2}
     return replace(head, top=top[align])
