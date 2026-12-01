@@ -26,6 +26,7 @@ TIMEOUT_S = 60
 LAST_FILE = "visningar_senast.txt"  # dygnets hämtning (JSON): datumet i Stockholm, försök, senaste start, läge
 MAX_TRIES = 3  # försök per dygn när inget gick att läsa, till exempel vid ett nätavbrott
 RETRY_GAP = timedelta(minutes=10)
+STALE_RUN = timedelta(minutes=15)  # running så länge: appen startades om mitt i hämtningen
 YTDLP_KEYS = {
     "views": "view_count",
     "likes": "like_count",
@@ -154,7 +155,8 @@ def claim_today(settings: Settings, now: datetime | None = None) -> bool:
     """Sant när en hämtning ska starta: första gången ett nytt dygn (Stockholm), eller igen när inget gick att
     läsa förra gången (state failed), högst MAX_TRIES gånger per dygn och tidigast RETRY_GAP efter förra
     starten. Försöket sparas före hämtningen, så att en omstart eller ett fel inte ger en ny hämtning var
-    30:e sekund. Pågår hämtningen (state running) startar ingen ny."""
+    30:e sekund. Pågår hämtningen (state running) startar ingen ny, men running äldre än STALE_RUN räknas
+    som failed: appen startades om mitt i hämtningen."""
     now = now or datetime.now(UTC)
     today = now.astimezone(STOCKHOLM).date().isoformat()
     state = _state(settings)
@@ -164,7 +166,9 @@ def claim_today(settings: Settings, now: datetime | None = None) -> bool:
             tries = int(state["tries"])
         except (KeyError, TypeError, ValueError):
             return False
-        if state.get("state") != "failed" or tries >= MAX_TRIES or now - last < RETRY_GAP:
+        stale = state.get("state") == "running" and now - last >= STALE_RUN
+        failed = state.get("state") == "failed" or stale
+        if not failed or tries >= MAX_TRIES or now - last < RETRY_GAP:
             return False
         state = {"day": today, "tries": tries + 1}
     else:

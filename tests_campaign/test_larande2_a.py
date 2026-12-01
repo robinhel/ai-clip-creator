@@ -336,6 +336,7 @@ def test_video_id_from_url(url):
 def test_runs_once_per_day_also_after_a_restart(settings):
     morning = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
     assert visningar.claim_today(settings, now=morning) is True
+    visningar.fetch(settings, now=morning)  # klar: inga inlägg att läsa
     assert visningar.claim_today(settings, now=morning + timedelta(hours=3)) is False
     # en omstart läser samma fil
     assert visningar.claim_today(settings, now=morning + timedelta(hours=5)) is False
