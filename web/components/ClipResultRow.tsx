@@ -866,6 +866,9 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
             </Button>
           </>
         )}
+        {clip.status === "nekad" && clip.reject_reason && (
+          <p className="text-[13px] text-muted-foreground">Reason: {clip.reject_reason}</p>
+        )}
         {clip.status === "nekad" && (
           <Button className="h-9 justify-start" variant="outline" disabled={busy} onClick={() => patch({ status: "renderad" })}>
             Undo no

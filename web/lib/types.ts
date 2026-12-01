@@ -219,6 +219,8 @@ export interface CampaignClip {
   comments: number | null;
   shares: number | null;
   note: string | null;
+  /** Robins orsak till Nej: en av REJECT_REASONS, eller "Other: <text>". null utan orsak. Saknas hos äldre servrar. */
+  reject_reason?: string | null;
   created: string;
   updated: string;
   engagement: number | null;
@@ -443,6 +445,7 @@ export type CampaignClipPatch = Partial<
     | "comments"
     | "shares"
     | "note"
+    | "reject_reason"
   >
 >;
 
