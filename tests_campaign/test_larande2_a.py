@@ -408,6 +408,28 @@ def test_a_fetch_stopped_by_a_restart_counts_as_failed_after_15_minutes(settings
     )  # högst 3 per dygn
 
 
+def test_a_long_fetch_keeps_its_pulse_and_is_not_counted_as_dead(settings, ytdlp, monkeypatch):
+    start = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+    clock = [start]
+    monkeypatch.setattr(visningar, "_utcnow", lambda: clock[0], raising=False)
+    _post(settings, "tiktok", TT)
+    _post(settings, "tiktok", TT2)
+    seen: list[bool] = []
+
+    def answer():
+        if not seen and clock[0] == start:  # första inlägget tar 16 minuter
+            clock[0] = start + timedelta(minutes=16)
+        else:  # mitt i hämtningen, 20 minuter efter start: den lever, ingen ny ska starta
+            seen.append(visningar.claim_today(settings, now=start + timedelta(minutes=20)))
+        return {"view_count": 5}
+
+    ytdlp.answers[TT] = answer
+    ytdlp.answers[TT2] = answer
+    assert visningar.claim_today(settings, now=start) is True
+    visningar.fetch(settings, now=start)
+    assert seen == [False]
+
+
 class _Stop(Exception):
     pass
 
