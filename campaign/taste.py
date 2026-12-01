@@ -17,7 +17,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -40,6 +40,10 @@ HOOK_KINDS = ("title", "caption", "text")
 # delar av värdnamnet och plattformen de betyder, för källan som Haiku får (youtu täcker youtu.be)
 PLATFORMS = {"tiktok": "tiktok", "youtu": "youtube", "instagram": "instagram", "twitch": "twitch"}
 TEXT_MAX = 600
+EXAMPLES_N = 5  # exempel på virala ögonblick i Claudes val (beslut 9)
+EXAMPLE_WORDS = 40  # ord ur strömmen per exempel: exemplen ligger i varje val, så de hålls korta
+EXAMPLE_SOURCES = ("content_rewards", "twitch", "link")
+MAX_AGE_DAYS = 7  # äldre smak samlas och analyseras om före nästa körning (beslut 7)
 
 SYSTEM = (
     "You study measurements of viral gaming clips (short vertical videos cut from Twitch streams). "
@@ -50,15 +54,26 @@ SYSTEM = (
     "Each clip and moment has a source: twitch (a raw clip from the streamer's own Twitch channel), "
     "content_rewards (an edited clip another clipper posted for the campaign) or link (a clip added by hand), "
     "and the platform it was posted on. Name the source and platform correctly: a content_rewards clip on "
-    "TikTok is a TikTok clip, not a Twitch clip. Answer in English."
+    "TikTok is a TikTok clip, not a Twitch clip. "
+    "For each item in examples, write in why one short general principle (at most 20 words) for why that "
+    "moment worked, which a clipper can use on another stream. Do not quote the words and do not name a title. "
+    "Answer in English."
 )
 SCHEMA = {
     "type": "object",
     "properties": {
         "rules": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
         "summary_en": {"type": "string"},
+        "examples": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"n": {"type": "integer"}, "why": {"type": "string"}},
+                "required": ["n", "why"],
+            },
+        },
     },
-    "required": ["rules", "summary_en"],
+    "required": ["rules", "summary_en", "examples"],
 }
 
 
@@ -264,8 +279,8 @@ def _moment(clip: dict, work_dir: Path) -> dict:
     return moment
 
 
-def _span_words(location: dict | None, work_dir: Path) -> str:
-    """Högst MOMENT_WORDS ord ur work/<vod>/transcript.json inom klippets tidsspann."""
+def _span_words(location: dict | None, work_dir: Path, limit: int = MOMENT_WORDS) -> str:
+    """Högst limit ord ur work/<vod>/transcript.json inom klippets tidsspann."""
     if not location:
         return ""
     path = work_dir / str(location.get("vod_id")) / "transcript.json"
@@ -276,7 +291,7 @@ def _span_words(location: dict | None, work_dir: Path) -> str:
     words = [
         w.word.strip() for seg in transcript.segments for w in seg.words if start <= w.start <= end
     ]
-    return " ".join(words[:MOMENT_WORDS])
+    return " ".join(words[:limit])
 
 
 def _origin(clip: dict) -> dict:
@@ -287,11 +302,61 @@ def _origin(clip: dict) -> dict:
     return {"source": clip.get("source"), "platform": platform}
 
 
-def _ask(brain: Brain, numbers: dict, measured: list[dict], moments: list[dict]) -> dict:
-    """Haikus regler och sammanfattning ur siffrorna och Twitch-ögonblicken."""
+def _examples(clips: list[dict], work_dir: Path) -> list[dict]:
+    """De EXAMPLES_N mest visade klippen som går att lära av: orden i strömmen eller en mätning finns.
+    Content Rewards-klipp räknas, inte bara Twitch-klipp. Titeln tas inte med (mot kopiering)."""
+    pool = sorted(
+        (c for c in clips if c.get("source") in EXAMPLE_SOURCES), key=lambda c: -(c.get("views") or 0)
+    )
+    examples = []
+    for clip in pool:
+        example = _example(clip, work_dir)
+        if example["transcript"] or clip.get("taste"):
+            examples.append(example)
+        if len(examples) == EXAMPLES_N:
+            break
+    return examples
+
+
+def _example(clip: dict, work_dir: Path) -> dict:
+    measured = clip.get("taste") or {}
+    location = clip.get("location")
+    span = float(location["end_s"]) - float(location["start_s"]) if location else None
+    return {
+        "id": clip["id"],
+        **_origin(clip),
+        "views": clip.get("views"),
+        "transcript": _span_words(location, work_dir, EXAMPLE_WORDS),
+        "length_s": measured.get("length_s") or clip.get("duration") or span,
+        "hook_text": measured.get("hook_text"),
+        "first_cut_s": measured.get("first_cut_s"),
+        "payoff_s": _payoff(location, work_dir),
+        "why": "",
+    }
+
+
+def _with_whys(examples: list[dict], answer: dict) -> list[dict]:
+    """Haikus varför per exempel, efter numret (1 är det första)."""
+    whys = {
+        item.get("n"): str(item.get("why") or "")
+        for item in answer.get("examples") or []
+        if isinstance(item, dict)
+    }
+    return [{**e, "why": whys.get(n, "")} for n, e in enumerate(examples, 1)]
+
+
+def _ask(
+    brain: Brain, numbers: dict, measured: list[dict], moments: list[dict], examples: list[dict]
+) -> dict:
+    """Haikus regler och sammanfattning ur siffrorna och Twitch-ögonblicken, och ett varför per exempel."""
     clips = [{"title": c.get("title"), **_origin(c), "outlier": c["outlier"], **c["taste"]} for c in measured]
+    shown = [
+        {"n": n, **{k: v for k, v in e.items() if k not in ("id", "why")}}
+        for n, e in enumerate(examples, 1)
+    ]
     content = json.dumps(
-        {"average": numbers, "clips": clips, "moments": moments}, ensure_ascii=False
+        {"average": numbers, "clips": clips, "moments": moments, "examples": shown},
+        ensure_ascii=False,
     )
     return brain.ask(
         purpose="smak",
@@ -317,13 +382,15 @@ def analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
             "None of the top viral clips is measured yet, and there are no Twitch clips."
         )
     numbers = _numbers(measured, settings.work_dir)
-    answer = _ask(brain, numbers, measured, moments)
+    examples = _examples(viral.load(profile), settings.work_dir)  # med mätningarna som gjordes nyss
+    answer = _ask(brain, numbers, measured, moments, examples)
     result = {
         "updated": datetime.now(UTC).isoformat(timespec="seconds"),
         "profile": _name(profile),
         "clip_ids": [c["id"] for c in measured],
         "numbers": numbers,
         **_answer(answer),
+        "examples": _with_whys(examples, answer),
     }
     _save_taste(profile, result)
     return result
@@ -369,6 +436,24 @@ def _save_taste(profile, result: dict) -> None:
     tmp = path.with_name(path.name + ".tmp")  # ingen läser en halvskriven smakfil
     tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def is_stale(profile, data_dir: Path, days: int = MAX_AGE_DAYS) -> bool:
+    """Saknas smakfilen, är den trasig eller äldre än days dagar?"""
+    try:
+        data = json.loads(_path(profile, data_dir).read_text(encoding="utf-8"))
+        updated = datetime.fromisoformat(data["updated"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return True
+    return datetime.now(UTC) - updated > timedelta(days=days)
+
+
+def refresh(profile, brain: Brain) -> dict:
+    """Samla kampanjens virala klipp och analysera dem: ny smakfil med regler och exempel."""
+    from . import viral
+
+    viral.collect(profile)
+    return analyse(profile, brain=brain)
 
 
 def load_taste(profile) -> dict | None:
