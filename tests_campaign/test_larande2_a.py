@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 from datetime import UTC, datetime, timedelta
 
@@ -54,6 +55,10 @@ class FakeYtDlp:
         self.calls.append(cmd)
         assert kwargs.get("timeout"), "yt-dlp ska ha en timeout"
         answer = self.answers[cmd[-1]]
+        if callable(
+            answer
+        ):  # något som händer medan yt-dlp läser, till exempel att Robin skriver in en siffra
+            answer = answer()
         if isinstance(answer, Exception):
             raise answer
         if isinstance(answer, str):
@@ -115,6 +120,87 @@ def test_never_overwrite_with_none_or_a_lower_value(settings, ytdlp):
     visningar.fetch(settings, now=NOW)
     post = _log(settings).get_post(post_id)
     assert (post["views"], post["likes"], post["comments"]) == (3000, 50, 8)
+
+
+def test_an_equal_value_is_not_saved_again(settings, ytdlp):
+    post_id = _post(settings, "tiktok", TT)
+    _log(settings).update_post(post_id, views=3000)
+    ytdlp.answers[TT] = {"view_count": 3000}
+    visningar.fetch(settings, now=NOW)
+    assert len(_log(settings).views_history(post_id)) == 1  # ingen ny rad utan ny information
+
+
+def test_a_float_is_saved_as_an_int(settings, ytdlp):
+    post_id = _post(settings, "tiktok", TT)
+    ytdlp.answers[TT] = {"view_count": 2500.0, "like_count": 30.7}
+    visningar.fetch(settings, now=NOW)
+    post = _log(settings).get_post(post_id)
+    assert (post["views"], post["likes"]) == (2500, 30)
+    assert isinstance(post["views"], int)
+
+
+def test_a_value_typed_in_by_hand_during_the_fetch_is_kept(settings, ytdlp):
+    post_id = _post(settings, "tiktok", TT)
+
+    def robin_types_while_ytdlp_reads():
+        _log(settings).update_post(post_id, views=5000)
+        return {"view_count": 3000}
+
+    ytdlp.answers[TT] = robin_types_while_ytdlp_reads
+    visningar.fetch(settings, now=NOW)
+    assert _log(settings).get_post(post_id)["views"] == 5000
+
+
+def test_a_post_removed_during_the_fetch_does_not_stop_the_others(settings, ytdlp):
+    removed = _post(settings, "tiktok", TT)
+    ok = _post(settings, "tiktok", TT2)
+
+    def robin_removes_the_post():
+        _log(settings).delete_post(removed)
+        return {"view_count": 100}
+
+    ytdlp.answers[TT] = robin_removes_the_post
+    ytdlp.answers[TT2] = {"view_count": 7}
+    visningar.fetch(settings, now=NOW)
+    assert _log(settings).get_post(ok)["views"] == 7
+
+
+@pytest.mark.parametrize("url", ["-x", "--version", "http://www.tiktok.com/@robin/video/1"])
+def test_a_url_that_is_not_https_never_reaches_ytdlp(settings, ytdlp, url):
+    tiktok = _post(settings, "tiktok", url)
+    _post(settings, "youtube_shorts", url)
+    assert visningar.fetch(settings, now=NOW) == (0, 0)
+    assert ytdlp.calls == []
+    assert _log(settings).get_post(tiktok)["views"] is None
+
+
+def test_ytdlp_gets_the_url_after_double_dash_and_no_playlist(settings, ytdlp):
+    _post(settings, "tiktok", TT)
+    ytdlp.answers[TT] = {"view_count": 1}
+    visningar.fetch(settings, now=NOW)
+    cmd = ytdlp.calls[0]
+    assert cmd[-2:] == ["--", TT]
+    assert "--no-playlist" in cmd
+
+
+def test_an_error_is_logged_on_one_line_without_traceback(settings, ytdlp, caplog):
+    _post(settings, "tiktok", TT)
+    ytdlp.answers[TT] = "Your IP address is blocked"
+    with caplog.at_level(logging.WARNING, logger="campaign.visningar"):
+        visningar.fetch(settings, now=NOW)
+    errors = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(errors) == 1
+    assert errors[0].exc_info is None
+    assert "\n" not in errors[0].getMessage()
+    assert "blocked" in errors[0].getMessage()
+
+
+def test_fetch_answers_tried_and_read(settings, ytdlp):
+    _post(settings, "tiktok", TT)
+    _post(settings, "tiktok", TT2)
+    ytdlp.answers[TT] = "blocked"
+    ytdlp.answers[TT2] = {"view_count": 5}
+    assert visningar.fetch(settings, now=NOW) == (2, 1)
 
 
 def test_broken_json_is_skipped(settings, monkeypatch):
@@ -199,6 +285,19 @@ def test_youtube_api_error_falls_back_to_ytdlp(settings, ytdlp, monkeypatch):
     assert _log(settings).get_post(post_id)["views"] == 50
 
 
+def test_any_youtube_api_error_falls_back_to_ytdlp(settings, ytdlp, monkeypatch):
+    _connect(settings)
+    post_id = _post(settings, "youtube_shorts", YT, account="UC1")
+
+    def broken(self, video_id, channel_id):
+        raise KeyError("items")
+
+    monkeypatch.setattr(youtube.YouTube, "statistics", broken)
+    ytdlp.answers[YT] = {"view_count": 60}
+    visningar.fetch(settings, now=NOW)
+    assert _log(settings).get_post(post_id)["views"] == 60
+
+
 def test_youtube_statistics_reads_counts(settings, monkeypatch):
     _connect(settings)
     _google(
@@ -247,6 +346,50 @@ def test_the_day_follows_stockholm_time(settings):
     assert visningar.claim_today(settings, now=datetime(2026, 12, 1, 22, 30, tzinfo=UTC)) is True
     # 23:30 UTC är 00:30 i Stockholm, ett nytt dygn
     assert visningar.claim_today(settings, now=datetime(2026, 12, 1, 23, 30, tzinfo=UTC)) is True
+
+
+def test_a_failed_day_is_tried_again_at_most_three_times_ten_minutes_apart(settings, ytdlp):
+    _post(settings, "tiktok", TT)
+    _post(settings, "tiktok", TT2)
+    ytdlp.answers[TT] = ytdlp.answers[TT2] = OSError("nätet är nere")
+    start = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+    assert visningar.claim_today(settings, now=start) is True
+    assert (
+        visningar.claim_today(settings, now=start + timedelta(minutes=1)) is False
+    )  # hämtningen pågår
+    visningar.fetch(settings, now=start)  # inget lyckas
+    assert visningar.claim_today(settings, now=start + timedelta(minutes=5)) is False  # för tidigt
+    assert visningar.claim_today(settings, now=start + timedelta(minutes=10)) is True  # försök 2
+    visningar.fetch(settings, now=start + timedelta(minutes=10))
+    assert visningar.claim_today(settings, now=start + timedelta(minutes=20)) is True  # försök 3
+    visningar.fetch(settings, now=start + timedelta(minutes=20))
+    assert (
+        visningar.claim_today(settings, now=start + timedelta(hours=2)) is False
+    )  # högst 3 per dygn
+    assert visningar.claim_today(settings, now=start + timedelta(days=1)) is True
+
+
+def test_a_day_where_something_was_read_is_not_tried_again(settings, ytdlp):
+    _post(settings, "tiktok", TT)
+    _post(settings, "tiktok", TT2)
+    ytdlp.answers[TT] = "blocked"
+    ytdlp.answers[TT2] = {"view_count": 5}
+    start = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+    assert visningar.claim_today(settings, now=start) is True
+    visningar.fetch(settings, now=start)
+    assert visningar.claim_today(settings, now=start + timedelta(hours=1)) is False
+
+
+def test_a_retry_after_failure_succeeds_and_stops(settings, ytdlp):
+    _post(settings, "tiktok", TT)
+    ytdlp.answers[TT] = OSError("nät")
+    start = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+    assert visningar.claim_today(settings, now=start) is True
+    visningar.fetch(settings, now=start)
+    assert visningar.claim_today(settings, now=start + timedelta(minutes=15)) is True
+    ytdlp.answers[TT] = {"view_count": 9}
+    visningar.fetch(settings, now=start + timedelta(minutes=15))
+    assert visningar.claim_today(settings, now=start + timedelta(minutes=30)) is False
 
 
 class _Stop(Exception):

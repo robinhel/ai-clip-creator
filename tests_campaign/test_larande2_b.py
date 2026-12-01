@@ -59,6 +59,12 @@ def test_yes_rate_skips_undecided_clips_and_clips_older_than_eight_weeks():
 # ---------- nej-orsaker ----------
 
 
+def test_yes_rate_weeks_follow_stockholm_time():
+    # söndag 23:30 UTC är måndag 00:30 i Stockholm: veckan som börjar 2026-11-30
+    weeks = metrics.yes_rate_weeks([clip("godkand", "2026-11-29T23:30:00+00:00")], today=TODAY)
+    assert weeks[-1]["yes"] == 1 and weeks[-2]["yes"] == 0
+
+
 def test_reject_reasons_count_per_reason_with_other_as_one_group():
     clips = [
         clip("nekad", "2026-12-01", "Too long"),
@@ -188,7 +194,12 @@ def test_learning_gives_taste_examples_weeks_reasons_and_views(client, settings,
 
     body = client.get("/campaign/profiles/skiimasktimmy/learning").json()
 
-    assert body["taste"]["rules"] == ["Open on the payoff"]
+    assert set(body) == {
+        "examples",
+        "yes_rate_weeks",
+        "reject_reasons",
+        "views",
+    }  # reglerna kommer från GET /taste
     assert body["examples"] == TASTE["examples"]
     assert len(body["yes_rate_weeks"]) == 8
     assert body["yes_rate_weeks"][-1]["yes"] == 1 and body["yes_rate_weeks"][-1]["no"] == 1
@@ -201,7 +212,6 @@ def test_learning_gives_taste_examples_weeks_reasons_and_views(client, settings,
 def test_learning_without_taste_or_clips_is_empty(client, monkeypatch):
     monkeypatch.setattr(taste_module, "load_taste", lambda profile: None)
     body = client.get("/campaign/profiles/skiimasktimmy/learning").json()
-    assert body["taste"] is None
     assert body["examples"] == []
     assert all(w["yes"] == 0 and w["no"] == 0 for w in body["yes_rate_weeks"])
     assert body["reject_reasons"] == [] and body["views"] == []
