@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
+import tempfile
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 from .cliplog import ClipLog
 from .config import Settings
@@ -23,7 +26,7 @@ log = logging.getLogger(__name__)
 
 MAX_AGE = timedelta(days=30)
 TIMEOUT_S = 60
-LAST_FILE = "visningar_senast.txt"  # dygnets hämtning (JSON): datumet i Stockholm, försök, senaste start, läge
+LAST_FILE = "visningar_senast.txt"  # dygnets hämtning (JSON): datumet i Stockholm, försök, senaste start, puls, läge
 MAX_TRIES = 3  # försök per dygn när inget gick att läsa, till exempel vid ett nätavbrott
 RETRY_GAP = timedelta(minutes=10)
 STALE_RUN = timedelta(minutes=15)  # running så länge: appen startades om mitt i hämtningen
@@ -34,6 +37,10 @@ YTDLP_KEYS = {
     "shares": "repost_count",
 }
 _VIDEO_ID = re.compile(r"(?:shorts/|youtu\.be/|[?&]v=)([\w-]{11})")
+
+
+def _utcnow() -> datetime:
+    return datetime.now(UTC)
 
 
 def video_id(url: str) -> str | None:
@@ -70,7 +77,7 @@ def _read(settings: Settings, post: dict) -> dict:
                 log.info(
                     "YouTube-API:t gav inga siffror för inlägg %s (%s), provar yt-dlp",
                     post["id"],
-                    error,
+                    _one_line(error),
                 )
     return _ytdlp(post["url"])
 
@@ -90,20 +97,26 @@ def _created(post: dict) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
+def _wanted(post: dict, now: datetime) -> bool:
+    """TikTok och YouTube med en länk, yngre än MAX_AGE."""
+    created = _created(post)
+    return (
+        post["platform"] in ("tiktok", "youtube_shorts")
+        and bool(post["url"])
+        and created is not None
+        and now - created <= MAX_AGE
+    )
+
+
 def fetch(settings: Settings, now: datetime | None = None) -> tuple[int, int]:
     """Hämta siffror för TikTok- och YouTube-inlägg yngre än 30 dagar. Ett fel för ett inlägg loggas och hoppas
     över. Svarar med (försökta, lästa) och sparar dem för claim_today."""
-    now = now or datetime.now(UTC)
+    began = _utcnow()
+    now = now or began
     clips = ClipLog(settings.data_dir / "klipp.db")
     tried = read = saved = 0
     for post in clips.posts():
-        created = _created(post)
-        if (
-            post["platform"] not in ("tiktok", "youtube_shorts")
-            or not post["url"]
-            or created is None
-            or now - created > MAX_AGE
-        ):
+        if not _wanted(post, now):
             continue
         if not post["url"].startswith("https://"):
             log.warning("Inlägg %s har ingen https-länk och hoppas över", post["id"])
@@ -122,6 +135,7 @@ def fetch(settings: Settings, now: datetime | None = None) -> tuple[int, int]:
             log.warning(
                 "Visningarna för inlägg %s gick inte att hämta: %s", post["id"], _one_line(error)
             )
+        _pulse(settings, now + (_utcnow() - began))
     log.info("Visningar: %s försökta, %s lästa, %s uppdaterade", tried, read, saved)
     _finish(settings, failed=tried > 0 and read == 0)
     return tried, read
@@ -142,7 +156,20 @@ def _state(settings: Settings) -> dict:
 def _save_state(settings: Settings, state: dict) -> None:
     path = settings.data_dir / LAST_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(state), encoding="utf-8")
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{LAST_FILE}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            file.write(json.dumps(state))
+        os.replace(tmp, path)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _pulse(settings: Settings, moment: datetime) -> None:
+    """Hämtningen lever: en lång hämtning ska inte räknas som död efter STALE_RUN."""
+    state = _state(settings)
+    if state.get("state") == "running":
+        _save_state(settings, {**state, "alive": moment.isoformat()})
 
 
 def _finish(settings: Settings, failed: bool) -> None:
@@ -151,26 +178,35 @@ def _finish(settings: Settings, failed: bool) -> None:
         _save_state(settings, {**state, "state": "failed" if failed else "done"})
 
 
+def _retry(state: dict, now: datetime) -> int | None:
+    """Försökets nummer när dygnets hämtning ska göras om, annars None."""
+    try:
+        last = datetime.fromisoformat(state["last"])
+        tries = int(state["tries"])
+        alive = datetime.fromisoformat(state.get("alive") or state["last"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    stale = state.get("state") == "running" and now - alive >= STALE_RUN
+    failed = state.get("state") == "failed" or stale
+    if not failed or tries >= MAX_TRIES or now - last < RETRY_GAP:
+        return None
+    return tries + 1
+
+
 def claim_today(settings: Settings, now: datetime | None = None) -> bool:
     """Sant när en hämtning ska starta: första gången ett nytt dygn (Stockholm), eller igen när inget gick att
     läsa förra gången (state failed), högst MAX_TRIES gånger per dygn och tidigast RETRY_GAP efter förra
     starten. Försöket sparas före hämtningen, så att en omstart eller ett fel inte ger en ny hämtning var
     30:e sekund. Pågår hämtningen (state running) startar ingen ny, men running äldre än STALE_RUN räknas
     som failed: appen startades om mitt i hämtningen."""
-    now = now or datetime.now(UTC)
+    now = now or _utcnow()
     today = now.astimezone(STOCKHOLM).date().isoformat()
     state = _state(settings)
     if state.get("day") == today:
-        try:
-            last = datetime.fromisoformat(state["last"])
-            tries = int(state["tries"])
-        except (KeyError, TypeError, ValueError):
+        tries = _retry(state, now)
+        if tries is None:
             return False
-        stale = state.get("state") == "running" and now - last >= STALE_RUN
-        failed = state.get("state") == "failed" or stale
-        if not failed or tries >= MAX_TRIES or now - last < RETRY_GAP:
-            return False
-        state = {"day": today, "tries": tries + 1}
+        state = {"day": today, "tries": tries}
     else:
         state = {"day": today, "tries": 1}
     _save_state(settings, {**state, "last": now.isoformat(), "state": "running"})
