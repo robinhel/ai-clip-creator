@@ -1,16 +1,21 @@
 """Mått i Statistik som appen räknar själv: om ett inlägg nådde kampanjens gräns inom 7 dagar, klippets
-längd och siffrorna per viralt format. Robin skriver in de andra måtten för hand från TikTok Studio."""
+längd och siffrorna per viralt format. Robin skriver in de andra måtten för hand från TikTok Studio.
+Fliken Learning får härifrån andel ja per vecka, nej-orsakerna och kampanjens inlägg med visningar."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from statistics import fmean, median
 
 from .cliplog import POST_STATUSES, ClipLog
 from .schedule import clip_seconds
+from .scout import STOCKHOLM
 
 VIRAL_VIEWS = 2000  # målet: ett klipp som når 2 000 visningar
+YES_STATUSES = frozenset({"godkand", "postad_utan_lank", *POST_STATUSES})  # Robin sa ja
+WEEKS = 8
 
 
 def _moment(value: str) -> datetime:
@@ -101,3 +106,63 @@ def format_stats(clips: list[dict], min_views: int = VIRAL_VIEWS) -> list[dict]:
             row["viral_format"] or "",
         ),
     )
+
+
+def yes_rate_weeks(clips: list[dict], today: date | None = None, weeks: int = WEEKS) -> list[dict]:
+    """Robins ja och nej per vecka (måndag till söndag i svensk tid), de senaste weeks veckorna, äldst först. Veckan är
+    den då klippet gjordes (clips.created): loggen har ingen egen tid för svaret, och updated ändras när
+    klippet postas. yes_pct är None en vecka utan svar."""
+    today = today or datetime.now(STOCKHOLM).date()
+    monday = today - timedelta(days=today.weekday())
+    starts = [monday - timedelta(weeks=n) for n in range(weeks - 1, -1, -1)]
+    counts = {start: [0, 0] for start in starts}
+    for clip in clips:
+        yes, no = clip["status"] in YES_STATUSES, clip["status"] == "nekad"
+        if not (yes or no) or not clip["created"]:
+            continue
+        day = _moment(clip["created"]).astimezone(STOCKHOLM).date()
+        week = counts.get(day - timedelta(days=day.weekday()))
+        if week is not None:
+            week[0 if yes else 1] += 1
+    return [
+        {
+            "week": start.isoformat(),
+            "yes": y,
+            "no": n,
+            "yes_pct": 100.0 * y / (y + n) if y + n else None,
+        }
+        for start, (y, n) in counts.items()
+    ]
+
+
+def reject_reasons(clips: list[dict]) -> list[dict]:
+    """Antal nej per orsak, flest först och sedan i bokstavsordning. "Other: <text>" räknas som Other. Nej utan
+    orsak räknas inte."""
+    counts = Counter(
+        clip["reject_reason"].partition(":")[0]
+        for clip in clips
+        if clip["status"] == "nekad" and clip["reject_reason"]
+    )
+    return [
+        {"reason": reason, "count": count}
+        for reason, count in sorted(counts.items(), key=lambda i: (-i[1], i[0]))
+    ]
+
+
+def campaign_views(clips: list[dict], posts: list[dict]) -> list[dict]:
+    """Inläggen för clips (kampanjens klipp) med klippets titel, nyast först. Inlägg för andra klipp tas inte med."""
+    titles = {clip["id"]: clip["title"] for clip in clips}
+    rows = [
+        {
+            "clip_id": post["clip_id"],
+            "title": titles[post["clip_id"]],
+            "platform": post["platform"],
+            "url": post["url"],
+            "views": post["views"],
+            "likes": post["likes"],
+            "created": post["created"],
+        }
+        for post in posts
+        if post["clip_id"] in titles
+    ]
+    return sorted(rows, key=lambda row: row["created"] or "", reverse=True)

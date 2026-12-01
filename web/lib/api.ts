@@ -2,6 +2,7 @@ import type {
   CampaignClip,
   CampaignClipPatch,
   CampaignExamples,
+  CampaignLearning,
   CampaignTaste,
   CampaignProfile,
   CampaignProfileCreate,
@@ -155,6 +156,7 @@ export const api = {
           method: "POST",
           body: JSON.stringify({ url, views: views ?? null }),
         }),
+      learning: (id: string) => apiFetch<CampaignLearning>(`/campaign/profiles/${id}/learning`),
       analyseTaste: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/taste/analyse`, { method: "POST" }),
       // Efterlikna i ett viralt format: formaten att välja bland, och starten av bakgrundsjobbet.
       formats: (id: string) => apiFetch<FormatChoice[]>(`/campaign/profiles/${id}/formats`),

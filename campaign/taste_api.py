@@ -114,6 +114,24 @@ def get_taste(profile_id: str, settings: Settings = Depends(get_settings)) -> di
     return _state(_load(profile_id, settings), settings)
 
 
+@router.get("/profiles/{profile_id}/learning",
+            summary="What the app has learned: examples, yes per week, reject reasons and views")
+def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) -> dict:
+    from . import metrics, taste
+    from .cliplog import ClipLog
+
+    profile = _load(profile_id, settings)
+    smak = taste.load_taste(profile)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    clips = [clip for clip in log.list() if clip["profile"] == profile.name]
+    return {  # reglerna står redan i GET /taste
+        "examples": (smak or {}).get("examples") or [],  # smakfiler från före etapp 1 saknar exempel
+        "yes_rate_weeks": metrics.yes_rate_weeks(clips),
+        "reject_reasons": metrics.reject_reasons(clips),
+        "views": metrics.campaign_views(clips, log.posts()),
+    }
+
+
 @router.post("/profiles/{profile_id}/viral/collect", summary="Fetch the campaign's viral clips and find the outliers",
              dependencies=[Depends(verify_api_key)])
 def collect_viral(profile_id: str, settings: Settings = Depends(get_settings)) -> dict:

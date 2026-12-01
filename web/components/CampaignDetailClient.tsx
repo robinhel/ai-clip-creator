@@ -26,7 +26,7 @@ const TABS = [
   { id: "skapa", label: "Create clips" },
   { id: "klipp", label: "Clips" },
   { id: "exempel", label: "Example clips" },
-  { id: "smak", label: "Taste" },
+  { id: "smak", label: "Learning" },
   { id: "material", label: "Material" },
   { id: "installningar", label: "Set up" },
 ] as const;
