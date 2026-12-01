@@ -59,7 +59,8 @@ def _load_widths() -> dict[str, tuple[dict[str, float], float]]:
 HOOK_WIDTHS = _load_widths()
 
 ENCODER_ARGS = {
-    "libx264": ["-c:v", "libx264", "-preset", "medium", "-crf", "19"],
+    # -threads 4: högst 4 kärnor, datorn ska gå att använda
+    "libx264": ["-c:v", "libx264", "-threads", "4", "-preset", "medium", "-crf", "19"],
     "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "21"],
     "h264_videotoolbox": ["-c:v", "h264_videotoolbox", "-b:v", "8M"],
 }

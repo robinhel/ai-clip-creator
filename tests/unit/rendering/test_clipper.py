@@ -218,3 +218,12 @@ def test_video_filter_zoom_crops_a_1000_high_picture_onto_black() -> None:
 def test_zoom_leaves_the_bottom_safe_zone_for_the_captions() -> None:
     # The captions stand on the black under the picture, above TikTok's bottom 20 %.
     assert 1920 * 0.07 < ZOOM_TOP and ZOOM_TOP + 1000 + 100 <= 1920 * 0.80
+
+
+def test_ffmpeg_cmd_libx264_uses_at_most_4_threads(tmp_path: Path) -> None:
+    # Högst 4 kärnor, så att datorn går att använda medan klippen görs.
+    mp4 = tmp_path / "v.mp4"
+    out = tmp_path / "clip.mp4"
+    for reframe in (ReframeConfig(mode="center"), _stacked_cfg()):
+        cmd = _build_ffmpeg_cmd(mp4, 10.0, 40.0, None, reframe, out)
+        assert cmd[cmd.index("libx264") + 1 : cmd.index("libx264") + 3] == ["-threads", "4"]

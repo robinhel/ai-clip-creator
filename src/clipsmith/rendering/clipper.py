@@ -126,6 +126,8 @@ def _build_ffmpeg_cmd(
             vf,
             "-c:v",
             "libx264",
+            "-threads",  # högst 4 kärnor, datorn ska gå att använda
+            "4",
             "-preset",
             "fast",
             "-crf",
@@ -214,6 +216,8 @@ def _stacked_encode_args(reframe: ReframeConfig, ass_path: Path | None) -> list[
         "0:a",
         "-c:v",
         "libx264",
+        "-threads",  # högst 4 kärnor, datorn ska gå att använda
+        "4",
         "-preset",
         "fast",
         "-crf",
