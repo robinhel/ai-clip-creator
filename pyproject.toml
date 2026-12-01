@@ -44,6 +44,7 @@ Documentation = "https://ricardogr07.github.io/clipsmith"
 dev = [
     "pytest>=9.0.3",
     "pytest-asyncio>=0.23",
+    "pytest-xdist>=3.6",
     "ruff>=0.5",
     "mypy>=1.10",
     "types-PyYAML>=6.0",
