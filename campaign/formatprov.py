@@ -564,8 +564,9 @@ def _hide(video: Path, boxes: list[Box], out: Path) -> Path:
         "color=black:t=fill"
         for x, y, w, h in boxes
     )
+    # -threads 4: högst 4 kärnor, datorn ska gå att använda
     run([need("ffmpeg"), "-y", "-v", "error", "-i", str(video), "-vf", draw, "-c:v", "libx264",
-         "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", str(out)])
+         "-threads", "4", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", str(out)])
     return out
 
 
