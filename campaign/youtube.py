@@ -462,6 +462,29 @@ class YouTube:
             return {"status": "failed", "error": "The video has been removed on YouTube."}
         return {"status": "uploaded", "error": None}
 
+    def statistics(self, video_id: str, channel_id: str | None) -> dict:
+        """Visningar, likes och kommentarer för en video. Läsrätten youtube.readonly räcker. Kanalens token om
+        den är kopplad, annars den första kopplade: offentlig statistik syns med vilken token som helst."""
+        connected = [key for key, account in self.accounts().items() if self.connected(account)]
+        if not connected:
+            raise YouTubeError(RELOGIN, 400)
+        channel = channel_id if channel_id in connected else connected[0]
+        with http_client() as http:
+            access = self._access_token(http, channel)
+            try:
+                response = http.get(VIDEOS_URL, params={"part": "statistics", "id": video_id},
+                                    headers={"Authorization": f"Bearer {access}"})
+            except httpx.HTTPError as error:
+                raise YouTubeError(UNREACHABLE) from error
+        if response.status_code != 200:
+            raise YouTubeError(f"YouTube did not show the statistics ({_reason(response)}).")
+        items = _json(response).get("items") or []
+        if not items:
+            raise YouTubeError("The video no longer exists on YouTube.", 404)
+        stats = items[0].get("statistics") or {}
+        return {key: int(stats[name]) if stats.get(name) is not None else None
+                for key, name in (("views", "viewCount"), ("likes", "likeCount"), ("comments", "commentCount"))}
+
     def status(self) -> dict:
         """Läget för webben. Aldrig någon token eller nyckel."""
         accounts = [{"channel_id": key, "title": account.get("title"), "handle": account.get("handle"),

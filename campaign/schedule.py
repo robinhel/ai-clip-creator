@@ -18,7 +18,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from . import editor
+from . import editor, visningar
 from .cliplog import POST_STATUSES, ClipLog
 from .config import Settings, load_settings
 from .instagram import Instagram
@@ -573,6 +573,11 @@ def _loop(settings: Settings) -> None:
             Instagram(settings).follow()
         except Exception:
             log.exception("Instagram")
+        try:  # första varvet varje dygn: visningar för postade klipp, i en egen tråd så att schemat inte väntar
+            if visningar.claim_today(settings):
+                threading.Thread(target=visningar.fetch, args=(settings,), name="visningar", daemon=True).start()
+        except Exception:
+            log.exception("Visningar")
         time.sleep(STEP_S)
 
 
