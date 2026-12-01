@@ -617,3 +617,10 @@ def test_a_measurable_twitch_clip_is_always_among_the_examples(settings) -> None
 
     assert len(examples) == taste.EXAMPLES_N
     assert [e["id"] for e in examples] == ["cr0", "cr1", "cr2", "cr3", "tw"]
+
+
+@pytest.mark.usefixtures("root")
+def test_a_successful_analysis_removes_the_failed_mark(settings, budget) -> None:
+    taste.mark_failed("testkamp", settings.data_dir)
+    _analyse(settings, budget)
+    assert not taste._failed_path("testkamp", settings.data_dir).exists()

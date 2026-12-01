@@ -208,3 +208,13 @@ def test_the_general_list_is_written_only_when_it_changed(tmp_path, monkeypatch)
 
     viral.save_general(tmp_path, {"a/stream": [page_clip(views=9000)]})
     assert len(writes) == 2
+
+
+def test_a_broken_general_list_is_written_again(tmp_path) -> None:
+    path = viral._general_path(tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{ trasig", encoding="utf-8")
+
+    viral.save_general(tmp_path, {"a/stream": [page_clip()]})
+
+    assert [c["campaign"] for c in viral.load_general(tmp_path)] == ["a/stream"]
