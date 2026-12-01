@@ -53,7 +53,8 @@ log = logging.getLogger(__name__)
 TIKTOK_ID = re.compile(r"tiktok\.com/.*/video/(\d+)")
 DAY_S = 86400
 TWITCH_DAYS = 60  # VOD:er försvinner efter 7–60 dagar; äldre klipp går inte att hitta i strömmen
-MIN_VIEWS = 1000  # färre visningar än så räknas inte som avvikare (Robins val), men ingår i medianen
+# färre visningar än så räknas inte som avvikare (Robins val), men ingår i medianen
+MIN_VIEWS = 1000
 # fält som en ny hämtning inte vet något om och som ska följa med från den sparade listan
 KEEP = ("measured", "taste")
 # fält som följer med från den sparade listan när den nya hämtningen saknar värde (CR-klippens plats)
@@ -86,7 +87,10 @@ def load(profile: Profile | str) -> list[dict]:
 
 
 def save(profile: Profile | str, clips: list[dict]) -> None:
-    path = _path(profile)
+    _write(_path(profile), clips)
+
+
+def _write(path: Path, clips: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")  # ingen läser en halvskriven lista
     tmp.write_text(json.dumps(clips, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -99,7 +103,7 @@ def _clip(url: str, views: int, posted: datetime | None, **fields) -> dict:
     return {
         "id": url,
         "url": url,
-        "video_url": None,
+        "video_url": url,  # mp4 när källan har en, annars sidans länk
         "title": "",
         "creator": None,
         "views": views,
@@ -170,19 +174,48 @@ def _content_rewards(profile: Profile) -> list[dict]:
     except RuntimeError as error:
         log.warning("Content Rewards: no clips for %s: %s", profile.name, error)
         return []
+    return _from_content_rewards(data["clips"])
+
+
+def _from_content_rewards(found: list[dict], **fields) -> list[dict]:
+    """Toppklipp från Content Rewards (examples.fetch eller scoutens top_clips) i listans form. Klipp utan
+    länk hoppas över. fields läggs till varje klipp, till exempel campaign i den allmänna listan."""
     return [
         _clip(
-            c["post_url"] or c["video_url"],
-            c["views"],
-            _tiktok_posted(c["post_url"]),
+            c.get("post_url") or c["video_url"],
+            int(c.get("views") or 0),
+            _tiktok_posted(c.get("post_url")),
             source="content_rewards",
-            video_url=c["video_url"],
-            title=c["title"],
-            creator=c["name"],
+            video_url=c.get("video_url") or c.get("post_url"),
+            title=c.get("title") or "",
+            creator=c.get("name"),
+            platform=c.get("platform") or "",
+            **fields,
         )
-        for c in data["clips"]
+        for c in found
         if c.get("post_url") or c.get("video_url")
     ]
+
+
+def _general_path(data_dir: Path) -> Path:
+    return data_dir / "viral" / "_general.json"
+
+
+def load_general(data_dir: Path) -> list[dict]:
+    """Den allmänna listan: toppklipp från alla streamer- och spelkampanjer som scouten har läst. Varje klipp har
+    samma fält som i profilens lista plus campaign (scoutens ref). Tom lista när filen saknas."""
+    path = _general_path(data_dir)
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def save_general(data_dir: Path, campaigns: dict[str, list[dict]]) -> list[dict]:
+    """Spara den allmänna listan ur {kampanjens ref: top_clips}, med avvikare och de största först."""
+    clips = [
+        c for ref, found in campaigns.items() for c in _from_content_rewards(found, campaign=ref)
+    ]
+    clips = _with_outliers(list({(c["campaign"], c["id"]): c for c in clips}.values()))
+    _write(_general_path(data_dir), clips)
+    return clips
 
 
 def _set_outliers(clips: list[dict], compared: list[dict]) -> None:
@@ -230,7 +263,9 @@ def collect(profile: Profile | str, viral_dir: Path | None = None) -> list[dict]
 def _keep(clip: dict, saved: dict) -> None:
     """Ta med det som bara den sparade listan vet: mätningen, och platsen när den nya saknar plats."""
     clip.update({key: saved[key] for key in KEEP if key in saved})
-    clip.update({key: saved[key] for key in KEEP_IF_MISSING if clip.get(key) is None and saved.get(key)})
+    clip.update(
+        {key: saved[key] for key in KEEP_IF_MISSING if clip.get(key) is None and saved.get(key)}
+    )
 
 
 def _posted(info: dict) -> datetime | None:
@@ -672,7 +707,10 @@ def _collect_source(source: str, viral_dir: Path) -> list[dict]:
             if not (line := line.strip()) or line.startswith("#"):
                 continue
             if not line.startswith(("http://", "https://")) and Path(line).suffix == ".txt":
-                print(f"  Hoppar över {_clean(line)}: en .txt-lista i en .txt-lista läses inte.", flush=True)
+                print(
+                    f"  Hoppar över {_clean(line)}: en .txt-lista i en .txt-lista läses inte.",
+                    flush=True,
+                )
                 continue
             try:
                 clips += _collect_source(line, viral_dir)

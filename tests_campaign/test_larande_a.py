@@ -19,9 +19,18 @@ MP4 = "https://cdn.contentrewards.com/a.mp4"
 
 def page_clip(**changes) -> dict:
     """Ett klipp i examples.fetch form."""
-    return {"rank": 1, "platform": "tiktok", "views": 5000, "name": "klippare", "earner_rank": None,
-            "post_url": "https://www.tiktok.com/@k/video/1", "video_url": MP4, "thumbnail_url": None,
-            "title": "Toppklipp", **changes}
+    return {
+        "rank": 1,
+        "platform": "tiktok",
+        "views": 5000,
+        "name": "klippare",
+        "earner_rank": None,
+        "post_url": "https://www.tiktok.com/@k/video/1",
+        "video_url": MP4,
+        "thumbnail_url": None,
+        "title": "Toppklipp",
+        **changes,
+    }
 
 
 # ---------- content_views: hela toppklippen ----------
@@ -29,14 +38,23 @@ def page_clip(**changes) -> dict:
 
 def test_the_campaign_page_keeps_the_whole_top_clips(monkeypatch) -> None:
     clip = page_clip()
-    monkeypatch.setattr(content_views.examples, "fetch",
-                        lambda url: {"clips": [clip], "earners": [], "geo": None})
+    monkeypatch.setattr(
+        content_views.examples, "fetch", lambda url: {"clips": [clip], "earners": [], "geo": None}
+    )
 
     page = content_views.campaign_page(CR)
 
     assert page is not None and page["clip_views"] == [5000]
-    assert page["top_clips"] == [{"post_url": clip["post_url"], "title": "Toppklipp", "platform": "tiktok",
-                                  "views": 5000, "video_url": MP4, "name": "klippare"}]
+    assert page["top_clips"] == [
+        {
+            "post_url": clip["post_url"],
+            "title": "Toppklipp",
+            "platform": "tiktok",
+            "views": 5000,
+            "video_url": MP4,
+            "name": "klippare",
+        }
+    ]
 
 
 # ---------- viral.collect: kontraktet till del B ----------
@@ -46,22 +64,32 @@ def test_the_campaign_page_keeps_the_whole_top_clips(monkeypatch) -> None:
 def root(settings, monkeypatch):
     monkeypatch.setenv("KLIPP_ROOT", str(settings.root))
     monkeypatch.setattr(viral, "_now", lambda: NOW)
-    monkeypatch.setattr(viral, "load_secrets",
-                        lambda: SimpleNamespace(twitch_client_id=None, twitch_client_secret=None))
+    monkeypatch.setattr(
+        viral,
+        "load_secrets",
+        lambda: SimpleNamespace(twitch_client_id=None, twitch_client_secret=None),
+    )
     return settings.root
 
 
 def test_collect_gives_source_video_url_views_and_platform(root, monkeypatch) -> None:
     no_mp4 = page_clip(post_url="https://youtube.com/shorts/x", video_url=None, platform="youtube")
-    monkeypatch.setattr(viral.examples, "fetch",
-                        lambda url: {"clips": [page_clip(), no_mp4], "earners": [], "geo": None})
+    monkeypatch.setattr(
+        viral.examples,
+        "fetch",
+        lambda url: {"clips": [page_clip(), no_mp4], "earners": [], "geo": None},
+    )
     profile = Profile(name="testkamp", streamer="Test", raw={"links": {"content_rewards": CR}})
 
     clips = {c["url"]: c for c in viral.collect(profile)}
 
     tiktok = clips["https://www.tiktok.com/@k/video/1"]
     assert (tiktok["source"], tiktok["video_url"], tiktok["views"], tiktok["platform"]) == (
-        "content_rewards", MP4, 5000, "tiktok")
+        "content_rewards",
+        MP4,
+        5000,
+        "tiktok",
+    )
     youtube = clips["https://youtube.com/shorts/x"]
     assert youtube["video_url"] == "https://youtube.com/shorts/x"  # utan mp4: sidans länk
     assert youtube["platform"] == "youtube"
@@ -71,7 +99,8 @@ def test_collect_gives_source_video_url_views_and_platform(root, monkeypatch) ->
 
 def test_a_clip_without_mp4_has_its_page_as_video_url() -> None:
     assert viral._clip("https://clips.twitch.tv/a", 10, None, source="twitch")["video_url"] == (
-        "https://clips.twitch.tv/a")
+        "https://clips.twitch.tv/a"
+    )
 
 
 # ---------- den allmänna listan ----------
@@ -82,20 +111,40 @@ def test_load_general_is_empty_without_the_file(tmp_path) -> None:
 
 
 def _row(db, ref: str, data: dict) -> None:
-    db.execute("INSERT INTO scout_campaigns (ref, data, first_seen, updated) VALUES (?, ?, ?, ?)",
-               (ref, json.dumps(data), "2026-11-26T00:00:00Z", "2026-11-26T00:00:00Z"))
+    db.execute(
+        "INSERT INTO scout_campaigns (ref, data, first_seen, updated) VALUES (?, ?, ?, ?)",
+        (ref, json.dumps(data), "2026-11-26T00:00:00Z", "2026-11-26T00:00:00Z"),
+    )
 
 
 def test_the_scout_saves_top_clips_from_streamer_and_game_campaigns(settings) -> None:
     s = scout.Scout(settings)
-    stream_clip = {k: page_clip()[k] for k in ("post_url", "title", "platform", "views", "video_url", "name")}
+    stream_clip = {
+        k: page_clip()[k] for k in ("post_url", "title", "platform", "views", "video_url", "name")
+    }
     with s._db() as db:
         _row(db, "a/stream", {"search": {"niche": "streams"}, "top_clips": [stream_clip]})
-        _row(db, "b/game", {"campaign": {"niche": "gaming"},
-                            "top_clips": [{**stream_clip, "post_url": None, "views": 900}]})
-        _row(db, "c/twitch", {"twitch_login": "kanal", "top_clips": [{**stream_clip, "post_url": "https://x.y/z"}]})
-        _row(db, "d/brand", {"search": {"niche": "brand"}, "top_clips": [{**stream_clip, "post_url": "https://q"}]})
-        _row(db, "e/old", {"search": {"niche": "streams"}, "clip_views": [10]})  # läst före top_clips
+        _row(
+            db,
+            "b/game",
+            {
+                "campaign": {"niche": "gaming"},
+                "top_clips": [{**stream_clip, "post_url": None, "views": 900}],
+            },
+        )
+        _row(
+            db,
+            "c/twitch",
+            {"twitch_login": "kanal", "top_clips": [{**stream_clip, "post_url": "https://x.y/z"}]},
+        )
+        _row(
+            db,
+            "d/brand",
+            {"search": {"niche": "brand"}, "top_clips": [{**stream_clip, "post_url": "https://q"}]},
+        )
+        _row(
+            db, "e/old", {"search": {"niche": "streams"}, "clip_views": [10]}
+        )  # läst före top_clips
 
     s._save_general(NOW)
 
@@ -104,7 +153,13 @@ def test_the_scout_saves_top_clips_from_streamer_and_game_campaigns(settings) ->
     assert set(by_campaign) == {"a/stream", "b/game", "c/twitch"}
     a = by_campaign["a/stream"]
     assert (a["source"], a["url"], a["video_url"], a["views"], a["platform"], a["title"]) == (
-        "content_rewards", stream_clip["post_url"], MP4, 5000, "tiktok", "Toppklipp")
+        "content_rewards",
+        stream_clip["post_url"],
+        MP4,
+        5000,
+        "tiktok",
+        "Toppklipp",
+    )
     assert set(viral._clip("u", 0, None)) <= set(a)  # samma fält som i profilens lista
     assert by_campaign["b/game"]["url"] == MP4  # utan post_url: mp4-länken
 

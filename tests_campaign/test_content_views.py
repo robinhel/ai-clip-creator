@@ -136,7 +136,9 @@ def test_the_campaign_page_gives_the_clip_views_and_the_price_per_country(monkey
         return {"clips": [{"views": 23000, "rank": 1}, {"views": 900, "rank": 2}], "earners": [], "geo": GEO}
 
     monkeypatch.setattr(content_views.examples, "fetch", fetch)
-    assert content_views.campaign_page(CR) == {"clip_views": [23000, 900], "geo": GEO}
+    page = content_views.campaign_page(CR)
+    assert page is not None and (page["clip_views"], page["geo"]) == ([23000, 900], GEO)
+    assert [c["views"] for c in page["top_clips"]] == [23000, 900]
     assert urls == [CR]
 
 
@@ -150,7 +152,7 @@ def test_a_new_campaign_without_clips_gives_no_views_and_no_warning(monkeypatch,
         transport=httpx.MockTransport(lambda request: httpx.Response(200, text=page))))
     content_views.examples.clear_cache()
     assert content_views.campaign_page(CR) == {
-        "clip_views": [], "geo": {"priced": False, "rates": None, "payout_model": []}}
+        "clip_views": [], "top_clips": [], "geo": {"priced": False, "rates": None, "payout_model": []}}
     assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []  # en ny kampanj utan klipp är inget fel
 
 

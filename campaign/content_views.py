@@ -101,15 +101,22 @@ def resolve_join(http: httpx.Client, join_url: str | None) -> str | None:
     return target if CR_CAMPAIGN.fullmatch(target) else None
 
 
+TOP_CLIP_FIELDS = ("post_url", "title", "platform", "views", "video_url", "name")
+
+
 def campaign_page(cr_url: str) -> dict | None:
-    """Visningarna för kampanjens klipp på Content Rewards och priset per land, {"clip_views": [...], "geo": {...}},
-    högst en hämtning i timmen. En ny kampanj utan klipp ger en tom lista. None när sidan inte går att läsa."""
+    """Kampanjens klipp på Content Rewards och priset per land, högst en hämtning i timmen:
+    {"clip_views": [...], "top_clips": [...], "geo": {...}}. top_clips har länk, titel, plattform, visningar,
+    mp4-länk och klippare, för lärandet (viral.py). En ny kampanj utan klipp ger tomma listor. None när sidan inte
+    går att läsa."""
     try:
         data = examples.fetch(cr_url)
     except RuntimeError as error:
         log.warning("Content Rewards: the views for %s could not be read: %s", cr_url, error)
         return None
-    return {"clip_views": [clip["views"] for clip in data["clips"]], "geo": data.get("geo")}
+    return {"clip_views": [clip["views"] for clip in data["clips"]],
+            "top_clips": [{key: clip.get(key) for key in TOP_CLIP_FIELDS} for clip in data["clips"]],
+            "geo": data.get("geo")}
 
 
 def _rfc3339(moment: datetime) -> str:
