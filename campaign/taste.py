@@ -16,8 +16,11 @@ import statistics
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
-from datetime import UTC, datetime
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -40,6 +43,15 @@ HOOK_KINDS = ("title", "caption", "text")
 # delar av värdnamnet och plattformen de betyder, för källan som Haiku får (youtu täcker youtu.be)
 PLATFORMS = {"tiktok": "tiktok", "youtu": "youtube", "instagram": "instagram", "twitch": "twitch"}
 TEXT_MAX = 600
+EXAMPLES_N = 5  # exempel på virala ögonblick i Claudes val (beslut 9)
+EXAMPLE_WORDS = 40  # ord ur strömmen per exempel: exemplen ligger i varje val, så de hålls korta
+EXAMPLE_SOURCES = ("content_rewards", "twitch", "link")
+MAX_AGE_DAYS = 7  # äldre smak samlas och analyseras om före nästa körning (beslut 7)
+RETRY_AFTER = timedelta(hours=24)  # så länge väntar ett nytt försök efter en misslyckad analys
+WHY_MAX = 160  # tecken per varför: exemplen ligger i varje val
+# Kampanjer som analyseras just nu. Knappen Analyse och bakgrunden före en körning går båda genom låset.
+_busy: set[str] = set()
+_busy_lock = threading.Lock()
 
 SYSTEM = (
     "You study measurements of viral gaming clips (short vertical videos cut from Twitch streams). "
@@ -50,15 +62,26 @@ SYSTEM = (
     "Each clip and moment has a source: twitch (a raw clip from the streamer's own Twitch channel), "
     "content_rewards (an edited clip another clipper posted for the campaign) or link (a clip added by hand), "
     "and the platform it was posted on. Name the source and platform correctly: a content_rewards clip on "
-    "TikTok is a TikTok clip, not a Twitch clip. Answer in English."
+    "TikTok is a TikTok clip, not a Twitch clip. "
+    "For each item in examples, write in why one short general principle (at most 20 words) for why that "
+    "moment worked, which a clipper can use on another stream. Do not quote the words and do not name a title. "
+    "Answer in English."
 )
 SCHEMA = {
     "type": "object",
     "properties": {
         "rules": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
         "summary_en": {"type": "string"},
+        "examples": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"n": {"type": "integer"}, "why": {"type": "string"}},
+                "required": ["n", "why"],
+            },
+        },
     },
-    "required": ["rules", "summary_en"],
+    "required": ["rules", "summary_en", "examples"],
 }
 
 
@@ -264,8 +287,8 @@ def _moment(clip: dict, work_dir: Path) -> dict:
     return moment
 
 
-def _span_words(location: dict | None, work_dir: Path) -> str:
-    """Högst MOMENT_WORDS ord ur work/<vod>/transcript.json inom klippets tidsspann."""
+def _span_words(location: dict | None, work_dir: Path, limit: int = MOMENT_WORDS) -> str:
+    """Högst limit ord ur work/<vod>/transcript.json inom klippets tidsspann."""
     if not location:
         return ""
     path = work_dir / str(location.get("vod_id")) / "transcript.json"
@@ -276,7 +299,7 @@ def _span_words(location: dict | None, work_dir: Path) -> str:
     words = [
         w.word.strip() for seg in transcript.segments for w in seg.words if start <= w.start <= end
     ]
-    return " ".join(words[:MOMENT_WORDS])
+    return " ".join(words[:limit])
 
 
 def _origin(clip: dict) -> dict:
@@ -287,11 +310,69 @@ def _origin(clip: dict) -> dict:
     return {"source": clip.get("source"), "platform": platform}
 
 
-def _ask(brain: Brain, numbers: dict, measured: list[dict], moments: list[dict]) -> dict:
-    """Haikus regler och sammanfattning ur siffrorna och Twitch-ögonblicken."""
+def _examples(clips: list[dict], work_dir: Path) -> list[dict]:
+    """De EXAMPLES_N mest visade klippen som går att lära av: orden i strömmen eller en mätning finns.
+    Content Rewards-klipp räknas, inte bara Twitch-klipp, och minst ett Twitch-klipp när ett går att lära av.
+    Titeln tas inte med (mot kopiering)."""
+    pool = sorted(
+        (c for c in clips if c.get("source") in EXAMPLE_SOURCES), key=lambda c: -(c.get("views") or 0)
+    )
+    rest = iter(pool)
+    examples = list(islice(_usable(rest, work_dir), EXAMPLES_N))
+    if examples and all(e["source"] != "twitch" for e in examples):
+        twitch = next(_usable((c for c in rest if c.get("source") == "twitch"), work_dir), None)
+        if twitch:
+            examples[-1] = twitch  # i stället för det minst visade
+    return examples
+
+
+def _usable(clips: Iterator[dict], work_dir: Path) -> Iterator[dict]:
+    """Exemplen för klippen som går att lära av: orden i strömmen eller en mätning finns."""
+    for clip in clips:
+        example = _example(clip, work_dir)
+        if example["transcript"] or clip.get("taste"):
+            yield example
+
+
+def _example(clip: dict, work_dir: Path) -> dict:
+    measured = clip.get("taste") or {}
+    location = clip.get("location")
+    span = float(location["end_s"]) - float(location["start_s"]) if location else None
+    return {
+        "id": clip["id"],
+        **_origin(clip),
+        "views": clip.get("views"),
+        "transcript": _span_words(location, work_dir, EXAMPLE_WORDS),
+        "length_s": measured.get("length_s") or clip.get("duration") or span,
+        "hook_text": measured.get("hook_text"),
+        "first_cut_s": measured.get("first_cut_s"),
+        "payoff_s": _payoff(location, work_dir),
+        "why": "",
+    }
+
+
+def _with_whys(examples: list[dict], answer: dict) -> list[dict]:
+    """Haikus varför per exempel, efter numret (1 är det första)."""
+    whys = {
+        item.get("n"): " ".join(str(item.get("why") or "").split())[:WHY_MAX].rstrip()
+        for item in answer.get("examples") or []
+        if isinstance(item, dict)
+    }
+    return [{**e, "why": whys.get(n, "")} for n, e in enumerate(examples, 1)]
+
+
+def _ask(
+    brain: Brain, numbers: dict, measured: list[dict], moments: list[dict], examples: list[dict]
+) -> dict:
+    """Haikus regler och sammanfattning ur siffrorna och Twitch-ögonblicken, och ett varför per exempel."""
     clips = [{"title": c.get("title"), **_origin(c), "outlier": c["outlier"], **c["taste"]} for c in measured]
+    shown = [
+        {"n": n, **{k: v for k, v in e.items() if k not in ("id", "why")}}
+        for n, e in enumerate(examples, 1)
+    ]
     content = json.dumps(
-        {"average": numbers, "clips": clips, "moments": moments}, ensure_ascii=False
+        {"average": numbers, "clips": clips, "moments": moments, "examples": shown},
+        ensure_ascii=False,
     )
     return brain.ask(
         purpose="smak",
@@ -303,6 +384,12 @@ def _ask(brain: Brain, numbers: dict, measured: list[dict], moments: list[dict])
 
 
 def analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
+    """_analyse med kampanjens lås. Busy när kampanjen redan analyseras."""
+    with _only_one(profile):
+        return _analyse(profile, top_n, brain=brain)
+
+
+def _analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
     """Bygg smakfilen av de top_n största avvikarna som inte är Twitch-klipp, med de top_n största
     Twitch-avvikarna som ögonblick. Utan mätta klipp blir mätvärdena None och reglerna kommer från
     ögonblicken. Kastar ValueError när varken mätta klipp eller ögonblick finns."""
@@ -317,15 +404,18 @@ def analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
             "None of the top viral clips is measured yet, and there are no Twitch clips."
         )
     numbers = _numbers(measured, settings.work_dir)
-    answer = _ask(brain, numbers, measured, moments)
+    examples = _examples(viral.load(profile), settings.work_dir)  # med mätningarna som gjordes nyss
+    answer = _ask(brain, numbers, measured, moments, examples)
     result = {
         "updated": datetime.now(UTC).isoformat(timespec="seconds"),
         "profile": _name(profile),
         "clip_ids": [c["id"] for c in measured],
         "numbers": numbers,
         **_answer(answer),
+        "examples": _with_whys(examples, answer),
     }
     _save_taste(profile, result)
+    _failed_path(profile, settings.data_dir).unlink(missing_ok=True)
     return result
 
 
@@ -366,9 +456,85 @@ def _answer(answer: dict) -> dict:
 def _save_taste(profile, result: dict) -> None:
     path = _path(profile)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")  # ingen läser en halvskriven smakfil
-    tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    # eget tmp-namn per skrivning: ingen läser en halvskriven smakfil, och två skrivare krockar inte
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(result, file, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+class Busy(RuntimeError):
+    """Kampanjens smak analyseras redan."""
+
+
+def claim(profile) -> bool:
+    """Ta kampanjens lås. False när kampanjen redan analyseras."""
+    with _busy_lock:
+        if _name(profile) in _busy:
+            return False
+        _busy.add(_name(profile))
+        return True
+
+
+def release(profile) -> None:
+    with _busy_lock:
+        _busy.discard(_name(profile))
+
+
+@contextmanager
+def _only_one(profile) -> Iterator[None]:
+    if not claim(profile):
+        raise Busy("The taste for this campaign is already being analysed. Try again when it is done.")
+    try:
+        yield
+    finally:
+        release(profile)
+
+
+def is_stale(profile, data_dir: Path, days: int = MAX_AGE_DAYS) -> bool:
+    """Saknas smakfilen, är den trasig, utan exempel eller äldre än days dagar?"""
+    try:
+        data = json.loads(_path(profile, data_dir).read_text(encoding="utf-8"))
+        return "examples" not in data or datetime.now(UTC) - datetime.fromisoformat(
+            data["updated"]
+        ) > timedelta(days=days)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # TypeError: tid utan tidszon
+        return True
+
+
+def _failed_path(profile, data_dir: Path) -> Path:
+    return _path(profile, data_dir).with_suffix(".failed")
+
+
+def mark_failed(profile, data_dir: Path, when: datetime | None = None) -> None:
+    """Spara tiden för en misslyckad analys, så att nästa försök väntar RETRY_AFTER."""
+    path = _failed_path(profile, data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text((when or datetime.now(UTC)).isoformat(timespec="seconds"), encoding="utf-8")
+
+
+def due(profile, data_dir: Path) -> bool:
+    """Ska smaken analyseras om? Den är gammal och inget försök har misslyckats de senaste 24 timmarna."""
+    if not is_stale(profile, data_dir):
+        return False
+    try:
+        failed = datetime.fromisoformat(_failed_path(profile, data_dir).read_text(encoding="utf-8").strip())
+        return datetime.now(UTC) - failed >= RETRY_AFTER
+    except (OSError, ValueError, TypeError):  # ingen eller trasig tid: försök
+        return True
+
+
+def refresh(profile, brain: Brain) -> dict:
+    """Samla kampanjens virala klipp och analysera dem: ny smakfil med regler och exempel.
+    Anroparen håller kampanjens lås (claim), så att knappen Analyse inte analyserar samtidigt."""
+    from . import viral
+
+    viral.collect(profile)
+    return _analyse(profile, brain=brain)
 
 
 def load_taste(profile) -> dict | None:

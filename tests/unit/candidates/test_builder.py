@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from clipsmith.candidates.builder import _dedupe, build_candidates
+from clipsmith.candidates.builder import _dedupe, _existing_clip_score, build_candidates
 from clipsmith.candidates.math import compute_density_scores
 from clipsmith.models.chat import ChatLog, ChatMessage
 from clipsmith.models.twitch import Clip
@@ -368,3 +368,29 @@ def test_density_scores_do_not_depend_on_the_message_order() -> None:
         "reaction_weight": 1.0,
     }
     assert compute_density_scores(msgs[::-1], **kwargs) == compute_density_scores(msgs, **kwargs)
+
+
+# ── Twitch-klippets poäng efter visningar (25 × log10(1 + visningar), tak existing_clip_boost) ──
+
+
+@pytest.mark.parametrize(
+    ("views", "expected"),
+    [(0, 0.0), (1, 7.53), (9, 25.0), (99, 50.0), (100_000, 100.0)],
+    ids=["0", "1", "9", "99", "100000-taket"],
+)
+def test_existing_clip_score_follows_views(views, expected):
+    assert _existing_clip_score(views, cap=100.0) == pytest.approx(expected, abs=0.01)
+
+
+def test_existing_clip_score_cap_comes_from_config():
+    assert _existing_clip_score(100_000, cap=40.0) == pytest.approx(40.0)
+
+
+def test_twitch_clip_with_one_view_ranks_below_a_clip_command():
+    cfg = _cfg(density_peak_multiplier=99.0, clip_command_boost=25.0)
+    chat = _chat([_msg(150.0, "!clip this", "viewer1")])
+    clips = [_clip(offset=900, views=1, duration=20.0)]
+
+    candidates = build_candidates(chat, clips, cfg)
+    assert candidates[0].sources == ["clip_command"]
+    assert candidates[1].sources == ["existing_clip"]

@@ -77,7 +77,7 @@ Kampanjklara Twitch-klipp som når 2 000 visningar, med några minuters eget arb
 
 | Resurs | Används till |
 | --- | --- |
-| Anthropic API-nyckel (200 euro/mån) | Välja ögonblick (Sonnet 5.5) och granska bildrutor (Haiku 5.5) |
+| Anthropic API-nyckel (200 USD/mån) | Välja ögonblick (Sonnet 5.5) och granska bildrutor (Haiku 5.5) |
 | Claude-abonnemang (Claude Code) | Bygga om verktyget och styra det |
 | Berget API-nyckel (lånad) | Reserv; Whisper-API om transkriberingen är för långsam |
 | Opper API-nyckel | Jämföra modeller; reserv |

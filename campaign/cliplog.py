@@ -44,8 +44,23 @@ POST_VIEWS_TABLE = """CREATE TABLE IF NOT EXISTS post_views (
 COLUMNS = (
     "id, vod_id, profile, start_s, end_s, title, format, signals, file, caption, status, "
     "problems, warnings, review, platform, url, views, likes, comments, shares, note, "
-    "created, updated, score, reason, subscores, version_of, headline, length_s, viral_format"
+    "created, updated, score, reason, subscores, version_of, headline, length_s, viral_format, reject_reason"
 )
+
+# Robins snabbknappar efter Nej. Other får en kort fritext: "Other: <text>".
+REJECT_REASONS = ("Slow start", "No payoff", "Too long", "Bad picture", "Needs context", "Other")
+REJECT_NOTE_MAX = 100
+
+
+def check_reject_reason(value: str) -> str:
+    """En av orsakerna, eller "Other: <text>" med högst REJECT_NOTE_MAX tecken text. Annars ValueError.
+    Blanksteg och radbrytningar slås ihop först, och det är den rensade texten som sparas."""
+    value = " ".join(value.split())
+    name, colon, note = value.partition(":")
+    if value in REJECT_REASONS or (name == "Other" and colon and 0 < len(note.strip()) <= REJECT_NOTE_MAX):
+        return value
+    raise ValueError(f"The reason must be one of {', '.join(REJECT_REASONS)}, or Other: and at most "
+                     f"{REJECT_NOTE_MAX} characters of text.")
 
 # Kolumner som kom till efter första versionen. Saknas de läggs de till när loggen öppnas.
 NEW_COLUMNS = {
@@ -55,7 +70,8 @@ NEW_COLUMNS = {
               "length_s": "REAL",  # den färdiga filens längd, räknas första gången Statistik behöver den
               # Namnet på formatmallen klippet gjordes i (format/<namn>.yaml), NULL eller tomt utan mall.
               # Inte kampanjens format: det står i kolumnen format.
-              "viral_format": "TEXT"},
+              "viral_format": "TEXT",
+              "reject_reason": "TEXT"},  # Robins orsak till Nej (REJECT_REASONS), NULL utan orsak
     "runs": {"focus": "TEXT", "min_s": "INTEGER", "max_s": "INTEGER", "title": "TEXT",
              "channel_name": "TEXT", "thumbnail_url": "TEXT", "duration_s": "INTEGER", "created": "TEXT",
              "start_s": "REAL", "end_s": "REAL",
@@ -405,13 +421,15 @@ class ClipLog:
             raise ValueError(f"Unknown status: {fields['status']}")
         allowed = {"status", "platform", "url", "views", "likes", "comments", "shares",
                    "note", "format", "title", "caption", "problems", "warnings", "review", "file",
-                   "start_s", "end_s", "score", "reason", "subscores", "headline"}
+                   "start_s", "end_s", "score", "reason", "subscores", "headline", "reject_reason"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Fields that cannot be changed: {sorted(unknown)}")
         for key in ("problems", "warnings", "review", "subscores"):
             if key in fields:
                 fields[key] = json.dumps(fields[key], ensure_ascii=False) if fields[key] is not None else None
+        if fields.get("status", "nekad") != "nekad":
+            fields["reject_reason"] = None  # en orsak gäller bara nejet den hörde till
         _reset_length(fields)
         self.get(clip_id)
         sets = ", ".join(f"{key} = ?" for key in fields)

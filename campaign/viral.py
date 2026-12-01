@@ -86,7 +86,10 @@ def load(profile: Profile | str) -> list[dict]:
 
 
 def save(profile: Profile | str, clips: list[dict]) -> None:
-    path = _path(profile)
+    _write(_path(profile), clips)
+
+
+def _write(path: Path, clips: list[dict]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")  # ingen läser en halvskriven lista
     tmp.write_text(json.dumps(clips, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -99,7 +102,7 @@ def _clip(url: str, views: int, posted: datetime | None, **fields) -> dict:
     return {
         "id": url,
         "url": url,
-        "video_url": None,
+        "video_url": url,  # mp4 när källan har en, annars sidans länk
         "title": "",
         "creator": None,
         "views": views,
@@ -170,19 +173,66 @@ def _content_rewards(profile: Profile) -> list[dict]:
     except RuntimeError as error:
         log.warning("Content Rewards: no clips for %s: %s", profile.name, error)
         return []
+    return _from_content_rewards(data["clips"])
+
+
+def _from_content_rewards(found: list[dict], **fields) -> list[dict]:
+    """Toppklipp från Content Rewards (examples.fetch eller scoutens top_clips) i listans form. Klipp utan
+    länk hoppas över. fields läggs till varje klipp, till exempel campaign i den allmänna listan."""
     return [
         _clip(
-            c["post_url"] or c["video_url"],
-            c["views"],
-            _tiktok_posted(c["post_url"]),
+            c.get("post_url") or c["video_url"],
+            int(c.get("views") or 0),
+            _tiktok_posted(c.get("post_url")),
             source="content_rewards",
-            video_url=c["video_url"],
-            title=c["title"],
-            creator=c["name"],
+            video_url=c.get("video_url") or c.get("post_url"),
+            title=c.get("title") or "",
+            creator=c.get("name"),
+            platform=c.get("platform") or "",
+            **fields,
         )
-        for c in data["clips"]
+        for c in found
         if c.get("post_url") or c.get("video_url")
     ]
+
+
+def _general_path(data_dir: Path) -> Path:
+    return data_dir / "viral" / "_general.json"
+
+
+def load_general(data_dir: Path) -> list[dict]:
+    """Den allmänna listan: toppklipp från alla streamer- och spelkampanjer som scouten har läst. Varje klipp har
+    samma fält som i profilens lista plus campaign (scoutens ref). Tom lista när filen saknas."""
+    path = _general_path(data_dir)
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def save_general(data_dir: Path, campaigns: dict[str, list[dict]]) -> list[dict]:
+    """Spara den allmänna listan ur {kampanjens ref: top_clips}, med avvikare och de största först."""
+    clips = [
+        c for ref, found in campaigns.items() for c in _from_content_rewards(found, campaign=ref)
+    ]
+    clips = _with_outliers(list({(c["campaign"], c["id"]): c for c in clips}.values()))
+    path = _general_path(data_dir)
+    if not path.exists() or _general_changed(data_dir, clips):
+        _write(path, clips)
+    return clips
+
+
+def _general_changed(data_dir: Path, clips: list[dict]) -> bool:
+    """Skiljer sig clips från den sparade listan? En trasig fil räknas som ändrad, så att den skrivs om."""
+    try:
+        return _content(load_general(data_dir)) != _content(clips)
+    except (ValueError, TypeError, AttributeError):
+        return True
+
+
+def _content(clips: list[dict]) -> list[str]:
+    """Klippen utan det som följer klockan (visningar per dag och avvikartal), i fast ordning."""
+    return sorted(
+        json.dumps({k: v for k, v in c.items() if k not in ("views_per_day", "outlier")}, sort_keys=True)
+        for c in clips
+    )
 
 
 def _set_outliers(clips: list[dict], compared: list[dict]) -> None:

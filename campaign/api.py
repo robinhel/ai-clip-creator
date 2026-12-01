@@ -15,7 +15,7 @@ from urllib.parse import urlparse
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy.orm import Session
 
 from clipsmith.api.deps import get_db, verify_api_key
@@ -25,7 +25,7 @@ from . import editor, estimate, link, pipeline, preferences, runinfo, streams, v
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
-                      UploadRunning, card_runs)
+                      UploadRunning, card_runs, check_reject_reason)
 from .config import BERGET_MISSING, Settings, load_settings
 from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
@@ -861,6 +861,12 @@ class ClipPatch(BaseModel):
     comments: int | None = Field(default=None, ge=0)
     shares: int | None = Field(default=None, ge=0)
     note: str | None = None
+    reject_reason: str | None = None  # bara på ett nekat klipp; None tar bort orsaken
+
+    @field_validator("reject_reason")
+    @classmethod
+    def _reason(cls, value: str | None) -> str | None:
+        return None if value is None else check_reject_reason(value)
 
 
 def _caption_problems(problems: list[str], caption: str, profile: Profile) -> list[str]:
@@ -903,6 +909,8 @@ def _patch_clip(clip_id: int, body: ClipPatch, settings: Settings) -> dict:
     fields = body.model_dump(exclude_unset=True)
     if "status" in fields and fields["status"] is None:
         raise HTTPException(400, "Status cannot be empty.")
+    if fields.get("reject_reason") and fields.get("status", clip["status"]) != "nekad":
+        raise HTTPException(400, "A reason can only be given for a rejected clip.")
 
     if "format" in fields and profile.formats and fields["format"] not in profile.format_ids:
         raise HTTPException(400, f"The format {fields['format']!r} does not exist in the campaign.")

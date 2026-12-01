@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { CheckCircle2, Clock, RefreshCw, Upload, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ClipResultRow, ignoreKey } from "@/components/ClipResultRow";
 import { useInstagramStatus } from "@/components/InstagramSend";
 import { freePlatforms, type Posting, PublishFor, type PublishRequest } from "@/components/PublishDialog";
@@ -68,6 +69,75 @@ interface Notice {
   undo?: () => Promise<CampaignClip>;
   /** Publish now: öppna Publicera för klippet direkt efter Ja. */
   publish?: number;
+  /** Efter Nej: klippet som orsaksknapparna sparar på. */
+  rejectId?: number;
+}
+
+// Snabbknapparna efter Nej, plus Other med fritext. Samma lista och längd som REJECT_REASONS i campaign/cliplog.py.
+const REJECT_REASONS = ["Slow start", "No payoff", "Too long", "Bad picture", "Needs context"];
+const REJECT_NOTE_MAX = 100;
+
+/** Orsaken till Nej. Frivillig: Robin kan gå vidare utan att trycka. Ingen tangent, så att 1–9 fortsätter välja format. */
+function RejectReasons({ clipId, onSaved }: { clipId: number; onSaved: (clip: CampaignClip) => void }) {
+  const [other, setOther] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save(reason: string) {
+    setSaving(true);
+    setError(null);
+    try {
+      onSaved(await api.campaign.clips.patch(clipId, { reject_reason: reason }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not save the reason");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div role="group" aria-label="Why no? Optional" className="w-full">
+      <p className="mb-1.5 text-muted-foreground">Why no? Optional, it teaches Claude.</p>
+      {other === null ? (
+        <div className="flex flex-wrap gap-1.5">
+          {REJECT_REASONS.map((reason) => (
+            <Button key={reason} size="sm" variant="outline" disabled={saving} onClick={() => save(reason)}>
+              {reason}
+            </Button>
+          ))}
+          <Button size="sm" variant="outline" disabled={saving} onClick={() => setOther("")}>
+            Other
+          </Button>
+        </div>
+      ) : (
+        <form
+          className="flex gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            save(other.trim() ? `Other: ${other.trim()}` : "Other");
+          }}
+        >
+          <Input
+            autoFocus
+            className="h-8"
+            aria-label="Other reason"
+            placeholder="What was wrong?"
+            maxLength={REJECT_NOTE_MAX}
+            value={other}
+            onChange={(e) => setOther(e.target.value)}
+          />
+          <Button size="sm" type="submit" disabled={saving}>
+            Save
+          </Button>
+        </form>
+      )}
+      {error && (
+        <p role="alert" className="mt-1.5 text-bad">
+          {error}
+        </p>
+      )}
+    </div>
+  );
 }
 
 const back = (clip: CampaignClip, status: CampaignClip["status"]) => () => api.campaign.clips.patch(clip.id, { status });
@@ -81,7 +151,11 @@ const NOTICES: Record<string, (clip: CampaignClip, name: string) => Notice> = {
     undo: back(clip, "renderad"),
     publish: clip.id,
   }),
-  "granska>nekad": (clip, name) => ({ text: `Rejected. ${name} is under Rejected.`, undo: back(clip, "renderad") }),
+  "granska>nekad": (clip, name) => ({
+    text: `Rejected. ${name} is under Rejected.`,
+    undo: back(clip, "renderad"),
+    rejectId: clip.reject_reason ? undefined : clip.id,
+  }),
   "godkand>postad": (clip) => ({
     text: "Posted. Submit the link in Content Rewards within 30 minutes.",
     href: `/queue?tab=skicka-in#klipp-${clip.id}`,
@@ -653,6 +727,16 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
               <X aria-hidden />
             </Button>
           </span>
+          {notice.rejectId != null && (
+            <RejectReasons
+              key={notice.rejectId}
+              clipId={notice.rejectId}
+              onSaved={(saved) => {
+                setClips((list) => list?.map((c) => (c.id === saved.id ? saved : c)) ?? null);
+                setNotice((n) => n && { ...n, text: `Rejected. Reason saved: ${saved.reject_reason}.`, rejectId: undefined });
+              }}
+            />
+          )}
           {undoError && (
             <p role="alert" className="w-full text-bad">
               {undoError}
