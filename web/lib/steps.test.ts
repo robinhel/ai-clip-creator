@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byScore, bySubmitTime, defaultStep, fixHint, rejectedFix, stepCount, stepOf, stepOrder, submitDeadline } from "./steps";
+import { byNewest, byScore, bySubmitTime, defaultStep, SORTS, sortClips, fixHint, rejectedFix, stepCount, stepOf, stepOrder, submitDeadline } from "./steps";
 import type { CampaignClip, ClipPost } from "./types";
 
 const MIN = 60_000;
@@ -111,5 +111,43 @@ describe("byScore i Att granska och Att posta", () => {
   it("högst poäng först, klipp utan poäng sist, lika poäng nyast först", () => {
     const clips = [scored(6, 0), scored(7, 64), scored(8, 91), scored(9, 52), scored(10, null), scored(11, 64)];
     expect(clips.sort(byScore).map((c) => c.id)).toEqual([8, 11, 7, 9, 6, 10]);
+  });
+});
+
+describe("sortering i klipplistorna", () => {
+  const made = (id: number, created: string, score: number | null = null, updated = created) =>
+    ({ id, created, updated, score, status: "renderad" }) as CampaignClip;
+
+  it("Newest lägger klippet med senast created överst, lika tid: högre id först", () => {
+    const clips = [made(1, "2026-11-30T10:00:00+00:00"), made(2, "2026-12-01T09:00:00+00:00"), made(3, "2026-11-30T10:00:00+00:00")];
+    expect(clips.sort(byNewest).map((c) => c.id)).toEqual([2, 3, 1]);
+  });
+
+  it("första valet i varje lista är dagens ordning", () => {
+    expect(SORTS.granska[0]).toBe("score");
+    expect(SORTS.posta[0]).toBe("score");
+    expect(SORTS.nekad[0]).toBe("rejected");
+    expect(SORTS["skicka-in"][0]).toBe("deadline");
+    expect(SORTS.granska).toContain("newest");
+    expect(SORTS.nekad).toEqual(["rejected", "newest", "score"]);
+    expect(SORTS["skicka-in"]).toEqual(["deadline", "newest", "score"]);
+  });
+
+  it("sortClips sorterar efter valet utan att ändra listan den får", () => {
+    const clips = [
+      made(1, "2026-11-29T10:00:00+00:00", 90, "2026-11-30T12:00:00+00:00"),
+      made(2, "2026-12-01T10:00:00+00:00", null, "2026-12-01T10:00:00+00:00"),
+      made(3, "2026-11-30T10:00:00+00:00", 50, "2026-12-01T11:00:00+00:00"),
+    ];
+    expect(sortClips(clips, "newest").map((c) => c.id)).toEqual([2, 3, 1]);
+    expect(sortClips(clips, "score").map((c) => c.id)).toEqual([1, 3, 2]);
+    expect(sortClips(clips, "rejected").map((c) => c.id)).toEqual([3, 2, 1]);
+    expect(clips.map((c) => c.id)).toEqual([1, 2, 3]);
+  });
+
+  it("sortClips med deadline: minst tid kvar först", () => {
+    const withPost = (id: number, minutesAgo: number) => ({ ...clip([post("postad", minutesAgo)]), id });
+    const clips = [withPost(1, 5), withPost(2, 25), withPost(3, 40)];
+    expect(sortClips(clips, "deadline", NOW).map((c) => c.id)).toEqual([2, 1, 3]);
   });
 });
