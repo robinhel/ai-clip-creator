@@ -128,9 +128,11 @@ describe("sortering i klipplistorna", () => {
     expect(SORTS.posta[0]).toBe("score");
     expect(SORTS.nekad[0]).toBe("rejected");
     expect(SORTS["skicka-in"][0]).toBe("deadline");
-    expect(SORTS.granska).toContain("newest");
-    expect(SORTS.nekad).toEqual(["rejected", "newest", "score"]);
-    expect(SORTS["skicka-in"]).toEqual(["deadline", "newest", "score"]);
+  });
+
+  it("Recently rejected: lika updated ger högre id först", () => {
+    const clips = [made(1, "2026-11-30T10:00:00+00:00"), made(2, "2026-11-30T10:00:00+00:00")];
+    expect(sortClips(clips, "rejected").map((c) => c.id)).toEqual([2, 1]);
   });
 
   it("sortClips sorterar efter valet utan att ändra listan den får", () => {

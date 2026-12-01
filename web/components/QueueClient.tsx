@@ -243,7 +243,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   // Klippet som har Publicera öppet utan knappen i raden: Publish now och Shift+Y.
   const [publishId, setPublishId] = useState<number | null>(null);
   const [showRejected, setShowRejected] = useState(false);
-  // Sorteringen Robin valde, och i vilken lista. Den gäller bara den listan.
+  // Sorteringen Robin valde, och i vilken lista. Den nollställs när listan byts.
   const [sort, setSort] = useState<{ list: ClipStep | "nekad"; by: ClipSort } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [undoing, setUndoing] = useState(false);
@@ -453,6 +453,8 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   const rejected = (clips ?? []).filter((c) => c.status === "nekad");
   const shownList = tab === "granska" && showRejected ? "nekad" : tab;
   const sortBy = sort?.list === shownList ? sort.by : SORTS[shownList][0];
+  // Alla vägar som byter lista (flikar, Rejected, länkar, schemat) går via shownList.
+  useEffect(() => setSort(null), [shownList]);
   const visible = sortClips(shownList === "nekad" ? rejected : list(tab), sortBy, now);
   // Postade och inskickade klipp som saknar en av kampanjens plattformar. Hopfällda under Att posta.
   const morePlatforms = (clips ?? []).filter((c) => c.status === "inskickad" && freePlatforms(c).length > 0);

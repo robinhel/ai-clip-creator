@@ -86,7 +86,7 @@ export function sortClips(clips: CampaignClip[], sort: ClipSort, now = Date.now(
   const compare = {
     score: byScore,
     newest: byNewest,
-    rejected: (a: CampaignClip, b: CampaignClip) => b.updated.localeCompare(a.updated),
+    rejected: (a: CampaignClip, b: CampaignClip) => b.updated.localeCompare(a.updated) || b.id - a.id,
     deadline: bySubmitTime(now),
   }[sort];
   return [...clips].sort(compare);
