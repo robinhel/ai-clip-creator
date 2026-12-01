@@ -10,11 +10,20 @@ from .cliplog import POST_STATUSES, ClipLog
 
 PER_GROUP = 3  # titlar per grupp
 TITLE_MAX = 60  # tecken per titel
+REASON_MAX = 40  # tecken per nej-orsak, så att Robins fritext inte gör texten lång
 
 
 def _title(clip: dict) -> str:
     title = " ".join((clip["title"] or "").split())
     return f"'{title[:TITLE_MAX - 1] + '…' if len(title) > TITLE_MAX else title}'"
+
+
+def _rejected(clip: dict) -> str:
+    """Titeln och Robins orsak till nejet, när han gav en: 'Menu talk' (slow start)."""
+    reason = " ".join((clip.get("reject_reason") or "").split()).lower()
+    if len(reason) > REASON_MAX:
+        reason = reason[:REASON_MAX - 1] + "…"
+    return f"{_title(clip)} ({reason})" if reason else _title(clip)
 
 
 def selection_memory(log: ClipLog, profile: str, min_views: int = 2000) -> str:
@@ -37,7 +46,7 @@ def selection_memory(log: ClipLog, profile: str, min_views: int = 2000) -> str:
     if approved:
         parts.append("The user approved: " + ", ".join(map(_title, approved)) + ".")
     if rejected:
-        parts.append("The user rejected: " + ", ".join(map(_title, rejected)) + ".")
+        parts.append("The user rejected: " + ", ".join(map(_rejected, rejected)) + ".")
     if not parts:
         return ""
     return "moments like the earlier clips that worked. Earlier clips for this campaign, as a guide and not " \
