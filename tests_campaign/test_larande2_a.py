@@ -392,6 +392,21 @@ def test_a_retry_after_failure_succeeds_and_stops(settings, ytdlp):
     assert visningar.claim_today(settings, now=start + timedelta(minutes=30)) is False
 
 
+def test_a_fetch_stopped_by_a_restart_counts_as_failed_after_15_minutes(settings):
+    start = datetime(2026, 12, 1, 7, 0, tzinfo=UTC)
+    assert (
+        visningar.claim_today(settings, now=start) is True
+    )  # appen startas om, fetch blir aldrig klar
+    assert (
+        visningar.claim_today(settings, now=start + timedelta(minutes=14)) is False
+    )  # pågår kanske än
+    assert visningar.claim_today(settings, now=start + timedelta(minutes=15)) is True  # försök 2
+    assert visningar.claim_today(settings, now=start + timedelta(minutes=30)) is True  # försök 3
+    assert (
+        visningar.claim_today(settings, now=start + timedelta(hours=2)) is False
+    )  # högst 3 per dygn
+
+
 class _Stop(Exception):
     pass
 
