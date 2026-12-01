@@ -174,3 +174,37 @@ def test_the_scout_writes_the_general_list_after_each_run(settings, monkeypatch)
     s._after_alpha(NOW, alpha_failed=False)
 
     assert called == ["views", "score", "general"]
+
+
+# ---------- Fixrunda 1 ----------
+
+
+def test_an_error_in_the_general_list_never_stops_the_notices(
+    settings, monkeypatch, caplog
+) -> None:
+    s = scout.Scout(settings)
+    monkeypatch.setattr(s, "_refresh_clip_views", lambda now: None)
+    monkeypatch.setattr(s, "_rescore", lambda now: None)
+
+    def boom(*a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(viral, "save_general", boom)
+
+    s._after_alpha(NOW, alpha_failed=False)  # kastar inte, så _notify körs efteråt
+
+    assert "disk full" in caplog.text
+
+
+def test_the_general_list_is_written_only_when_it_changed(tmp_path, monkeypatch) -> None:
+    writes: list[int] = []
+    real = viral._write
+    monkeypatch.setattr(viral, "_write", lambda path, clips: writes.append(1) or real(path, clips))
+    campaigns = {"a/stream": [page_clip()]}
+
+    viral.save_general(tmp_path, campaigns)
+    viral.save_general(tmp_path, campaigns)
+    assert len(writes) == 1
+
+    viral.save_general(tmp_path, {"a/stream": [page_clip(views=9000)]})
+    assert len(writes) == 2

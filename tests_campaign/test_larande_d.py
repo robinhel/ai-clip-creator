@@ -128,3 +128,11 @@ def test_claude_sees_the_reason_for_a_rejected_clip(tmp_path) -> None:
     assert "'Quiet part'," in text or "'Quiet part'." in text
     assert "y" * 50 not in text  # fritexten hålls kort
     assert len(text) < 450
+
+
+def test_a_reason_with_extra_spaces_and_line_breaks_is_joined_before_the_length_check() -> None:
+    from campaign.cliplog import check_reject_reason
+
+    note = "Other:  " + "a\n" * 50  # 100 tecken text med radbrytningar, 99 efter rensning
+    assert check_reject_reason(note) == "Other: " + " ".join(["a"] * 50)
+    assert check_reject_reason("  Slow   start ") == "Slow start"

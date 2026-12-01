@@ -343,14 +343,16 @@ def fake_refresh(settings, monkeypatch):
         calls.append(f"collect {getattr(profile, 'name', profile)}")
         return []
 
-    def analyse(profile, top_n=5, *, brain):
+    def analyse(
+        profile, top_n=5, *, brain
+    ):  # refresh anropar _analyse: pipeline håller redan låset
         release.wait(5)
         calls.append(f"analyse {getattr(profile, 'name', profile)}")
         _taste_file(settings)
         return {}
 
     monkeypatch.setattr(viral, "collect", collect)
-    monkeypatch.setattr(taste, "analyse", analyse)
+    monkeypatch.setattr(taste, "_analyse", analyse)
     return calls, release
 
 
@@ -398,15 +400,15 @@ def test_an_error_in_the_refresh_is_logged_and_never_raised(
         raise RuntimeError("Content Rewards is down")
 
     monkeypatch.setattr(viral, "collect", boom if broken == "collect" else lambda p: [])
-    monkeypatch.setattr(taste, "analyse", boom)
+    monkeypatch.setattr(taste, "_analyse", boom)
 
     thread = START_REFRESH(_profile(settings), settings)
     thread.join(5)
 
     assert "Content Rewards is down" in caplog.text
-    again = START_REFRESH(_profile(settings), settings)  # nästa körning försöker igen
-    assert again is not None
-    again.join(5)  # klar innan de påhittade funktionerna tas bort
+    assert START_REFRESH(_profile(settings), settings) is None  # nästa försök väntar 24 timmar
+    assert taste.claim("skiimasktimmy")  # låset släpptes
+    taste.release("skiimasktimmy")
 
 
 @pytest.fixture
@@ -450,3 +452,168 @@ def test_a_refresh_that_cannot_start_does_not_stop_the_run(settings, monkeypatch
     pipeline.run_campaign_vod(1, "123", "skiimasktimmy", None, settings)
 
     assert done == ["done"]
+
+
+# ---------- Fixrunda 1 ----------
+
+
+def test_the_examples_block_is_last_in_the_stream_context(settings, vod) -> None:  # noqa: F811
+    _taste_file(settings)
+    vod.picker = FakePicker([_yes("clutch"), _no()])
+
+    _make(settings, vod)
+
+    block = prompts.examples_block(_profile(settings), settings)
+    assert block and all(
+        c.endswith(block) for c in vod.picker.contexts
+    )  # efter focus och formaten: cachen
+
+
+def test_the_api_and_the_background_never_analyse_the_same_campaign_at_once(
+    settings, budget
+) -> None:
+    assert taste.claim("testkamp")  # bakgrundsanalysen håller låset
+    try:
+        with pytest.raises(taste.Busy):
+            taste.analyse("testkamp", brain=Brain(settings, budget, client=FakeClient(ANSWER)))
+    finally:
+        taste.release("testkamp")
+    assert taste.claim("testkamp")
+    taste.release("testkamp")
+
+
+def test_a_running_analysis_from_the_api_stops_the_background_refresh(
+    settings, fake_refresh
+) -> None:
+    assert taste.claim("skiimasktimmy")
+    try:
+        assert START_REFRESH(_profile(settings), settings) is None
+    finally:
+        taste.release("skiimasktimmy")
+    assert fake_refresh[0] == []
+
+
+@pytest.mark.usefixtures("root")
+def test_two_writers_never_share_a_tmp_file(settings) -> None:
+    errors: list[BaseException] = []
+
+    def write(n: int) -> None:
+        try:
+            for i in range(20):
+                taste._save_taste("testkamp", {"n": n, "i": i})
+        except BaseException as error:  # noqa: BLE001
+            errors.append(error)
+
+    threads = [threading.Thread(target=write, args=(n,)) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(10)
+    assert errors == []
+    assert "n" in taste.load_taste("testkamp")
+    assert list((settings.data_dir / "smak").glob("*.tmp")) == []
+
+
+@pytest.mark.parametrize(
+    "broken",
+    ["transcript", "example", "cliplog"],
+)
+def test_an_error_anywhere_in_the_block_gives_no_block_and_is_logged(
+    settings, caplog, broken
+) -> None:
+    if broken == "example":
+        _taste_file(settings, [{"source": "twitch", "length_s": "long"}])
+    else:
+        _taste_file(settings)
+    _rejected(settings)
+    if broken == "transcript":
+        (settings.root / "work" / "2000" / "transcript.json").write_text(
+            "{trasig", encoding="utf-8"
+        )
+    if broken == "cliplog":
+        (settings.data_dir / "klipp.db").write_bytes(b"inte en databas" * 100)
+
+    assert prompts.examples_block("skiimasktimmy", settings) == ""
+    assert "exempel" in caplog.text.lower()
+
+
+def test_without_a_claude_key_no_refresh_starts(settings, fake_refresh) -> None:
+    settings.anthropic_api_key = ""
+    assert START_REFRESH(_profile(settings), settings) is None
+    assert fake_refresh[0] == []
+
+
+def test_a_failed_refresh_waits_24_hours(settings, fake_refresh) -> None:
+    taste.mark_failed("skiimasktimmy", settings.data_dir, datetime.now(UTC) - timedelta(hours=23))
+    assert START_REFRESH(_profile(settings), settings) is None
+
+    taste.mark_failed("skiimasktimmy", settings.data_dir, datetime.now(UTC) - timedelta(hours=25))
+    thread = START_REFRESH(_profile(settings), settings)
+    assert thread is not None
+    fake_refresh[1].set()
+    thread.join(5)
+
+
+def test_a_thread_that_cannot_start_releases_the_campaign(
+    settings, fake_refresh, monkeypatch
+) -> None:
+    class Broken(threading.Thread):
+        def start(self) -> None:
+            raise RuntimeError("can't start new thread")
+
+    monkeypatch.setattr(pipeline.threading, "Thread", Broken)
+    with pytest.raises(RuntimeError):
+        START_REFRESH(_profile(settings), settings)
+    assert taste.claim("skiimasktimmy")
+    taste.release("skiimasktimmy")
+
+
+def test_a_taste_file_without_examples_or_with_a_naive_time_is_stale(settings) -> None:
+    path = settings.data_dir / "smak" / "skiimasktimmy.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"updated": datetime.now(UTC).isoformat(), "rules": []}), encoding="utf-8"
+    )
+    assert taste.is_stale("skiimasktimmy", settings.data_dir)
+
+    path.write_text(
+        json.dumps({"updated": "2026-12-01T10:00:00", "examples": []}), encoding="utf-8"
+    )
+    assert taste.is_stale("skiimasktimmy", settings.data_dir)
+
+
+def test_a_long_why_is_cut_and_its_spaces_joined() -> None:
+    examples = taste._with_whys(
+        [{"id": "a"}], {"examples": [{"n": 1, "why": "Fast  payoff\n" + "x " * 200}]}
+    )
+    why = examples[0]["why"]
+    assert (
+        why.startswith("Fast payoff x") and len(why) <= 160 and "  " not in why and "\n" not in why
+    )
+
+
+@pytest.mark.parametrize("reason", ["Bad picture", "Too long"])
+def test_a_clip_rejected_for_the_picture_or_length_is_no_counterexample(settings, reason) -> None:
+    _taste_file(settings)
+    _rejected(settings, reason)
+    assert "Counterexample" not in prompts.examples_block("skiimasktimmy", settings)
+
+
+@pytest.mark.usefixtures("root")
+def test_a_measurable_twitch_clip_is_always_among_the_examples(settings) -> None:
+    _vod_transcript(settings.root, "2000", 900)
+    clips = [
+        {
+            "id": f"cr{n}",
+            "source": "content_rewards",
+            "views": 90000 - n,
+            "taste": TASTE,
+            "location": None,
+        }
+        for n in range(6)
+    ] + [{"id": "tw", "source": "twitch", "views": 10, "duration": 20.0, "location": _place(800)}]
+
+    examples = taste._examples(clips, settings.work_dir)
+
+    assert len(examples) == taste.EXAMPLES_N
+    assert [e["id"] for e in examples] == ["cr0", "cr1", "cr2", "cr3", "tw"]
