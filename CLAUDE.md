@@ -170,7 +170,7 @@ uppgiften kräver det, så att `git pull upstream` fortsätter fungera.
 
 - Checka aldrig in `.env`. Skriv aldrig ut API-nycklar i terminalen eller i svar.
 - Alla Claude API-anrop ska gå via `campaign.brain.Brain` eller logga i
-  `campaign.budget.Budget`. Budgeten är 200 euro i månaden.
+  `campaign.budget.Budget`. Budgeten är 200 USD i månaden.
 - Kör `python -m pytest tests_campaign -q` efter varje ändring i `campaign/`,
   och `python -m pytest tests/unit -q` efter ändringar i `src/clipsmith/`.
 - Använd inte `cloud:`-delen i clipsmiths `config.yaml` eller `clipsmith cloud`.
