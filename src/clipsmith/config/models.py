@@ -25,7 +25,7 @@ class ClipConfig(BaseModel):
 class CandidatesConfig(BaseModel):
     density_window_s: int = 15
     density_peak_multiplier: float = 4.0
-    existing_clip_boost: float = 100.0
+    existing_clip_boost: float = 100.0  # cap: a Twitch clip scores 25 × log10(1 + views)
     clip_command_boost: float = 25.0
     dedupe_window_s: int = 60
     transcript_hype_score: float = 12.0
