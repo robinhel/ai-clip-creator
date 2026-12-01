@@ -1,13 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { ExternalLink, Loader2, RotateCw, Sparkles } from "lucide-react";
+import { BarChart3, ExternalLink, Loader2, RotateCw, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
-import type { CampaignTaste as TasteData, EfterliknaJob, FormatChoice, Taste, ViralClip } from "@/lib/types";
+import { PLATFORM_LABEL } from "@/components/CampaignStatusBadge";
+import type { CampaignLearning, CampaignTaste as TasteData, EfterliknaJob, FormatChoice, Taste, TasteExample, ViralClip } from "@/lib/types";
 
 const num = new Intl.NumberFormat("en-US");
 const SOURCES: Record<ViralClip["source"], string> = {
@@ -87,6 +88,26 @@ function useTaste(id: string) {
   return { data, setData, loadError, retry: () => setAttempt((n) => n + 1) };
 }
 
+/** Det appen har lärt sig och hur det går. Laddas om när smaken ändras (updated), till exempel efter Analyse. */
+function useLearning(id: string, tasteUpdated: string | undefined) {
+  const [learning, setLearning] = useState<CampaignLearning | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    setError(null);
+    api.campaign.profile
+      .learning(id)
+      .then((d) => alive && setLearning(d))
+      .catch((err) => alive && setError(message(err)));
+    return () => {
+      alive = false;
+    };
+  }, [id, tasteUpdated]);
+
+  return { learning, error };
+}
+
 /** Felet från ett anrop, och knappen det hör till. */
 type ActError = { kind: Busy; text: string };
 
@@ -101,9 +122,11 @@ function tasteStatus(data: TasteData, error: ActError | null) {
   return { running: Boolean(data.running) && !making, error: tasteError(error) ?? data.error ?? null };
 }
 
-/** Smaken: andras virala klipp, var de kommer ifrån i strömmen och reglerna Claude får när den väljer klipp. */
+/** Learning: vad appen har lärt sig (regler och exempel från andras virala klipp) och hur det går (ja per vecka,
+ * nej-orsaker och visningar). Här finns också knapparna som hämtar och analyserar de virala klippen. */
 export function CampaignTaste({ id }: { id: string }) {
   const { data, setData, loadError, retry } = useTaste(id);
+  const { learning, error: learningError } = useLearning(id, data?.taste?.updated);
   const [error, setError] = useState<ActError | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
 
@@ -132,8 +155,9 @@ export function CampaignTaste({ id }: { id: string }) {
   return (
     <div className="space-y-8">
       <p className="max-w-[760px] text-sm text-muted-foreground">
-        Other people&apos;s viral clips in the niche. The app finds the outliers, finds where each clip comes from in the
-        original stream, and works out how it was made. Claude gets the result as taste when it picks clips.
+        What the app has learned, and how it is going. The app finds other people&apos;s viral clips in the niche, finds
+        where each clip comes from in the original stream, and works out how it was made. Claude gets the rules and
+        examples when it picks clips.
       </p>
 
       <section className="flex flex-wrap items-end gap-x-6 gap-y-4">
@@ -157,6 +181,9 @@ export function CampaignTaste({ id }: { id: string }) {
       </section>
       <JobStatus {...tasteStatus(data, error)} />
 
+      <TasteRules taste={taste} text={text} />
+      <Progress id={id} learning={learning} error={learningError} />
+
       <section className="space-y-3">
         <h2 className="text-[13px] text-muted-foreground">Recreate viral moments</h2>
         <p className="max-w-[760px] text-sm text-muted-foreground">
@@ -173,7 +200,6 @@ export function CampaignTaste({ id }: { id: string }) {
       </section>
 
       <Outliers clips={clips} />
-      <TasteRules taste={taste} text={text} />
     </div>
   );
 }
@@ -211,7 +237,7 @@ function Loading({ error, onRetry }: { error: string | null; onRetry: () => void
   }
   return (
     <p className="flex items-center gap-2 text-sm text-muted-foreground">
-      <Loader2 className="size-4 animate-spin" aria-hidden /> Loading the taste…
+      <Loader2 className="size-4 animate-spin" aria-hidden /> Loading…
     </p>
   );
 }
@@ -463,5 +489,140 @@ function TasteRules({ taste, text }: { taste: Taste | null; text?: string }) {
         </div>
       )}
     </section>
+  );
+}
+
+const dateText = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+const pctText = (pct: number | null) => (pct == null ? "–" : `${Math.round(pct)}%`);
+const seconds = (s: number | null) => (s == null ? null : `${s.toFixed(1)} s`);
+
+/** Exemplen, andel ja per vecka, nej-orsakerna och visningarna. Medan de laddas syns inget; ett fel får en rad. */
+function Progress({ id, learning, error }: { id: string; learning: CampaignLearning | null; error: string | null }) {
+  if (error) {
+    return (
+      <p role="alert" className="text-sm text-bad">
+        How it is going could not be loaded. {error}
+      </p>
+    );
+  }
+  if (!learning) return null;
+  return (
+    <>
+      <Examples examples={learning.examples} />
+      <YesRate weeks={learning.yes_rate_weeks} />
+      <RejectReasons reasons={learning.reject_reasons} />
+      <Views id={id} views={learning.views} />
+    </>
+  );
+}
+
+/** Rubrik och innehåll, eller en kort text när det är tomt. */
+function Part({ title, empty, children, extra }: { title: string; empty: string | null; children: ReactNode; extra?: ReactNode }) {
+  return (
+    <section className="max-w-[760px]">
+      <div className="mb-3 flex items-baseline justify-between gap-4">
+        <h2 className="text-[13px] text-muted-foreground">{title}</h2>
+        {extra}
+      </div>
+      {empty ? <p className="text-sm text-muted-foreground">{empty}</p> : children}
+    </section>
+  );
+}
+
+/** Mätta drag i ett exempel: längd, första klippet, payoff och text i början. */
+function traitsText(e: TasteExample): string {
+  const parts = [
+    seconds(e.length_s) && `${seconds(e.length_s)} long`,
+    seconds(e.first_cut_s) && `first cut at ${seconds(e.first_cut_s)}`,
+    seconds(e.payoff_s) && `payoff at ${seconds(e.payoff_s)}`,
+    e.hook_text && `text hook "${e.hook_text}"`,
+  ];
+  return parts.filter(Boolean).join(" · ");
+}
+
+/** Exemplen Claude får: orden i strömmen, dragen och varför. Utan titel, som i smakfilen. */
+function Examples({ examples }: { examples: TasteExample[] }) {
+  return (
+    <Part title="Examples Claude learns from" empty={examples.length ? null : "No examples yet. Press Analyse to make them."}>
+      <ol className="divide-y divide-line rounded-[10px] border border-line bg-panel">
+        {examples.map((e) => (
+          <li key={e.id} className="space-y-1 px-4 py-3 text-sm">
+            <p className="text-xs text-muted-foreground">
+              {[SOURCES[e.source] ?? e.source, e.views != null && `${num.format(e.views)} views`, traitsText(e)].filter(Boolean).join(" · ")}
+            </p>
+            {e.transcript && <p className="italic">&ldquo;{e.transcript}&rdquo;</p>}
+            {e.why && <p>Why: {e.why}</p>}
+          </li>
+        ))}
+      </ol>
+    </Part>
+  );
+}
+
+/** Robins ja och nej per vecka, med en stapel för andelen ja. */
+function YesRate({ weeks }: { weeks: CampaignLearning["yes_rate_weeks"] }) {
+  const answered = weeks.some((w) => w.yes + w.no > 0);
+  return (
+    <Part title="Yes per week (last 8 weeks)" empty={answered ? null : "No clips approved or rejected in the last 8 weeks."}>
+      <ol className="space-y-1.5 text-sm">
+        {weeks.map((w) => (
+          <li key={w.week} className="grid grid-cols-[110px_1fr_150px] items-center gap-3">
+            <span className="text-muted-foreground">Week of {dateText(w.week)}</span>
+            <span className="h-2 overflow-hidden rounded-full bg-line" aria-hidden>
+              <span className="block h-full rounded-full bg-good" style={{ width: `${w.yes_pct ?? 0}%` }} />
+            </span>
+            <span className="text-right tabular-nums">
+              {pctText(w.yes_pct)} <span className="text-muted-foreground">({w.yes} yes, {w.no} no)</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </Part>
+  );
+}
+
+/** Antal nej per orsak. */
+function RejectReasons({ reasons }: { reasons: CampaignLearning["reject_reasons"] }) {
+  return (
+    <Part title="Why clips were rejected" empty={reasons.length ? null : "No reasons yet. Pick a reason when you reject a clip."}>
+      <ul className="flex flex-wrap gap-2 text-sm">
+        {reasons.map((r) => (
+          <li key={r.reason} className="rounded-full border border-line bg-panel px-3 py-1">
+            {r.reason} <span className="ml-1 font-semibold tabular-nums">{r.count}</span>
+          </li>
+        ))}
+      </ul>
+    </Part>
+  );
+}
+
+/** Kampanjens inlägg med visningar och likes, nyast först, och en länk till Stats. */
+function Views({ id, views }: { id: string; views: CampaignLearning["views"] }) {
+  const stats = (
+    <Link href={`/log?kampanj=${id}`} className="inline-flex items-center gap-1 text-sm underline underline-offset-4">
+      <BarChart3 className="size-3.5" aria-hidden /> Open Stats
+    </Link>
+  );
+  return (
+    <Part title="Views" empty={views.length ? null : "No posts yet. Views show here when a clip is posted."} extra={stats}>
+      <ol className="divide-y divide-line rounded-[10px] border border-line bg-panel">
+        {views.map((v) => (
+          <li key={`${v.clip_id}-${v.platform}-${v.url}`} className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 px-4 py-3 text-sm">
+            <div className="min-w-0 space-y-0.5">
+              <a href={v.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium hover:underline">
+                <span className="truncate">{v.title || v.url}</span> <ExternalLink className="size-3 shrink-0" aria-hidden />
+              </a>
+              <p className="text-xs text-muted-foreground">
+                {[PLATFORM_LABEL[v.platform] ?? v.platform, v.created && dateText(v.created)].filter(Boolean).join(" · ")}
+              </p>
+            </div>
+            <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
+              {v.views != null ? `${num.format(v.views)} views` : "views not in yet"}
+              {v.likes != null && ` · ${num.format(v.likes)} likes`}
+            </p>
+          </li>
+        ))}
+      </ol>
+    </Part>
   );
 }

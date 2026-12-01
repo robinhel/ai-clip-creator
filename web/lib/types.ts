@@ -857,6 +857,43 @@ export interface CampaignTaste {
   efterlikna?: EfterliknaJob | null;
 }
 
+/** Ett exempel i smakfilen (campaign/taste.py _example): ett mycket visat klipp att lära av, utan titel. */
+export interface TasteExample {
+  id: string;
+  source: ViralClip["source"];
+  /** Plattformen ur länken, till exempel tiktok, youtube, twitch eller other. */
+  platform: string;
+  views: number | null;
+  /** Orden i strömmen runt ögonblicket, eller tom. */
+  transcript: string;
+  length_s: number | null;
+  hook_text: string | null;
+  first_cut_s: number | null;
+  payoff_s: number | null;
+  /** Claudes korta varför, eller tom. */
+  why: string;
+}
+
+/** GET /campaign/profiles/{id}/learning: vad appen har lärt sig och hur det går. */
+export interface CampaignLearning {
+  taste: (Taste & { examples?: TasteExample[] }) | null;
+  examples: TasteExample[];
+  /** De senaste 8 veckorna, äldst först. week är veckans måndag (YYYY-MM-DD); yes_pct är null utan svar. */
+  yes_rate_weeks: { week: string; yes: number; no: number; yes_pct: number | null }[];
+  /** Antal nej per orsak, flest först. Other är en grupp. */
+  reject_reasons: { reason: string; count: number }[];
+  /** Kampanjens inlägg, nyast först. */
+  views: {
+    clip_id: number;
+    title: string;
+    platform: Platform;
+    url: string;
+    views: number | null;
+    likes: number | null;
+    created: string | null;
+  }[];
+}
+
 /** Ett efterlikna-jobb: de mest visade virala momenten i en VOD görs om till egna klipp i ett viralt format. */
 export interface EfterliknaJob {
   vod_id: string;
