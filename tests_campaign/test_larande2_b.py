@@ -47,7 +47,7 @@ def test_yes_rate_skips_undecided_clips_and_clips_older_than_eight_weeks():
     clips = [
         clip("renderad", "2026-12-01T10:00:00+00:00"),  # inget svar än
         clip("underkand", "2026-12-01T10:00:00+00:00"),  # regelkontrollen, inte Robin
-        clip("godkand", "2026-10-11T23:00:00+00:00"),  # söndagen före den äldsta veckan
+        clip("godkand", "2026-10-11T21:00:00+00:00"),  # söndag 23:00 i Stockholm, före veckorna
         clip("postad_utan_lank", "2026-12-01T10:00:00+00:00"),
         clip("godkand", None),  # utan tid
     ]

@@ -17,13 +17,15 @@ from datetime import UTC, datetime, timedelta
 from .cliplog import ClipLog
 from .config import Settings
 from .scout import STOCKHOLM
-from .youtube import YouTube, YouTubeError
+from .youtube import YouTube
 
 log = logging.getLogger(__name__)
 
 MAX_AGE = timedelta(days=30)
 TIMEOUT_S = 60
-LAST_FILE = "visningar_senast.txt"  # datumet (Stockholm) för senaste hämtningen
+LAST_FILE = "visningar_senast.txt"  # dygnets hämtning (JSON): datumet i Stockholm, försök, senaste start, läge
+MAX_TRIES = 3  # försök per dygn när inget gick att läsa, till exempel vid ett nätavbrott
+RETRY_GAP = timedelta(minutes=10)
 YTDLP_KEYS = {
     "views": "view_count",
     "likes": "like_count",
@@ -40,8 +42,10 @@ def video_id(url: str) -> str | None:
 
 def _ytdlp(url: str) -> dict:
     """Siffrorna som yt-dlp läser på den offentliga sidan. JSON står på sista raden, varningar före."""
+    # "--": en länk som börjar med - blir aldrig en flagga
+    cmd = ["--skip-download", "--dump-json", "--no-warnings", "--no-playlist", "--", url]
     done = subprocess.run(
-        [sys.executable, "-m", "yt_dlp", "--skip-download", "--dump-json", "--no-warnings", url],
+        [sys.executable, "-m", "yt_dlp", *cmd],
         capture_output=True,
         text=True,
         timeout=TIMEOUT_S,
@@ -61,7 +65,7 @@ def _read(settings: Settings, post: dict) -> dict:
         if vid:
             try:
                 return YouTube(settings).statistics(vid, post["account"])
-            except YouTubeError as error:
+            except Exception as error:  # API:t kan fela på många sätt; yt-dlp är reserven
                 log.info(
                     "YouTube-API:t gav inga siffror för inlägg %s (%s), provar yt-dlp",
                     post["id"],
@@ -71,12 +75,10 @@ def _read(settings: Settings, post: dict) -> dict:
 
 
 def _better(post: dict, new: dict) -> dict:
-    """Bara siffror som finns och inte är lägre än de sparade: ett fel ska aldrig sudda ut en siffra."""
-    return {
-        key: value
-        for key, value in new.items()
-        if isinstance(value, int) and (post[key] is None or value >= post[key])
-    }
+    """Bara siffror som är större än de sparade: ett fel ska aldrig sudda ut en siffra, och ett lika värde ger
+    ingen ny rad i post_views. Ett flyttal blir ett heltal."""
+    numbers = {key: int(value) for key, value in new.items() if isinstance(value, int | float)}
+    return {key: value for key, value in numbers.items() if post[key] is None or value > post[key]}
 
 
 def _created(post: dict) -> datetime | None:
@@ -87,12 +89,12 @@ def _created(post: dict) -> datetime | None:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
-def fetch(settings: Settings, now: datetime | None = None) -> int:
+def fetch(settings: Settings, now: datetime | None = None) -> tuple[int, int]:
     """Hämta siffror för TikTok- och YouTube-inlägg yngre än 30 dagar. Ett fel för ett inlägg loggas och hoppas
-    över. Svarar med antalet uppdaterade inlägg."""
+    över. Svarar med (försökta, lästa) och sparar dem för claim_today."""
     now = now or datetime.now(UTC)
     clips = ClipLog(settings.data_dir / "klipp.db")
-    saved = 0
+    tried = read = saved = 0
     for post in clips.posts():
         created = _created(post)
         if (
@@ -102,27 +104,70 @@ def fetch(settings: Settings, now: datetime | None = None) -> int:
             or now - created > MAX_AGE
         ):
             continue
+        if not post["url"].startswith("https://"):
+            log.warning("Inlägg %s har ingen https-länk och hoppas över", post["id"])
+            continue
+        tried += 1
         try:
-            fields = _better(post, _read(settings, post))
+            new = _read(settings, post)
+            read += 1
+            # läs om inlägget: Robin kan ha skrivit in en högre siffra medan yt-dlp läste
+            fields = _better(clips.get_post(post["id"]), new)
             if fields:
                 clips.update_post(post["id"], **fields)
                 saved += 1
-        except Exception:  # blockerat, borttaget, nätfel eller trasig JSON: nästa inlägg ändå
-            log.warning("Visningarna för inlägg %s gick inte att hämta", post["id"], exc_info=True)
-    log.info("Visningar hämtade för %s inlägg", saved)
-    return saved
+        # blockerat, borttaget (get_post och update_post ger SystemExit), nätfel eller trasig JSON
+        except (Exception, SystemExit) as error:
+            log.warning(
+                "Visningarna för inlägg %s gick inte att hämta: %s", post["id"], _one_line(error)
+            )
+    log.info("Visningar: %s försökta, %s lästa, %s uppdaterade", tried, read, saved)
+    _finish(settings, failed=tried > 0 and read == 0)
+    return tried, read
+
+
+def _one_line(error: BaseException) -> str:
+    return " ".join(str(error).split()) or type(error).__name__
+
+
+def _state(settings: Settings) -> dict:
+    try:
+        state = json.loads((settings.data_dir / LAST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return state if isinstance(state, dict) else {}
+
+
+def _save_state(settings: Settings, state: dict) -> None:
+    path = settings.data_dir / LAST_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def _finish(settings: Settings, failed: bool) -> None:
+    state = _state(settings)
+    if state:
+        _save_state(settings, {**state, "state": "failed" if failed else "done"})
 
 
 def claim_today(settings: Settings, now: datetime | None = None) -> bool:
-    """Sant första gången ett nytt dygn (Stockholm), och dygnet sparas direkt. Filen gör att en omstart samma
-    dygn inte hämtar igen. Sparas före hämtningen, så att ett fel inte ger en ny hämtning var 30:e sekund."""
-    today = (now or datetime.now(UTC)).astimezone(STOCKHOLM).date().isoformat()
-    path = settings.data_dir / LAST_FILE
-    try:
-        if path.read_text(encoding="utf-8").strip() == today:
+    """Sant när en hämtning ska starta: första gången ett nytt dygn (Stockholm), eller igen när inget gick att
+    läsa förra gången (state failed), högst MAX_TRIES gånger per dygn och tidigast RETRY_GAP efter förra
+    starten. Försöket sparas före hämtningen, så att en omstart eller ett fel inte ger en ny hämtning var
+    30:e sekund. Pågår hämtningen (state running) startar ingen ny."""
+    now = now or datetime.now(UTC)
+    today = now.astimezone(STOCKHOLM).date().isoformat()
+    state = _state(settings)
+    if state.get("day") == today:
+        try:
+            last = datetime.fromisoformat(state["last"])
+            tries = int(state["tries"])
+        except (KeyError, TypeError, ValueError):
             return False
-    except OSError:
-        pass
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(today, encoding="utf-8")
+        if state.get("state") != "failed" or tries >= MAX_TRIES or now - last < RETRY_GAP:
+            return False
+        state = {"day": today, "tries": tries + 1}
+    else:
+        state = {"day": today, "tries": 1}
+    _save_state(settings, {**state, "last": now.isoformat(), "state": "running"})
     return True

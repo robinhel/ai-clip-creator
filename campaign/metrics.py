@@ -11,6 +11,7 @@ from statistics import fmean, median
 
 from .cliplog import POST_STATUSES, ClipLog
 from .schedule import clip_seconds
+from .scout import STOCKHOLM
 
 VIRAL_VIEWS = 2000  # målet: ett klipp som når 2 000 visningar
 YES_STATUSES = frozenset({"godkand", "postad_utan_lank", *POST_STATUSES})  # Robin sa ja
@@ -108,10 +109,10 @@ def format_stats(clips: list[dict], min_views: int = VIRAL_VIEWS) -> list[dict]:
 
 
 def yes_rate_weeks(clips: list[dict], today: date | None = None, weeks: int = WEEKS) -> list[dict]:
-    """Robins ja och nej per vecka (måndag till söndag), de senaste weeks veckorna, äldst först. Veckan är
+    """Robins ja och nej per vecka (måndag till söndag i svensk tid), de senaste weeks veckorna, äldst först. Veckan är
     den då klippet gjordes (clips.created): loggen har ingen egen tid för svaret, och updated ändras när
     klippet postas. yes_pct är None en vecka utan svar."""
-    today = today or datetime.now(timezone.utc).date()
+    today = today or datetime.now(STOCKHOLM).date()
     monday = today - timedelta(days=today.weekday())
     starts = [monday - timedelta(weeks=n) for n in range(weeks - 1, -1, -1)]
     counts = {start: [0, 0] for start in starts}
@@ -119,7 +120,7 @@ def yes_rate_weeks(clips: list[dict], today: date | None = None, weeks: int = WE
         yes, no = clip["status"] in YES_STATUSES, clip["status"] == "nekad"
         if not (yes or no) or not clip["created"]:
             continue
-        day = _moment(clip["created"]).date()
+        day = _moment(clip["created"]).astimezone(STOCKHOLM).date()
         week = counts.get(day - timedelta(days=day.weekday()))
         if week is not None:
             week[0 if yes else 1] += 1

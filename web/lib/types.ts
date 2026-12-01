@@ -876,7 +876,6 @@ export interface TasteExample {
 
 /** GET /campaign/profiles/{id}/learning: vad appen har lärt sig och hur det går. */
 export interface CampaignLearning {
-  taste: (Taste & { examples?: TasteExample[] }) | null;
   examples: TasteExample[];
   /** De senaste 8 veckorna, äldst först. week är veckans måndag (YYYY-MM-DD); yes_pct är null utan svar. */
   yes_rate_weeks: { week: string; yes: number; no: number; yes_pct: number | null }[];

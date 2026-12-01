@@ -115,7 +115,7 @@ def get_taste(profile_id: str, settings: Settings = Depends(get_settings)) -> di
 
 
 @router.get("/profiles/{profile_id}/learning",
-            summary="What the app has learned: taste, examples, yes per week, reject reasons and views")
+            summary="What the app has learned: examples, yes per week, reject reasons and views")
 def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) -> dict:
     from . import metrics, taste
     from .cliplog import ClipLog
@@ -124,8 +124,7 @@ def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) ->
     smak = taste.load_taste(profile)
     log = ClipLog(settings.data_dir / "klipp.db")
     clips = [clip for clip in log.list() if clip["profile"] == profile.name]
-    return {
-        "taste": smak,
+    return {  # reglerna står redan i GET /taste
         "examples": (smak or {}).get("examples") or [],  # smakfiler från före etapp 1 saknar exempel
         "yes_rate_weeks": metrics.yes_rate_weeks(clips),
         "reject_reasons": metrics.reject_reasons(clips),

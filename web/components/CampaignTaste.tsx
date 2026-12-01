@@ -88,12 +88,17 @@ function useTaste(id: string) {
   return { data, setData, loadError, retry: () => setAttempt((n) => n + 1) };
 }
 
-/** Det appen har lärt sig och hur det går. Laddas om när smaken ändras (updated), till exempel efter Analyse. */
-function useLearning(id: string, tasteUpdated: string | undefined) {
+/** Det appen har lärt sig och hur det går. tasteUpdated är null tills smaken har laddats, så att /learning hämtas
+ * en gång vid laddning. Laddas om när smaken ändras (updated), till exempel efter Analyse. */
+function useLearning(id: string, tasteUpdated: string | null) {
   const [learning, setLearning] = useState<CampaignLearning | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // En annan kampanj: visa inte den förra kampanjens siffror.
+  useEffect(() => setLearning(null), [id]);
+
   useEffect(() => {
+    if (tasteUpdated === null) return;
     let alive = true;
     setError(null);
     api.campaign.profile
@@ -126,7 +131,7 @@ function tasteStatus(data: TasteData, error: ActError | null) {
  * nej-orsaker och visningar). Här finns också knapparna som hämtar och analyserar de virala klippen. */
 export function CampaignTaste({ id }: { id: string }) {
   const { data, setData, loadError, retry } = useTaste(id);
-  const { learning, error: learningError } = useLearning(id, data?.taste?.updated);
+  const { learning, error: learningError } = useLearning(id, data ? (data.taste?.updated ?? "") : null);
   const [error, setError] = useState<ActError | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
 
@@ -566,12 +571,12 @@ function YesRate({ weeks }: { weeks: CampaignLearning["yes_rate_weeks"] }) {
     <Part title="Yes per week (last 8 weeks)" empty={answered ? null : "No clips approved or rejected in the last 8 weeks."}>
       <ol className="space-y-1.5 text-sm">
         {weeks.map((w) => (
-          <li key={w.week} className="grid grid-cols-[110px_1fr_150px] items-center gap-3">
+          <li key={w.week} className="grid grid-cols-[110px_1fr] items-center gap-x-3 gap-y-0.5 sm:grid-cols-[110px_1fr_150px]">
             <span className="text-muted-foreground">Week of {dateText(w.week)}</span>
             <span className="h-2 overflow-hidden rounded-full bg-line" aria-hidden>
               <span className="block h-full rounded-full bg-good" style={{ width: `${w.yes_pct ?? 0}%` }} />
             </span>
-            <span className="text-right tabular-nums">
+            <span className="col-start-2 tabular-nums sm:col-start-auto sm:text-right">
               {pctText(w.yes_pct)} <span className="text-muted-foreground">({w.yes} yes, {w.no} no)</span>
             </span>
           </li>
