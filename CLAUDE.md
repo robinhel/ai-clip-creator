@@ -57,7 +57,7 @@ tests/                 unit / integration / smoke / e2e
 2. **Detect webcam** — OpenCV Haar cascade → `webcam_rect.json` (optional)
 3. **Transcribe** — `faster-whisper` with parallel chunking → `transcript.json`
 4. **Chat** — GQL replay download → `chat.json`
-5. **Candidates** — 5-signal scoring (existing clips +100, !clip commands +25, chat density peaks, hype keywords +20, audio energy RMS +15); deduped within 60s → `candidates.json`
+5. **Candidates** — 5-signal scoring (existing Twitch clips 25 × log10(1 + views), capped at existing_clip_boost (100), !clip commands +25, chat density peaks, hype keywords +20, audio energy RMS +15); deduped within 60s → `candidates.json`
 6. **LLM selection** — Top-N candidates sent to LLM → `picks.json`; then FFmpeg renders → `out/<vod_id>/`
 
 ### Package Layout

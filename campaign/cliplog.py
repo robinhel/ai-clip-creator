@@ -53,7 +53,9 @@ REJECT_NOTE_MAX = 100
 
 
 def check_reject_reason(value: str) -> str:
-    """En av orsakerna, eller "Other: <text>" med högst REJECT_NOTE_MAX tecken text. Annars ValueError."""
+    """En av orsakerna, eller "Other: <text>" med högst REJECT_NOTE_MAX tecken text. Annars ValueError.
+    Blanksteg och radbrytningar slås ihop först, och det är den rensade texten som sparas."""
+    value = " ".join(value.split())
     name, colon, note = value.partition(":")
     if value in REJECT_REASONS or (name == "Other" and colon and 0 < len(note.strip()) <= REJECT_NOTE_MAX):
         return value

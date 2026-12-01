@@ -395,14 +395,18 @@ class Scout:
 
     def _save_general(self, now: datetime) -> None:
         """Den allmänna listan för lärandet (klippdata/viral/_general.json): toppklippen från alla streamer- och
-        spelkampanjer som scouten har läst, också gamla och bortsorterade. Inga anrop."""
+        spelkampanjer som scouten har läst, också gamla och bortsorterade. Inga anrop. Ett fel loggas och kastas
+        inte, så att det aldrig stoppar notiserna."""
         from . import viral  # viral leder via workflow och schedule tillbaka hit
 
-        with self._db() as db:
-            rows = db.execute("SELECT ref, data FROM scout_campaigns").fetchall()
-        campaigns = {row["ref"]: data["top_clips"] for row in rows
-                     if (data := json.loads(row["data"])).get("top_clips") and _streams_or_games(data)}
-        viral.save_general(self.settings.data_dir, campaigns)
+        try:
+            with self._db() as db:
+                rows = db.execute("SELECT ref, data FROM scout_campaigns").fetchall()
+            campaigns = {row["ref"]: data["top_clips"] for row in rows
+                         if (data := json.loads(row["data"])).get("top_clips") and _streams_or_games(data)}
+            viral.save_general(self.settings.data_dir, campaigns)
+        except Exception:
+            log.exception("Kampanjbevakningen: den allmänna listan sparades inte")
 
     def _refresh_clip_views(self, now: datetime) -> None:
         """Kampanjens klipp på Content Rewards för kampanjer som syns under Kampanjer, när de är äldre än 6 timmar.

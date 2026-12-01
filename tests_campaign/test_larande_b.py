@@ -534,7 +534,7 @@ def test_an_error_anywhere_in_the_block_gives_no_block_and_is_logged(
         (settings.data_dir / "klipp.db").write_bytes(b"inte en databas" * 100)
 
     assert prompts.examples_block("skiimasktimmy", settings) == ""
-    assert "exempel" in caplog.text.lower()
+    assert "exemplen i claudes val" in caplog.text.lower()
 
 
 def test_without_a_claude_key_no_refresh_starts(settings, fake_refresh) -> None:

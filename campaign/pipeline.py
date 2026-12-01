@@ -59,9 +59,6 @@ DOWNLOAD_STEP_BYTES = 50_000_000  # okänd storlek: en händelse per 50 MB som h
 # flaggan mellan stegen, före varje anrop till Claude och före varje klipp, och stoppar där.
 _cancel_flags: dict[int, threading.Event] = {}
 _cancel_lock = threading.Lock()
-# Kampanjer vars smak samlas och analyseras just nu, så att två körningar inte gör det samtidigt.
-_refreshing: set[str] = set()
-_refresh_lock = threading.Lock()
 
 
 def _track(run_id: int) -> None:
@@ -384,28 +381,32 @@ def start_taste_refresh(profile: Profile, settings: Settings) -> threading.Threa
     """Samla och analysera kampanjens virala klipp i bakgrunden när smaken saknas eller är äldre än 7 dagar
     (beslut 7). Körningen väntar inte: valet läser smakfilen när det börjar, ny om analysen hann klart under
     nedladdningen och transkriberingen, annars den gamla. Inget görs utan kampanj, i snabbläget (ingen Claude)
-    eller när samma kampanj redan analyseras."""
+    eller när samma kampanj redan analyseras (taste.claim, samma lås som knappen Analyse). Utan Claude-nyckel
+    görs inget, och efter ett misslyckat försök väntar nästa 24 timmar."""
     from . import taste
 
     if profile.name == NO_CAMPAIGN or signals_mode(profile, settings) or \
-            not taste.is_stale(profile, settings.data_dir):
+            not taste.due(profile, settings.data_dir):
         return None
-    with _refresh_lock:
-        if profile.name in _refreshing:
-            return None
-        _refreshing.add(profile.name)
+    brain = Brain(settings, budget_from_settings(settings))
+    if not brain.available or not taste.claim(profile):
+        return None
 
     def work() -> None:
         try:
-            taste.refresh(profile, Brain(settings, budget_from_settings(settings)))
+            taste.refresh(profile, brain)
         except Exception as error:  # ett fel i insamlingen eller analysen stoppar aldrig körningen
             log.warning("Smaken för %s uppdaterades inte: %s: %s", profile.name, type(error).__name__, error)
+            taste.mark_failed(profile, settings.data_dir)
         finally:
-            with _refresh_lock:
-                _refreshing.discard(profile.name)
+            taste.release(profile)
 
     thread = threading.Thread(target=work, name=f"smak-{profile.name}", daemon=True)
-    thread.start()
+    try:
+        thread.start()
+    except BaseException:
+        taste.release(profile)  # annars står kampanjen som upptagen tills appen startas om
+        raise
     return thread
 
 

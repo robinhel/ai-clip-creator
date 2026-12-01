@@ -16,7 +16,9 @@ import statistics
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlparse
@@ -44,6 +46,11 @@ EXAMPLES_N = 5  # exempel på virala ögonblick i Claudes val (beslut 9)
 EXAMPLE_WORDS = 40  # ord ur strömmen per exempel: exemplen ligger i varje val, så de hålls korta
 EXAMPLE_SOURCES = ("content_rewards", "twitch", "link")
 MAX_AGE_DAYS = 7  # äldre smak samlas och analyseras om före nästa körning (beslut 7)
+RETRY_AFTER = timedelta(hours=24)  # så länge väntar ett nytt försök efter en misslyckad analys
+WHY_MAX = 160  # tecken per varför: exemplen ligger i varje val
+# Kampanjer som analyseras just nu. Knappen Analyse och bakgrunden före en körning går båda genom låset.
+_busy: set[str] = set()
+_busy_lock = threading.Lock()
 
 SYSTEM = (
     "You study measurements of viral gaming clips (short vertical videos cut from Twitch streams). "
@@ -304,17 +311,28 @@ def _origin(clip: dict) -> dict:
 
 def _examples(clips: list[dict], work_dir: Path) -> list[dict]:
     """De EXAMPLES_N mest visade klippen som går att lära av: orden i strömmen eller en mätning finns.
-    Content Rewards-klipp räknas, inte bara Twitch-klipp. Titeln tas inte med (mot kopiering)."""
+    Content Rewards-klipp räknas, inte bara Twitch-klipp, och minst ett Twitch-klipp när ett går att lära av.
+    Titeln tas inte med (mot kopiering)."""
     pool = sorted(
         (c for c in clips if c.get("source") in EXAMPLE_SOURCES), key=lambda c: -(c.get("views") or 0)
     )
-    examples = []
+    examples: list[dict] = []
+    twitch = None
     for clip in pool:
-        example = _example(clip, work_dir)
-        if example["transcript"] or clip.get("taste"):
-            examples.append(example)
-        if len(examples) == EXAMPLES_N:
+        full = len(examples) == EXAMPLES_N
+        if full and twitch:
             break
+        if full and clip.get("source") != "twitch":
+            continue  # bara ett Twitch-klipp saknas
+        example = _example(clip, work_dir)
+        if not (example["transcript"] or clip.get("taste")):
+            continue
+        if example["source"] == "twitch" and twitch is None:
+            twitch = example
+        if not full:
+            examples.append(example)
+    if twitch and twitch not in examples:
+        examples[-1] = twitch  # i stället för det minst visade
     return examples
 
 
@@ -338,7 +356,7 @@ def _example(clip: dict, work_dir: Path) -> dict:
 def _with_whys(examples: list[dict], answer: dict) -> list[dict]:
     """Haikus varför per exempel, efter numret (1 är det första)."""
     whys = {
-        item.get("n"): str(item.get("why") or "")
+        item.get("n"): " ".join(str(item.get("why") or "").split())[:WHY_MAX].rstrip()
         for item in answer.get("examples") or []
         if isinstance(item, dict)
     }
@@ -368,6 +386,12 @@ def _ask(
 
 
 def analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
+    """_analyse med kampanjens lås. Busy när kampanjen redan analyseras."""
+    with _only_one(profile):
+        return _analyse(profile, top_n, brain=brain)
+
+
+def _analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
     """Bygg smakfilen av de top_n största avvikarna som inte är Twitch-klipp, med de top_n största
     Twitch-avvikarna som ögonblick. Utan mätta klipp blir mätvärdena None och reglerna kommer från
     ögonblicken. Kastar ValueError när varken mätta klipp eller ögonblick finns."""
@@ -433,27 +457,85 @@ def _answer(answer: dict) -> dict:
 def _save_taste(profile, result: dict) -> None:
     path = _path(profile)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")  # ingen läser en halvskriven smakfil
-    tmp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    # eget tmp-namn per skrivning: ingen läser en halvskriven smakfil, och två skrivare krockar inte
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name, suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as file:
+            json.dump(result, file, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+class Busy(RuntimeError):
+    """Kampanjens smak analyseras redan."""
+
+
+def claim(profile) -> bool:
+    """Ta kampanjens lås. False när kampanjen redan analyseras."""
+    with _busy_lock:
+        if _name(profile) in _busy:
+            return False
+        _busy.add(_name(profile))
+        return True
+
+
+def release(profile) -> None:
+    with _busy_lock:
+        _busy.discard(_name(profile))
+
+
+@contextmanager
+def _only_one(profile) -> Iterator[None]:
+    if not claim(profile):
+        raise Busy("The taste for this campaign is already being analysed. Try again when it is done.")
+    try:
+        yield
+    finally:
+        release(profile)
 
 
 def is_stale(profile, data_dir: Path, days: int = MAX_AGE_DAYS) -> bool:
-    """Saknas smakfilen, är den trasig eller äldre än days dagar?"""
+    """Saknas smakfilen, är den trasig, utan exempel eller äldre än days dagar?"""
     try:
         data = json.loads(_path(profile, data_dir).read_text(encoding="utf-8"))
-        updated = datetime.fromisoformat(data["updated"])
-    except (OSError, ValueError, KeyError, TypeError):
+        return "examples" not in data or datetime.now(UTC) - datetime.fromisoformat(
+            data["updated"]
+        ) > timedelta(days=days)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):  # TypeError: tid utan tidszon
         return True
-    return datetime.now(UTC) - updated > timedelta(days=days)
+
+
+def _failed_path(profile, data_dir: Path) -> Path:
+    return _path(profile, data_dir).with_suffix(".failed")
+
+
+def mark_failed(profile, data_dir: Path, when: datetime | None = None) -> None:
+    """Spara tiden för en misslyckad analys, så att nästa försök väntar RETRY_AFTER."""
+    path = _failed_path(profile, data_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text((when or datetime.now(UTC)).isoformat(timespec="seconds"), encoding="utf-8")
+
+
+def due(profile, data_dir: Path) -> bool:
+    """Ska smaken analyseras om? Den är gammal och inget försök har misslyckats de senaste 24 timmarna."""
+    if not is_stale(profile, data_dir):
+        return False
+    try:
+        failed = datetime.fromisoformat(_failed_path(profile, data_dir).read_text(encoding="utf-8").strip())
+        return datetime.now(UTC) - failed >= RETRY_AFTER
+    except (OSError, ValueError, TypeError):  # ingen eller trasig tid: försök
+        return True
 
 
 def refresh(profile, brain: Brain) -> dict:
-    """Samla kampanjens virala klipp och analysera dem: ny smakfil med regler och exempel."""
+    """Samla kampanjens virala klipp och analysera dem: ny smakfil med regler och exempel.
+    Anroparen håller kampanjens lås (claim), så att knappen Analyse inte analyserar samtidigt."""
     from . import viral
 
     viral.collect(profile)
-    return analyse(profile, brain=brain)
+    return _analyse(profile, brain=brain)
 
 
 def load_taste(profile) -> dict | None:
