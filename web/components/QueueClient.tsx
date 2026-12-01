@@ -6,6 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { CheckCircle2, Clock, RefreshCw, Upload, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { NativeSelect } from "@/components/ui/native-select";
 import { ClipResultRow, ignoreKey } from "@/components/ClipResultRow";
 import { useInstagramStatus } from "@/components/InstagramSend";
 import { freePlatforms, type Posting, PublishFor, type PublishRequest } from "@/components/PublishDialog";
@@ -16,7 +17,20 @@ import { hasCampaign } from "@/lib/campaignName";
 import { pollWhileVisible } from "@/lib/poll";
 import { newlyPosted } from "@/lib/posted";
 import { nextActive } from "@/lib/review";
-import { byScore, bySubmitTime, countByStatus, defaultStep, isStep, STEP_STATUSES, stepCount, stepOrder, submitDeadline, type ClipStep } from "@/lib/steps";
+import {
+  type ClipSort,
+  type ClipStep,
+  countByStatus,
+  defaultStep,
+  isStep,
+  SORT_LABELS,
+  SORTS,
+  sortClips,
+  STEP_STATUSES,
+  stepCount,
+  stepOrder,
+  submitDeadline,
+} from "@/lib/steps";
 import { cn, SUMMARY_CHANGED } from "@/lib/utils";
 import type {
   CampaignClip,
@@ -229,6 +243,8 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   // Klippet som har Publicera öppet utan knappen i raden: Publish now och Shift+Y.
   const [publishId, setPublishId] = useState<number | null>(null);
   const [showRejected, setShowRejected] = useState(false);
+  // Sorteringen Robin valde, och i vilken lista. Den nollställs när listan byts.
+  const [sort, setSort] = useState<{ list: ClipStep | "nekad"; by: ClipSort } | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [undoing, setUndoing] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
@@ -432,17 +448,14 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   const canReschedule = (post: ScheduledPost) =>
     clips?.some((c) => c.id === post.clip_id && ["godkand", "postad"].includes(c.status)) ?? false;
 
-  // Att granska och Att posta: bäst betyg först. Nekade: senast ändrade först.
+  // Listan som visas sorteras efter Robins val. Utan val, eller efter byte av lista: listans vanliga ordning.
   const list = (step: ClipStep) => (clips ?? []).filter((c) => STEP_STATUSES[step].includes(c.status));
-  const rejected = (clips ?? []).filter((c) => c.status === "nekad").sort((a, b) => b.updated.localeCompare(a.updated));
-  const visible =
-    tab === "granska"
-      ? showRejected
-        ? rejected
-        : list("granska").sort(byScore)
-      : tab === "skicka-in"
-        ? list("skicka-in").sort(bySubmitTime(now))
-        : list("posta").sort(byScore);
+  const rejected = (clips ?? []).filter((c) => c.status === "nekad");
+  const shownList = tab === "granska" && showRejected ? "nekad" : tab;
+  const sortBy = sort?.list === shownList ? sort.by : SORTS[shownList][0];
+  // Alla vägar som byter lista (flikar, Rejected, länkar, schemat) går via shownList.
+  useEffect(() => setSort(null), [shownList]);
+  const visible = sortClips(shownList === "nekad" ? rejected : list(tab), sortBy, now);
   // Postade och inskickade klipp som saknar en av kampanjens plattformar. Hopfällda under Att posta.
   const morePlatforms = (clips ?? []).filter((c) => c.status === "inskickad" && freePlatforms(c).length > 0);
 
@@ -632,6 +645,23 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
           onChange={onChanged}
           onReschedule={(post) => (canReschedule(post) ? reschedule(post) : undefined)}
         />
+      )}
+
+      {clips && visible.length > 0 && (
+        <label className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
+          Sort
+          <NativeSelect
+            value={sortBy}
+            onChange={(e) => setSort({ list: shownList, by: e.target.value as ClipSort })}
+            className="w-48"
+          >
+            {SORTS[shownList].map((by) => (
+              <option key={by} value={by}>
+                {SORT_LABELS[by]}
+              </option>
+            ))}
+          </NativeSelect>
+        </label>
       )}
 
       {clips &&
