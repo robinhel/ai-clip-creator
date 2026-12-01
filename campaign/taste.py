@@ -20,6 +20,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -316,24 +317,21 @@ def _examples(clips: list[dict], work_dir: Path) -> list[dict]:
     pool = sorted(
         (c for c in clips if c.get("source") in EXAMPLE_SOURCES), key=lambda c: -(c.get("views") or 0)
     )
-    examples: list[dict] = []
-    twitch = None
-    for clip in pool:
-        full = len(examples) == EXAMPLES_N
-        if full and twitch:
-            break
-        if full and clip.get("source") != "twitch":
-            continue  # bara ett Twitch-klipp saknas
-        example = _example(clip, work_dir)
-        if not (example["transcript"] or clip.get("taste")):
-            continue
-        if example["source"] == "twitch" and twitch is None:
-            twitch = example
-        if not full:
-            examples.append(example)
-    if twitch and twitch not in examples:
-        examples[-1] = twitch  # i stället för det minst visade
+    rest = iter(pool)
+    examples = list(islice(_usable(rest, work_dir), EXAMPLES_N))
+    if examples and all(e["source"] != "twitch" for e in examples):
+        twitch = next(_usable((c for c in rest if c.get("source") == "twitch"), work_dir), None)
+        if twitch:
+            examples[-1] = twitch  # i stället för det minst visade
     return examples
+
+
+def _usable(clips: Iterator[dict], work_dir: Path) -> Iterator[dict]:
+    """Exemplen för klippen som går att lära av: orden i strömmen eller en mätning finns."""
+    for clip in clips:
+        example = _example(clip, work_dir)
+        if example["transcript"] or clip.get("taste"):
+            yield example
 
 
 def _example(clip: dict, work_dir: Path) -> dict:
@@ -417,6 +415,7 @@ def _analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
         "examples": _with_whys(examples, answer),
     }
     _save_taste(profile, result)
+    _failed_path(profile, settings.data_dir).unlink(missing_ok=True)
     return result
 
 

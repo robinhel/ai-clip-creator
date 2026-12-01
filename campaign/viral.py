@@ -214,9 +214,17 @@ def save_general(data_dir: Path, campaigns: dict[str, list[dict]]) -> list[dict]
     ]
     clips = _with_outliers(list({(c["campaign"], c["id"]): c for c in clips}.values()))
     path = _general_path(data_dir)
-    if not path.exists() or _content(load_general(data_dir)) != _content(clips):
+    if not path.exists() or _general_changed(data_dir, clips):
         _write(path, clips)
     return clips
+
+
+def _general_changed(data_dir: Path, clips: list[dict]) -> bool:
+    """Skiljer sig clips från den sparade listan? En trasig fil räknas som ändrad, så att den skrivs om."""
+    try:
+        return _content(load_general(data_dir)) != _content(clips)
+    except (ValueError, TypeError, AttributeError):
+        return True
 
 
 def _content(clips: list[dict]) -> list[str]:
