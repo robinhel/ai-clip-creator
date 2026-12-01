@@ -41,6 +41,15 @@ class FakeClient:
         self.messages = FakeMessages(answer)
 
 
+@pytest.fixture(autouse=True)
+def _no_taste_refresh(monkeypatch):
+    """En körning hämtar annars virala klipp från Twitch och Content Rewards i bakgrunden
+    (pipeline.start_taste_refresh). test_larande_b.py provar den riktiga."""
+    from campaign import pipeline
+
+    monkeypatch.setattr(pipeline, "start_taste_refresh", lambda profile, settings: None, raising=False)
+
+
 @pytest.fixture
 def settings(tmp_path: Path) -> Settings:
     """En tom projektmapp med riktiga priser och Timmys profil. Testerna räknar med en enda kampanj,

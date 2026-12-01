@@ -150,7 +150,7 @@ transcribe:
 candidates:
   density_window_s: 15               # sliding window for chat density peaks
   density_peak_multiplier: 4.0       # chat density must exceed baseline × this to score
-  existing_clip_boost: 100.0         # score added per existing Twitch clip at this timestamp
+  existing_clip_boost: 100.0         # cap on a Twitch clip's score: 25 × log10(1 + views), at most this
   clip_command_boost: 25.0           # score added per !clip chat command
   dedupe_window_s: 60                # candidates within this window are merged (highest score wins)
   transcript_hype_score: 12.0        # score added per hype keyword hit in transcript

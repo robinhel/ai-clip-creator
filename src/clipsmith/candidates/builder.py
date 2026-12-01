@@ -11,6 +11,7 @@ Signals:
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 from .math import compute_density_scores
@@ -45,7 +46,7 @@ def build_candidates(
         raw.append(
             (
                 max(0.0, clip.vod_offset - clip.duration / 2),
-                config.existing_clip_boost,
+                _existing_clip_score(clip.view_count, config.existing_clip_boost),
                 "existing_clip",
                 f"Twitch clip {clip.id!r} ({clip.view_count} views): {clip.title!r}",
             )
@@ -137,6 +138,11 @@ def build_candidates(
     merged = _normalize_scores(merged)
 
     return sorted(merged, key=lambda c: c.score, reverse=True)
+
+
+def _existing_clip_score(views: int, cap: float) -> float:
+    # Fork: a flat boost let 1-view clips win every pick; score by views, capped at the old boost.
+    return min(cap, 25.0 * math.log10(1 + max(0, views)))
 
 
 def _dedupe(

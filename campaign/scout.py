@@ -320,7 +320,7 @@ class Scout:
     def _after_alpha(self, now: datetime, alpha_failed: bool) -> None:
         """Nya klipp och nya betyg. Efter ett fel från ClippingAlpha loggas deras fel och kastas inte, så att de inte
         ersätter det felet."""
-        for step in (self._refresh_clip_views, self._rescore):
+        for step in (self._refresh_clip_views, self._rescore, self._save_general):
             try:
                 step(now)
             except Exception:
@@ -392,6 +392,21 @@ class Scout:
             if not found:  # bara vid fel här: due tar inte kollade kampanjer eller sådana utan /go/-länk
                 return
             self._merge(row["ref"], found)
+
+    def _save_general(self, now: datetime) -> None:
+        """Den allmänna listan för lärandet (klippdata/viral/_general.json): toppklippen från alla streamer- och
+        spelkampanjer som scouten har läst, också gamla och bortsorterade. Inga anrop. Ett fel loggas och kastas
+        inte, så att det aldrig stoppar notiserna."""
+        from . import viral  # viral leder via workflow och schedule tillbaka hit
+
+        try:
+            with self._db() as db:
+                rows = db.execute("SELECT ref, data FROM scout_campaigns").fetchall()
+            campaigns = {row["ref"]: data["top_clips"] for row in rows
+                         if (data := json.loads(row["data"])).get("top_clips") and _streams_or_games(data)}
+            viral.save_general(self.settings.data_dir, campaigns)
+        except Exception:
+            log.exception("Kampanjbevakningen: den allmänna listan sparades inte")
 
     def _refresh_clip_views(self, now: datetime) -> None:
         """Kampanjens klipp på Content Rewards för kampanjer som syns under Kampanjer, när de är äldre än 6 timmar.
@@ -537,6 +552,11 @@ def _clip_views_wanted(row: sqlite3.Row, now: datetime) -> bool:
     """Inte bortsorterad, eller bortsorterad bara för att den inte betalar för landet, och klippen behövs."""
     wanted = row["excluded"] is None or excluded_for_country(row["excluded"])
     return wanted and _clip_views_due(json.loads(row["data"]), now)
+
+
+def _streams_or_games(data: dict) -> bool:
+    """En streamer- eller spelkampanj: nischen är streams eller gaming, eller kampanjen har en Twitch-kanal."""
+    return facts(data)["niche"] in ("streams", "gaming") or bool(data.get("twitch_login"))
 
 
 def _join_due(data: dict) -> bool:

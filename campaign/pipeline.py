@@ -41,6 +41,7 @@ from .local_whisper import loading_message, transcribe_local
 from .media import probe
 from .memory import selection_memory
 from .profile import Profile, load_profile
+from .prompts import examples_block
 from .rules import NO_CAMPAIGN
 from .smak import load_taste
 from .subtitles import pick_words, save_words
@@ -332,7 +333,8 @@ def make_clips(
 
         context = build_stream_context(
             channel, title, duration, focus=_with_memory(focus, profile, settings), clip_range=(cfg.clip.min_seconds, cfg.clip.max_seconds),
-            game=game or "", language=profile.language, formats=profile.formats, mode=cfg.clip.selection_mode)
+            game=game or "", language=profile.language, formats=profile.formats, mode=cfg.clip.selection_mode,
+        ) + examples_block(profile, settings)  # sist i det cachade blocket; smaken läses nu, ny om analysen hann klart
         # Filens längd: Claudes slut efter filens slut gav ett för kort klipp. Egen fil: exakt från ffprobe.
         video_end_s = probe(mp4)["duration"] if own else float(meta.get("duration_s") or 0)
         # kampanjens fönster före mitten (clip.window_before_s) under valet, sedan selector.py:s eget igen
@@ -375,6 +377,39 @@ def _duration(seconds: int) -> str:
     return f"{hours}h{rest // 60}m{rest % 60}s"
 
 
+def start_taste_refresh(profile: Profile, settings: Settings) -> threading.Thread | None:
+    """Samla och analysera kampanjens virala klipp i bakgrunden när smaken saknas eller är äldre än 7 dagar
+    (beslut 7). Körningen väntar inte: valet läser smakfilen när det börjar, ny om analysen hann klart under
+    nedladdningen och transkriberingen, annars den gamla. Inget görs utan kampanj, i snabbläget (ingen Claude)
+    eller när samma kampanj redan analyseras (taste.claim, samma lås som knappen Analyse). Utan Claude-nyckel
+    görs inget, och efter ett misslyckat försök väntar nästa 24 timmar."""
+    from . import taste
+
+    if profile.name == NO_CAMPAIGN or signals_mode(profile, settings) or \
+            not taste.due(profile, settings.data_dir):
+        return None
+    brain = Brain(settings, budget_from_settings(settings))
+    if not brain.available or not taste.claim(profile):
+        return None
+
+    def work() -> None:
+        try:
+            taste.refresh(profile, brain)
+        except Exception as error:  # ett fel i insamlingen eller analysen stoppar aldrig körningen
+            log.warning("Smaken för %s uppdaterades inte: %s: %s", profile.name, type(error).__name__, error)
+            taste.mark_failed(profile, settings.data_dir)
+        finally:
+            taste.release(profile)
+
+    thread = threading.Thread(target=work, name=f"smak-{profile.name}", daemon=True)
+    try:
+        thread.start()
+    except BaseException:
+        taste.release(profile)  # annars står kampanjen som upptagen tills appen startas om
+        raise
+    return thread
+
+
 def _fail(db, run_id: int, error: BaseException) -> None:
     """Markera körningen som misslyckad, så att sidan slutar vänta. En avbruten körning får texten CANCELLED."""
     if isinstance(error, RunCancelled):
@@ -414,6 +449,10 @@ def run_campaign_vod(
     _track(run_id)  # Avbryt på projektsidan
     try:
         profile = load_profile(profile_name, settings.profiles_dir)
+        try:  # medan VOD:en laddas ner
+            start_taste_refresh(profile, settings)
+        except Exception:
+            log.exception("Smaken för %s kunde inte börja uppdateras", profile_name)
         cfg, why_none = make_clips(vod_id, profile, settings, game=game, start_s=start_s, end_s=end_s,
                                    focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local, url=url,
                                    emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
