@@ -46,7 +46,7 @@ ANSWER = {
 }
 
 
-NO_STYLE = {**PICKED, "hook_style": None}  # mätt utan bild: hook-stilen är okänd
+NO_STYLE = {**PICKED, "cold_open": None}  # mätt utan bild och utan ord: hook-stilen sparas inte, cold open är okänt
 HOOK_JPG = b"\xff\xd8bild"
 REAL_HOOK_FRAME = taste._hook_frame  # innan fixturen nedan byter ut den
 
@@ -59,6 +59,12 @@ def no_hook_frame(monkeypatch):
         raise RuntimeError("ingen ffmpeg i testerna")
 
     monkeypatch.setattr(taste, "_hook_frame", broken, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def no_whisper(monkeypatch):
+    """Ingen riktig transkribering i testerna: klippet har inga ord."""
+    monkeypatch.setattr(locate, "_transcribe_clip", lambda clip: [])
 
 
 @pytest.fixture
@@ -692,7 +698,7 @@ def test_write_skills_tva_filer(root, tmp_path):
 def test_hook_stil_fragar_haiku_med_bilden(tmp_path, settings, budget, fake_frame, answer, style):
     brain = Brain(settings, budget, client=FakeClient({"style": answer}))
 
-    assert taste._hook_style(_video(tmp_path), brain) == style
+    assert taste._hook_style(_video(tmp_path), brain) == {"hook_style": style}
 
     assert fake_frame == [True]
     call = brain._client.messages.calls[0]
@@ -705,15 +711,15 @@ def test_hook_stil_fragar_haiku_med_bilden(tmp_path, settings, budget, fake_fram
 def test_hook_stil_utan_brain_ar_none(tmp_path, settings, budget, fake_frame):
     no_key = Brain(dataclasses.replace(settings, anthropic_api_key=""), budget)
 
-    assert taste._hook_style(_video(tmp_path), None) is None
-    assert taste._hook_style(_video(tmp_path), no_key) is None
+    assert taste._hook_style(_video(tmp_path), None) == {}
+    assert taste._hook_style(_video(tmp_path), no_key) == {}
     assert fake_frame == []  # ingen bild tas när ingen kan titta på den
 
 
 def test_hook_stil_ar_none_nar_bilden_inte_gar_att_ta(tmp_path, settings, budget):
     brain = Brain(settings, budget, client=FakeClient({"style": "sans"}))
 
-    assert taste._hook_style(_video(tmp_path), brain) is None
+    assert taste._hook_style(_video(tmp_path), brain) == {}  # inget fält: klippet mäts om nästa gång
     assert brain._client.messages.calls == []
 
 
@@ -726,7 +732,7 @@ def test_hook_stil_ar_none_nar_haiku_felar(tmp_path, settings, budget, fake_fram
 
     brain = Brain(settings, budget, client=Broken())
 
-    assert taste._hook_style(_video(tmp_path), brain) is None
+    assert taste._hook_style(_video(tmp_path), brain) == {}  # inget fält: klippet mäts om nästa gång
 
 
 @pytest.mark.usefixtures("root", "fake_http", "no_place", "fake_measure")
@@ -749,7 +755,7 @@ def test_analyse_sparar_hook_stilen_pa_klippet(settings, budget, fake_frame):
 
     assert purposes == ["hook-stil", "smak"]
     assert fake_frame == [True]  # bilden togs medan videon fanns
-    assert viral.load("testkamp")[0]["taste"] == {**PICKED, "hook_style": "serif"}
+    assert viral.load("testkamp")[0]["taste"] == {**PICKED, "hook_style": "serif", "cold_open": None}
 
 
 
@@ -761,3 +767,60 @@ def test_hook_frame_tar_en_bild_med_riktig_ffmpeg(tmp_path):
     REAL_HOOK_FRAME(video, frame)
 
     assert frame.read_bytes()[:2] == b"\xff\xd8"  # en jpg
+
+
+def _words_at(seconds: list[int]) -> list[dict]:
+    """Klippets ord som locate ger dem: samma ord som VOD:en säger vid de här sekunderna."""
+    return [{"word": f" w{i}", "start": float(n), "end": n + 0.5} for n, i in enumerate(seconds)]
+
+
+@pytest.mark.usefixtures("fake_http", "fake_measure")
+@pytest.mark.parametrize(
+    ("seconds", "vod", "cold"),
+    [
+        ([*range(30, 40), *range(10, 20)], True, True),  # slutet först
+        ([*range(10, 30)], True, False),
+        ([*range(10, 30)], False, None),  # VOD:ens transkript saknas
+    ],
+)
+def test_matningen_sparar_cold_open_ur_klippets_ord(root, settings, budget, monkeypatch, seconds, vod, cold):
+    heard: list[list[dict] | None] = []
+
+    def place(clip, vod_transcripts=None, words=None):
+        heard.append(words)
+        return {"vod_id": "3000", "start_s": 10.0, "end_s": 40.0, "method": "transcript"}
+
+    monkeypatch.setattr(locate, "_transcribe_clip", lambda clip: _words_at(seconds))
+    monkeypatch.setattr(locate, "locate", place)
+    if vod:
+        _vod_transcript(root, "3000", 60)
+    viral.save("testkamp", [{"id": "cdn", "source": "content_rewards", "outlier": 9.0, "video_url": CDN}])
+
+    taste.analyse("testkamp", brain=Brain(settings, budget, client=FakeClient(ANSWER)))
+
+    assert heard == [_words_at(seconds)]  # locate får orden och transkriberar inte en gång till
+    assert viral.load("testkamp")[0]["taste"]["cold_open"] is cold
+
+
+@pytest.mark.usefixtures("root", "fake_http", "no_place", "fake_measure")
+def test_analyse_mater_alla_cr_klipp_med_video_hogst_20(settings, budget):
+    clips = [
+        {"id": f"k{n}", "source": "content_rewards", "outlier": None, "views": 100 + n, "video_url": f"{CDN}?{n}"}
+        for n in range(25)
+    ]
+    clips += [
+        {"id": "gammal", "source": "content_rewards", "outlier": 50.0, "video_url": CDN, "measured": True,
+         "taste": PICKED},  # mätt före hook-stil och cold open
+        {"id": "klar", "source": "content_rewards", "outlier": 40.0, "video_url": CDN, "measured": True,
+         "taste": {**PICKED, "hook_style": None, "cold_open": False}},
+    ]
+    viral.save("testkamp", clips)
+
+    taste.analyse("testkamp", brain=Brain(settings, budget, client=FakeClient(ANSWER)))
+
+    saved = {c["id"]: c for c in viral.load("testkamp")}
+    measured = [c["id"] for c in saved.values() if c.get("taste") == NO_STYLE]
+    assert len(measured) == taste.MEASURE_MAX == 20
+    assert "gammal" in measured  # saknade fälten: mättes om
+    assert saved["klar"]["taste"] == {**PICKED, "hook_style": None, "cold_open": False}  # rördes inte
+    assert all(saved[f"k{n}"].get("taste") == NO_STYLE for n in range(6, 25))  # flest visningar först
