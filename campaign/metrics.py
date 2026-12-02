@@ -4,6 +4,7 @@ Fliken Learning får härifrån andel ja per vecka, nej-orsakerna och kampanjens
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -16,6 +17,8 @@ from .scout import STOCKHOLM
 VIRAL_VIEWS = 2000  # målet: ett klipp som når 2 000 visningar
 YES_STATUSES = frozenset({"godkand", "postad_utan_lank", *POST_STATUSES})  # Robin sa ja
 WEEKS = 8
+RECREATED = "Förebild:"  # anteckningen på ett klipp som efterlikna eller återskapa gjorde ur en förebild
+_MODEL = re.compile(r"Förebild: (\S+) \(")
 
 
 def _moment(value: str) -> datetime:
@@ -166,3 +169,30 @@ def campaign_views(clips: list[dict], posts: list[dict]) -> list[dict]:
         if post["clip_id"] in titles
     ]
     return sorted(rows, key=lambda row: row["created"] or "", reverse=True)
+
+
+def model_note(url: str, views: int) -> str:
+    """Anteckningen på ett klipp gjort ur förebilden url."""
+    return f"{RECREATED} {url} ({views} visningar)"
+
+
+def model_url(note: str | None) -> str | None:
+    """Förebildens länk i anteckningen, eller None när klippet inte är gjort ur en förebild."""
+    found = _MODEL.match(note or "")
+    return found.group(1) if found else None
+
+
+def is_recreated(clip: dict) -> bool:
+    return model_url(clip.get("note")) is not None
+
+
+def own(clips: list[dict]) -> list[dict]:
+    """Klippen som inte är återskapade ur en förebild. De räknas för sig i recreated."""
+    return [clip for clip in clips if not is_recreated(clip)]
+
+
+def recreated(clips: list[dict]) -> dict:
+    """Återskapade klipp: hur många som gjordes, hur många Robin sa ja till och hur många han nekade."""
+    made = [clip for clip in clips if is_recreated(clip)]
+    return {"made": len(made), "yes": sum(clip["status"] in YES_STATUSES for clip in made),
+            "rejected": sum(clip["status"] == "nekad" for clip in made)}

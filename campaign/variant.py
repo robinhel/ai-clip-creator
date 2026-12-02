@@ -21,12 +21,12 @@ from .caption import build_caption, check_caption
 from .cliplog import ClipLog
 from .config import Settings
 from .editor import _game
-from .finish import hook_fits
+from .finish import hook_clean, hook_fits
 from .profile import Profile, load_profile
 from .rubrik import headline_problems
 from .schedule import NAMES, Schedule, _norm
 from .subtitles import load_words
-from .versions import hook_problem, hooks_used, plain_spaces
+from .versions import NEW_START_S, VersionError, hook_problem, hooks_used, pieces, plain_spaces
 
 TRIES = 2  # ett svar som redan finns ger ett nytt försök, sedan 400
 TITLE_MAX = 100  # YouTubes gräns; TikTok tar mer
@@ -183,3 +183,100 @@ def suggest_hook(settings: Settings, clip: dict) -> dict:
         tried.append(hook)
     raise VariantError("Claude suggested a hook that already exists, does not fit in the frame or breaks the headline "
                        "rules. Try again.")
+
+
+MAX_CUTS = 2  # bitar i mitten som en variant tar bort
+CUT_SCHEMA = {"type": "object", "properties": {
+    "start": {"type": "number", "description": "Where the variant starts, in seconds, like the word times."},
+    "end": {"type": "number", "description": "Where the variant ends, in seconds."},
+    "cuts": {"type": "array", "maxItems": MAX_CUTS, "description": "At most 2 parts in the middle to remove, each "
+             "[from, to] in seconds. Empty when nothing is removed.",
+             "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
+    "hook": {"type": "string", "description": "The new hook, at most 40 characters."},
+    "title": {"type": "string", "description": "The new title, 3 to 10 words."}},
+    "required": ["start", "end", "cuts", "hook", "title"]}
+CUT_SYSTEM = ("You make a variant of a short vertical clip. The platforms refuse reused edits, so the variant needs its "
+              "own start, its own end and may remove at most 2 dull parts in the middle. Start and end must differ by "
+              "at least {new:g} seconds from the original and from the other variants at the start or the end. Keep "
+              "the moment that makes the clip worth watching. The variant must be {min:g} to {max:g} seconds long "
+              "after the removed parts. Use the word times. Also write a new hook (the text at the top, shown while "
+              "it plays) and a new title, both different from the ones already used, in the language with code "
+              "{language}. No hashtags, no @mentions, no quotes. Rules for the hook:\n" + HEADLINE_RULES)
+
+
+def _differs(start: float, end: float, taken: list[tuple[float, float]]) -> bool:
+    """Start eller slut flyttat minst NEW_START_S från varje snitt i familjen."""
+    return all(abs(start - a) >= NEW_START_S - 1e-6 or abs(end - b) >= NEW_START_S - 1e-6 for a, b in taken)
+
+
+def _inside(start: float, end: float, cuts: list[list[float]]) -> bool:
+    """Bitarna ligger i ordning inne i snittet och går inte in i varandra."""
+    bounds = [start, *(x for cut in cuts for x in cut), end]
+    return all(a < b for a, b in zip(bounds, bounds[1:], strict=False))
+
+
+def _length(start: float, end: float, cuts: list[list[float]], keep: list[list[float]] | None) -> float:
+    """Variantens längd: bitarna som blir kvar (versions.pieces), med originalets bitar (keep)."""
+    return sum(b - a for a, b in pieces(start, end, cuts, keep) or [[start, end]])
+
+
+def _checked(answer: dict, profile: Profile, taken: list[tuple[float, float]], duration: float,
+             keep: list[list[float]] | None = None) -> dict | None:
+    """Claudes snitt, eller None när det inte går: utanför råklippet, fel längd, fler än MAX_CUTS bitar, bitar
+    utanför snittet eller som går in i varandra, eller samma som originalet eller ett syskon. keep: originalets
+    bitar, när det har flera; längden räknas bara inom dem."""
+    try:
+        start, end = round(float(answer["start"]), 2), round(float(answer["end"]), 2)
+        cuts = sorted([round(float(a), 2), round(float(b), 2)] for a, b in answer.get("cuts") or [])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (0.0 <= start < end <= duration) or len(cuts) > MAX_CUTS or not _differs(start, end, taken):
+        return None
+    if not _inside(start, end, cuts):
+        return None
+    if not profile.min_seconds <= _length(start, end, cuts, keep) <= profile.max_seconds:
+        return None
+    return {"start": start, "end": end, "cuts": cuts}
+
+
+def _own_cut(profile: Profile, taken: list[tuple[float, float]], duration: float,
+             keep: list[list[float]] | None = None) -> dict:
+    """Ett enkelt eget snitt utan Claude: originalets start och slut flyttade i steg om NEW_START_S, inom råklippet
+    och kampanjens längd, olika originalet och syskonen. Inget går: VersionError."""
+    a, b = taken[0]
+    for step in range(1, 21):
+        d = step * NEW_START_S
+        for s, e in ((a + d, b), (a, b - d), (a - d, b), (a, b + d), (a + d, b + d), (a - d, b - d)):
+            s, e = round(max(0.0, s), 2), round(min(duration, e), 2)
+            if s < e and profile.min_seconds <= _length(s, e, [], keep) <= profile.max_seconds and _differs(s, e, taken):
+                return {"start": s, "end": e, "cuts": []}
+    raise VersionError("No new start and end fit in the raw clip. The clip cannot get another variant.")
+
+
+def suggest_cut(settings: Settings, profile: Profile, words: list[dict], original: tuple[float, float],
+                siblings: list[tuple[float, float]], duration: float, about: str = "", hooks: list[str] | None = None,
+                fits: Callable[[str], bool] | None = None, keep: list[list[float]] | None = None) -> dict:
+    """Variantens snitt från Haiku: {start, end, cuts, hook, title}, i källans tid som orden. Svaret kontrolleras i
+    kod. Ett dåligt svar, eller ingen Claude, ger ett enkelt eget snitt (_own_cut) i stället för ett fel. hook och
+    title är None när de saknas eller inte går att använda (fits: hook_fits med klippets bildläge)."""
+    taken = [original, *siblings]
+    hooks = hooks or []
+    brain = Brain(settings, budget_from_settings(settings))
+    answer: dict = {}
+    if brain.available:
+        listed = "\n".join(f"{float(w['start']):.2f}-{float(w['end']):.2f} {w['word']}" for w in words)
+        content = (f"{about}Raw clip length: {duration:.2f} s\nThe original: {original[0]:.2f}-{original[1]:.2f} s\n"
+                   f"Other variants:\n{_listed([f'{a:.2f}-{b:.2f} s' for a, b in siblings])}\n"
+                   f"Hooks already used:\n{_listed(hooks)}\nWords with times:\n{listed}")
+        system = CUT_SYSTEM.format(new=NEW_START_S, min=profile.min_seconds, max=profile.max_seconds,
+                                   language=profile.language)
+        try:
+            answer = brain.ask(purpose="variant_cut", model=settings.review_model, system=system, content=content,
+                               schema=CUT_SCHEMA, max_tokens=400)
+        except Exception:  # budget, nätverk, fel nyckel: ett eget snitt i stället
+            answer = {}
+    cut = _checked(answer, profile, taken, duration, keep) or _own_cut(profile, taken, duration, keep)
+    said = " ".join(str(w["word"]) for w in words if cut["start"] <= float(w["start"]) and float(w["end"]) <= cut["end"])
+    hook = _clean_hook(answer)
+    good = bool(fits) and _new_hook(hook, hooks, fits, said) and bool(hook_clean(hook))  # type: ignore[arg-type]
+    return {**cut, "hook": hook if good else None, "title": _clean(answer.get("title"), TITLE_MAX) or None}
