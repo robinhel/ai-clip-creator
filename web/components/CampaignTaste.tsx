@@ -51,6 +51,7 @@ function viewsText(c: ViralClip): string {
 }
 
 const POLL_MS = 5000;
+const CHANGES_POLL_MS = 60_000;
 const message = (err: unknown) => (err instanceof Error ? err.message : "Something went wrong. Try again.");
 
 /** Smaken och klippen från servern. retry laddar om efter ett fel. */
@@ -133,6 +134,18 @@ function useChanges(id: string, tasteUpdated: string | null) {
       alive = false;
     };
   }, [id, tasteUpdated, attempt]);
+
+  // En runda kan spara ändringar medan fliken är öppen: läs listan var 60:e sekund.
+  useEffect(() => {
+    if (tasteUpdated === null) return;
+    const timer = setInterval(() => {
+      api.campaign.profile
+        .changes(id)
+        .then(setChanges)
+        .catch(() => undefined); // nästa varv försöker igen
+    }, CHANGES_POLL_MS);
+    return () => clearInterval(timer);
+  }, [id, tasteUpdated]);
 
   return { changes, error, reload: () => setAttempt((n) => n + 1) };
 }
@@ -560,6 +573,7 @@ function changeState(c: ProfileChange): string {
   const made = `Changed ${whenText(c.at)}`;
   if (c.status === "undone") return `${made} · undone${c.undone_at ? ` ${whenText(c.undone_at)}` : ""}`;
   if (c.status === "changed_by_you") return `${made} · you have changed it yourself`;
+  if (c.status === "replaced") return `${made} · replaced by a newer change`;
   return made;
 }
 

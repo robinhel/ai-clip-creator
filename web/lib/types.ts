@@ -903,8 +903,9 @@ export interface ProfileChange {
   why: string;
   at: string;
   undone_at: string | null;
-  /** changed_by_you: du har ändrat värdet själv efter appen, så Ångra rör det inte. */
-  status: "active" | "undone" | "changed_by_you";
+  /** changed_by_you: du har ändrat värdet själv efter appen, så Ångra rör det inte. replaced: en nyare ändring av
+   * samma nyckel gäller, så Ångra visas inte. */
+  status: "active" | "undone" | "changed_by_you" | "replaced";
 }
 
 /** Appens ändringar, nyast först, och hur många klipp som är mätta av de som behövs för ett mönster. */
