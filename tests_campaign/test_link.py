@@ -641,11 +641,13 @@ def test_a_live_link_or_too_little_disk_is_refused(
     assert started == []
 
 
-def test_no_campaign_is_refused_with_a_link_and_with_a_vod(client, settings, started, ydl) -> None:
+def test_general_takes_a_link_and_a_vod(client, settings, started, ydl) -> None:
     _ingen(settings)
     for body in ({"vod_id": VOD}, {"url": URL}, {"url": f"https://www.twitch.tv/videos/{VOD}"}):
-        assert client.post("/campaign/runs", json={"profile": "_ingen", **body}).status_code == 404
-    assert started == []
+        client.app.state.active_run_id = None  # run_campaign_vod är påhittad och släpper aldrig låset
+        answer = client.post("/campaign/runs", json={"profile": "_ingen", **body})
+        assert answer.status_code == 201, answer.text
+    assert [a[2] for a, _ in started] == ["_ingen"] * 3
 
 
 def test_run_again_on_a_link_downloads_it_again_when_the_file_is_gone(
