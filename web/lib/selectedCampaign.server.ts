@@ -3,7 +3,7 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import type { CampaignProfile } from "./types";
 import { DEMO, demoFetch } from "./demo";
-import { CAMPAIGN_COOKIE, pickCampaign } from "./selectedCampaign";
+import { CAMPAIGN_COOKIE, pickCampaign, type CampaignChoice } from "./selectedCampaign";
 
 // Samma bas och nyckel som proxyn i app/api/[...path]/route.ts.
 const API_BASE = process.env.API_BASE ?? process.env.NEXT_PUBLIC_API_BASE ?? "http://localhost:8000";
@@ -22,9 +22,14 @@ export const getProfiles = cache(async (): Promise<CampaignProfile[] | null> => 
   }
 });
 
-/** Den valda kampanjen. Är cookiens kampanj inte igång, eller saknas cookien: den första som är igång. Ingen igång: null. */
-export async function getSelectedCampaign(): Promise<string | null> {
+/**
+ * Den valda kampanjen. Är cookiens kampanj inte igång, eller saknas cookien: den första som är igång. Ingen igång: null.
+ * asked (?kampanj=<id>) visar en kampanj som finns och inte är arkiverad, även om den är av, utan att ändra cookien.
+ */
+export async function getSelectedCampaign(asked?: string): Promise<string | null> {
   const [jar, profiles] = await Promise.all([cookies(), getProfiles()]);
+  const shown = (profiles as CampaignChoice[] | null)?.find((p) => p.name === asked && !p.archived);
+  if (shown) return shown.name;
   const cookie = jar.get(CAMPAIGN_COOKIE)?.value;
   return pickCampaign(profiles ?? [], cookie);
 }
