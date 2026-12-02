@@ -251,7 +251,7 @@ def test_larande3_hashtags_skip_must_include_and_known_tags_and_stay_under_the_c
         path.read_text(encoding="utf-8"),
         {
             "caption.must_include": ["twitch.tv/skiimasktimmy", "#clutch"],
-            "caption.max_extra_hashtags": 6,
+            "caption.max_extra_hashtags": 7,
         },
     )
     path.write_text(text, encoding="utf-8")
@@ -261,7 +261,7 @@ def test_larande3_hashtags_skip_must_include_and_known_tags_and_stay_under_the_c
 
     changes = larande.run_round(_profile(settings), settings)
 
-    # 4 egna taggar + spelets tagg = 5 av 6, så det finns plats för en till
+    # 4 egna taggar + spelets tagg + #clutch i must_include = 6 av 7, så det finns plats för en till
     hashtags = _yaml(settings)["caption"]["hashtags"]
     assert hashtags == ["#skiimasktimmy", "#twitchclips", "#fps", "#gaming", "#bodycam"]
     assert [c["key"] for c in changes] == ["caption.hashtags"]
@@ -269,8 +269,12 @@ def test_larande3_hashtags_skip_must_include_and_known_tags_and_stay_under_the_c
 
 def test_larande3_up_to_three_hashtags_from_titles_and_apify(settings, setup) -> None:
     settings.general = _posts(top_tags=["bodycam", "extraction"], low_length=38.0)
-    # 35 klipp: toppen är 5 Content Rewards-klipp med #loot i titeln och 6 Apify-klipp
-    _save_cr(settings, [{**_cr(20_000 + i), "title": "insane #loot run"} for i in range(5)])
+    # 15 Content Rewards-klipp: deras topp är de 5 med #loot i titeln; Apifys topp är 10 klipp
+    _save_cr(
+        settings,
+        [{**_cr(20_000 + i), "title": "insane #loot run"} for i in range(5)]
+        + [{**_cr(100 + i), "title": "calm run"} for i in range(10)],
+    )
     larande.run_round(_profile(settings), settings)
     hashtags = _yaml(settings)["caption"]["hashtags"]
     assert hashtags[4:] == ["#bodycam", "#extraction", "#loot"]

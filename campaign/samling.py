@@ -40,6 +40,12 @@ PER_QUERY = 10  # resultat per sökning, hashtag eller konto
 BASE_TERMS = ("twitchclips", "twitch", "streamer")
 TOP_CLIPS = 30  # toppklippen vars hashtags räknas
 TOP_HASHTAGS = 5
+GENERAL = (
+    "apify_general"  # källan för lärandets Apify-klipp, skild från Robins samling (source 'apify')
+)
+GENERAL_EVERY_DAYS = (
+    6  # lärandet hämtar högst en gång per vecka, hur många kampanjer som än kör en runda
+)
 # taggar som finns på nästan allt och inte säger något om streamer-klipp
 COMMON_TAGS = {
     "fyp",
@@ -414,7 +420,12 @@ def measure(
 def _speeds(con, now: datetime) -> tuple[list[dict], list[datetime]]:
     """Inlägg med fart, och för inlägg utan: tidigaste tid då en ny mätning ger fart."""
     measured: dict[str, list[tuple[datetime, int]]] = {}
-    for url, at, views in con.execute("SELECT url, at, views FROM measurements ORDER BY at"):
+    rows = con.execute(
+        "SELECT m.url, m.at, m.views FROM measurements m JOIN posts p ON p.url = m.url"
+        " WHERE p.source IS NOT ? ORDER BY m.at",
+        (GENERAL,),
+    )
+    for url, at, views in rows:
         measured.setdefault(url, []).append((_time(at), views))
     posts = {row[0]: row for row in con.execute("SELECT url, account, created FROM posts")}
     found, waiting = [], []
@@ -543,11 +554,10 @@ def _content_rewards_tags(settings) -> list[tuple[int, list[str]]]:
     ]
 
 
-def _top_hashtags(settings, con: sqlite3.Connection) -> list[str]:
-    """De vanligaste hashtags i de TOP_CLIPS mest visade toppklippen: Content Rewards-klippen i den allmänna listan
-    och sparade Apify-klipp."""
+def _top_hashtags(settings) -> list[str]:
+    """De vanligaste hashtags i de TOP_CLIPS mest visade Content Rewards-klippen i den allmänna listan. Inte
+    Apify-klippen: de hittades med sökningen, som annars matar sig själv."""
     clips = _content_rewards_tags(settings)
-    clips += [(p["views"] or 0, p["hashtags"]) for p in _general_rows(con)]
     clips.sort(key=lambda clip: clip[0], reverse=True)
     counts = Counter(tag.lower() for _, tags in clips[:TOP_CLIPS] for tag in set(tags))
     return [tag for tag, _ in counts.most_common() if tag not in COMMON_TAGS][:TOP_HASHTAGS]
@@ -556,8 +566,7 @@ def _top_hashtags(settings, con: sqlite3.Connection) -> list[str]:
 def general_terms(settings) -> list[str]:
     """Sökningen för det allmänna lärandet: grundlistan, streamer, spel och stil från aktiva kampanjer med streamer,
     och de vanligaste hashtags i toppklippen. Utan dubbletter, i den ordningen."""
-    con = connect(settings.data_dir / "samling.db")
-    terms = [*BASE_TERMS, *_profile_terms(settings), *_top_hashtags(settings, con)]
+    terms = [*BASE_TERMS, *_profile_terms(settings), *_top_hashtags(settings)]
     return list(dict.fromkeys(slug for term in terms if (slug := _slug(term))))
 
 
@@ -571,6 +580,10 @@ def refresh_general(
         return "Apify skipped: APIFY_TOKEN is not set."
     now = now or datetime.now(UTC)
     con = connect(settings.data_dir / "samling.db")
+    last = _last_general(con)
+    if last and last > now - timedelta(days=GENERAL_EVERY_DAYS):
+        soonest = last + timedelta(days=GENERAL_EVERY_DAYS)
+        return f"Apify skipped: clips for learning were fetched {_stamp(last)}. Next fetch {_stamp(soonest)} at the earliest."
     terms = general_terms(settings)
     budget = budget_from_settings(settings)
     # shortcut: Shorts-aktören söker bara på kanaler (Apify Store 2026-12-02), så termerna skickas som kanalnamn.
@@ -598,9 +611,18 @@ def refresh_general(
                 lines.append(f"{name} not fetched: {_clean(error)}")
                 continue
             for post in posts:
-                record(con, post, now)
+                record(con, {**post, "source": GENERAL}, now)
             lines.append(f"{name}: {len(posts)} clips")
     return "Apify: " + "; ".join(lines)
+
+
+def _last_general(con: sqlite3.Connection) -> datetime | None:
+    """Senaste lyckade hämtningen för lärandet: den senaste mätningen av ett av dess klipp."""
+    (at,) = con.execute(
+        "SELECT MAX(m.at) FROM measurements m JOIN posts p ON p.url = m.url WHERE p.source = ?",
+        (GENERAL,),
+    ).fetchone()
+    return _time(at) if at else None
 
 
 def _per_day(views: int | None, created: str | None, seen: str | None) -> float | None:
@@ -617,7 +639,8 @@ def _general_rows(con: sqlite3.Connection) -> list[dict]:
         """SELECT p.url, p.platform, p.created, p.length_s, p.hashtags,
                   (SELECT views FROM measurements m WHERE m.url = p.url ORDER BY m.at DESC LIMIT 1),
                   (SELECT MAX(at) FROM measurements m WHERE m.url = p.url)
-           FROM posts p WHERE p.source = 'apify' ORDER BY p.url"""
+           FROM posts p WHERE p.source = ? ORDER BY p.url""",
+        (GENERAL,),
     ).fetchall()
     posts = []
     for url, platform, created, length_s, tags, views, seen in rows:
@@ -628,7 +651,7 @@ def _general_rows(con: sqlite3.Connection) -> list[dict]:
                 "views": views,
                 "views_per_day": _per_day(views, created, seen),
                 "length_s": length_s,
-                "hashtags": json.loads(tags) if tags else [],
+                "hashtags": json.loads(tags) if tags else None,  # NULL: okänt, inte inga taggar
                 "created": created,
             }
         )
@@ -636,8 +659,8 @@ def _general_rows(con: sqlite3.Connection) -> list[dict]:
 
 
 def general_posts(settings) -> list[dict]:
-    """Alla sparade Apify-klipp: url, platform (tiktok eller youtube), views, views_per_day, length_s, hashtags
-    (små bokstäver utan #) och created (ISO). Tom lista när samlingen inte finns."""
+    """Alla Apify-klipp som lärandet har hämtat: url, platform (tiktok eller youtube), views, views_per_day, length_s, hashtags
+    (små bokstäver utan #, None när de inte är kända) och created (ISO). Tom lista när samlingen inte finns."""
     path = settings.data_dir / "samling.db"
     return _general_rows(connect(path)) if path.exists() else []
 

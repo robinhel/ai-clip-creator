@@ -824,13 +824,22 @@ def save_change(profile_id: str, key: str, value: object, why: str, settings: Se
         return _change_log(settings).add(profile_id, key, old, value, why)
 
 
+def _undoable(change: dict | None) -> dict:
+    """Ändringen, eller HTTPException när den inte finns eller inte får ångras."""
+    if change is None:
+        raise HTTPException(404, "The change does not exist.")
+    if change["key"] not in CHANGEABLE:
+        raise HTTPException(400, f"The app may not change {change['key']}, so it cannot undo it either.")
+    if change["status"] == "replaced":
+        raise HTTPException(400, "A newer change to the same setting replaced this one. Undo the newer one.")
+    return change
+
+
 def undo_change(profile_id: str, change_id: int, settings: Settings) -> dict:
     """Lägger tillbaka bara den nyckeln. Har Robin ändrat värdet själv rörs inget. Inget lås mot nästa runda."""
     log = _change_log(settings)
     with _write_lock:
-        change = log.get(profile_id, change_id)
-        if change is None:
-            raise HTTPException(404, "The change does not exist.")
+        change = _undoable(log.get(profile_id, change_id))
         if change["status"] != "active":
             return {"status": change["status"], "message": "This change is already handled."}
         profile = _load(profile_id, settings)

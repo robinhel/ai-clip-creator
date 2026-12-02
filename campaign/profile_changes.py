@@ -11,7 +11,12 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-STATUSES = ("active", "undone", "changed_by_you")
+STATUSES = (
+    "active",
+    "undone",
+    "changed_by_you",
+    "replaced",
+)  # replaced: en nyare ändring av samma nyckel
 
 
 def now_iso() -> str:
@@ -42,7 +47,12 @@ class ProfileChanges:
         return change
 
     def add(self, profile: str, key: str, old: object, new: object, why: str) -> int:
+        """Ny rad. Äldre aktiva rader för samma nyckel och kampanj får status replaced."""
         with self._db() as db:
+            db.execute(
+                "UPDATE profile_changes SET status = 'replaced' WHERE profile = ? AND key = ? AND status = 'active'",
+                (profile, key),
+            )
             cursor = db.execute(
                 "INSERT INTO profile_changes (profile, key, old_value, new_value, why, at) VALUES (?, ?, ?, ?, ?, ?)",
                 (profile, key, json.dumps(old), json.dumps(new), why, now_iso()),

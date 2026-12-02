@@ -5,9 +5,8 @@ tredjedelen efter visningar per dygn) med låg (nedre tredjedelen) och ändra al
 runda. Varje ändring går via profiles_api.save_change, som kontrollerar, sparar och loggar. En Mac-notis per
 runda med ändringar. Ångra låser inget: nästa runda får ändra igen.
 
-Cold open per klipp: bara Content Rewards-klipp där taste.cold_open är true eller false räknas. I dag sparar
-ingen kod det fältet (viral.cold_open räknas bara i jämförelsen mot en VOD och sparas inte per klipp), så
-måttet väntar tills en mätning skriver det.
+Cold open per klipp: bara Content Rewards-klipp där taste.cold_open är true eller false räknas (taste skriver
+fältet när klippet hittas i VOD:ens transkript).
 """
 
 from __future__ import annotations
@@ -22,7 +21,8 @@ from statistics import median
 
 from . import profile_edit as edit
 from .config import Settings
-from .profile import HOOK_STYLES, Profile
+from .profile import HOOK_STYLES, Profile, load_profile
+from .rubrik import SWEAR
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,8 @@ MAX_TAGS = 3  # högst så många nya hashtags per runda
 TAG_SHARE = 0.30  # en tagg måste finnas i minst så stor del av toppen
 FIELDS = ("length_s", "cold_open", "hook_style", "hashtags")  # måtten; None = okänt för klippet
 TAG = re.compile(r"#(\w+)")
+WORD = re.compile(r"^\w+$")
+SOURCES = ("content_rewards", "apify")  # topp och låg räknas per källa
 
 Proposal = tuple[str, object, str]  # nyckel, nytt värde, varför
 
@@ -61,6 +63,7 @@ def _cr_clips(profile: Profile, settings: Settings) -> list[dict]:
         cold = taste.get("cold_open")
         out.append(
             {
+                "source": "content_rewards",
                 "views_per_day": clip.get("views_per_day"),
                 "length_s": taste.get("length_s"),
                 "cold_open": cold if isinstance(cold, bool) else None,
@@ -84,6 +87,7 @@ def _general(settings: Settings) -> list[dict]:
         return []
     return [
         {
+            "source": "apify",
             "views_per_day": p.get("views_per_day"),
             "length_s": p.get("length_s"),
             "cold_open": None,
@@ -103,21 +107,30 @@ def _clips(profile: Profile, settings: Settings) -> list[dict]:
 
 
 def progress(profile: Profile, settings: Settings) -> dict:
-    """Antalet klipp med minst ett mått, för "samlar, X av 30" i fliken Learning."""
-    measured = sum(1 for c in _clips(profile, settings) if any(c[f] is not None for f in FIELDS))
-    return {"measured": measured, "needed": MIN_CLIPS}
+    """Flest klipp med ett och samma mått, högst MIN_CLIPS, för "samlar, X av 30" i fliken Learning."""
+    clips = _clips(profile, settings)
+    most = max(sum(1 for c in clips if c[f] is not None) for f in FIELDS)
+    return {"measured": min(most, MIN_CLIPS), "needed": MIN_CLIPS}
 
 
 # ---------- mönstren ----------
 
 
 def _split(clips: list[dict], field: str) -> tuple[list[dict], list[dict]] | None:
-    """Topp och låg bland klippen med måttet, eller None under MIN_CLIPS."""
-    have = sorted((c for c in clips if c[field] is not None), key=lambda c: -c["views_per_day"])
+    """Topp och låg bland klippen med måttet, eller None under MIN_CLIPS. Varje källa delas för sig och slås
+    sedan ihop, så att TikTok-hits inte jämförs mot kampanjens egna klipp."""
+    have = [c for c in clips if c[field] is not None]
     if len(have) < MIN_CLIPS:
         return None
-    third = len(have) // 3
-    return have[:third], have[-third:]
+    top: list[dict] = []
+    low: list[dict] = []
+    for source in SOURCES:
+        part = sorted((c for c in have if c["source"] == source), key=lambda c: -c["views_per_day"])
+        third = len(part) // 3
+        if third:  # part[-0:] vore hela listan
+            top += part[:third]
+            low += part[-third:]
+    return top, low
 
 
 def _share(clips: list[dict], test: Callable[[dict], bool]) -> float:
@@ -177,8 +190,20 @@ def _room(profile: Profile) -> int:
     """Så många taggar som får läggas till. Spelets tagg räknas också som extra i regelkontrollen."""
     if profile.caption_max_extra_hashtags is None:
         return MAX_TAGS
-    extra = profile.caption_max_extra_hashtags - len(profile.hashtags) - int(profile.game_hashtag)
-    return min(MAX_TAGS, extra)
+    own = {t.lower() for t in profile.caption_tag_line.split()}
+    must = [
+        t
+        for m in profile.caption_must_include
+        for t in re.findall(r"#\w+", m)
+        if t.lower() not in own
+    ]
+    extra = (
+        profile.caption_max_extra_hashtags
+        - len(profile.hashtags)
+        - int(profile.game_hashtag)
+        - len(must)
+    )
+    return max(0, min(MAX_TAGS, extra))
 
 
 def _known(profile: Profile) -> set[str]:
@@ -191,6 +216,13 @@ def _rises(top_share: float, low_share: float) -> bool:
     return top_share >= TAG_SHARE and top_share > low_share
 
 
+def _usable(tag: str) -> bool:
+    """Ett ord, ingen svordom och inte en tagg som finns på nästan allt (fyp, viral, shorts)."""
+    from .samling import COMMON_TAGS
+
+    return bool(WORD.match(tag)) and not SWEAR.search(tag) and tag not in COMMON_TAGS
+
+
 def _hashtags(clips: list[dict], profile: Profile) -> list[Proposal]:
     split = _split(clips, "hashtags")
     if not split:
@@ -198,7 +230,7 @@ def _hashtags(clips: list[dict], profile: Profile) -> list[Proposal]:
     top, low = split
     in_top, in_low = _counts(top), _counts(low)
     wanted = [t for t, n in in_top.most_common() if _rises(n / len(top), in_low[t] / len(low))]
-    new = [t for t in wanted if t not in _known(profile)][: _room(profile)]
+    new = [t for t in wanted if _usable(t) and t not in _known(profile)][: _room(profile)]
     if not new:
         return []
     shares = ", ".join(f"#{t} {_pct(in_top[t] / len(top))}" for t in new)
@@ -225,23 +257,33 @@ def _notify(profile: Profile, count: int, settings: Settings) -> None:
 
 def run_round(profile: Profile, settings: Settings) -> list[dict]:
     """En runda. Svarar med ändringarna som gjordes; tom lista när inget mönster höll eller allt redan stod."""
+    from fastapi import HTTPException
+
     from . import profiles_api, samling
 
     try:
         log.info("Apify before the learning round: %s", samling.refresh_general(settings))
     except Exception as error:  # en misslyckad hämtning stoppar inte rundan
         log.warning("Apify fetch failed, the round goes on: %s: %s", type(error).__name__, error)
-    changes = []
-    for key, value, why in _proposals(profile, settings, _clips(profile, settings)):
-        try:
-            change_id = profiles_api.save_change(profile.name, key, value, why, settings)
-        except ValueError as error:
-            log.warning(
-                "The learning round could not change %s for %s: %s", key, profile.name, error
-            )
-            continue
-        if change_id is not None:
-            changes.append({"id": change_id, "key": key, "new_value": value, "why": why})
-    if changes:
-        _notify(profile, len(changes), settings)
+    try:  # Robin kan ha ändrat profilen medan Apify hämtade
+        profile = load_profile(profile.name, settings.profiles_dir)
+    except SystemExit as error:
+        log.warning("The learning round skips %s: %s", profile.name, error)
+        return []
+    changes: list[dict] = []
+    try:
+        for key, value, why in _proposals(profile, settings, _clips(profile, settings)):
+            try:
+                change_id = profiles_api.save_change(profile.name, key, value, why, settings)
+            except (ValueError, HTTPException) as error:
+                detail = getattr(error, "detail", error)
+                log.warning(
+                    "The learning round could not change %s for %s: %s", key, profile.name, detail
+                )
+                continue
+            if change_id is not None:
+                changes.append({"id": change_id, "key": key, "new_value": value, "why": why})
+    finally:  # det som hann sparas ska synas, även när en senare ändring gick fel
+        if changes:
+            _notify(profile, len(changes), settings)
     return changes
