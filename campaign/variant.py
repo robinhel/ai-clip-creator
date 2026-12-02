@@ -209,6 +209,12 @@ def _differs(start: float, end: float, taken: list[tuple[float, float]]) -> bool
     return all(abs(start - a) >= NEW_START_S - 1e-6 or abs(end - b) >= NEW_START_S - 1e-6 for a, b in taken)
 
 
+def _inside(start: float, end: float, cuts: list[list[float]]) -> bool:
+    """Bitarna ligger i ordning inne i snittet och går inte in i varandra."""
+    bounds = [start, *(x for cut in cuts for x in cut), end]
+    return all(a < b for a, b in zip(bounds, bounds[1:], strict=False))
+
+
 def _checked(answer: dict, profile: Profile, taken: list[tuple[float, float]], duration: float) -> dict | None:
     """Claudes snitt, eller None när det inte går: utanför råklippet, fel längd, fler än MAX_CUTS bitar, bitar
     utanför snittet eller som går in i varandra, eller samma som originalet eller ett syskon."""
@@ -219,11 +225,8 @@ def _checked(answer: dict, profile: Profile, taken: list[tuple[float, float]], d
         return None
     if not (0.0 <= start < end <= duration) or len(cuts) > MAX_CUTS or not _differs(start, end, taken):
         return None
-    at = start
-    for a, b in cuts:
-        if not at < a < b < end:
-            return None
-        at = b
+    if not _inside(start, end, cuts):
+        return None
     length = end - start - sum(b - a for a, b in cuts)
     if not profile.min_seconds <= length <= profile.max_seconds:
         return None

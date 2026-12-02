@@ -170,7 +170,7 @@ def _ready(settings: Settings, log: ClipLog, clip: dict, platform: str | None = 
     """Klippet (originalet, om det är en version) och allt som behövs, efter kontraktets regler. Utan konto
     (account None, en variant): inga krav på godkänt klipp, flera konton eller ledigt konto."""
     root = _root(log, clip)
-    if account is not None and (root["status"] not in ("godkand", *POST_STATUSES) or root["problems"]):
+    if account is not None and not _approved(root):
         raise VersionError("Only approved clips without problems can get a new version.")
     raw = editor.raw_path(root, settings)
     data = load_words(raw, editor.source_path(raw)) if raw is not None and raw.is_file() else None
@@ -186,6 +186,10 @@ def _ready(settings: Settings, log: ClipLog, clip: dict, platform: str | None = 
     state = editor._state(root, raw)  # originalets trimning: råklippet börjar vid in_s
     return {"root": root, "profile": profile, "raw": raw, "data": data, "in_s": state["in_s"],
             "out_s": state["out_s"], "duration_s": state["duration_s"], "account_warning": warning}
+
+
+def _approved(root: dict) -> bool:
+    return root["status"] in ("godkand", *POST_STATUSES) and not root["problems"]
 
 
 def _account_check(settings: Settings, root: dict, profile: Profile, platform: str, account: str) -> str | None:
