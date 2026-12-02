@@ -6,6 +6,7 @@ import { ExternalLink, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import type { OtherWinner } from "@/lib/types";
+import { Section } from "@/components/learning/shared";
 
 const views = new Intl.NumberFormat("en-US", { notation: "compact" });
 const SHOWN = 10;
@@ -38,11 +39,7 @@ export function OtherWinners({ profileId }: { profileId: string }) {
   }
 
   return (
-    <section>
-      <h2 className="mb-1 text-[13px] text-muted-foreground">Other winners</h2>
-      <p className="mb-3 text-xs text-muted-foreground">
-        Top clips from other streamers. Find like this looks for the same kind of moment in your streams.
-      </p>
+    <Section id="winners" title="Other winners" hint="Top clips from other streamers. Find like this looks for the same kind of moment in your streams.">
       {error && (
         <p role="alert" className="mb-3 max-w-[640px] text-sm text-bad">
           {error}
@@ -55,7 +52,7 @@ export function OtherWinners({ profileId }: { profileId: string }) {
         </p>
       )}
       {winners && <WinnerList winners={winners} busy={busy !== null} onFind={findLike} />}
-    </section>
+    </Section>
   );
 }
 
@@ -63,19 +60,16 @@ function WinnerList({ winners, busy, onFind }: { winners: OtherWinner[]; busy: b
   return winners.length === 0 ? (
     <p className="text-sm text-muted-foreground">No top clips from other campaigns yet.</p>
   ) : (
-    <ol className="divide-y divide-line rounded-[10px] border border-line bg-panel">
+    <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
       {winners.slice(0, SHOWN).map((w) => (
-        <li key={w.url} data-winner={w.url} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 text-sm">
-          <div className="min-w-0 space-y-0.5">
-            <a href={w.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 font-medium hover:underline">
-              <span className="truncate">{w.title || w.url}</span> <ExternalLink className="size-3 shrink-0" aria-hidden />
-            </a>
-            <p className="text-xs text-muted-foreground">
-              {w.views != null ? `${views.format(w.views)} views` : "Views unknown"}
-              {w.campaign ? `, ${w.campaign}` : ""}
-            </p>
-          </div>
-          <Button size="sm" variant="outline" onClick={() => onFind(w.url)} disabled={busy}>
+        <li key={w.url} data-winner={w.url} className="flex flex-col gap-1 rounded-2xl border border-line bg-panel p-4 text-sm">
+          <a href={w.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 font-semibold hover:underline">
+            <span className="truncate">{w.title || w.url}</span> <ExternalLink className="size-3 shrink-0" aria-hidden />
+          </a>
+          {w.campaign && <p className="truncate text-xs text-muted-foreground">{w.campaign}</p>}
+          <p className="text-xl font-bold tabular-nums">{w.views != null ? views.format(w.views) : "–"}</p>
+          <p className="text-xs text-muted-foreground">{w.views != null ? "views" : "Views unknown"}</p>
+          <Button size="sm" variant="outline" className="mt-2 self-start" onClick={() => onFind(w.url)} disabled={busy}>
             <Search aria-hidden />
             Find like this
           </Button>
