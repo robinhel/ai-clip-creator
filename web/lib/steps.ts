@@ -60,6 +60,38 @@ export function bySubmitTime(now = Date.now()) {
 /** Ordningen i Att granska och Att posta: högst poäng först, klipp utan poäng sist. Lika poäng: nyast först. */
 export const byScore = (a: CampaignClip, b: CampaignClip) => (b.score ?? -1) - (a.score ?? -1) || b.id - a.id;
 
+/** Nyast gjorda klipp först. created är ISO-tid i UTC, så strängarna går att jämföra. Lika: högre id först. */
+export const byNewest = (a: CampaignClip, b: CampaignClip) => b.created.localeCompare(a.created) || b.id - a.id;
+
+/** Sorteringarna Robin kan välja. rejected: senast ändrade först. deadline: minst tid kvar att skicka in först. */
+export type ClipSort = "score" | "newest" | "rejected" | "deadline";
+
+export const SORT_LABELS: Record<ClipSort, string> = {
+  score: "Best score",
+  newest: "Newest",
+  rejected: "Recently rejected",
+  deadline: "Deadline",
+};
+
+/** Valen per lista. Det första är listans vanliga ordning. nekad: Rejected under Att granska. */
+export const SORTS: Record<ClipStep | "nekad", ClipSort[]> = {
+  granska: ["score", "newest"],
+  posta: ["score", "newest"],
+  nekad: ["rejected", "newest", "score"],
+  "skicka-in": ["deadline", "newest", "score"],
+};
+
+/** En sorterad kopia av listan. */
+export function sortClips(clips: CampaignClip[], sort: ClipSort, now = Date.now()): CampaignClip[] {
+  const compare = {
+    score: byScore,
+    newest: byNewest,
+    rejected: (a: CampaignClip, b: CampaignClip) => b.updated.localeCompare(a.updated) || b.id - a.id,
+    deadline: bySubmitTime(now),
+  }[sort];
+  return [...clips].sort(compare);
+}
+
 // Texterna från serverns regelkontroll (rules.py och caption.py). Gamla klipp har svensk text: englishProblem
 // gör om den först, så de gamla mönstren finns bara i oldProblems.ts. Efter englishProblem har talen punkt.
 const isCaption = (p: string) => p.startsWith("Caption ") || isOldCaptionProblem(p);

@@ -1,6 +1,7 @@
 name: CI
 on:
   push:
+    branches: [dev, main]
   pull_request:
   workflow_dispatch:
 
@@ -29,18 +30,25 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements-campaign.txt
       - run: pip install -e ".[dev]" mypy
       - run: ruff check src tests campaign tests_campaign
       - run: mypy src
 
   tests:
-    needs: lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements-campaign.txt
       - run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: pip install -e ".[dev,server,vision]" -r requirements-campaign.txt
       - run: mkdir -p work
@@ -48,7 +56,7 @@ jobs:
         env:
           DATABASE_URL: sqlite:///./work/ci_test.db
       - run: python -m pytest tests/ -q
-      - run: python -m pytest tests_campaign -q
+      - run: python -m pytest tests_campaign -q -n auto --durations=20
 
   security:
     runs-on: ubuntu-latest
@@ -57,6 +65,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements-campaign.txt
       - run: pip install --upgrade pip setuptools
       - run: pip install -e ".[dev]"
       - run: bandit -r src/ -ll -x tests/
