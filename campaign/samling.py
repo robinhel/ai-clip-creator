@@ -595,10 +595,30 @@ def refresh_general(
         return "Apify skipped: APIFY_TOKEN is not set."
     now = now or datetime.now(UTC)
     con = connect(settings.data_dir / "samling.db")
+    # kolla och skriv försöket i en låst transaktion, så att två profilers trådar inte båda hämtar och betalar
+    con.execute("BEGIN IMMEDIATE")
     last = _last_general(con)
     if last and last > now - timedelta(days=GENERAL_EVERY_DAYS):
+        con.execute("ROLLBACK")
         soonest = last + timedelta(days=GENERAL_EVERY_DAYS)
         return f"Apify skipped: clips for learning were fetched {_stamp(last)}. Next fetch {_stamp(soonest)} at the earliest."
+    try_row = con.execute("INSERT INTO general_tries (at) VALUES (?)", (_iso(now),)).lastrowid
+    con.execute("COMMIT")
+    try:
+        lines, tried = _fetch_general(settings, con, http, now)
+    except BaseException:  # inget räknat försök när hämtningen kraschar, som förut
+        tried = False
+        raise
+    finally:
+        if not tried:  # bara stoppat av vår egen budget: räknas inte. 0 klipp och fel räknas, annars kostar nästa runda igen
+            con.execute("DELETE FROM general_tries WHERE rowid = ?", (try_row,))
+    return "Apify: " + "; ".join(lines)
+
+
+def _fetch_general(
+    settings, con, http: httpx.Client | None, now: datetime
+) -> tuple[list[str], bool]:
+    """Kör TikTok- och Shorts-aktörerna och spara klippen. Ger beskeden och om något kunde kosta."""
     terms = general_terms(settings)
     budget = budget_from_settings(settings)
     # Shorts-aktören söker bara på kanaler (Apify Store 2026-12-02), så den får kanalnamn, inte termerna.
@@ -633,9 +653,7 @@ def refresh_general(
             for post in posts:
                 record(con, {**post, "source": GENERAL}, now)
             lines.append(f"{name}: {len(posts)} clips")
-    if tried:  # också 0 klipp eller fel räknas, annars hämtar nästa runda igen och kostar igen
-        con.execute("INSERT INTO general_tries (at) VALUES (?)", (_iso(now),))
-    return "Apify: " + "; ".join(lines)
+    return lines, tried
 
 
 def _last_general(con: sqlite3.Connection) -> datetime | None:
