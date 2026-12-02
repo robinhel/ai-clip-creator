@@ -18,6 +18,7 @@ from clipsmith.models.transcript import Segment, Transcript, Word
 
 from campaign import locate, taste, viral
 from campaign.brain import Brain
+from campaign.profile import Profile
 from tests_campaign.conftest import FakeClient, make_clip, needs_ffmpeg
 
 MEASURES = {
@@ -861,6 +862,40 @@ def test_ett_klipp_som_felade_nyss_mats_inte_nasta_klipp_mats_i_stallet(settings
     saved = {c["id"]: c for c in viral.load("testkamp")}
     assert measured == ["x", "x"] and saved["nasta"]["measured"] is True
     assert not saved["felade"].get("measured")
+
+
+@pytest.mark.usefixtures("root", "fake_http", "no_place")
+def test_ett_klipp_som_felade_nyss_behaller_tiden_genom_collect_och_mats_inte_igen(
+    settings, budget, monkeypatch
+):
+    measured: list[str] = []
+
+    def measure(video):
+        measured.append("x")
+        raise RuntimeError("död länk")
+
+    monkeypatch.setattr(taste, "measure", measure)
+    monkeypatch.setattr(taste, "MEASURE_MAX", 1)
+    # varje collect ger en ny lista från källorna, utan det som bara den sparade listan vet
+    monkeypatch.setattr(viral, "_twitch", lambda profile: [])
+    monkeypatch.setattr(
+        viral,
+        "_content_rewards",
+        lambda profile: [
+            {"id": "dod", "source": "content_rewards", "views": 9, "video_url": CDN, "measured": False}
+        ],
+    )
+    brain = Brain(settings, budget, client=FakeClient(ANSWER))
+    profile = Profile(name="testkamp", streamer="TestStreamer", raw={})
+
+    with pytest.raises(ValueError):  # första analysen: länken är död, inget är mätt
+        taste.refresh(profile, brain)
+    viral.collect(profile)
+    assert viral.load("testkamp")[0].get("measure_failed_at")  # tiden finns kvar efter collect
+
+    with pytest.raises(ValueError):  # andra analysen: klippet felade nyss och mäts inte
+        taste.refresh(profile, brain)
+    assert measured == ["x"]
 
 
 @pytest.mark.usefixtures("fake_http", "fake_measure")

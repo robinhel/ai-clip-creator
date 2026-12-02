@@ -624,6 +624,10 @@ def test_refresh_general_over_the_budget_does_nothing(settings) -> None:
     fake = FakeApify(0.0, TIKTOK)
     text = samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
     assert "cap is reached" in text and not fake.requests
+    con = samling.connect(settings.data_dir / "samling.db")
+    assert con.execute("SELECT COUNT(*) FROM general_tries").fetchone() == (
+        0,
+    )  # bara vår budget: räknas inte
 
 
 def test_the_run_cap_is_never_more_than_what_is_left_in_the_budget(settings) -> None:
@@ -708,6 +712,28 @@ def test_refresh_general_runs_at_most_once_in_six_days(settings) -> None:
     assert not fake.requests and "skipped" in text and "2026-12-02" in text
     samling.refresh_general(settings, http=fake.client(), now=NOW + timedelta(days=6, hours=1))
     assert fake.runs(apify.TIKTOK)
+
+
+def test_a_second_refresh_while_the_first_still_runs_does_not_fetch(settings, monkeypatch) -> None:
+    settings = _settings(settings)
+    run, second = samling._run, FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    texts: list[str] = []
+    started: list[bool] = []
+
+    def run_while_another_starts(*args, **kwargs):
+        if not started:  # en annan profils tråd startar medan den första hämtningen pågår
+            started.append(True)
+            texts.append(
+                samling.refresh_general(
+                    settings, http=second.client(), now=NOW + timedelta(minutes=1)
+                )
+            )
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(samling, "_run", run_while_another_starts)
+    first = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    samling.refresh_general(settings, http=first.client(), now=NOW)
+    assert first.runs() and not second.requests and "skipped" in texts[0]
 
 
 @pytest.mark.parametrize(
