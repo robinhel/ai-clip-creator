@@ -18,7 +18,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from . import editor, visningar
+from . import aterskapa, editor, visningar
 from .cliplog import POST_STATUSES, ClipLog
 from .config import Settings, load_settings
 from .instagram import Instagram
@@ -88,9 +88,14 @@ def clip_file(settings: Settings, clip: dict, platform: str,
     if key not in (profile.platforms if profile else PLATFORMS):  # kampanjen finns inte: som före listan
         raise ScheduleError(f"The campaign does not post on {name}.")
     multi = profile is not None and profile.multi(key)  # flera konton: reglerna per konto i check_variant
-    if not multi and any(post["platform"] == key
-                         for post in ClipLog(settings.data_dir / "klipp.db").posts(clip["id"])):
-        raise ScheduleError(f"The clip already has a post on {name}.")
+    if not multi:  # ett konto: originalet och dess versioner (log.family) är samma klipp där
+        clips = ClipLog(settings.data_dir / "klipp.db")
+        posted = [member for member in clips.family(clip["id"])
+                  if any(post["platform"] == key for post in clips.posts(member))]
+        if clip["id"] in posted:
+            raise ScheduleError(f"The clip already has a post on {name}.")
+        if posted:
+            raise ScheduleError(f"Another version of this clip already has a post on {name}.")
     path = Path(clip["file"] or "").resolve()
     if not path.is_relative_to(settings.out_dir.resolve()) or path.suffix != ".mp4" or not path.exists():
         raise ScheduleError("The clip file does not exist. Make the clip campaign-ready again.")
@@ -578,7 +583,19 @@ def _loop(settings: Settings) -> None:
                 threading.Thread(target=visningar.fetch, args=(settings,), name="visningar", daemon=True).start()
         except Exception:
             log.exception("Visningar")
+        try:  # första varvet varje dygn: återskapa toppklipp, i en egen tråd som visningar
+            if aterskapa.due(settings):
+                threading.Thread(target=_recreate, args=(settings,), name="aterskapa", daemon=True).start()
+        except Exception:
+            log.exception("Återskapa")
         time.sleep(STEP_S)
+
+
+def _recreate(settings: Settings) -> None:
+    try:
+        log.info("Återskapa: %s", aterskapa.daily(settings))
+    except Exception:  # tråden får aldrig dö med ett fel som ingen ser
+        log.exception("Återskapa")
 
 
 def start(settings: Settings | None = None) -> threading.Thread | None:

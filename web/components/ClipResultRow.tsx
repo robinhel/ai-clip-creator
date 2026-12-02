@@ -2,7 +2,7 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, CheckCircle2, Download, ExternalLink, Loader2, MoreHorizontal, Pencil, Scissors, Send, ThumbsDown, ThumbsUp, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowRight, CheckCircle2, Download, ExternalLink, Layers, Loader2, MoreHorizontal, Pencil, Scissors, Send, ThumbsDown, ThumbsUp, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -383,6 +383,49 @@ function MoreMenu({ clip, busy, onUndo, onReload, children }: {
         {children}
       </div>
     </details>
+  );
+}
+
+/** Gör 1-3 varianter av klippet i bakgrunden: egen start, eget slut, egna bitar, egen hook och rubrik. */
+function VariantButton({ clip }: { clip: CampaignClip }) {
+  const [n, setN] = useState(1);
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function make() {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await api.campaign.clips.variants(clip.id, n);
+      setMessage(`Making ${n} variant${n === 1 ? "" : "s"}. They show up in To review.`);
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex gap-2">
+        <NativeSelect aria-label="Number of variants" value={n} onChange={(e) => setN(Number(e.target.value))} className="w-16" disabled={busy}>
+          {[1, 2, 3].map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+        </NativeSelect>
+        <Button className="h-9 flex-1 justify-start" variant="outline" disabled={busy} onClick={make}>
+          {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Layers aria-hidden />}
+          Make variant
+        </Button>
+      </div>
+      {message && (
+        <p role="status" className="text-[13px] text-muted-foreground">
+          {message}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -820,6 +863,7 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
             )}
           </>
         )}
+        {clip.filename && <VariantButton clip={clip} />}
         {canEditCaption && !editing && !elsewhere && (
           <Button className="h-9 justify-start" variant="outline" disabled={busy} onClick={() => setEditing(true)}>
             <Pencil aria-hidden />

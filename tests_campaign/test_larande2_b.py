@@ -199,6 +199,7 @@ def test_learning_gives_taste_examples_weeks_reasons_and_views(client, settings,
         "yes_rate_weeks",
         "reject_reasons",
         "views",
+        "recreated",
     }  # reglerna kommer från GET /taste
     assert body["examples"] == TASTE["examples"]
     assert len(body["yes_rate_weeks"]) == 8

@@ -6,11 +6,13 @@ Varje anrop till Claude går via Brain, så att budgeten gäller. Kontraktet: ~/
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 import re
 import sqlite3
+import tempfile
 import threading
 from collections import Counter
 from dataclasses import replace
@@ -26,7 +28,7 @@ from clipsmith.models.transcript import Segment, Transcript, Word
 from clipsmith.pipeline import save_picks
 from clipsmith.selection.selector import PickResult, _matches, _token
 
-from . import download, pipeline
+from . import download, locate, pipeline
 from .brain import Brain
 from .budget import budget_from_settings
 from .cliplog import ClipLog, card_runs
@@ -50,7 +52,8 @@ TABLES = (
         id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER, vod_id TEXT, start_s REAL, end_s REAL, title TEXT,
         reason TEXT, grade INTEGER, quote TEXT, status TEXT, clip_id INTEGER, problem TEXT)""",
 )
-HIT_FIELDS = ("vod_id", "start_s", "end_s", "title", "reason", "grade", "quote")
+HIT_FIELDS = ("vod_id", "start_s", "end_s", "title", "reason", "grade", "quote", "model_url")
+NEW_COLUMNS = {"model_url": "TEXT"}  # etapp 4: förebilden som sökningen utgick från
 
 INTERPRET = """Du hjälper Robin att hitta klipp i en kampanjs videor. Du ser kampanjens material, träffarna som \
 finns och samtalet. Välj action:
@@ -85,6 +88,19 @@ first 3-6 words exactly as in the transcript), end_quote (the last 3-6 words exa
 English), reason (one sentence in Swedish: why it matches), grade (1-10: how well it matches and how good a clip it \
 makes). A clip is {min_s}-{max_s} seconds and starts and ends on whole sentences. Return no hits when nothing \
 matches. Answer only by calling the tool svar."""
+
+LINK = re.compile(r"https?://[^\s<>\"']+")
+MODEL_TEXT = 3000  # tecken ur förebildens transkript i sökningen
+MODEL_WHY = """You see the transcript of a short vertical gaming clip from a streamer that went viral. Say in one \
+or two sentences in English why it worked: what happens, the reaction, and the payoff. Answer only by calling the \
+tool svar."""
+MODEL_WHY_SCHEMA = {"type": "object", "properties": {"why": {"type": "string"}}, "required": ["why"]}
+MODEL_QUERY = """Find a moment that is like this model clip from another streamer. It went viral. Use it as an \
+example of the kind of moment, the reaction and the payoff, not as words to search for. The grade says how close \
+the moment comes to the model.
+Model clip: {title}
+Why it worked: {why}
+Model transcript: {transcript}"""
 
 SEARCH_SCHEMA = {
     "type": "object",
@@ -139,6 +155,10 @@ class Chats:
         with self._db() as db:
             for table in TABLES:
                 db.execute(table)
+            have = {row[1] for row in db.execute("PRAGMA table_info(chat_hits)")}
+            for name, kind in NEW_COLUMNS.items():
+                if name not in have:  # en äldre klipp.db
+                    db.execute(f"ALTER TABLE chat_hits ADD COLUMN {name} {kind}")
 
     def _db(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path)
@@ -184,7 +204,7 @@ class Chats:
                 db.execute("DELETE FROM chat_hits WHERE chat_id = ? AND status = 'ny'", (chat_id,))
                 db.executemany(f"INSERT INTO chat_hits (chat_id, {', '.join(HIT_FIELDS)}, status) "
                                f"VALUES (?, {', '.join('?' * len(HIT_FIELDS))}, 'ny')",
-                               [(chat_id, *(hit[key] for key in HIT_FIELDS)) for hit in hits])
+                               [(chat_id, *(hit.get(key) for key in HIT_FIELDS)) for hit in hits])
             if refined is not None:
                 for row in db.execute("SELECT id FROM chat_hits WHERE chat_id = ? AND status = 'ny'",
                                       (chat_id,)).fetchall():
@@ -285,6 +305,72 @@ def _overlap(a: dict, b: dict) -> bool:
     return a["vod_id"] == b["vod_id"] and shared > 0.5 * min(a["end_s"] - a["start_s"], b["end_s"] - b["start_s"])
 
 
+# ---------- förebilden ----------
+
+
+def _model_video(url: str, known: dict, folder: Path) -> tuple[Path, str]:
+    """Förebildens video i folder och dess titel: från Content Rewards CDN när länken finns i den allmänna listan,
+    annars med yt-dlp, bara för TikTok, Instagram och YouTube. ChatError när det inte går."""
+    from . import taste, viral  # viral leder via workflow och schedule tillbaka hit
+
+    try:
+        if cdn := taste._cdn_url(known):
+            video = folder / "video.mp4"
+            viral._download_cdn(cdn, video)
+            return video, str(known.get("title") or "")
+        viral.check_link(url)
+        meta = viral._ytdlp(url, folder / "ytdlp")[0]
+        return Path(meta["dir"]) / meta["file"], str(known.get("title") or meta.get("title") or "")
+    except (viral.DownloadFailed, ValueError, RuntimeError) as error:
+        raise ChatError(400, f"Could not get the model clip: {error}") from error
+
+
+def _general(data_dir: Path) -> list[dict]:
+    from . import viral
+
+    try:
+        return [c for c in viral.load_general(data_dir) if isinstance(c, dict)]
+    except (OSError, ValueError):
+        return []
+
+
+def _cached_model(path: Path) -> dict | None:
+    """Den sparade förebilden. En saknad eller trasig fil ger None, så att förebilden görs om."""
+    try:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return cached if isinstance(cached, dict) and cached.get("transcript") else None
+
+
+def model(b: Brain, url: str, settings: Settings) -> tuple[dict, float]:
+    """Förebildens titel, transkript och varför, och vad det kostade. Sparas i klippdata/viral/models, så att
+    samma förebild bara hämtas, transkriberas och förklaras en gång."""
+    path = settings.data_dir / "viral" / "models" / f"{hashlib.sha1(url.encode()).hexdigest()[:16]}.json"
+    if cached := _cached_model(path):
+        return cached, 0.0
+    known = next((c for c in _general(settings.data_dir) if url in (c.get("url"), c.get("id"))), {})
+    with tempfile.TemporaryDirectory(prefix="forebild-") as tmp:  # videon raderas med mappen
+        video, title = _model_video(url, known, Path(tmp))
+        words = locate.try_words({"id": url, "path": str(video)})
+    transcript = " ".join(str(w["word"]).strip() for w in words)
+    if not transcript:
+        raise ChatError(400, "Could not hear any words in the model clip, so there is nothing to search for.")
+    answer = b.ask(purpose="förebild", model=settings.review_model, system=MODEL_WHY,
+                   content=f"Title: {title}\nViews: {known.get('views')}\nTranscript: {transcript[:MODEL_TEXT]}",
+                   schema=MODEL_WHY_SCHEMA, max_tokens=300)
+    found = {"url": url, "title": title, "views": known.get("views"), "transcript": transcript,
+             "why": str(answer.get("why") or "")[:500]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(found, ensure_ascii=False, indent=2), encoding="utf-8")
+    return found, b.last_usd
+
+
+def _model_query(found: dict) -> str:
+    return MODEL_QUERY.format(title=found["title"] or "(no title)", why=found["why"] or "(unknown)",
+                              transcript=found["transcript"][:MODEL_TEXT])
+
+
 # ---------- sökningen ----------
 
 
@@ -320,8 +406,10 @@ def _estimate(calls: list[str], system: str, query: str, model: str, settings: S
                for text in calls)
 
 
-def _search(b: Brain, query: str, sources: list[dict], cfg, kept: list[dict], settings: Settings) -> tuple[list, float]:
-    """Sök i källorna. Träffarna med tider ur citaten, inom min/max, utan dubbletter. Och kostnaden."""
+def _search(b: Brain, query: str, sources: list[dict], cfg, kept: list[dict], settings: Settings,
+            model_url: str | None = None) -> tuple[list, float]:
+    """Sök i källorna. Träffarna med tider ur citaten, inom min/max, utan dubbletter. Och kostnaden.
+    model_url: förebilden som träffarna utgår från, eller None."""
     transcripts = {item["vod_id"]: _transcript(settings, item["vod_id"]) for item in sources}
     words = {vod: _words(t) for vod, t in transcripts.items()}
     totals = {item["vod_id"]: item["duration_s"] for item in sources}
@@ -343,7 +431,7 @@ def _search(b: Brain, query: str, sources: list[dict], cfg, kept: list[dict], se
             start, end = _fit(*times, cfg.clip.min_seconds, cfg.clip.max_seconds, totals[vod])
             found.append({"vod_id": vod, "start_s": start, "end_s": end, "title": str(hit.get("title", ""))[:100],
                           "reason": str(hit.get("reason", ""))[:500], "grade": int(hit.get("grade") or 0),
-                          "quote": _quote(words[vod], start, end)})
+                          "quote": _quote(words[vod], start, end), "model_url": model_url})
     hits: list[dict] = []
     for hit in sorted(found, key=lambda h: -h["grade"]):
         if not any(_overlap(hit, other) for other in hits + kept):
@@ -419,39 +507,37 @@ def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, m
         raise ChatError(400, problem)
 
     if confirm:
-        pending = history[-1].get("confirm") if history and history[-1]["role"] == "assistant" else None
-        if not pending:
+        last = history[-1] if history and history[-1]["role"] == "assistant" else {}
+        if not last.get("confirm"):
             raise ChatError(400, "There is no search to confirm.")
-        chosen = [by_id[vod] for vod in pending["sources"] if vod in by_id]
-        found, cost = _search(b, history[-1].get("query", ""), chosen, cfg, kept, settings)
+        chosen = [by_id[vod] for vod in last["confirm"]["sources"] if vod in by_id]
+        found, cost = _search(b, last.get("query", ""), chosen, cfg, kept, settings, last.get("model_url"))
         reply = {"role": "assistant", "text": _found_text(found, chosen, []), "created": _now(),
-                 "sources": [m["vod_id"] for m in chosen], "cost_usd": round(cost, 4), "confirm": None}
+                 "sources": [m["vod_id"] for m in chosen], "cost_usd": round(cost, 4), "confirm": None,
+                 "model_url": last.get("model_url")}
         return store.add_turn(chat_id, profile.name, [reply], hits=found)
 
     user = {"role": "user", "text": message, "created": _now()}
-    decision = b.ask(purpose="chatt", model=settings.review_model, system=INTERPRET,
-                     content=_context(profile, sources, hits, history, message), schema=INTERPRET_SCHEMA)
-    cost = b.last_usd
-    reply = {"role": "assistant", "text": str(decision.get("reply") or ""), "created": _now(), "sources": [],
-             "cost_usd": 0.0, "confirm": None}
-    action = decision.get("action")
-    if action == "refine":
-        refined = _refine(decision, hits, cfg, settings)
-        reply["cost_usd"] = round(cost, 4)
-        return store.add_turn(chat_id, profile.name, [user, reply], refined=refined)
-    if action != "search":
-        reply["cost_usd"] = round(cost, 4)
-        return store.add_turn(chat_id, profile.name, [user, reply])
-
-    asked = [by_id[str(vod)] for vod in decision.get("sources") or [] if str(vod) in by_id]  # andras ignoreras
-    with_text = [m for m in sources if m["has_transcript"]]
-    if asked:
-        chosen, skipped = [m for m in asked if m["has_transcript"]], [m for m in asked if not m["has_transcript"]]
-    elif profile.search_default_scope == "all":
-        chosen, skipped = with_text, [m for m in sources if not m["has_transcript"]]
+    reply = {"role": "assistant", "text": "", "created": _now(), "sources": [], "cost_usd": 0.0, "confirm": None}
+    if link := LINK.search(message):  # en förebild: ingen tolkning, sökningen utgår från förebilden
+        found_model, cost = model(b, link.group(0).rstrip(".,;:!?)]"), settings)
+        query, asked = _model_query(found_model), []
+        reply["model_url"] = found_model["url"]
     else:
-        chosen, skipped = with_text[:1], []
-    query = str(decision.get("query") or message)
+        decision = b.ask(purpose="chatt", model=settings.review_model, system=INTERPRET,
+                         content=_context(profile, sources, hits, history, message), schema=INTERPRET_SCHEMA)
+        cost = b.last_usd
+        reply.update(text=str(decision.get("reply") or ""), cost_usd=round(cost, 4))
+        action = decision.get("action")
+        if action == "refine":
+            refined = _refine(decision, hits, cfg, settings)
+            return store.add_turn(chat_id, profile.name, [user, reply], refined=refined)
+        if action != "search":
+            return store.add_turn(chat_id, profile.name, [user, reply])
+        asked = [by_id[str(vod)] for vod in decision.get("sources") or [] if str(vod) in by_id]  # andras ignoreras
+        query = str(decision.get("query") or message)
+
+    chosen, skipped = _scope(profile, sources, asked)
     reply["sources"] = [m["vod_id"] for m in chosen]
     if not chosen:
         reply.update(text=_found_text([], [], skipped) if skipped else "There is no material with a transcript "
@@ -465,9 +551,19 @@ def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, m
                           "videos. Should I run it?", cost_usd=round(cost, 4), query=query,
                      confirm={"cost_usd": round(estimate, 4), "sources": reply["sources"], "minutes": minutes})
         return store.add_turn(chat_id, profile.name, [user, reply])
-    found, search_cost = _search(b, query, chosen, cfg, kept, settings)
+    found, search_cost = _search(b, query, chosen, cfg, kept, settings, reply.get("model_url"))
     reply.update(text=_found_text(found, chosen, skipped), cost_usd=round(cost + search_cost, 4))
     return store.add_turn(chat_id, profile.name, [user, reply], hits=found)
+
+
+def _scope(profile: Profile, sources: list[dict], asked: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Källorna att söka i och de som hoppas över (utan transkript): de Robin bad om, annars förvalet."""
+    with_text = [m for m in sources if m["has_transcript"]]
+    if asked:
+        return [m for m in asked if m["has_transcript"]], [m for m in asked if not m["has_transcript"]]
+    if profile.search_default_scope == "all":
+        return with_text, [m for m in sources if not m["has_transcript"]]
+    return with_text[:1], []
 
 
 def public(chat: dict, hits: list[dict], sources: list[dict], scope: str) -> dict:
@@ -475,7 +571,7 @@ def public(chat: dict, hits: list[dict], sources: list[dict], scope: str) -> dic
     messages = [{key: value for key, value in m.items() if key != "query"} for m in chat["messages"]]
     return {"id": chat["id"], "profile": chat["profile"], "default_scope": scope, "messages": messages,
             "hits": [{**{key: hit[key] for key in ("id", "vod_id", "start_s", "end_s", "title", "reason", "grade",
-                                                    "quote", "status", "clip_id", "problem")},
+                                                    "quote", "status", "clip_id", "problem", "model_url")},
                       "source_title": titles.get(hit["vod_id"], hit["vod_id"])} for hit in hits]}
 
 
