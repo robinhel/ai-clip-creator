@@ -8,14 +8,17 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { ClipResultRow, ignoreKey } from "@/components/ClipResultRow";
+import { PostedList } from "@/components/PostedList";
 import { useInstagramStatus } from "@/components/InstagramSend";
 import { freePlatforms, type Posting, PublishFor, type PublishRequest } from "@/components/PublishDialog";
 import { RemoveFromQueue } from "@/components/RemoveFromQueue";
 import { ScheduledList } from "@/components/ScheduledList";
 import { api } from "@/lib/api";
+import { overviewApi } from "@/lib/overviewApi";
 import { hasCampaign } from "@/lib/campaignName";
 import { pollWhileVisible } from "@/lib/poll";
 import { newlyPosted } from "@/lib/posted";
+import { POSTED, rowsOf, rowStatus } from "@/lib/statistik";
 import { nextActive } from "@/lib/review";
 import {
   type ClipSort,
@@ -43,10 +46,13 @@ import type {
   YouTubeStatus,
 } from "@/lib/types";
 
-const TABS: Record<ClipStep, { label: string; description: string }> = {
+/** Flikarna: stegen och Posted, som följer postade inlägg (förut sidan Stats). */
+type Tab = ClipStep | "postade";
+
+const TABS: Record<Tab, { label: string; description: string }> = {
   granska: {
     label: "To review",
-    description: "All clips waiting for your yes or no, from all projects and uploads. J and K switch clips, Y is yes and N is no.",
+    description: "All clips in the campaign waiting for your yes or no. J and K switch clips, Y is yes and N is no.",
   },
   posta: {
     label: "Ready to post",
@@ -55,6 +61,10 @@ const TABS: Record<ClipStep, { label: string; description: string }> = {
   "skicka-in": {
     label: "Submit",
     description: "Posted clips. Submit the link in Content Rewards within 30 minutes of saving it.",
+  },
+  postade: {
+    label: "Posted",
+    description: "Your posted posts: submit, fill in views, send analytics and mark Paid.",
   },
 };
 
@@ -175,7 +185,7 @@ const NOTICES: Record<string, (clip: CampaignClip, name: string) => Notice> = {
     href: `/queue?tab=skicka-in#klipp-${clip.id}`,
     linkText: "Open Submit",
   }),
-  "postad>inskickad": () => ({ text: "Submitted. Fill in the views on Stats when they come.", href: "/log", linkText: "Open Stats" }),
+  "postad>inskickad": () => ({ text: "Submitted. Fill in the views under Posted when they come.", href: "/queue?tab=postade", linkText: "Open Posted" }),
   "nekad>renderad": (clip, name) => ({ text: `${name} is in To review again.`, href: `/queue?tab=granska#klipp-${clip.id}`, linkText: "Show" }),
 };
 
@@ -218,13 +228,16 @@ function navKey(e: KeyboardEvent): "j" | "k" | null {
   return key === "j" || key === "k" ? key : null;
 }
 
-export function QueueClient({ tab: tabParam }: { tab?: string }) {
+/** profile: den valda kampanjen. Clips visar bara dess klipp. null: ingen vald, då visas alla. */
+export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile: string | null }) {
   const router = useRouter();
   const pathname = usePathname();
   const [clips, setClips] = useState<CampaignClip[] | null>(null);
   const [profiles, setProfiles] = useState<CampaignProfile[]>([]);
   const [runs, setRuns] = useState<CampaignRunInfo[]>([]);
   const [details, setDetails] = useState<CampaignProfileDetail[]>([]);
+  // Uppskattad intäkt per klipp, för Posted. Extra: listan visas ändå.
+  const [estimates, setEstimates] = useState<Map<number, number>>(new Map());
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   // null: servern har inget schema (äldre server), då döljs delen.
@@ -266,6 +279,17 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       .finally(() => setScheduleDone(true));
   }, []);
 
+  // Alla klipp i kampanjen, också postade klipp när kampanjen är avstängd.
+  const listClips = useCallback(() => (profile ? api.campaign.profileClips(profile) : api.campaign.clips.list()), [profile]);
+
+  const loadEstimates = useCallback(() => {
+    if (!profile) return;
+    overviewApi
+      .summary(profile)
+      .then((s) => setEstimates(new Map(s.earnings?.per_clip.map((c) => [c.id, c.usd]))))
+      .catch(() => {});
+  }, [profile]);
+
   const loadTiktok = useCallback(() => {
     return api.campaign.tiktok
       .status()
@@ -283,7 +307,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     setRefreshing(true);
     try {
       const [clipData, profileData, runData] = await Promise.all([
-        api.campaign.clips.list(),
+        listClips(),
         // Formaten och länken till projektet är extra; listan ska visas ändå.
         api.campaign.profiles().catch(() => [] as CampaignProfile[]),
         api.campaign.runs.list().catch(() => [] as CampaignRunInfo[]),
@@ -296,6 +320,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       setOffline(false);
       profileDetails(clipData).then(setDetails).catch(() => {});
       loadSchedule();
+      loadEstimates();
       // Kontonas namn i schemat och valen i Publicera.
       api.campaign.youtube.status().then(setYoutube).catch(() => setYoutube(null));
       loadInstagram();
@@ -306,7 +331,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     } finally {
       setRefreshing(false);
     }
-  }, [loadSchedule, loadTiktok, loadInstagram]);
+  }, [listClips, loadSchedule, loadEstimates, loadTiktok, loadInstagram]);
 
   useEffect(() => {
     load();
@@ -318,8 +343,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     const same = <T,>(next: T) => (prev: T) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next);
     return pollWhileVisible(() => {
       api.campaign.schedule.list().then((next) => setSchedule(same<ScheduledPost[] | null>(next))).catch(() => {});
-      api.campaign.clips
-        .list()
+      listClips()
         .then((next) => {
           setClips(same<CampaignClip[] | null>(next));
           setLastUpdated(Date.now());
@@ -329,11 +353,12 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
         })
         .catch(() => setOffline(true));
     }, POLL_MS);
-  }, [loadTiktok]);
+  }, [listClips, loadTiktok]);
 
   const counts = useMemo(() => countByStatus(clips ?? []), [clips]);
   const order = stepOrder(counts);
-  const tab: ClipStep = isStep(tabParam) ? tabParam : clips ? defaultStep(counts) : "granska";
+  const tab: Tab = tabParam === "postade" || isStep(tabParam) ? tabParam : clips ? defaultStep(counts) : "granska";
+  const postedCount = rowsOf(clips ?? []).filter((r) => POSTED.includes(rowStatus(r))).length;
   const deadline = submitDeadline(clips ?? [], now);
 
   // Klockan för Skicka in räknar ner medan något väntar.
@@ -353,7 +378,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
     if (id) document.getElementById(`klipp-${id}`)?.scrollIntoView({ block: "start" });
   }, [clips, scheduleDone]);
 
-  function openTab(step: ClipStep, clipId?: number) {
+  function openTab(step: Tab, clipId?: number) {
     router.replace(`${pathname}?tab=${step}${clipId ? `#klipp-${clipId}` : ""}`, { scroll: !clipId });
     if (clipId) setTimeout(() => document.getElementById(`klipp-${clipId}`)?.scrollIntoView({ block: "start" }), 100);
   }
@@ -421,9 +446,9 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
 
   const onChanged = useCallback(() => {
     loadSchedule();
-    api.campaign.clips.list().then(setClips).catch(() => {});
+    listClips().then(setClips).catch(() => {});
     window.dispatchEvent(new Event(SUMMARY_CHANGED));
-  }, [loadSchedule]);
+  }, [listClips, loadSchedule]);
   const onRequestDone = useCallback(() => setRequest(null), []);
   const pendingFor = (clip: CampaignClip) => (schedule ?? []).filter((p) => p.clip_id === clip.id && PENDING.includes(p.status));
   const postingFor = (clip: CampaignClip, pending = pendingFor(clip)): Posting => ({
@@ -452,10 +477,11 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   const list = (step: ClipStep) => (clips ?? []).filter((c) => STEP_STATUSES[step].includes(c.status));
   const rejected = (clips ?? []).filter((c) => c.status === "nekad");
   const shownList = tab === "granska" && showRejected ? "nekad" : tab;
-  const sortBy = sort?.list === shownList ? sort.by : SORTS[shownList][0];
+  const sortBy = shownList === "postade" ? "newest" : sort?.list === shownList ? sort.by : SORTS[shownList][0];
   // Alla vägar som byter lista (flikar, Rejected, länkar, schemat) går via shownList.
   useEffect(() => setSort(null), [shownList]);
-  const visible = sortClips(shownList === "nekad" ? rejected : list(tab), sortBy, now);
+  // Posted har en egen lista, PostedList.
+  const visible = tab === "postade" ? [] : sortClips(shownList === "nekad" ? rejected : list(tab), sortBy, now);
   // Postade och inskickade klipp som saknar en av kampanjens plattformar. Hopfällda under Att posta.
   const morePlatforms = (clips ?? []).filter((c) => c.status === "inskickad" && freePlatforms(c).length > 0);
 
@@ -487,6 +513,9 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
   }, [activeShown, firstId]);
 
   const publishClip = publishId != null ? clips?.find((c) => c.id === publishId && c.status === "godkand") : undefined;
+
+  const postedDetail = details.find((d) => d.name === profile);
+  const postedInfo = postedDetail && { streamer: postedDetail.streamer, analyticsForm: postedDetail.links?.analytics_form ?? null };
 
   const minutesLeft = deadline != null ? Math.ceil((deadline - now) / 60_000) : null;
   const row = (clip: CampaignClip) => {
@@ -538,7 +567,7 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">Clips</h1>
-          <p className="mt-1.5 text-muted-foreground">Review, post and submit the clips from all projects and uploads.</p>
+          <p className="mt-1.5 text-muted-foreground">Review, post, submit and follow the clips in this campaign.</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {offline && lastUpdated != null && (
@@ -559,8 +588,8 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
       </div>
 
       <div role="tablist" aria-label="Steps" className="mt-6 flex gap-1 overflow-x-auto border-b border-line [scrollbar-width:none]">
-        {order.map((step) => {
-          const n = stepCount(counts, step);
+        {[...order, "postade" as const].map((step) => {
+          const n = step === "postade" ? postedCount : stepCount(counts, step);
           return (
             <button
               key={step}
@@ -652,10 +681,10 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
           Sort
           <NativeSelect
             value={sortBy}
-            onChange={(e) => setSort({ list: shownList, by: e.target.value as ClipSort })}
+            onChange={(e) => shownList !== "postade" && setSort({ list: shownList, by: e.target.value as ClipSort })}
             className="w-48"
           >
-            {SORTS[shownList].map((by) => (
+            {(shownList === "postade" ? [] : SORTS[shownList]).map((by) => (
               <option key={by} value={by}>
                 {SORT_LABELS[by]}
               </option>
@@ -675,9 +704,9 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
               "No rejected clips."
             ) : (
               <>
-                No clips to review. Get clips from a stream on{" "}
-                <Link href="/" className={linkClass}>
-                  Home
+                No clips to review. Get clips from a stream in{" "}
+                <Link href="/create" className={linkClass}>
+                  Create clips
                 </Link>{" "}
                 or upload your{" "}
                 <Link href="/uploads" className={linkClass}>
@@ -687,6 +716,18 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
               </>
             )
           )
+        ) : tab === "postade" ? (
+          <PostedList
+            clips={clips}
+            info={postedInfo}
+            estimates={estimates}
+            runIdFor={(clip) => runFor(clip)?.run_id}
+            now={now}
+            onUpdate={(clip) => {
+              handleUpdate(clip);
+              loadEstimates();
+            }}
+          />
         ) : tab === "posta" ? (
           empty(
             <>
@@ -700,10 +741,10 @@ export function QueueClient({ tab: tabParam }: { tab?: string }) {
         ) : (
           empty(
             <>
-              Nothing to submit. You follow submitted clips on{" "}
-              <Link href="/log" className={linkClass}>
-                Stats
-              </Link>
+              Nothing to submit. You follow submitted clips under{" "}
+              <button type="button" className={linkClass} onClick={() => openTab("postade")}>
+                Posted
+              </button>
               .
             </>
           )
