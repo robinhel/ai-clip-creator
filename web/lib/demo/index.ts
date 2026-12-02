@@ -71,10 +71,27 @@ const INSTAGRAM_EXPIRES = new Date(Date.parse(DEMO_NOW) + 52 * 24 * 60 * 60 * 10
 
 const runs = () => makeRuns(state().clips);
 
-function summary(): CampaignSummary {
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The last 8 weeks, Monday first, as on the server. */
+function viewsByWeek(clips: CampaignClip[]) {
+  const now = new Date(DEMO_NOW);
+  const monday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - ((now.getUTCDay() + 6) % 7));
+  return Array.from({ length: 8 }, (_, i) => {
+    const start = monday - (7 - i) * WEEK_MS;
+    const views = clips
+      .filter((c) => c.views && Date.parse(c.updated) >= start && Date.parse(c.updated) < start + WEEK_MS)
+      .reduce((sum, c) => sum + (c.views ?? 0), 0);
+    return { week: new Date(start).toISOString().slice(0, 10), views };
+  });
+}
+
+/** The whole app, or one campaign with ?profile=. */
+function summary(profile: string | null): CampaignSummary & { views_by_week?: { week: string; views: number }[] } {
+  const clips = state().clips.filter((c) => !profile || c.profile === profile);
   const counts: Partial<Record<CampaignStatus, number>> = {};
-  for (const c of state().clips) counts[c.status] = (counts[c.status] ?? 0) + 1;
-  const posts = state().clips.flatMap((c) => c.posts ?? []);
+  for (const c of clips) counts[c.status] = (counts[c.status] ?? 0) + 1;
+  const posts = clips.flatMap((c) => c.posts ?? []);
   const estimated = posts.reduce((s, p) => s + (p.estimate_usd ?? 0), 0);
   const paid = posts.reduce((s, p) => s + (p.paid_usd ?? 0), 0);
   return {
@@ -99,11 +116,12 @@ function summary(): CampaignSummary {
         { month: "2026-10", usd: 6.4 },
         { month: "2026-11", usd: Math.round(estimated * 100) / 100 },
       ],
-      per_clip: state()
-        .clips.filter((c) => c.posts?.length)
+      per_clip: clips
+        .filter((c) => c.posts?.length)
         .map((c) => ({ id: c.id, views: c.views, usd: c.posts?.[0]?.estimate_usd ?? 0 })),
     },
     disk: { free_gb: 312, total_gb: 500, connected: true, problem: null },
+    ...(profile ? { views_by_week: viewsByWeek(clips) } : {}),
   };
 }
 
@@ -170,7 +188,15 @@ function findProfile(name: string): CampaignProfile {
 type Handler = (match: string[], query: URLSearchParams, body: unknown) => unknown;
 
 const GET: [RegExp, Handler][] = [
-  [/^\/campaign\/summary$/, () => summary()],
+  [/^\/campaign\/summary$/, (_, query) => summary(query.get("profile"))],
+  [/^\/campaign\/deleted$/, () => ({ campaigns: [{ id: "ember_old", name: "Ember (old campaign)", earned: 18.4, paid: 12 }] })],
+  [/^\/campaign\/cleanup$/, () => ({
+    campaigns: state().profiles.map((p) => ({
+      profile: p.name, campaign: p.campaign, exists: true, archived: !!(p as { archived?: boolean }).archived, active: p.active,
+      work_bytes: 0, out_bytes: 0, vods: [],
+    })),
+    backups: [], backups_remove_bytes: 0, scheduled_old: 0, scout_hidden: 0,
+  })],
   [/^\/campaign\/profiles$/, () => state().profiles],
   [/^\/campaign\/profiles\/([^/]+)$/, ([name]) => profileDetail(findProfile(name))],
   [/^\/campaign\/profiles\/([^/]+)\/yaml$/, ([name]) => ({ yaml: `# Sample campaign (demo mode)\nname: ${name}\nchannel: ${findProfile(name).channel}\n` })],
@@ -279,6 +305,13 @@ const WRITE: [string, RegExp, Handler][] = [
   ["PUT", /^\/campaign\/profiles\/([^/]+)\/active$/, ([name], _, body) => {
     const active = !!(body as { active?: boolean })?.active;
     state().profiles = state().profiles.map((p) => (p.name === name ? { ...p, active } : p));
+    return profileDetail(findProfile(name));
+  }],
+  // Archive turns the campaign off. Restore leaves it off, as on the server.
+  ["PUT", /^\/campaign\/profiles\/([^/]+)\/archived$/, ([name], _, body) => {
+    const archived = !!(body as { archived?: boolean })?.archived;
+    findProfile(name);
+    state().profiles = state().profiles.map((p) => (p.name === name ? { ...p, archived, active: false } : p));
     return profileDetail(findProfile(name));
   }],
   ["POST", /^\/campaign\/scout\/[^?]+\/(dismiss|undismiss)$/, () => ({})],

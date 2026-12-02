@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import { CampaignSwitcher } from "@/components/CampaignSwitcher";
 import { api } from "@/lib/api";
-import { DEMO, demoFetch } from "@/lib/demo";
+import { overviewApi } from "@/lib/overviewApi";
 import { cn, SUMMARY_CHANGED, usd } from "@/lib/utils";
 import { stepCount, submitDeadline, type ClipStep } from "@/lib/steps";
 import type { CampaignProfile, CampaignSummary } from "@/lib/types";
@@ -49,16 +49,6 @@ const STEPS: { step: ClipStep | "postade"; label: string; tone: string }[] = [
   { step: "skicka-in", label: "Submit", tone: "bg-violet-500/25 text-violet-200" },
   { step: "postade", label: "Posted", tone: "" },
 ];
-
-/** Sammanfattningen för en kampanj, eller hela appen när ingen är vald. api.ts är låst till etapp 4, därför en egen hämtning. */
-function fetchSummary(profile: string | null): Promise<CampaignSummary> {
-  const path = profile ? `/campaign/summary?profile=${encodeURIComponent(profile)}` : "/campaign/summary";
-  if (DEMO) return demoFetch<CampaignSummary>(path);
-  return fetch(`/api${path}`).then((res) => {
-    if (!res.ok) throw new Error(`summary ${res.status}`);
-    return res.json() as Promise<CampaignSummary>;
-  });
-}
 
 const gb = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
@@ -95,7 +85,8 @@ function useNavSummary(pathname: string, profile: string | null) {
   // Läs om vid varje sidbyte och när ett klipp ändras, så att antal, klocka, budget och disk följer med.
   useEffect(() => {
     const load = () =>
-      fetchSummary(profile)
+      overviewApi
+        .summary(profile)
         .then((s) => {
           setSummary(s);
           setNow(Date.now());

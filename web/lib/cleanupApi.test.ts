@@ -55,7 +55,7 @@ describe("cleanupApi calls", () => {
     const list = [{ id: "old", name: "Old campaign", earned: 12.5, paid: 10 }];
     const spy = stubFetch({ campaigns: list });
     expect(await cleanupApi.deleted()).toEqual(list);
-    expect(spy.mock.calls[0][0]).toBe("/api/campaign/deleted");
+    expect((spy.mock.calls[0] as unknown[])[0]).toBe("/api/campaign/deleted");
   });
 
   it.each([

@@ -94,6 +94,14 @@ export interface CleanupScoutResult {
   dry_run: boolean;
 }
 
+/** En raderad kampanj och vad den tjänade, i USD (GET /campaign/deleted). */
+export interface DeletedCampaign {
+  id: string;
+  name: string;
+  earned: number;
+  paid: number;
+}
+
 /** Ett fel från servern. 409 har skälen och, för klipp, posterna som stoppar. */
 export class CleanupError extends Error {
   constructor(
@@ -152,7 +160,9 @@ export const cleanupApi = {
     ),
   deleteRun: (id: number) => cleanupFetch<DeleteRunResult>(`/campaign/runs/${id}`, { method: "DELETE" }),
   overview: () => cleanupFetch<CleanupOverview>("/campaign/cleanup"),
+  deleted: () => cleanupFetch<{ campaigns: DeletedCampaign[] }>("/campaign/deleted").then((r) => r.campaigns),
   vods: (profile: string, force = false) => post<CleanupVodsResult>("/campaign/cleanup/vods", { profile, force }),
+  // dry_run skickas alltid: servern förhandsvisar om det saknas.
   backups: (dry_run: boolean) => post<CleanupBackupsResult>("/campaign/cleanup/backups", { dry_run }),
   scheduled: (dry_run: boolean) => post<CleanupScheduledResult>("/campaign/cleanup/scheduled", { dry_run }),
   scout: (dry_run: boolean) => post<CleanupScoutResult>("/campaign/cleanup/scout", { dry_run }),

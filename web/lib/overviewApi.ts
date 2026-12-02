@@ -28,5 +28,7 @@ async function overviewFetch<T>(path: string): Promise<T> {
 }
 
 export const overviewApi = {
-  summary: (profile: string) => overviewFetch<CampaignOverviewSummary>(`/campaign/summary?profile=${encodeURIComponent(profile)}`),
+  /** Utan profile: hela appen. */
+  summary: (profile?: string | null) =>
+    overviewFetch<CampaignOverviewSummary>(profile ? `/campaign/summary?profile=${encodeURIComponent(profile)}` : "/campaign/summary"),
 };
