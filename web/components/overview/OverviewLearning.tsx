@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { PLATFORM_LABEL } from "@/components/CampaignStatusBadge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { latestChanges, showValue, topClips, weekYes } from "@/lib/overviewData";
+import { topClips, valueText, weekYes } from "@/components/learning/numbers";
+import { POSTED_HREF } from "@/components/learning/shared";
+import { latestChanges } from "@/lib/overviewData";
 import { cn } from "@/lib/utils";
 import type { CampaignLearning, ProfileChanges } from "@/lib/types";
 
@@ -28,7 +30,7 @@ export function TopClips({ learning }: { learning: CampaignLearning | null }) {
   const top = learning ? topClips(learning.views) : [];
   return (
     <Card aria-label="Top clips">
-      <CardHead title="Top clips" hint="Your 3 posted clips with the most views." href="/queue?tab=postade" linkText="Open posted clips" />
+      <CardHead title="Top clips" hint="Your 3 posted clips with the most views." href={POSTED_HREF} linkText="Open posted clips" />
       <CardContent>
         {top.length === 0 ? (
           <p className="text-sm text-muted-foreground">{learning ? "No views yet." : "Could not load the views."}</p>
@@ -41,9 +43,9 @@ export function TopClips({ learning }: { learning: CampaignLearning | null }) {
                 </span>
                 <div className="min-w-0">
                   <p className="line-clamp-2 text-[13px] font-semibold leading-snug">{clip.title}</p>
-                  <p className="mt-1.5 text-xl font-bold tabular-nums">{count.format(clip.views ?? 0)}</p>
+                  <p className="mt-1.5 text-xl font-bold tabular-nums">{count.format(clip.views)}</p>
                   <p className="text-xs text-muted-foreground">
-                    views · {PLATFORM_LABEL[clip.platform] ?? clip.platform} ·{" "}
+                    views · {clip.platforms.map((p) => PLATFORM_LABEL[p] ?? p).join(", ")} ·{" "}
                     <a href={clip.url} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">
                       Open post
                     </a>
@@ -63,8 +65,8 @@ export function AppLearned({ changes, learning }: { changes: ProfileChanges | nu
   const latest = changes ? latestChanges(changes.changes) : [];
   const yes = learning ? weekYes(learning.yes_rate_weeks) : null;
   return (
-    <Card aria-label="What the app learned">
-      <CardHead title="What the app learned" hint="The latest changes the app made to this campaign." href="/learning" linkText="Open Learning" />
+    <Card aria-label="What the app changed">
+      <CardHead title="What the app changed" hint="The latest changes the app made to this campaign." href="/learning" linkText="Open Learning" />
       <CardContent className="space-y-3">
         {!changes && <p className="text-sm text-muted-foreground">Could not load the changes.</p>}
         {changes && latest.length === 0 && (
@@ -78,8 +80,8 @@ export function AppLearned({ changes, learning }: { changes: ProfileChanges | nu
               <li key={c.id} data-change={c.id} className={cn("py-2.5", c.status === "undone" && "opacity-55")}>
                 <p>
                   <span className="font-semibold">{c.key}</span>{" "}
-                  <span className="text-muted-foreground line-through">{showValue(c.old_value)}</span> →{" "}
-                  <span className="text-good">{showValue(c.new_value)}</span>
+                  <span className="text-muted-foreground line-through">{valueText(c.old_value)}</span> →{" "}
+                  <span className="text-good">{valueText(c.new_value)}</span>
                   {c.status === "undone" && <span className="ml-2 text-xs text-muted-foreground">Undone</span>}
                 </p>
                 <p className="text-xs text-muted-foreground">

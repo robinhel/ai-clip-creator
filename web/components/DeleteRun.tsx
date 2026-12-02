@@ -9,7 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { CleanupError, cleanupApi, type BlockedPost, type DeleteRunResult } from "@/lib/cleanupApi";
 
 /** Posterna som stoppar, med länk. */
-function Posts({ posts }: { posts: BlockedPost[] }) {
+export function Posts({ posts }: { posts: BlockedPost[] }) {
   if (posts.length === 0) return null;
   return (
     <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">

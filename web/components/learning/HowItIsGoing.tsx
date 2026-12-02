@@ -12,7 +12,7 @@ export function HowItIsGoing({ learning }: { learning: CampaignLearning }) {
   const n = goingNumbers(learning);
   const weeks = learning.yes_rate_weeks;
   const tiles: [string, string, string?][] = [
-    [pctText(n.yesPct), "Yes this week", n.yesDiff == null ? undefined : `${n.yesDiff >= 0 ? "+" : ""}${Math.round(n.yesDiff)} pts`],
+    [pctText(n.yesPct), "Yes this week", n.yesDiff == null ? undefined : `${n.yesDiff >= 0 ? "+" : ""}${n.yesDiff} pts`],
     [num.format(n.posted), "Clips posted"],
     [num.format(n.views), "Views, all posts"],
     [`${n.reached} of ${n.withViews}`, `Reached ${num.format(GOAL_VIEWS)} views`],
@@ -88,7 +88,7 @@ function ViewsChart({ weeks }: { weeks: { week: string; views: number }[] }) {
           Open posted clips
         </Link>
       </div>
-      <p className="mb-2 text-xs text-muted-foreground">All posts in this campaign, by the week they were posted.</p>
+      <p className="mb-2 text-xs text-muted-foreground">Posts from the last 8 weeks, by the week they were posted.</p>
       {weeks.some((w) => w.views > 0) ? <BarChart bars={bars} label="Views per week" color="fill-brand" /> : <Empty>No views yet.</Empty>}
     </div>
   );

@@ -6,14 +6,8 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { ProfileChange, ProfileChanges } from "@/lib/types";
+import { valueText } from "./numbers";
 import { Alert, CARD, message, whenText } from "./shared";
-
-/** Ett värde i profilen som text. Listor (hashtags) med kommatecken, inget värde som ett streck. */
-function valueText(value: unknown): string {
-  if (Array.isArray(value)) return value.length ? value.join(", ") : "–";
-  if (value == null || value === "") return "–";
-  return typeof value === "object" ? JSON.stringify(value) : String(value);
-}
 
 /** När ändringen gjordes, och om den är ångrad eller ändrad av dig. */
 function changeState(c: ProfileChange): string {

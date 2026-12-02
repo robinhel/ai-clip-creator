@@ -56,17 +56,32 @@ export function viewsPerWeek(posts: Post[], weeks: string[]): { week: string; vi
   return weeks.map((week) => ({ week, views: sums.get(week)! }));
 }
 
+/** Andelen ja den här veckan och skillnaden mot förra veckan, i hela procent. Skillnaden tas mellan de rundade
+ * talen, så att den stämmer med det som visas. null utan svar den här veckan. */
+export function weekYes(weeks: CampaignLearning["yes_rate_weeks"]): { pct: number; diff: number | null } | null {
+  const now = weeks.at(-1)?.yes_pct ?? null;
+  if (now === null) return null;
+  const before = weeks.at(-2)?.yes_pct ?? null;
+  const pct = Math.round(now); // servern svarar med decimaler
+  return { pct, diff: before === null ? null : pct - Math.round(before) };
+}
+
+/** Ett värde i profilen som text. Listor (hashtags) med kommatecken, inget värde som ett streck. */
+export function valueText(value: unknown): string {
+  if (Array.isArray(value)) return value.length ? value.join(", ") : "–";
+  if (value == null || value === "") return "–";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+
 /** Siffrorna överst i How it is going: ja den här veckan och ändringen mot förra, postade klipp, alla visningar,
  * och hur många klipp med visningar som nått 2 000. */
 export function goingNumbers(learning: Pick<CampaignLearning, "yes_rate_weeks" | "views">) {
-  const weeks = learning.yes_rate_weeks;
-  const yesPct = weeks.at(-1)?.yes_pct ?? null;
-  const before = weeks.at(-2)?.yes_pct ?? null;
+  const yes = weekYes(learning.yes_rate_weeks);
   const clips = byClip(learning.views);
   const withViews = clips.filter((c) => learning.views.some((p) => p.clip_id === c.clip_id && p.views != null));
   return {
-    yesPct,
-    yesDiff: yesPct != null && before != null ? yesPct - before : null,
+    yesPct: yes?.pct ?? null,
+    yesDiff: yes?.diff ?? null,
     posted: clips.length,
     views: clips.reduce((sum, c) => sum + c.views, 0),
     reached: withViews.filter((c) => c.views >= GOAL_VIEWS).length,

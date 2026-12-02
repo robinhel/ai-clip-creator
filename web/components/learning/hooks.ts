@@ -95,7 +95,10 @@ export function useChanges(id: string, tasteUpdated: string | null) {
     const timer = setInterval(() => {
       api.campaign.profile
         .changes(id)
-        .then(setChanges)
+        .then((data) => {
+          setChanges(data);
+          setError(null);
+        })
         .catch(() => undefined); // nästa varv försöker igen
     }, CHANGES_POLL_MS);
     return () => clearInterval(timer);

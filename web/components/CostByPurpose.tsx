@@ -86,10 +86,9 @@ function CostDetails({ budget }: { budget: Budget }) {
           <tbody className="tabular-nums">
             {rows.map((row, i) => (
               <tr key={row.purpose} data-purpose={row.purpose} className="border-b border-line">
-                <td className="py-2">
+                <td className="py-2" title={row.purpose}>
                   <span aria-hidden className="mr-2 inline-block size-2.5 rounded-sm" style={{ background: COLORS[i % COLORS.length] }} />
                   {row.label}
-                  {row.label !== row.purpose && <span className="ml-1.5 text-xs text-muted-foreground">{row.purpose}</span>}
                 </td>
                 <td className="py-2 text-right">{count.format(row.calls)}</td>
                 <td className="py-2 text-right">{usd.format(row.usd)}</td>

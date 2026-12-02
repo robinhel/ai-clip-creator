@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { ErrorLine } from "@/components/CampaignArchive";
+import { Posts } from "@/components/DeleteRun";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { CleanupError, cleanupApi } from "@/lib/cleanupApi";
@@ -18,6 +19,8 @@ function DeleteClipDialog({ clipId, onClose, onDone }: { clipId: number; onClose
       await cleanupApi.deleteClip(clipId);
       onDone();
     } catch (err) {
+      // 404: klippet är redan borta. Stäng rutan och ta bort kortet som vid lyckad radering.
+      if (err instanceof CleanupError && err.status === 404) return onDone();
       setError(err instanceof Error ? err : new Error("Could not delete the clip"));
       setBusy(false);
     }
@@ -44,22 +47,7 @@ function DeleteClipDialog({ clipId, onClose, onDone }: { clipId: number; onClose
         {blocked && blocked.posts.length > 0 && (
           <div className="space-y-1">
             <p className="text-sm font-medium">The clip has these posts</p>
-            <ul className="list-disc space-y-1 pl-5 text-sm text-muted-foreground">
-              {blocked.posts.map((p) => (
-                <li key={p.id}>
-                  {p.platform} {p.account}, {p.status}
-                  {p.views != null && `, ${p.views} views`}
-                  {p.url && (
-                    <>
-                      {" "}
-                      <a href={p.url} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">
-                        Open
-                      </a>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ul>
+            <Posts posts={blocked.posts} />
           </div>
         )}
         <div className="flex flex-wrap justify-end gap-2">
