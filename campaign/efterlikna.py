@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -35,7 +36,7 @@ from .smak import load_taste
 from .viral import clock
 from .workflow import finish_vod, spoken_title
 
-log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 BEFORE_S = 0.5  # egen start så här mycket före förebildens: hooken är det viktigaste
 AFTER_S = 1.5  # eget slut så här mycket efter förebildens
@@ -202,7 +203,7 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
     line = next((x for a, b in moment.get("keep") or [(start, end)] if (x := spoken_title(transcript, a, b))), "")
     if not line or _same(line, moment["title"]):
         line = f"Moment {clock(start)}"
-    log.warning("efterlikna: replik ur transkriptet som rubrik för %s: %s", moment["time"], reason)
+    logger.warning("efterlikna: replik ur transkriptet som rubrik för %s: %s", moment["time"], reason)
     print(f"  {moment['time']}: repliken ur transkriptet blir rubrik, {reason}.")
     return "", line
 
@@ -231,7 +232,9 @@ def _default_finish(vod_id: str, profile: Profile, settings: Settings, log_: Cli
 
 
 def _model(m: dict) -> str:
-    return f"Förebild: {m['url']} ({m['views']} visningar)"
+    from . import metrics  # metrics -> schedule -> aterskapa: cirkelimport på modulnivå
+
+    return metrics.model_note(m["url"], m["views"])
 
 
 def _grade(log: ClipLog, clip_id: int, brain, settings: Settings) -> None:
@@ -262,9 +265,10 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
     transcript = vod_dir / "transcript.json"
     if not transcript.exists():
         raise SystemExit(f"{transcript} saknas. Transkribera VOD:en först.")
-    taken = (lambda s, e: log.overlaps(vod_id, s, e)) if log is not None else None
+    # dubblettspärren gäller alltid, också i en provkörning
+    log = log if log is not None else ClipLog(settings.data_dir / "klipp.db")
     moments = choose(found, max_n, profile.min_seconds, profile.max_seconds, _vod_seconds(vod_dir, transcript),
-                     taken)
+                     lambda s, e: log.overlaps(vod_id, s, e))
     todo = []
     for n, m in enumerate(moments, 1):
         start, end = m["own"]
@@ -278,9 +282,15 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
         if dry_run:
             print(f"Provkörning: {len(todo)} klipp skulle göras. Inget klipptes och Claude anropades inte.")
         return 0
-    if log is None:
-        log = ClipLog(settings.data_dir / "klipp.db")
+    _make(vod_id, profile, settings, log, brain, game, todo, transcript, cut, finish)
+    return 0
 
+
+def _make(vod_id: str, profile: Profile, settings: Settings, log: ClipLog, brain, game: str | None,
+          todo: list[tuple[dict, float, float]], transcript: Path, cut: Cut | None,
+          finish: Finish | None) -> list[dict]:
+    """Klipp momenten i todo, kör finish och skriv förebilden i anteckningen. Svarar med finish resultat för
+    klippen som gjordes, med momentet under "moment"."""
     picks = []
     for m, start, end in todo:
         head, title = headline(brain, profile, settings, transcript, m, start, end)
@@ -298,6 +308,7 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
     (cut or _default_cut(vod_id, profile, settings))(picks, clip_dir)
     _save_keep(clip_dir, [m["keep"] for m, _, _ in todo])
     results = (finish or _default_finish(vod_id, profile, settings, log, brain, game))(subdir)
+    made = []
     for result in results:
         if "skipped" in result:
             print(f"HOPPAR ÖVER {result['file']}: {result['skipped']}")
@@ -310,5 +321,88 @@ def run(vod_id: str, profile: Profile, settings: Settings, *, log: ClipLog | Non
             print(f"    problem: {problem}")
         for warning in result.get("warnings", []):
             print(f"    obs: {warning}")
+        made.append({**result, "moment": todo[index - 1][0]})
     print(f"Råklippen ligger i {clip_dir}. Klara klipp väntar i Att granska.")
-    return 0
+    return made
+
+
+VOD_ID = re.compile(r"[A-Za-z0-9_-]{1,80}")  # mappens namn i work/, som POST /efterlikna
+
+
+def local_vod(settings: Settings, vod_id: object) -> bool:
+    """VOD:en och dess transkript finns i work/<vod>/."""
+    if not isinstance(vod_id, str) or not VOD_ID.fullmatch(vod_id):
+        return False
+    folder = settings.work_dir / vod_id
+    return (folder / f"{vod_id}.mp4").is_file() and (folder / "transcript.json").is_file()
+
+
+def models(log: ClipLog) -> set[str]:
+    """Förebildernas länkar för alla klipp i loggen, i vilken status som helst. Loggen läses en gång."""
+    from . import metrics
+
+    return {url for clip in log.list() if (url := metrics.model_url(clip["note"]))}
+
+
+def recreated(log: ClipLog, url: str) -> bool:
+    """Ett klipp med förebilden url finns redan i loggen, i vilken status som helst."""
+    return url in models(log)
+
+
+recreate_lock = threading.Lock()  # daily och knappen Recreate gör aldrig samma förebild samtidigt
+
+
+def run_one(settings: Settings, log: ClipLog, profile: Profile, clip: dict, *, brain=None,
+            game: str | None = None, cut: Cut | None = None, finish: Finish | None = None) -> int | None:
+    """Återskapa ett toppklipp ur listan (viral/<profil>.json) ur vår egen VOD, på platsen i clip["location"].
+    Klippet följer förebildens bitar (own_span) och får 1 variant (versions.variant) när det inte har problem;
+    ett fel i varianten stoppar inte klippet. Svarar med klippets id, eller None när ett klipp från samma
+    förebild redan finns, VOD:en inte är lokal, samma del av VOD:en redan är klippt eller finish hoppade över.
+    Ett anrop i taget (recreate_lock): det andra ser sedan att förebilden redan är gjord."""
+    with recreate_lock:
+        return _run_one(settings, log, profile, clip, brain=brain, game=game, cut=cut, finish=finish)
+
+
+def _run_one(settings: Settings, log: ClipLog, profile: Profile, clip: dict, *, brain, game: str | None,
+             cut: Cut | None, finish: Finish | None) -> int | None:
+    url, place = str(clip.get("url") or ""), clip.get("location") or {}
+    vod_id = str(place.get("vod_id") or "")
+    if not _can_recreate(settings, log, url, vod_id):
+        return None
+    start, end = float(place["start_s"]), float(place["end_s"])
+    transcript = settings.work_dir / vod_id / "transcript.json"
+    vod_s = _vod_seconds(settings.work_dir / vod_id, transcript)
+    keep = own_span([(start, end)], profile.min_seconds, profile.max_seconds, vod_s)
+    own_start, own_end = keep[0][0], keep[-1][1]
+    if log.overlaps(vod_id, own_start, own_end):
+        return None
+    moment = {"time": clock(start), "start": start, "end": end, "pieces": [(start, end)], "keep": keep,
+              "views": int(clip.get("views") or 0), "url": url, "title": str(clip.get("title") or "")}
+    made = _make(vod_id, profile, settings, log, brain, game, [(moment, own_start, own_end)], transcript, cut, finish)
+    if not made:
+        return None
+    if not made[0]["problems"]:
+        _variant(settings, log, made[0]["id"])
+    return made[0]["id"]
+
+
+def _can_recreate(settings: Settings, log: ClipLog, url: str, vod_id: str) -> bool:
+    """Förebilden har en länk, VOD:en är lokal och inget klipp har förebilden än."""
+    return bool(url) and local_vod(settings, vod_id) and not recreated(log, url)
+
+
+def _variant(settings: Settings, log: ClipLog, clip_id: int) -> None:
+    """1 variant av klippet (versions.variant) under editor.lock, med originalets not så att den räknas som
+    återskapad. Ett fel loggas: klippet finns ändå."""
+    from . import editor, versions  # cirkelimporten schedule -> editor -> drafts -> versions
+
+    try:
+        with editor.lock:
+            editor.editing = clip_id
+            try:
+                new_id = versions.variant(settings, log, clip_id)
+            finally:
+                editor.editing = None
+        log.update(new_id, note=log.get(clip_id)["note"])
+    except (Exception, SystemExit) as error:  # noqa: BLE001  SystemExit: log.get eller update utan klippet
+        logger.warning("Ingen variant av klipp %s: %s", clip_id, error)

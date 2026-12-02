@@ -49,7 +49,7 @@ import type {
   YouTubeUpload,
 } from "./types";
 // Kampanjen som nav (kontrakt-chatt.md).
-import type { CampaignChat, ChatSummary, MaterialItem } from "./types";
+import type { CampaignChat, ChatSummary, MaterialItem, OtherWinner } from "./types";
 // Ställ in och konton (flode-kampanjer).
 import type { CampaignSettingsBody, ConnectedAccounts } from "./types";
 // Ta bort VOD-filen på ett projekt (projekt-ta-bort).
@@ -159,6 +159,11 @@ export const api = {
           body: JSON.stringify({ url, views: views ?? null }),
         }),
       learning: (id: string) => apiFetch<CampaignLearning>(`/campaign/profiles/${id}/learning`),
+      /** 202: toppklippet återskapas i bakgrunden. */
+      recreate: (id: string, url: string) =>
+        apiFetch<{ started: boolean }>(`/campaign/profiles/${id}/viral/recreate`, { method: "POST", body: JSON.stringify({ url }) }),
+      /** Andra kampanjers toppklipp, utan kampanjens egna. */
+      winners: (id: string) => apiFetch<OtherWinner[]>(`/campaign/profiles/${id}/winners`),
       // Inställningar som appen själv ändrade, och Ångra för en av dem.
       changes: (id: string) => apiFetch<ProfileChanges>(`/campaign/profiles/${id}/changes`),
       undoChange: (id: string, changeId: number) =>
@@ -250,6 +255,9 @@ export const api = {
       /** Claude föreslår en ny hook för versionen (kostar lite budget). Fel 400/502 med svensk text. */
       suggestVersionHook: (id: number) =>
         apiFetch<{ hook: string }>(`/campaign/clips/${id}/versions/hook`, { method: "POST" }),
+      /** 202: 1-3 varianter görs i bakgrunden och hamnar i To review. */
+      variants: (id: number, n: number) =>
+        apiFetch<{ started: boolean; n: number }>(`/campaign/clips/${id}/variants`, { method: "POST", body: JSON.stringify({ n }) }),
       edit: (id: number) => apiFetch<ClipEditInfo>(`/campaign/clips/${id}/edit`),
       /** headline utelämnad: oförändrad. "": ingen egen text, titeln står i bilden. */
       saveEdit: (id: number, body: { in_s?: number; out_s?: number; title?: string; headline?: string; words?: CaptionWord[] }) =>
@@ -343,8 +351,11 @@ export const api = {
     chats: {
       list: (id: string) => apiFetch<ChatSummary[]>(`/campaign/profiles/${id}/chats`),
       /** 201 med hela chatten. 402 när budgeten är slut, 409 medan en körning eller sökning pågår. */
-      create: (id: string, message: string) =>
-        apiFetch<CampaignChat>(`/campaign/profiles/${id}/chats`, { method: "POST", body: JSON.stringify({ message }) }),
+      create: (id: string, message: string, modelUrl?: string) =>
+        apiFetch<CampaignChat>(`/campaign/profiles/${id}/chats`, {
+          method: "POST",
+          body: JSON.stringify(modelUrl ? { message, model_url: modelUrl } : { message }),
+        }),
       get: (chatId: number) => apiFetch<CampaignChat>(`/campaign/chats/${chatId}`),
       send: (chatId: number, body: { message: string } | { confirm: true }) =>
         apiFetch<CampaignChat>(`/campaign/chats/${chatId}/messages`, { method: "POST", body: JSON.stringify(body) }),
