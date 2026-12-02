@@ -394,9 +394,10 @@ def variant(settings: Settings, log: ClipLog, clip_id: int) -> int:
     fits = partial(hook_fits, profile, settings.root, frame=ready["data"]["reframe"]["mode"])
     about = f"Clip title: {root['title']}\nWhy the clip was picked: {root['reason'] or '-'}\n"
     cut = suggest_cut(settings, profile, ready["data"]["words"], original, [s for s in siblings if s],
-                      ready["duration_s"], about=about, hooks=hooks_used(log, root), fits=fits)
+                      ready["duration_s"], about=about, hooks=hooks_used(log, root), fits=fits,
+                      keep=ready["data"].get("keep"))
     start, end = cut["start"], cut["end"]
-    keep = _keep(start, end, cut["cuts"])
+    keep = pieces(start, end, cut["cuts"], ready["data"].get("keep"))
     return _render(settings, log, ready, start, end, trim=True, new_start=True, hook=cut["hook"],
                    title=cut["title"], keep=keep)
 
@@ -419,6 +420,16 @@ def _keep(start: float, end: float, cuts: list[list[float]]) -> list[list[float]
         keep.append([at, a])
         at = b
     return [*keep, [at, end]]
+
+
+def pieces(start: float, end: float, cuts: list[list[float]],
+           keep: list[list[float]] | None = None) -> list[list[float]] | None:
+    """Bitarna som blir kvar: start-end utan cuts, och när originalet har flera bitar (keep) bara inom dem.
+    None utan cuts och keep."""
+    own = _keep(start, end, cuts)
+    if not keep:
+        return own
+    return [[max(a, c), min(b, d)] for a, b in own or [[start, end]] for c, d in keep if min(b, d) > max(a, c)]
 
 
 def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: float, *, trim: bool, new_start: bool,

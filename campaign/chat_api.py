@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import chat, editor
+from . import aterskapa, chat, editor
 from .api import _log, _profile, _start_lock, get_settings, router
 from .budget import BudgetExceeded
 from .config import Settings
@@ -124,7 +124,8 @@ def new_chat(profile_id: str, body: NewChat, request: Request, settings: Setting
     if body.model_url:
         if not chat.LINK.fullmatch(body.model_url.strip()):
             raise HTTPException(400, "The model clip must be an http or https link.")
-        message = f"{message.strip() or 'Find moments like this'} {body.model_url.strip()}"
+        # först: chat.send tar den första länken som förebild
+        message = f"{body.model_url.strip()} {message.strip() or 'Find moments like this'}"
     chat_id = _send(request, settings, profile_id, message=_text(message))
     return _whole(chat_id, settings)
 
@@ -217,6 +218,9 @@ def chat_clips(chat_id: int, body: HitIds, request: Request, background_tasks: B
 # ---------- andras vinnare ----------
 
 
+WINNERS = 10  # lika många som OtherWinners visar
+
+
 def _own_refs(profile, settings: Settings) -> set[str]:
     """Scoutens refs för kampanjen själv: de vars Content Rewards-adress är kampanjens."""
     url = profile.content_rewards_url
@@ -227,7 +231,16 @@ def _own_refs(profile, settings: Settings) -> set[str]:
             rows = db.execute("SELECT ref, data FROM scout_campaigns").fetchall()
     except sqlite3.OperationalError:  # scouten har inte körts: ingen tabell
         return set()
-    return {ref for ref, data in rows if json.loads(data or "{}").get("cr_url") == url}
+    return {ref for ref, data in rows if aterskapa._same_page(_cr_url(data), url)}
+
+
+def _cr_url(data: str | None) -> str | None:
+    """Scoutradens Content Rewards-adress. Trasig JSON eller en rad som inte är ett objekt ger None."""
+    try:
+        found = json.loads(data or "{}")
+    except ValueError:
+        return None
+    return found.get("cr_url") if isinstance(found, dict) else None
 
 
 @router.get("/profiles/{profile_id}/winners", summary="Other campaigns' top clips, most views first")
@@ -244,4 +257,4 @@ def winners(profile_id: str, settings: Settings = Depends(get_settings)) -> list
         clips = []
     found = [{key: c.get(key) for key in ("url", "video_url", "title", "views", "campaign")}
              for c in clips if c.get("url") and c.get("campaign") not in own]
-    return sorted(found, key=lambda c: -(c["views"] or 0))
+    return sorted(found, key=lambda c: -(c["views"] or 0))[:WINNERS]

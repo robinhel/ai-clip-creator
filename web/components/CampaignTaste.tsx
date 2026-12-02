@@ -589,6 +589,12 @@ function Progress({ id, learning, error }: { id: string; learning: CampaignLearn
     <>
       <Examples examples={learning.examples} />
       <YesRate weeks={learning.yes_rate_weeks} />
+      {learning.recreated ? (
+        <p className="text-sm text-muted-foreground">
+          Recreated clips (not counted above): {learning.recreated.made} made, {learning.recreated.yes} yes,{" "}
+          {learning.recreated.rejected} rejected
+        </p>
+      ) : null}
       <RejectReasons reasons={learning.reject_reasons} />
       <Views id={id} views={learning.views} />
     </>

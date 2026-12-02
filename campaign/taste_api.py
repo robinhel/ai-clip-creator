@@ -19,12 +19,12 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
 
-from .api import get_settings
+from .api import _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .config import Settings
@@ -38,6 +38,9 @@ IDLE = {"running": False, "error": None}
 # kampanjens namn -> det senaste efterlikna-jobbet: vod_id, format, title (formatets), state (running | done | error),
 # made, uncut och error
 EFTERLIKNA: dict[str, dict] = {}
+
+
+NOTHING_MADE = "Nothing made: already recreated or overlaps another clip."
 
 
 class ViralLink(BaseModel):
@@ -70,8 +73,8 @@ def _data(profile: Profile, settings: Settings) -> dict:
 
     clips = viral.load(profile)
     if clips:
-        log = ClipLog(settings.data_dir / "klipp.db")
-        clips = [{**c, "recreated": True} if efterlikna.recreated(log, c.get("url") or "") else c for c in clips]
+        done = efterlikna.models(ClipLog(settings.data_dir / "klipp.db"))
+        clips = [{**c, "recreated": True} if c.get("url") in done else c for c in clips]
     return {"taste": taste.load_taste(profile), "clips": clips}
 
 
@@ -101,7 +104,7 @@ def _run(name: str, work: Callable[[], object]) -> None:
         work()
     except BudgetExceeded as exc:
         error = f"{exc} Nothing was saved."
-    except Exception as exc:  # felet visas i appen; jobbet får inte stå kvar som running
+    except (Exception, SystemExit) as exc:  # felet visas i appen; jobbet får inte stå kvar som running
         log.warning("Taste job for %s failed (%s)", name, type(exc).__name__)
         error = str(exc) or type(exc).__name__
     JOBS[name] = {"running": False, "error": error}
@@ -171,7 +174,7 @@ def add_viral_link(profile_id: str, body: ViralLink, tasks: BackgroundTasks,
 @router.post("/profiles/{profile_id}/viral/recreate", status_code=202,
              summary="Make our own clip of a top clip from our own VOD, plus one variant",
              dependencies=[Depends(verify_api_key)])
-def recreate_viral(profile_id: str, body: Recreate, tasks: BackgroundTasks,
+def recreate_viral(profile_id: str, body: Recreate, request: Request, tasks: BackgroundTasks,
                    settings: Settings = Depends(get_settings)) -> dict:
     from . import efterlikna, viral
     from .cliplog import ClipLog
@@ -184,10 +187,26 @@ def recreate_viral(profile_id: str, body: Recreate, tasks: BackgroundTasks,
     if not efterlikna.local_vod(settings, (clip.get("location") or {}).get("vod_id")):
         raise HTTPException(409, "The clip has no place in a downloaded and transcribed VOD. Download and "
                                  "transcribe the VOD first.")
+    _no_project(request)
     log = ClipLog(settings.data_dir / "klipp.db")
     brain = Brain(settings, budget_from_settings(settings))  # utan nyckel blir en replik ur transkriptet titeln
-    _start(profile, settings, tasks, lambda: efterlikna.run_one(settings, log, profile, clip, brain=brain))
+    _start(profile, settings, tasks, partial(_recreate, settings, log, profile, clip, brain))
     return {"started": True}
+
+
+def _no_project(request: Request) -> None:
+    """409 när ett projekt körs, som versions_api: ett tungt jobb i taget."""
+    with _start_lock:
+        if getattr(request.app.state, "active_run_id", None) is not None:
+            raise HTTPException(409, "A project is running. Wait until it is done.")
+
+
+def _recreate(settings: Settings, log, profile: Profile, clip: dict, brain: Brain) -> None:
+    """run_one som jobb. Inget klipp blir jobbets fel, så att appen säger varför."""
+    from . import efterlikna
+
+    if efterlikna.run_one(settings, log, profile, clip, brain=brain) is None:
+        raise ValueError(NOTHING_MADE)
 
 
 @router.post("/profiles/{profile_id}/taste/analyse", status_code=202,

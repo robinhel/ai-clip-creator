@@ -199,5 +199,5 @@ def test_the_length_counts_only_the_originals_pieces(settings) -> None:  # F13
     set_profile(settings, clip={"min_seconds": 5, "max_seconds": 60})
     answer = {"start": 0.0, "end": 8.0, "cuts": []}
     keep = [[0.0, 2.0], [6.0, 8.0]]  # originalet hoppar över 2-6: bara 4 s blir kvar
-    assert variant._checked(answer, _profile(settings), [(1.0, 9.0)], 10.0) is not None
-    assert variant._checked(answer, _profile(settings), [(1.0, 9.0)], 10.0, keep) is None
+    assert variant._checked(answer, _profile(settings), [(3.0, 9.5)], 10.0) is not None
+    assert variant._checked(answer, _profile(settings), [(3.0, 9.5)], 10.0, keep) is None

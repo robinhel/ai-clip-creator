@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
@@ -231,7 +232,9 @@ def _default_finish(vod_id: str, profile: Profile, settings: Settings, log_: Cli
 
 
 def _model(m: dict) -> str:
-    return f"Förebild: {m['url']} ({m['views']} visningar)"
+    from . import metrics  # metrics -> schedule -> aterskapa: cirkelimport på modulnivå
+
+    return metrics.model_note(m["url"], m["views"])
 
 
 def _grade(log: ClipLog, clip_id: int, brain, settings: Settings) -> None:
@@ -334,9 +337,19 @@ def local_vod(settings: Settings, vod_id: object) -> bool:
     return (folder / f"{vod_id}.mp4").is_file() and (folder / "transcript.json").is_file()
 
 
+def models(log: ClipLog) -> set[str]:
+    """Förebildernas länkar för alla klipp i loggen, i vilken status som helst. Loggen läses en gång."""
+    from . import metrics
+
+    return {url for clip in log.list() if (url := metrics.model_url(clip["note"]))}
+
+
 def recreated(log: ClipLog, url: str) -> bool:
     """Ett klipp med förebilden url finns redan i loggen, i vilken status som helst."""
-    return any((clip["note"] or "").startswith(f"Förebild: {url} (") for clip in log.list())
+    return url in models(log)
+
+
+recreate_lock = threading.Lock()  # daily och knappen Recreate gör aldrig samma förebild samtidigt
 
 
 def run_one(settings: Settings, log: ClipLog, profile: Profile, clip: dict, *, brain=None,
@@ -344,7 +357,14 @@ def run_one(settings: Settings, log: ClipLog, profile: Profile, clip: dict, *, b
     """Återskapa ett toppklipp ur listan (viral/<profil>.json) ur vår egen VOD, på platsen i clip["location"].
     Klippet följer förebildens bitar (own_span) och får 1 variant (versions.variant) när det inte har problem;
     ett fel i varianten stoppar inte klippet. Svarar med klippets id, eller None när ett klipp från samma
-    förebild redan finns, VOD:en inte är lokal, samma del av VOD:en redan är klippt eller finish hoppade över."""
+    förebild redan finns, VOD:en inte är lokal, samma del av VOD:en redan är klippt eller finish hoppade över.
+    Ett anrop i taget (recreate_lock): det andra ser sedan att förebilden redan är gjord."""
+    with recreate_lock:
+        return _run_one(settings, log, profile, clip, brain=brain, game=game, cut=cut, finish=finish)
+
+
+def _run_one(settings: Settings, log: ClipLog, profile: Profile, clip: dict, *, brain, game: str | None,
+             cut: Cut | None, finish: Finish | None) -> int | None:
     url, place = str(clip.get("url") or ""), clip.get("location") or {}
     vod_id = str(place.get("vod_id") or "")
     if not _can_recreate(settings, log, url, vod_id):
@@ -372,10 +392,17 @@ def _can_recreate(settings: Settings, log: ClipLog, url: str, vod_id: str) -> bo
 
 
 def _variant(settings: Settings, log: ClipLog, clip_id: int) -> None:
-    """1 variant av klippet (versions.variant). Ett fel loggas: klippet finns ändå."""
-    from . import versions  # cirkelimporten schedule -> editor -> drafts -> versions
+    """1 variant av klippet (versions.variant) under editor.lock, med originalets not så att den räknas som
+    återskapad. Ett fel loggas: klippet finns ändå."""
+    from . import editor, versions  # cirkelimporten schedule -> editor -> drafts -> versions
 
     try:
-        versions.variant(settings, log, clip_id)
-    except Exception as error:  # noqa: BLE001
+        with editor.lock:
+            editor.editing = clip_id
+            try:
+                new_id = versions.variant(settings, log, clip_id)
+            finally:
+                editor.editing = None
+        log.update(new_id, note=log.get(clip_id)["note"])
+    except (Exception, SystemExit) as error:  # noqa: BLE001  SystemExit: log.get eller update utan klippet
         logger.warning("Ingen variant av klipp %s: %s", clip_id, error)

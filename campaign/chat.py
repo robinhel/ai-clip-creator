@@ -334,12 +334,21 @@ def _general(data_dir: Path) -> list[dict]:
         return []
 
 
+def _cached_model(path: Path) -> dict | None:
+    """Den sparade förebilden. En saknad eller trasig fil ger None, så att förebilden görs om."""
+    try:
+        cached = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return cached if isinstance(cached, dict) and cached.get("transcript") else None
+
+
 def model(b: Brain, url: str, settings: Settings) -> tuple[dict, float]:
     """Förebildens titel, transkript och varför, och vad det kostade. Sparas i klippdata/viral/models, så att
     samma förebild bara hämtas, transkriberas och förklaras en gång."""
     path = settings.data_dir / "viral" / "models" / f"{hashlib.sha1(url.encode()).hexdigest()[:16]}.json"
-    if path.exists():
-        return json.loads(path.read_text(encoding="utf-8")), 0.0
+    if cached := _cached_model(path):
+        return cached, 0.0
     known = next((c for c in _general(settings.data_dir) if url in (c.get("url"), c.get("id"))), {})
     with tempfile.TemporaryDirectory(prefix="forebild-") as tmp:  # videon raderas med mappen
         video, title = _model_video(url, known, Path(tmp))

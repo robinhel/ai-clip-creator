@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
+import sys
 from collections.abc import Iterator
 from datetime import UTC, datetime
 
@@ -101,9 +102,8 @@ def _top(clips: list[dict], views: dict[str, int], clip_log: ClipLog) -> list[di
         for c in clips
         if c.get("source") == "content_rewards"
     ]
-    found = [
-        c for c in found if c["views"] >= MIN_VIEWS and not efterlikna.recreated(clip_log, c["url"])
-    ]
+    done = efterlikna.models(clip_log)
+    found = [c for c in found if c["views"] >= MIN_VIEWS and c["url"] not in done]
     return sorted(found, key=lambda c: -c["views"])
 
 
@@ -130,16 +130,29 @@ def _candidates(settings: Settings, clip_log: ClipLog) -> Iterator[tuple[Profile
         yield from ((profile, clip) for clip in top)
 
 
+def _busy() -> bool:
+    """Ett projekt körs (appens active_run_id, som versions_api kollar) eller en redigering har editor.lock.
+    Appen läses ur sys.modules: daily körs i schemats tråd, utan request, och utan app (CLI) körs inget."""
+    from . import editor
+
+    app = getattr(sys.modules.get("clipsmith.api.app"), "app", None)
+    running = getattr(getattr(app, "state", None), "active_run_id", None) is not None
+    return running or editor.lock.locked()
+
+
 def daily(settings: Settings, now: datetime | None = None) -> str:
     """Dygnets återskapande. Körs högst en gång per dygn: dygnet sparas före arbetet, så att ett fel eller en
     omstart inte ger en ny körning samma dygn. Saknar ett toppklipp över gränsen plats, hämtas kampanjens lista
     först med viral.collect (en gång per kampanj, eftersom daily körs en gång per dygn). Ett fel i en kampanj
-    eller ett klipp stoppar inte de andra. Svarar med ett kort besked."""
+    eller ett klipp stoppar inte de andra. Körs ett projekt eller en redigering väntar daily till nästa varv.
+    Svarar med ett kort besked."""
     from . import efterlikna
     from .brain import Brain
 
     if not due(settings, now):
         return "Already done today."
+    if _busy():  # dygnet räknas inte som gjort: schemat försöker igen nästa varv
+        return "Waiting: a project or an edit is running."
     path = settings.data_dir / STATE_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps({"day": _today(now)}), encoding="utf-8")
