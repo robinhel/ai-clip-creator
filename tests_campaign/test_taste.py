@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import dataclasses
 import importlib.util
 import json
 import os
@@ -42,6 +44,33 @@ ANSWER = {
     "rules": ["Cut within the first second.", "Big caption on the reaction."],
     "summary_en": "Short loud reactions with fast cuts win.",
 }
+
+
+NO_STYLE = {**PICKED, "hook_style": None}  # mätt utan bild: hook-stilen är okänd
+HOOK_JPG = b"\xff\xd8bild"
+
+
+@pytest.fixture(autouse=True)
+def no_hook_frame(monkeypatch):
+    """Ingen riktig ffmpeg i testerna: bilden för hook-stilen går inte att ta, så hook_style blir None."""
+
+    def broken(video, frame):
+        raise RuntimeError("ingen ffmpeg i testerna")
+
+    monkeypatch.setattr(taste, "_hook_frame", broken, raising=False)
+
+
+@pytest.fixture
+def fake_frame(monkeypatch):
+    """Låtsas ta bilden ur videon: sparar om videon fanns och vilken bild som skrevs."""
+    seen: list[bool] = []
+
+    def grab(video, frame):
+        seen.append(Path(video).exists())
+        Path(frame).write_bytes(HOOK_JPG)
+
+    monkeypatch.setattr(taste, "_hook_frame", grab, raising=False)
+    return seen
 
 
 @pytest.fixture
@@ -193,7 +222,7 @@ def test_analyse_bygger_smakfilen(settings, budget, fake_measure):
     saved = json.loads((root / "klippdata" / "smak" / "testkamp.json").read_text())
     assert saved == result and taste.load_taste("testkamp") == result
     clip_a = next(c for c in viral.load("testkamp") if c["id"] == "a")
-    assert clip_a["measured"] is True and clip_a["taste"] == PICKED
+    assert clip_a["measured"] is True and clip_a["taste"] == NO_STYLE
     assert len(fake_measure) == 1  # bara a mättes
 
 
@@ -263,7 +292,7 @@ def test_analyse_laddar_ner_bara_fran_contentrewards_cdn(settings, budget, fake_
     assert len(fake_locate) == 1 and fake_locate[0][1] is True  # filen fanns när locate körde
     assert not fake_locate[0][0].exists()  # och är raderad efteråt
     saved = {c["id"]: c for c in viral.load("testkamp")}
-    assert saved["cdn"]["measured"] is True and saved["cdn"]["taste"] == PICKED
+    assert saved["cdn"]["measured"] is True and saved["cdn"]["taste"] == NO_STYLE
     assert saved["cdn"]["location"]["vod_id"] == "3000"
     assert not saved["annan"].get("measured")
 
@@ -498,7 +527,7 @@ def test_analyse_laddar_listan_pa_nytt_fore_sparning(settings, budget, monkeypat
     saved = {c["id"]: c for c in viral.load("testkamp")}
     assert set(saved) == {"cdn", "ny"}
     assert saved["cdn"]["views"] == 123 and saved["cdn"]["measured"] is True
-    assert saved["cdn"]["taste"] == PICKED and saved["cdn"]["location"]["vod_id"] == "3000"
+    assert saved["cdn"]["taste"] == NO_STYLE and saved["cdn"]["location"]["vod_id"] == "3000"
     assert locked == [True]
 
 
@@ -656,3 +685,67 @@ def test_write_skills_tva_filer(root, tmp_path):
         assert meta["name"] == path.parent.name and path.name == "SKILL.md"
         assert 0 < len(meta["description"]) <= 1024
         assert "Cut within the first second." in path.read_text()
+
+
+@pytest.mark.parametrize(("answer", "style"), [("sans", "sans"), ("serif", "serif"), ("none", None), ("?", None)])
+def test_hook_stil_fragar_haiku_med_bilden(tmp_path, settings, budget, fake_frame, answer, style):
+    brain = Brain(settings, budget, client=FakeClient({"style": answer}))
+
+    assert taste._hook_style(_video(tmp_path), brain) == style
+
+    assert fake_frame == [True]
+    call = brain._client.messages.calls[0]
+    assert call["model"] == "claude-haiku-5-5"
+    image = call["messages"][0]["content"][0]
+    assert image["type"] == "image"
+    assert base64.standard_b64decode(image["source"]["data"]) == HOOK_JPG
+
+
+def test_hook_stil_utan_brain_ar_none(tmp_path, settings, budget, fake_frame):
+    no_key = Brain(dataclasses.replace(settings, anthropic_api_key=""), budget)
+
+    assert taste._hook_style(_video(tmp_path), None) is None
+    assert taste._hook_style(_video(tmp_path), no_key) is None
+    assert fake_frame == []  # ingen bild tas när ingen kan titta på den
+
+
+def test_hook_stil_ar_none_nar_bilden_inte_gar_att_ta(tmp_path, settings, budget):
+    brain = Brain(settings, budget, client=FakeClient({"style": "sans"}))
+
+    assert taste._hook_style(_video(tmp_path), brain) is None
+    assert brain._client.messages.calls == []
+
+
+def test_hook_stil_ar_none_nar_haiku_felar(tmp_path, settings, budget, fake_frame):
+    class Broken:
+        class messages:  # noqa: N801
+            @staticmethod
+            def create(**kwargs):
+                raise RuntimeError("nätverket")
+
+    brain = Brain(settings, budget, client=Broken())
+
+    assert taste._hook_style(_video(tmp_path), brain) is None
+
+
+@pytest.mark.usefixtures("root", "fake_http", "no_place", "fake_measure")
+def test_analyse_sparar_hook_stilen_pa_klippet(settings, budget, fake_frame):
+    viral.save(
+        "testkamp",
+        [{"id": "cdn", "source": "content_rewards", "outlier": 9.0, "video_url": CDN, "location": None}],
+    )
+    brain = Brain(settings, budget, client=FakeClient(ANSWER))
+    purposes: list[str] = []
+    ask = brain.ask
+
+    def spy(**kwargs):
+        purposes.append(kwargs["purpose"])
+        return {"style": "serif"} if kwargs["purpose"] == "hook-stil" else ask(**kwargs)
+
+    brain.ask = spy  # type: ignore[method-assign]
+
+    taste.analyse("testkamp", brain=brain)
+
+    assert purposes == ["hook-stil", "smak"]
+    assert fake_frame == [True]  # bilden togs medan videon fanns
+    assert viral.load("testkamp")[0]["taste"] == {**PICKED, "hook_style": "serif"}
