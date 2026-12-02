@@ -3,10 +3,17 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { uploadsApi, type DraftOptions } from "@/lib/uploadsApi";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import type { CampaignClip, CampaignProfile, MusicFile } from "@/lib/types";
 import { errorText } from "./ui";
 
-/** Kampanjerna och de egna klippen. ?kampanj=<id> väljer kampanjen, till exempel från kampanjsidan. */
+/** General som ett val i listan: klipp utan kampanj (_ingen). Servern har ingen profil för den. */
+const GENERAL: CampaignProfile = {
+  name: NO_CAMPAIGN, streamer: "General", campaign: "General", language: "", channel: "", formats: [], problems: [], ready: true,
+  active: true, clip_min_s: null, clip_max_s: null, key_problems: [], state: "",
+};
+
+/** General och kampanjerna som är på, och de egna klippen. ?kampanj=<id> väljer kampanjen, till exempel från kampanjsidan. */
 export function useUploadData() {
   const [profiles, setProfiles] = useState<CampaignProfile[]>([]);
   const [profile, setProfile] = useState("");
@@ -29,8 +36,9 @@ export function useUploadData() {
       .profiles()
       .then((list) => {
         const active = list.filter((p) => p.active);
-        setProfiles(active);
-        setProfile((current) => current || (active.find((p) => p.name === wanted) ?? active[0])?.name || "");
+        setProfiles([GENERAL, ...active]);
+        const start = wanted === NO_CAMPAIGN ? GENERAL : (active.find((p) => p.name === wanted) ?? active[0] ?? GENERAL);
+        setProfile((current) => current || start.name);
         setProfilesLoaded(true);
       })
       .catch((err) => setLoadError(errorText(err, "Could not load the campaigns")));

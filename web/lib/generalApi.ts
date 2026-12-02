@@ -43,3 +43,10 @@ export const generalApi = {
   /** De allmänna toppklippen, samma form som en kampanjs winners. */
   winners: () => generalFetch<OtherWinner[]>("/campaign/general/winners"),
 };
+
+/** Ord eller hashtags från ett textfält: komma eller ny rad skiljer, tomma tas bort. Hashtags får också mellanslag. */
+export const splitList = (text: string, spaces = false): string[] =>
+  text
+    .split(spaces ? /[\s,]+/ : /[,\n]+/)
+    .map((w) => w.trim())
+    .filter(Boolean);

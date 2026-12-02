@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { generalApi, type GeneralSettings } from "./generalApi";
+import { generalApi, splitList, type GeneralSettings } from "./generalApi";
 
 const settings: GeneralSettings = {
   forbidden_words: ["casino"],
@@ -47,5 +47,14 @@ describe("generalApi", () => {
   it("gives the server's text on an error", async () => {
     stubFetch({ detail: "Bad word list" }, 400);
     await expect(generalApi.save(settings)).rejects.toThrow("Bad word list");
+  });
+});
+
+describe("splitList", () => {
+  it("splits words on commas and keeps phrases", () => {
+    expect(splitList("casino, promo code,, gambling ")).toEqual(["casino", "promo code", "gambling"]);
+  });
+  it("splits hashtags on spaces too", () => {
+    expect(splitList("#gaming  #fyp,#clips", true)).toEqual(["#gaming", "#fyp", "#clips"]);
   });
 });
