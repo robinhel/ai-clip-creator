@@ -26,11 +26,12 @@ from urllib.parse import urlparse
 
 import httpx
 import yaml
-from clipsmith.models.transcript import Transcript
+from clipsmith.models.transcript import Transcript, Word
 
 from . import locate
 from .brain import Brain
 from .config import load_settings
+from .media import need, run
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,18 @@ EXAMPLE_SOURCES = ("content_rewards", "twitch", "link")
 MAX_AGE_DAYS = 7  # äldre smak samlas och analyseras om före nästa körning (beslut 7)
 RETRY_AFTER = timedelta(hours=24)  # så länge väntar ett nytt försök efter en misslyckad analys
 WHY_MAX = 160  # tecken per varför: exemplen ligger i varje val
+HOOK_FRAME_S = 1.0  # bilden som Haiku läser rubrikens typsnitt på
+MEASURE_MAX = 20  # högst så många klipp mäts per analys: en mätning tar minuter
+RETRY_DAYS = 7  # ett klipp vars mätning felade mäts inte igen förrän efter så många dygn
+HOOK_SYSTEM = (
+    "You see one frame from the start of a short vertical gaming clip. Say which typeface the big "
+    "headline text on it uses: sans (sans-serif) or serif. Say none when there is no headline."
+)
+HOOK_SCHEMA = {
+    "type": "object",
+    "properties": {"style": {"type": "string", "enum": ["sans", "serif", "none"]}},
+    "required": ["style"],
+}
 # Kampanjer som analyseras just nu. Knappen Analyse och bakgrunden före en körning går båda genom låset.
 _busy: set[str] = set()
 _busy_lock = threading.Lock()
@@ -193,22 +206,37 @@ def _numbers(clips: list[dict], work_dir: Path) -> dict:
     }
 
 
-def _measure_missing(clips: list[dict]) -> list[dict]:
-    """Mät de klipp som har en CDN-video och inte är mätta. Returnerar de som mättes nu.
-    Ett klipp som inte går att hämta eller mäta loggas och hoppas över."""
+def _measure_missing(clips: list[dict], brain: Brain | None) -> list[dict]:
+    """Mät högst MEASURE_MAX klipp som har en CDN-video och inte är mätta, i listans ordning. Returnerar de som
+    mättes eller felade nu. Ett klipp som inte går att hämta eller mäta, eller som mättes utan alla fält, får
+    measure_failed_at och hoppas över i RETRY_DAYS dygn."""
+    now = datetime.now(UTC)
+    vods: dict[str, list | None] = {}  # VOD:ens ord, lästa en gång per analys
     done = []
-    for clip in [c for c in clips if _needs_measure(c)]:
+    for clip in [c for c in clips if _needs_measure(c) and not _failed_recently(c, now)][:MEASURE_MAX]:
         try:
-            _measure_one(clip)
+            _measure_one(clip, brain, vods)
         except (httpx.HTTPError, RuntimeError, ValueError, OSError) as error:
             log.warning("Could not measure %s (%s): skipped", clip["id"], type(error).__name__)
-            continue
+        if _needs_measure(clip):
+            clip["measure_failed_at"] = now.isoformat(timespec="seconds")
         done.append(clip)
     return done
 
 
+def _failed_recently(clip: dict, now: datetime) -> bool:
+    try:
+        failed = datetime.fromisoformat(clip["measure_failed_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return failed > now - timedelta(days=RETRY_DAYS)
+
+
 def _needs_measure(clip: dict) -> bool:
-    return not clip.get("measured") and _cdn_url(clip) is not None
+    """CDN-video som inte är mätt, eller mätt före hook-stil och cold open (fälten saknas helt)."""
+    fields = (clip.get("taste") or {}).keys()
+    complete = clip.get("measured") and {"hook_style", "cold_open"} <= fields
+    return not complete and _cdn_url(clip) is not None
 
 
 def _cdn_url(clip: dict) -> str | None:
@@ -218,17 +246,76 @@ def _cdn_url(clip: dict) -> str | None:
     return url if parts.scheme == "https" and parts.hostname == CDN_HOST else None
 
 
-def _measure_one(clip: dict) -> None:
-    """Ladda ner CDN-videon, mät den, leta stället i strömmen och radera videon."""
+def _measure_one(clip: dict, brain: Brain | None, vods: dict[str, list | None]) -> None:
+    """Ladda ner CDN-videon, mät den och rubrikens typsnitt, leta stället i strömmen och radera videon."""
     with tempfile.TemporaryDirectory(prefix="smak-cdn-") as tmp:  # videon raderas med mappen
         video = Path(tmp) / "video.mp4"
         _download(str(_cdn_url(clip)), video)
-        taste = measure(video)
-        place = locate.try_locate({**clip, "path": str(video)})
-    clip["taste"] = taste
+        taste = {**measure(video), **_hook_style(video, brain)}
+        words = locate.try_words({**clip, "path": str(video)})
+        place = locate.try_locate({**clip, "path": str(video)}, words=words)
+    clip["taste"] = {**taste, "cold_open": _cold_open(place, words, vods)}
     clip["measured"] = True
     if place:
         clip["location"] = place
+
+
+def _cold_open(place: dict | None, words: list[dict], vods: dict[str, list | None]) -> bool | None:
+    """Visar klippet ett senare ställe i strömmen före ett tidigare? None när stället eller VOD:ens transkript
+    saknas eller är trasigt, eller klippets ord inte går att hitta i det. vods sparar VOD:ens ord mellan klippen."""
+    from . import viral
+
+    if not place:
+        return None
+    vod_id = str(place.get("vod_id"))
+    if vod_id not in vods:
+        vods[vod_id] = _vod_words(load_settings().work_dir / vod_id / "transcript.json")
+    vod = vods[vod_id]
+    if vod is None:
+        return None
+    heard = [Word(start=w["start"], end=w["end"], word=w["word"], probability=1.0) for w in words]
+    pieces = viral.find(heard, vod)
+    return viral.cold_open(pieces) if pieces else None
+
+
+def _vod_words(path: Path) -> list | None:
+    """Orden i VOD:ens transkript. None när filen saknas eller är trasig."""
+    try:
+        return [w for seg in Transcript.from_json(path.read_text(encoding="utf-8")).segments for w in seg.words]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        if path.exists():
+            log.warning("Broken VOD transcript %s: %s", path, type(error).__name__)
+        return None
+
+
+def _hook_frame(video: Path, frame: Path) -> None:
+    run([need("ffmpeg"), "-y", "-v", "error", "-ss", f"{HOOK_FRAME_S}", "-i", str(video), "-frames:v", "1",
+         "-vf", "scale=540:-2", "-q:v", "4", str(frame)])
+
+
+def _hook_style(video: Path, brain: Brain | None) -> dict:
+    """{"hook_style": "sans", "serif" eller None utan rubrik} enligt Haiku på en bild ur videon. {} utan Brain
+    eller vid fel, så att klippet mäts om nästa gång. Ett fel stoppar aldrig mätningen."""
+    from .viral_analys import MODEL, _image
+
+    if brain is None or not brain.available:
+        return {}
+    frame = video.with_name("hook.jpg")
+    try:
+        _hook_frame(video, frame)
+        answer = brain.ask(
+            purpose="hook-stil",
+            model=MODEL,
+            system=HOOK_SYSTEM,
+            content=[_image(frame), {"type": "text", "text": "Which typeface does the headline use?"}],
+            schema=HOOK_SCHEMA,
+            max_tokens=50,
+        )
+    except (Exception, SystemExit) as error:  # SystemExit från need() när ffmpeg saknas
+        log.warning("Hook style unknown for %s: %s: %s", video.name, type(error).__name__, error)
+        return {}
+    style = answer.get("style")
+    return {"hook_style": style if style in ("sans", "serif") else None}
 
 
 def _download(url: str, path: Path) -> None:
@@ -281,7 +368,7 @@ def _moments(clips: list[dict], top_n: int, work_dir: Path) -> list[dict]:
 
 def _moment(clip: dict, work_dir: Path) -> dict:
     moment = {"title": clip.get("title"), **_origin(clip), "views_per_day": clip.get("views_per_day")}
-    words = _span_words(clip.get("location"), work_dir)
+    words = _span_words_or_empty(clip.get("location"), work_dir)
     if words:
         moment["words"] = words
     return moment
@@ -300,6 +387,15 @@ def _span_words(location: dict | None, work_dir: Path, limit: int = MOMENT_WORDS
         w.word.strip() for seg in transcript.segments for w in seg.words if start <= w.start <= end
     ]
     return " ".join(words[:limit])
+
+
+def _span_words_or_empty(location: dict | None, work_dir: Path, limit: int = MOMENT_WORDS) -> str:
+    """_span_words, men ett trasigt transkript ger "" så att analysen fortsätter. prompts vill ha felet."""
+    try:
+        return _span_words(location, work_dir, limit)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        log.warning("Broken VOD transcript for %s: %s", (location or {}).get("vod_id"), type(error).__name__)
+        return ""
 
 
 def _origin(clip: dict) -> dict:
@@ -342,7 +438,7 @@ def _example(clip: dict, work_dir: Path) -> dict:
         "id": clip["id"],
         **_origin(clip),
         "views": clip.get("views"),
-        "transcript": _span_words(location, work_dir, EXAMPLE_WORDS),
+        "transcript": _span_words_or_empty(location, work_dir, EXAMPLE_WORDS),
         "length_s": measured.get("length_s") or clip.get("duration") or span,
         "hook_text": measured.get("hook_text"),
         "first_cut_s": measured.get("first_cut_s"),
@@ -397,7 +493,7 @@ def _analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
 
     settings = load_settings()
     clips = viral.load(profile)
-    measured = _measured_top(profile, clips, top_n)
+    measured = _measured_top(profile, clips, top_n, brain)
     moments = _moments(clips, top_n, settings.work_dir)
     if not measured and not moments:
         raise ValueError(
@@ -419,11 +515,16 @@ def _analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
     return result
 
 
-def _measured_top(profile, clips: list[dict], top_n: int) -> list[dict]:
-    """De top_n största avvikarna som inte är Twitch-klipp, mätta om det går. Bara de mätta returneras."""
-
+def _measured_top(profile, clips: list[dict], top_n: int, brain: Brain | None) -> list[dict]:
+    """De top_n största avvikarna som inte är Twitch-klipp, mätta om det går. Bara de mätta returneras.
+    Övriga Content Rewards-klipp mäts också (flest visningar först), så att lärandet får klipp att jämföra."""
     top = _top([c for c in clips if c.get("source") != "twitch"], top_n)
-    done = _measure_missing(top)
+    ids = {c["id"] for c in top}
+    rest = sorted(
+        (c for c in clips if c.get("source") == "content_rewards" and c["id"] not in ids),
+        key=lambda c: -(c.get("views") or 0),
+    )
+    done = _measure_missing(top + rest, brain)
     if done:
         _save_measured(profile, done)
     return [c for c in top if c.get("taste")]
@@ -435,8 +536,9 @@ def _save_measured(profile, done: list[dict]) -> None:
     from . import viral
 
     fields = {
-        c["id"]: {"taste": c["taste"], "measured": True}
+        c["id"]: ({"taste": c["taste"], "measured": True} if c.get("measured") else {})
         | ({"location": c["location"]} if c.get("location") else {})
+        | ({"measure_failed_at": c["measure_failed_at"]} if c.get("measure_failed_at") else {})
         for c in done
     }
     with viral.LOCK:

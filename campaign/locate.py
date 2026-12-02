@@ -156,11 +156,20 @@ def locate(
     }
 
 
-def try_locate(clip: dict) -> dict | None:
-    """locate, men ett fel (till exempel i whisper) ger en varning och None i stället för att avbryta.
-    Platsen är en bonus; klippet och mätningen sparas ändå."""
+def try_words(clip: dict) -> list[dict]:
+    """Klippets ord (word, start, end), som locate letar med. Ett fel i whisper ger en varning och []."""
     try:
-        return locate(clip)
+        return _transcribe_clip(clip)
+    except Exception as error:
+        log.warning("Could not transcribe %s (%s)", clip.get("id"), type(error).__name__)
+        return []
+
+
+def try_locate(clip: dict, words: list[dict] | None = None) -> dict | None:
+    """locate, men ett fel (till exempel i whisper) ger en varning och None i stället för att avbryta.
+    Platsen är en bonus; klippet och mätningen sparas ändå. words från try_words: då transkriberas inget igen."""
+    try:
+        return locate(clip, words=words)
     except Exception as error:
         log.warning("Could not locate %s in the stream (%s)", clip.get("id"), type(error).__name__)
         return None

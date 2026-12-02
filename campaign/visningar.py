@@ -2,7 +2,7 @@
 
 TikTok läses offentligt med yt-dlp. YouTube Shorts läses med YouTube Data API och den inloggning som
 youtube.py har, och med yt-dlp om ingen kanal är kopplad eller API:t inte svarar. Instagram hoppas över.
-Inga Claude-anrop, inget kostar.
+Blockerar TikTok yt-dlp läses visningarna med Apify, inom Apify-spärren och appens budget. Inga Claude-anrop.
 """
 
 from __future__ import annotations
@@ -79,7 +79,17 @@ def _read(settings: Settings, post: dict) -> dict:
                     post["id"],
                     _one_line(error),
                 )
-    return _ytdlp(post["url"])
+    try:
+        return _ytdlp(post["url"])
+    except RuntimeError as blocked:
+        if post["platform"] != "tiktok" or "blocked" not in str(blocked).lower():
+            raise
+        from . import samling  # samling leder via viral tillbaka till schedule
+
+        try:
+            return {"views": samling.apify_views(settings, post["url"])}
+        except Exception as error:  # Stopped, BudgetExceeded, nätfel: båda felen loggas
+            raise RuntimeError(f"{_one_line(blocked)} Apify: {_one_line(error)}") from error
 
 
 def _better(post: dict, new: dict) -> dict:

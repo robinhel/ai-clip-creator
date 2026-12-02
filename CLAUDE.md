@@ -142,7 +142,7 @@ Production: set `APPLICATIONINSIGHTS_CONNECTION_STRING` to forward traces to Azu
 
 ### CI Pipeline
 
-`.github/workflows/ci.yml`: lint (ruff + mypy), tests (pytest, no e2e) and security (bandit + pip-audit) run at the same time, and tests_campaign runs in parallel with pytest-xdist.
+`.github/workflows/ci.yml`: lint (ruff + mypy), tests (pytest, no e2e) and security (bandit + pip-audit) run at the same time, tests_campaign is split into 4 jobs with pytest-split, each in parallel with pytest-xdist, and the job tests waits for all of them.
 
 ## Robins kampanjlager
 

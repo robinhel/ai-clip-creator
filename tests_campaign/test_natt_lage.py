@@ -400,8 +400,8 @@ def test_setup_checks_tools_keys_campaigns_budget_ssd_and_space(settings, env, t
     inactive = (settings.profiles_dir / "skiimasktimmy.yaml").read_text() + "\nactive: false\n"
     (settings.profiles_dir / "avstangd.yaml").write_text(inactive)
     checks = _checks(settings)
-    assert list(checks) == ["ffmpeg", "ffprobe", "anthropic", "berget", "profile:skiimasktimmy", "budget", "ssd",
-                            "disk"]
+    assert list(checks) == ["ffmpeg", "ffprobe", "anthropic", "berget", "apify", "profile:skiimasktimmy", "budget",
+                            "ssd", "disk"]
     assert [checks[i]["ok"] for i in ("ffmpeg", "ffprobe", "anthropic", "berget", "budget", "ssd", "disk")] == [
         True, True, True, False, True, True, True]
     assert "drawtext" in checks["ffmpeg"]["detail"]

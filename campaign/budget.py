@@ -108,9 +108,24 @@ class Budget:
         En modell som inte står där kostar 0, eftersom priset inte är känt."""
         usd = minutes * float((self.prices.get("transcription") or {}).get(model, 0.0))
         with self._db() as db:
-            db.execute("INSERT INTO usage VALUES (?,?,?,?,?,?,?,?)",
-                       (self._now().isoformat(), model, "transkribering", 0, 0, 0, 0, usd))
+            db.execute(
+                "INSERT INTO usage VALUES (?,?,?,?,?,?,?,?)",
+                (self._now().isoformat(), model, "transkribering", 0, 0, 0, 0, usd),
+            )
         return usd
+
+    def record_apify(self, usd: float, purpose: str) -> float:
+        """Spara en Apify-körning. Den räknas mot samma månad och dygn som Claude."""
+        with self._db() as db:
+            db.execute(
+                "INSERT INTO usage VALUES (?,?,?,?,?,?,?,?)",
+                (self._now().isoformat(), "apify", purpose, 0, 0, 0, 0, usd),
+            )
+        return usd
+
+    def left(self) -> float:
+        """Det som är kvar innan månadens eller dygnets tak nås, det minsta av de två."""
+        return min(self.month_cap - self.spent_month(), self.day_cap - self.spent_today())
 
     def _spent(self, prefix: str) -> float:
         with self._db() as db:
@@ -133,7 +148,9 @@ class Budget:
                 f"The monthly cap is reached: {month:.2f} of {self.month_cap:.2f} dollars."
             )
         if day >= self.day_cap:
-            raise BudgetExceeded(f"The daily cap is reached: {day:.2f} of {self.day_cap:.2f} dollars.")
+            raise BudgetExceeded(
+                f"The daily cap is reached: {day:.2f} of {self.day_cap:.2f} dollars."
+            )
 
     def summary(self) -> dict:
         with self._db() as db:
