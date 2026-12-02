@@ -109,8 +109,8 @@ def test_a_link_to_another_host_gives_400_and_asks_nothing(client, chatapp, fetc
     assert response.status_code == 400 and fetched == [] and chatapp.script.calls == []
 
 
-def test_a_model_without_words_gives_400_and_caches_nothing(client, chatapp, fetched, settings,
-                                                            monkeypatch) -> None:  # noqa: F811
+def test_a_model_without_words_gives_400_and_caches_nothing(  # noqa: F811
+        client, chatapp, fetched, settings, monkeypatch) -> None:  # noqa: F811
     monkeypatch.setattr(locate, "try_words", lambda clip: [])
     response = client.post("/campaign/profiles/skiimasktimmy/chats", json={"model_url": TIKTOK})
     assert response.status_code == 400 and chatapp.script.calls == []

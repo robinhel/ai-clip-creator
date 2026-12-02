@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 import re
+import sqlite3
 
 import anthropic
 from fastapi import BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from clipsmith.api.deps import get_db, verify_api_key
@@ -69,6 +71,7 @@ def material_video(vod_id: str, settings: Settings = Depends(get_settings)) -> F
 
 class NewChat(BaseModel):
     message: str = ""
+    model_url: str | None = Field(default=None, max_length=500)  # en förebild: sökningen utgår från den
 
 
 class ChatMessage(BaseModel):
@@ -117,7 +120,12 @@ def list_chats(profile_id: str, settings: Settings = Depends(get_settings)) -> l
              dependencies=[Depends(verify_api_key)])
 def new_chat(profile_id: str, body: NewChat, request: Request, settings: Settings = Depends(get_settings)) -> dict:
     _campaign(profile_id, settings)
-    chat_id = _send(request, settings, profile_id, message=_text(body.message))
+    message = body.message
+    if body.model_url:
+        if not chat.LINK.fullmatch(body.model_url.strip()):
+            raise HTTPException(400, "The model clip must be an http or https link.")
+        message = f"{message.strip() or 'Find moments like this'} {body.model_url.strip()}"
+    chat_id = _send(request, settings, profile_id, message=_text(message))
     return _whole(chat_id, settings)
 
 
@@ -204,3 +212,36 @@ def chat_clips(chat_id: int, body: HitIds, request: Request, background_tasks: B
     jobs = [(run.id, vod_id, ids) for run, (vod_id, ids) in zip(runs, groups.items(), strict=True)]
     background_tasks.add_task(chat.make_clips, chat_id, jobs, profile.name, settings, app=request.app)
     return {"run_id": runs[0].id, "run_ids": [run.id for run in runs]}
+
+
+# ---------- andras vinnare ----------
+
+
+def _own_refs(profile, settings: Settings) -> set[str]:
+    """Scoutens refs för kampanjen själv: de vars Content Rewards-adress är kampanjens."""
+    url = profile.content_rewards_url
+    if not url:
+        return set()
+    try:
+        with sqlite3.connect(settings.data_dir / "klipp.db") as db:
+            rows = db.execute("SELECT ref, data FROM scout_campaigns").fetchall()
+    except sqlite3.OperationalError:  # scouten har inte körts: ingen tabell
+        return set()
+    return {ref for ref, data in rows if json.loads(data or "{}").get("cr_url") == url}
+
+
+@router.get("/profiles/{profile_id}/winners", summary="Other campaigns' top clips, most views first")
+def winners(profile_id: str, settings: Settings = Depends(get_settings)) -> list[dict]:
+    """Ur den allmänna listan, utan kampanjens egna klipp."""
+    from . import viral  # viral leder via workflow och schedule tillbaka hit
+
+    _campaign(profile_id, settings)
+    profile = _profile(profile_id, settings)
+    own = _own_refs(profile, settings) | {profile.content_rewards_url}
+    try:
+        clips = [c for c in viral.load_general(settings.data_dir) if isinstance(c, dict)]
+    except (OSError, ValueError):
+        clips = []
+    found = [{key: c.get(key) for key in ("url", "video_url", "title", "views", "campaign")}
+             for c in clips if c.get("url") and c.get("campaign") not in own]
+    return sorted(found, key=lambda c: -(c["views"] or 0))
