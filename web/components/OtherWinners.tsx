@@ -54,29 +54,33 @@ export function OtherWinners({ profileId }: { profileId: string }) {
           a few minutes.
         </p>
       )}
-      {winners === null ? null : winners.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No top clips from other campaigns yet.</p>
-      ) : (
-        <ol className="divide-y divide-line rounded-[10px] border border-line bg-panel">
-          {winners.slice(0, SHOWN).map((w) => (
-            <li key={w.url} data-winner={w.url} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 text-sm">
-              <div className="min-w-0 space-y-0.5">
-                <a href={w.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 font-medium hover:underline">
-                  <span className="truncate">{w.title || w.url}</span> <ExternalLink className="size-3 shrink-0" aria-hidden />
-                </a>
-                <p className="text-xs text-muted-foreground">
-                  {w.views != null ? `${views.format(w.views)} views` : "Views unknown"}
-                  {w.campaign ? `, ${w.campaign}` : ""}
-                </p>
-              </div>
-              <Button size="sm" variant="outline" onClick={() => findLike(w.url)} disabled={busy !== null}>
-                <Search aria-hidden />
-                Find like this
-              </Button>
-            </li>
-          ))}
-        </ol>
-      )}
+      {winners && <WinnerList winners={winners} busy={busy !== null} onFind={findLike} />}
     </section>
+  );
+}
+
+function WinnerList({ winners, busy, onFind }: { winners: OtherWinner[]; busy: boolean; onFind: (url: string) => void }) {
+  return winners.length === 0 ? (
+    <p className="text-sm text-muted-foreground">No top clips from other campaigns yet.</p>
+  ) : (
+    <ol className="divide-y divide-line rounded-[10px] border border-line bg-panel">
+      {winners.slice(0, SHOWN).map((w) => (
+        <li key={w.url} data-winner={w.url} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 px-4 py-3 text-sm">
+          <div className="min-w-0 space-y-0.5">
+            <a href={w.url} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1 font-medium hover:underline">
+              <span className="truncate">{w.title || w.url}</span> <ExternalLink className="size-3 shrink-0" aria-hidden />
+            </a>
+            <p className="text-xs text-muted-foreground">
+              {w.views != null ? `${views.format(w.views)} views` : "Views unknown"}
+              {w.campaign ? `, ${w.campaign}` : ""}
+            </p>
+          </div>
+          <Button size="sm" variant="outline" onClick={() => onFind(w.url)} disabled={busy}>
+            <Search aria-hidden />
+            Find like this
+          </Button>
+        </li>
+      ))}
+    </ol>
   );
 }

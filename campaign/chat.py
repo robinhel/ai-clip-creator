@@ -498,16 +498,14 @@ def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, m
         raise ChatError(400, problem)
 
     if confirm:
-        pending = history[-1].get("confirm") if history and history[-1]["role"] == "assistant" else None
-        if not pending:
+        last = history[-1] if history and history[-1]["role"] == "assistant" else {}
+        if not last.get("confirm"):
             raise ChatError(400, "There is no search to confirm.")
-        chosen = [by_id[vod] for vod in pending["sources"] if vod in by_id]
-        model_url = history[-1].get("model_url")
-        found, cost = _search(b, history[-1].get("query", ""), chosen, cfg, kept, settings, model_url)
+        chosen = [by_id[vod] for vod in last["confirm"]["sources"] if vod in by_id]
+        found, cost = _search(b, last.get("query", ""), chosen, cfg, kept, settings, last.get("model_url"))
         reply = {"role": "assistant", "text": _found_text(found, chosen, []), "created": _now(),
-                 "sources": [m["vod_id"] for m in chosen], "cost_usd": round(cost, 4), "confirm": None}
-        if model_url:
-            reply["model_url"] = model_url
+                 "sources": [m["vod_id"] for m in chosen], "cost_usd": round(cost, 4), "confirm": None,
+                 "model_url": last.get("model_url")}
         return store.add_turn(chat_id, profile.name, [reply], hits=found)
 
     user = {"role": "user", "text": message, "created": _now()}
