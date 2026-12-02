@@ -703,3 +703,12 @@ def test_refresh_general_runs_at_most_once_in_six_days(settings) -> None:
     assert not fake.requests and "skipped" in text and "2026-12-02" in text
     samling.refresh_general(settings, http=fake.client(), now=NOW + timedelta(days=6, hours=1))
     assert fake.runs(apify.TIKTOK)
+
+
+@pytest.mark.parametrize("fake", [FakeApify(0.0, [], cost=0.12), FakeApify(0.0, TIKTOK, run_error=500)])
+def test_a_fetch_without_clips_or_with_failed_actors_also_waits_six_days(settings, fake) -> None:
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    assert fake.runs()  # första försöket körde
+    fake.requests.clear()
+    text = samling.refresh_general(settings, http=fake.client(), now=NOW + timedelta(days=2))
+    assert not fake.requests and "skipped" in text

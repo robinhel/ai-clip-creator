@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -824,3 +825,67 @@ def test_analyse_mater_alla_cr_klipp_med_video_hogst_20(settings, budget):
     assert "gammal" in measured  # saknade fälten: mättes om
     assert saved["klar"]["taste"] == {**PICKED, "hook_style": None, "cold_open": False}  # rördes inte
     assert all(saved[f"k{n}"].get("taste") == NO_STYLE for n in range(6, 25))  # flest visningar först
+
+
+@pytest.mark.usefixtures("root", "fake_http", "no_place")
+def test_ett_klipp_som_felade_nyss_mats_inte_nasta_klipp_mats_i_stallet(settings, budget, monkeypatch):
+    measured: list[str] = []
+
+    def measure(video):
+        measured.append("x")
+        if len(measured) == 1:
+            raise RuntimeError("död länk")
+        return PICKED
+
+    monkeypatch.setattr(taste, "measure", measure)
+    monkeypatch.setattr(taste, "MEASURE_MAX", 1)
+    recent = (datetime.now(UTC) - timedelta(days=1)).isoformat()
+    viral.save(
+        "testkamp",
+        [
+            {"id": "ny", "source": "content_rewards", "outlier": 9.0, "views": 9, "video_url": CDN},
+            {"id": "felade", "source": "content_rewards", "outlier": 8.0, "views": 8, "video_url": CDN,
+             "measure_failed_at": recent},
+            {"id": "nasta", "source": "content_rewards", "outlier": 7.0, "views": 7, "video_url": CDN2},
+        ],
+    )
+    brain = Brain(settings, budget, client=FakeClient(ANSWER))
+
+    with pytest.raises(ValueError):  # första analysen: "ny" felar, inget är mätt
+        taste.analyse("testkamp", brain=brain)
+    saved = {c["id"]: c for c in viral.load("testkamp")}
+    assert saved["ny"].get("measure_failed_at") and not saved["ny"].get("measured")
+
+    taste.analyse("testkamp", brain=brain)  # "ny" och "felade" felade nyss: "nasta" får platsen
+
+    saved = {c["id"]: c for c in viral.load("testkamp")}
+    assert measured == ["x", "x"] and saved["nasta"]["measured"] is True
+    assert not saved["felade"].get("measured")
+
+
+@pytest.mark.usefixtures("fake_http", "fake_measure")
+@pytest.mark.parametrize("broken", ["{", '{"segments": [{"start": 0}]}', '{"segments": 5}'])
+def test_trasigt_transkript_ger_cold_open_none_och_analysen_fortsatter(root, settings, budget, monkeypatch, broken):
+    monkeypatch.setattr(locate, "_transcribe_clip", lambda clip: _words_at([*range(10, 30)]))
+    monkeypatch.setattr(
+        locate, "locate",
+        lambda clip, vod_transcripts=None, words=None: {"vod_id": "3000", "start_s": 10.0, "end_s": 40.0},
+    )
+    path = root / "work" / "3000" / "transcript.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(broken, encoding="utf-8")
+    reads: list[str] = []
+    real = taste.Transcript.from_json
+    monkeypatch.setattr(taste.Transcript, "from_json", lambda text: reads.append(text) or real(text))
+    viral.save(
+        "testkamp",
+        [
+            {"id": "a", "source": "content_rewards", "outlier": 9.0, "video_url": CDN},
+            {"id": "b", "source": "content_rewards", "outlier": 8.0, "video_url": CDN2},
+        ],
+    )
+
+    taste.analyse("testkamp", brain=Brain(settings, budget, client=FakeClient(ANSWER)))
+
+    assert [c["taste"]["cold_open"] for c in viral.load("testkamp")] == [None, None]
+    assert len(reads) == 1  # VOD:ens transkript läses en gång per analys
