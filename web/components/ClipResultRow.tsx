@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { CampaignStatusBadge, PLATFORM_LABEL } from "@/components/CampaignStatusBadge";
+import { DeleteClip } from "@/components/DeleteClip";
 import { ClipEditor } from "@/components/ClipEditor";
 import { ClipPosts } from "@/components/ClipPosts";
 import { CopyButton } from "@/components/CopyButton";
@@ -183,6 +184,8 @@ interface Props {
   onPublish?: (clip: CampaignClip) => void;
   /** Bara i Klippen: där postas klippet. Andra sidor visar en länk dit. */
   posting?: Posting;
+  /** Knappen Delete. Utan den visas ingen knapp. */
+  onDeleted?: (clipId: number) => void;
 }
 
 /** Ett klipp per rad: betyg, video, Claudes motivering, caption, regelkontroll och knappar. */
@@ -478,7 +481,7 @@ function TextField({ id, label, value, max, onChange, disabled, placeholder, hin
   );
 }
 
-export function ClipResultRow({ clip, number, formats, runId, source, active = false, onUpdate, onReload, approvedAction, moreAction, onPublish, posting }: Props) {
+export function ClipResultRow({ clip, number, formats, runId, source, active = false, onUpdate, onReload, approvedAction, moreAction, onPublish, posting, onDeleted }: Props) {
   const [caption, setCaption] = useState(clip.caption ?? "");
   const [title, setTitle] = useState(clip.title ?? "");
   const [headline, setHeadline] = useState(clip.headline ?? "");
@@ -918,6 +921,7 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
             Undo no
           </Button>
         )}
+        {onDeleted && <DeleteClip clipId={clip.id} onDeleted={onDeleted} />}
 
         {keyHint && (
           <p role="status" className="rounded-lg border border-line bg-panel px-2.5 py-2 text-[13px] text-muted-foreground">

@@ -413,6 +413,14 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
     if (cancelled > 0) loadSchedule();
   }
 
+  // Raderat klipp: borta ur klipploggen, så kortet försvinner ur listan. Inget Ångra.
+  function handleDeleted(clipId: number) {
+    setClips((list) => list?.filter((c) => c.id !== clipId) ?? null);
+    window.dispatchEvent(new Event(SUMMARY_CHANGED));
+    setUndoError(null);
+    setNotice({ text: "The clip is deleted." });
+  }
+
   async function undo() {
     if (!notice?.undo) return;
     setUndoing(true);
@@ -532,6 +540,7 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
         onUpdate={handleUpdate}
         onReload={load}
         onPublish={(c) => setPublishId(c.id)}
+        onDeleted={handleDeleted}
         posting={postingFor(clip, pending)}
         approvedAction={
           clip.status === "godkand" ? (
