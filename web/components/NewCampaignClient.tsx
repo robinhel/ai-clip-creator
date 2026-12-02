@@ -228,8 +228,9 @@ export function NewCampaignClient(start: NewCampaignStart) {
       router.push(`/campaigns/${created.name}?skapad=1${created.warning ? "&varning=twitch" : ""}`);
     } catch (err) {
       const text = err instanceof Error ? err.message : "Could not create the campaign";
-      const id = source === "twitch" ? channel : name;
-      setError({ text, exists: (err as { status?: number }).status === 409 ? id : undefined });
+      // 409 säger id:t bara i texten (_no_files i campaign/profiles_api.py), och det kan vara lacy_2 i stället för kanalen.
+      const id = (err as { status?: number }).status === 409 ? /^The campaign (\S+) already exists\.$/.exec(text)?.[1] : undefined;
+      setError({ text, exists: id });
       setBusy(false);
     }
   }
