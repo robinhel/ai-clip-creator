@@ -891,6 +891,18 @@ export interface CampaignLearning {
     likes: number | null;
     created: string | null;
   }[];
+  /** Återskapade toppklipp: gjorda, godkända och nekade. Saknas hos äldre servrar. */
+  recreated?: { made: number; yes: number; rejected: number };
+}
+
+/** GET /campaign/profiles/{id}/winners: andra kampanjers toppklipp, flest visningar först. */
+export interface OtherWinner {
+  url: string;
+  video_url: string | null;
+  title: string;
+  views: number | null;
+  /** Kampanjens ref i scouten, till exempel brand/series. */
+  campaign: string | null;
 }
 
 /** En inställning som appen själv ändrade i kampanjen efter ett mönster i de mätta klippen. */
@@ -1080,6 +1092,8 @@ export interface ChatHit {
   status: "ny" | "vald" | "gjord";
   clip_id: number | null;
   problem: string | null;
+  /** Förebilden som sökningen utgick från. Saknas hos äldre servrar. */
+  model_url?: string | null;
 }
 
 /** GET /campaign/chats/{id}, och svaret på varje POST i chatten. */
