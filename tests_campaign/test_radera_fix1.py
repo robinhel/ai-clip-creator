@@ -133,7 +133,8 @@ def test_a_saved_deleted_campaign_is_never_written_over(client, settings) -> Non
     assert [r["profile"] for r in _log(settings).runs()].count("gammal") == 2
 
 
-def test_a_new_campaign_cannot_take_the_id_of_a_deleted_one(settings, twitch, monkeypatch) -> None:
+def _create(settings, monkeypatch, deleted: tuple[str, ...], channel: str = "nykanal"):
+    """POST /campaign/profiles med raderade/<id>.yaml för varje id i deleted."""
     import shutil
 
     from .conftest import PAKET
@@ -143,17 +144,64 @@ def test_a_new_campaign_cannot_take_the_id_of_a_deleted_one(settings, twitch, mo
     app = FastAPI()
     app.include_router(profiles_api.router)
     app.dependency_overrides[api.get_settings] = lambda: settings
-    (settings.data_dir / "raderade").mkdir(parents=True)
-    (settings.data_dir / "raderade" / "nykanal.yaml").write_text("id: nykanal\n", encoding="utf-8")
+    (settings.data_dir / "raderade").mkdir(parents=True, exist_ok=True)
+    for profile_id in deleted:
+        (settings.data_dir / "raderade" / f"{profile_id}.yaml").write_text(
+            f"id: {profile_id}\n", encoding="utf-8"
+        )
+    return TestClient(app).post("/campaign/profiles", json={"channel": channel, "streamer": "Ny"})
 
-    response = TestClient(app).post(
-        "/campaign/profiles", json={"channel": "nykanal", "streamer": "Ny"}
-    )
 
-    assert response.status_code == 400
-    assert "deleted" in response.json()["detail"]
+def test_a_new_campaign_for_a_deleted_id_gets_the_next_free_id(
+    settings, twitch, monkeypatch
+) -> None:
+    response = _create(settings, monkeypatch, ("nykanal",))
+
+    assert response.status_code == 201, response.text
+    body = response.json()
+    assert (body["name"], body["channel"]) == (
+        "nykanal_2",
+        "nykanal",
+    )  # kanalen är kvar, bara id:t byts
     assert not (settings.profiles_dir / "nykanal.yaml").exists()
-    assert not (settings.root / "config.nykanal.yaml").exists()
+    profile = yaml.safe_load((settings.profiles_dir / "nykanal_2.yaml").read_text(encoding="utf-8"))
+    assert profile["name"] == "nykanal_2"
+    assert profile["clipsmith_config"] == "config.nykanal_2.yaml"
+    assert profile["caption"]["must_include"] == ["twitch.tv/nykanal"]
+    assert profile["caption"]["hashtags"][0] == "#nykanal"
+    config = yaml.safe_load((settings.root / "config.nykanal_2.yaml").read_text(encoding="utf-8"))
+    assert config["channels"] == ["nykanal"]
+    assert (settings.data_dir / "raderade" / "nykanal.yaml").read_text(
+        encoding="utf-8"
+    ) == "id: nykanal\n"
+
+
+def test_with_id_2_also_deleted_the_new_campaign_gets_id_3(settings, twitch, monkeypatch) -> None:
+    response = _create(settings, monkeypatch, ("nykanal", "nykanal_2"))
+
+    assert response.status_code == 201, response.text
+    assert response.json()["name"] == "nykanal_3"
+
+
+def test_a_live_campaign_on_the_free_id_still_gives_409(settings, twitch, monkeypatch) -> None:
+    """Som i dag: finns kampanjen redan blir det 409, så webben kan länka till den."""
+    (settings.profiles_dir / "nykanal_2.yaml").write_text("name: nykanal_2\n", encoding="utf-8")
+
+    response = _create(settings, monkeypatch, ("nykanal",))
+
+    assert response.status_code == 409
+    assert "nykanal_2" in response.json()["detail"]
+    assert not (settings.root / "config.nykanal_3.yaml").exists()
+
+
+def test_a_long_id_stays_inside_40_characters(settings, twitch, monkeypatch) -> None:
+    long = "a" * 40
+    twitch.channels[long] = "Long"
+
+    response = _create(settings, monkeypatch, (long,), channel=long)
+
+    assert response.status_code == 201, response.text
+    assert response.json()["name"] == "a" * 38 + "_2"
 
 
 def test_a_clipsmith_config_that_is_not_text_does_not_stop_the_delete(client, settings) -> None:
