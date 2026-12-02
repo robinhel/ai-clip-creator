@@ -546,11 +546,14 @@ class ClipLog:
         status = min((p["status"] for p in posts), key=POST_STATUSES.index)
         self.update(clip_id, status=status, url=posts[0]["url"], platform=posts[0]["platform"], **totals)
 
-    def overlaps(self, vod_id: str, start_s: float, end_s: float, min_ratio: float = 0.25) -> bool:
-        """True om samma del av samma VOD redan finns i loggen (nekade och underkända räknas inte)."""
+    def overlaps(self, vod_id: str, start_s: float, end_s: float, min_ratio: float = 0.25,
+                 family_of: int | None = None) -> bool:
+        """True om samma del av samma VOD redan finns i loggen (nekade och underkända räknas inte). Med family_of
+        räknas inte klipp i samma familj (originalet och dess versioner): en variant är ingen dubblett."""
         length = max(end_s - start_s, 0.001)
+        family = set(self.family(family_of)) if family_of is not None else set()
         for clip in self.list():
-            if clip["vod_id"] != vod_id or clip["status"] in ("nekad", "underkand"):
+            if clip["vod_id"] != vod_id or clip["status"] in ("nekad", "underkand") or clip["id"] in family:
                 continue
             if clip["start_s"] is None or clip["end_s"] is None:
                 continue

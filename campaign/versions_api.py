@@ -6,11 +6,13 @@ Vägarna registreras på campaign.api.router, som importerar den här modulen si
 
 from __future__ import annotations
 
+import logging
+import threading
 from typing import Literal
 
-from fastapi import Depends, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, HTTPException, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
 
@@ -19,6 +21,8 @@ from .api import _get, _log, _public, _start_lock, get_settings, router
 from .config import Settings
 
 Platform = Literal["tiktok", "youtube"]
+log = logging.getLogger(__name__)
+_variant_job = threading.Lock()  # ett variantjobb i taget
 
 
 class VersionBody(BaseModel):
@@ -65,6 +69,46 @@ def make_version(clip_id: int, body: VersionBody, request: Request, settings: Se
         editor.editing = None
         editor.lock.release()
     return _public(log.get(new_id), settings)
+
+
+class VariantsBody(BaseModel):
+    n: int = Field(ge=1, le=3)
+
+
+def _make_variants(settings: Settings, clip_id: int, n: int) -> None:
+    """Varianterna en i taget under editor.lock, som en ny version. Ett fel stoppar resten och loggas."""
+    try:
+        for _ in range(n):
+            with editor.lock:
+                editor.editing = clip_id
+                try:
+                    versions.variant(settings, _log(settings), clip_id)
+                finally:
+                    editor.editing = None
+    except (versions.VersionError, RuntimeError) as error:
+        log.warning("Variant of clip %s failed: %s", clip_id, error)
+    finally:
+        _variant_job.release()
+
+
+@router.post("/clips/{clip_id}/variants", status_code=202, summary="Make 1-3 variants of the clip in the background",
+             dependencies=[Depends(verify_api_key)])
+def make_variants(clip_id: int, body: VariantsBody, request: Request, tasks: BackgroundTasks,
+                  settings: Settings = Depends(get_settings)) -> dict:
+    log_ = _log(settings)
+    clip = _get(log_, clip_id)
+    with _start_lock:
+        if getattr(request.app.state, "active_run_id", None) is not None:
+            raise HTTPException(409, "A project is running. Wait until it is done.")
+    if not _variant_job.acquire(blocking=False):
+        raise HTTPException(409, "Variants are already being made. Wait until they are done.")
+    try:
+        versions._ready(settings, log_, clip)  # fel direkt: ingen ordfil, viralt format
+    except versions.VersionError as error:
+        _variant_job.release()
+        raise HTTPException(error.status, str(error)) from error
+    tasks.add_task(_make_variants, settings, clip_id, body.n)
+    return {"started": True, "n": body.n}
 
 
 @router.post("/clips/{clip_id}/versions/hook", summary="Suggest a new hook for a new version of the clip (Claude)",

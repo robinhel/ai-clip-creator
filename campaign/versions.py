@@ -165,10 +165,12 @@ def _root(log: ClipLog, clip: dict) -> dict:
     return root
 
 
-def _ready(settings: Settings, log: ClipLog, clip: dict, platform: str, account: str) -> dict:
-    """Klippet (originalet, om det är en version) och allt som behövs, efter kontraktets regler."""
+def _ready(settings: Settings, log: ClipLog, clip: dict, platform: str | None = None,
+           account: str | None = None) -> dict:
+    """Klippet (originalet, om det är en version) och allt som behövs, efter kontraktets regler. Utan konto
+    (account None, en variant): inga krav på godkänt klipp, flera konton eller ledigt konto."""
     root = _root(log, clip)
-    if root["status"] not in ("godkand", *POST_STATUSES) or root["problems"]:
+    if account is not None and (root["status"] not in ("godkand", *POST_STATUSES) or root["problems"]):
         raise VersionError("Only approved clips without problems can get a new version.")
     raw = editor.raw_path(root, settings)
     data = load_words(raw, editor.source_path(raw)) if raw is not None and raw.is_file() else None
@@ -178,6 +180,17 @@ def _ready(settings: Settings, log: ClipLog, clip: dict, platform: str, account:
         profile = load_profile(root["profile"], settings.profiles_dir)
     except SystemExit as error:
         raise VersionError("The campaign cannot be read.") from error
+    warning = None
+    if platform is not None and account is not None:
+        warning = _account_check(settings, root, profile, platform, account)
+    state = editor._state(root, raw)  # originalets trimning: råklippet börjar vid in_s
+    return {"root": root, "profile": profile, "raw": raw, "data": data, "in_s": state["in_s"],
+            "out_s": state["out_s"], "duration_s": state["duration_s"], "account_warning": warning}
+
+
+def _account_check(settings: Settings, root: dict, profile: Profile, platform: str, account: str) -> str | None:
+    """Kontots regler för en ny version: flera konton, kontot ledigt och utan klippet. Svarar med varningen för ett
+    inlägg utan konto, eller None."""
     key, name = NAMES[platform]
     if not profile.multi(key):
         raise VersionError(f"The campaign has only one account on {name}. A new version is not needed.")
@@ -189,9 +202,7 @@ def _ready(settings: Settings, log: ClipLog, clip: dict, platform: str, account:
     uses = schedule._uses(root["id"], platform)
     if account in uses:
         raise VersionError("The account already has the clip or a version of it.", 409)
-    state = editor._state(root, raw)  # originalets trimning: råklippet börjar vid in_s
-    return {"root": root, "profile": profile, "raw": raw, "data": data, "in_s": state["in_s"],
-            "out_s": state["out_s"], "account_warning": NO_ACCOUNT.format(name) if None in uses else None}
+    return NO_ACCOUNT.format(name) if None in uses else None
 
 
 def _style(settings: Settings, profile: Profile | None, platform: str, account: str) -> dict:
@@ -350,36 +361,91 @@ def make(settings: Settings, log: ClipLog, clip: dict, platform: str, account: s
     En versions headline är texten som faktiskt visas i bilden, också när den är originalets titel. I ett vanligt
     klipp är headline en egen text, där "" betyder titeln."""
     ready = _ready(settings, log, clip, platform, account)
-    root, profile, raw, data = ready["root"], ready["profile"], ready["raw"], ready["data"]
-    found = fonts()
-    if font is not None and font not in found:
+    if font is not None and font not in fonts():
         raise VersionError(f"The font {font} does not exist. Choose one from the list.")
     if speed not in SPEEDS:
         raise VersionError(f"The speed {speed:g} is not possible. Choose {', '.join(f'{s:g}' for s in SPEEDS)}.")
     filters = look(mirror, filter, brightness, saturation)
-    start, length = _start(ready, start_cut_s, speed)
+    start, _ = _start(ready, start_cut_s, speed)
+    new_start = abs(start - ready["in_s"]) >= NEW_START_S - 1e-6  # verklig flytt, efter klämningen i _start
+    return _render(settings, log, ready, start, ready["out_s"], trim=bool(start_cut_s), new_start=new_start,
+                   hook=hook, font=font, overlay=overlay, sticker=sticker, filters=filters, speed=speed)
+
+
+def variant(settings: Settings, log: ClipLog, clip_id: int) -> int:
+    """En variant av klippet (av originalet, om klippet är en version): egen start, eget slut, högst 2 bortklippta
+    bitar i mitten, egen hook och egen rubrik, från Haiku (variant.suggest_cut). Utan konto och utan krav på godkänt
+    klipp. Sparas som ett eget klipp med version_of. Anroparen håller editor.lock."""
+    from .variant import suggest_cut  # variant importerar versions på modulnivå
+
+    try:
+        clip = log.get(clip_id)
+    except SystemExit as error:
+        raise VersionError("The clip does not exist.", 404) from error
+    ready = _ready(settings, log, clip)
+    root, profile = ready["root"], ready["profile"]
+    original = (ready["in_s"], ready["out_s"])
+    # shortcut: syskon utan VOD-tider (egna videor utan start_s) räknas inte, spara snittet i loggen om det behövs
+    siblings = [_source_span(ready, log.get(other)) for other in log.family(root["id"]) if other != root["id"]]
+    fits = partial(hook_fits, profile, settings.root, frame=ready["data"]["reframe"]["mode"])
+    about = f"Clip title: {root['title']}\nWhy the clip was picked: {root['reason'] or '-'}\n"
+    cut = suggest_cut(settings, profile, ready["data"]["words"], original, [s for s in siblings if s],
+                      ready["duration_s"], about=about, hooks=hooks_used(log, root), fits=fits)
+    start, end = cut["start"], cut["end"]
+    keep = _keep(start, end, cut["cuts"])
+    return _render(settings, log, ready, start, end, trim=True, new_start=True, hook=cut["hook"],
+                   title=cut["title"], keep=keep)
+
+
+def _source_span(ready: dict, clip: dict) -> tuple[float, float] | None:
+    """Ett syskons start och slut i originalets källa, ur VOD-tiderna i loggen. None när tiderna saknas."""
+    root = ready["root"]
+    if None in (clip["start_s"], clip["end_s"], root["start_s"]):
+        return None
+    shift = ready["in_s"] - root["start_s"]
+    return round(clip["start_s"] + shift, 3), round(clip["end_s"] + shift, 3)
+
+
+def _keep(start: float, end: float, cuts: list[list[float]]) -> list[list[float]] | None:
+    """Bitarna som blir kvar mellan start och slut när cuts tas bort, i källans tid som orden. None utan cuts."""
+    if not cuts:
+        return None
+    keep, at = [], start
+    for a, b in sorted(cuts):
+        keep.append([at, a])
+        at = b
+    return [*keep, [at, end]]
+
+
+def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: float, *, trim: bool, new_start: bool,
+            hook: str | None = None, title: str | None = None, font: str | None = None, overlay: str | None = None,
+            sticker: dict | None = None, filters: str = "", speed: float = 1.0,
+            keep: list[list[float]] | None = None) -> int:
+    """Kärnan i make och variant: rendera start-end ur originalets källa och spara klippet med version_of.
+    trim: klipp ur källan (en annan start eller ett annat slut). new_start: ingen cold open. title None: hooken,
+    eller originalets rubrik och caption utan hook. keep: bitarna som blir kvar (timemap), i källans tid."""
+    root, profile, raw, data = ready["root"], ready["profile"], ready["raw"], ready["data"]
     own = _overlay(settings, profile, overlay)
-    font_file = found.get(font or "")
+    font_file = fonts().get(font or "")
     hook = _hook(hook, partial(hook_fits, profile, settings.root, overlay=own, frame=data["reframe"]["mode"],
                                font_file=font_file))
-    title = (root["title"] or "") if hook is None else hook
+    own_title = title or hook  # None: originalets rubrik och caption
     shown = headline_text({"headline": hook} if hook else root)  # texten i bilden, sparas som headline
-    placed = _sticker(settings, profile, sticker, length, shown, own, data["reframe"]["mode"], font_file)
-    caption = root["caption"] if hook is None else editor._caption(root, hook, profile, editor._game(log, root))
-    new_start = abs(start - ready["in_s"]) >= NEW_START_S - 1e-6  # verklig flytt, efter klämningen i _start
+    placed = _sticker(settings, profile, sticker, end - start, shown, own, data["reframe"]["mode"], font_file)
+    caption = editor._caption(root, own_title, profile, editor._game(log, root)) if own_title else root["caption"]
     style = {**data["caption"], **({"font": font} if font else {})}  # bara versionens undertext
     # Ny startpunkt: ordfilen utan hook, så att ingen cold open görs. Versionen ska börja där Robin valde.
-    words = {**data, "caption": style, **({"hook": None} if new_start else {})}
+    words = {**data, "caption": style, **({"hook": None} if new_start else {}), **({"keep": keep} if keep else {})}
 
     out = _next_file(raw)
     tmp_src, tmp_out = editor._tmp(raw, "version"), editor._tmp(out, "render")
     ass = raw.with_name(f".{raw.stem}.version.ass")  # punkt först, som _tmp
     try:
         src = raw
-        if start_cut_s:  # klipp ur originalfilen, så att en tidigare start också går
-            editor._trim(editor.source_path(raw), tmp_src, start, ready["out_s"], settings.encoder)
+        if trim:  # klipp ur originalfilen, så att en tidigare start också går
+            editor._trim(editor.source_path(raw), tmp_src, start, end, settings.encoder)
             src = tmp_src
-        plan = prepare(src, words, start, ready["out_s"], profile, ass)
+        plan = prepare(src, words, start, end, profile, ass)
         manifest = finish_clip(src, tmp_out, profile, settings.root, settings.encoder,
                                title=shown, subtitles=ass, plan=plan,
                                overlay=own, font_file=font_file, sticker=placed, look=filters,
@@ -391,10 +457,13 @@ def make(settings: Settings, log: ClipLog, clip: dict, platform: str, account: s
     out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
     problems, warnings = check_clip(probe(out), manifest, profile, caption, root["format"], root["review"])
     return log.add(
-        vod_id=root["vod_id"], profile=root["profile"], file=str(out), title=title, caption=caption, headline=shown,
+        vod_id=root["vod_id"], profile=root["profile"], file=str(out),
+        title=own_title or root["title"] or "", caption=caption, headline=shown,
         status="underkand" if problems else "renderad",
         start_s=None if root["start_s"] is None else round(root["start_s"] + start - ready["in_s"], 3),
-        end_s=root["end_s"], clip_format=root["format"], signals=root["signals"], problems=problems,
+        end_s=root["end_s"] if root["end_s"] is None or end == ready["out_s"]
+        else round(root["end_s"] + end - ready["out_s"], 3),
+        clip_format=root["format"], signals=root["signals"], problems=problems,
         warnings=[*warnings, *_own_warnings(log, ready, shown, new_start)],
         review=root["review"], score=root["score"], reason=root["reason"] or "", subscores=root["subscores"],
         version_of=root["id"], viral_format=root["viral_format"])

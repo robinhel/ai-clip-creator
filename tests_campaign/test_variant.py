@@ -85,7 +85,7 @@ def test_a_cut_like_a_sibling_gives_another_cut(settings, monkeypatch) -> None:
 def test_a_variant_needs_no_account_and_no_approved_clip(vclip, settings, monkeypatch) -> None:  # noqa: F811
     _, log, clip_id = vclip
     set_profile(settings, accounts={"tiktok": ["openA"]})  # ett konto räcker
-    log.update(clip_id, status="renderad")
+    log.update(clip_id, status="renderad", start_s=100.0, end_s=110.0)  # råklippet 0-10 s är 100-110 s i VOD:en
     _claude(monkeypatch, GOOD)
     seen = _spy_prepare(monkeypatch)
     new_id = versions.variant(settings, log, clip_id)
@@ -137,6 +137,7 @@ def _variants(client, clip_id, n):
 @needs_subtitles
 def test_the_route_makes_n_variants_in_the_background(vclip, monkeypatch) -> None:  # noqa: F811
     client, log, clip_id = vclip
+    log.update(clip_id, start_s=100.0, end_s=110.0)  # syskonens snitt räknas ur VOD-tiderna
     _claude(monkeypatch, {"start": 99})  # dåligt svar: egna snitt, olika för varje variant
     answer = _variants(client, clip_id, 2)
     assert (answer.status_code, answer.json()) == (202, {"started": True, "n": 2})
