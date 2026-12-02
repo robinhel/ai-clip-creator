@@ -61,7 +61,7 @@ jobs:
           DATABASE_URL: sqlite:///./work/ci_test.db
       - run: python -m pytest tests/ -q
         if: matrix.group == 1
-      - run: python -m pytest tests_campaign -q -n auto --splits 4 --group ${{ matrix.group }} --splitting-algorithm least_duration --durations=20
+      - run: python -m pytest tests_campaign -q -n auto --splits ${{ strategy.job-total }} --group ${{ matrix.group }} --splitting-algorithm least_duration --durations=20
 
   # Branch protection requires a check named "tests": green only when every shard is green.
   tests:
