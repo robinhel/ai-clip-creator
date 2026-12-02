@@ -48,6 +48,7 @@ class Profile:
     clipsmith_config: str | None = None  # clipsmiths inställningar för kampanjen, t.ex. config.timmy.yaml
     preferred_games: list[str] = field(default_factory=list)  # spel som ger poäng i Senaste streams
     active: bool = True  # false = kampanjen syns bara under Kampanjer i appen
+    archived: bool = False  # true = i Arkiv; räknas alltid som avstängd
     # Kontona kampanjen postar från, per plattform (tiktok, youtube_shorts): id, användarnamn eller handle.
     # Saknas plattformen får alla kopplade konton användas.
     accounts: dict[str, list[str]] = field(default_factory=dict)
@@ -268,7 +269,8 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         audience_countries=str(data["audience_countries"]) if data.get("audience_countries") else None,
         clipsmith_config=data.get("clipsmith_config"),
         preferred_games=[str(g) for g in data.get("preferred_games") or []],
-        active=data.get("active") is not False,
+        active=data.get("active") is not False and data.get("archived") is not True,
+        archived=data.get("archived") is True,
         accounts=_accounts(data),
         max_posts_per_day=_number(data.get("posting") or {}, "max_per_day", 3, "posting.max_per_day", int),
         min_gap_minutes=_number(data.get("posting") or {}, "min_gap_minutes", 120, "posting.min_gap_minutes", int),

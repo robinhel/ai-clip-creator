@@ -1,8 +1,10 @@
-import { HomeClient } from "@/components/HomeClient";
+import { NoCampaign } from "@/components/CampaignSwitcher";
+import { CampaignOverview } from "@/components/CampaignOverview";
+import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
 export const dynamic = "force-dynamic";
 
-export default function Page() {
+export default async function Page() {
   if (process.env.MAINTENANCE_MODE === "true") {
     return (
       <main className="flex min-h-screen items-center justify-center">
@@ -14,5 +16,8 @@ export default function Page() {
     );
   }
 
-  return <HomeClient />;
+  const id = await getSelectedCampaign();
+  if (!id) return <main className="w-full max-w-[1180px] px-6 py-9 md:px-11"><NoCampaign /></main>;
+  // key: ny kampanj ger nytt tillstånd, inte förra kampanjens siffror.
+  return <CampaignOverview key={id} profile={id} />;
 }

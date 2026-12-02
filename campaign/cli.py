@@ -357,7 +357,7 @@ def _percent(value: str) -> float:
 def _stats_blocked(posts: list[dict], fields: dict) -> str | None:
     """Varför siffrorna inte går att spara här, None när de går."""
     if len(posts) > 1:
-        return "The clip has several posts. Fill in the numbers per post under Stats in the app."
+        return "The clip has several posts. Fill in the numbers per post under Clips, on the Posted tab in the app."
     if not posts and set(METRIC_KEYS) & fields.keys():
         return "More metrics are saved per post. Save the link first with python -m campaign posted."
     return None

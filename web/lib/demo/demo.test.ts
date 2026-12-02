@@ -135,4 +135,20 @@ describe("demoFetch", () => {
     expect((await demoFetch<TranscriptionSetting>("/campaign/transcription")).engine).toBe("berget");
     expect(spy).not.toHaveBeenCalled();
   });
+
+  it("has the cleanup parts, archives in memory, and gives one campaign's summary", async () => {
+    const cleanup = await demoFetch<{ campaigns: unknown[] }>("/campaign/cleanup");
+    expect(Array.isArray(cleanup.campaigns)).toBe(true);
+    expect((await demoFetch<{ campaigns: unknown[] }>("/campaign/deleted")).campaigns.length).toBeGreaterThan(0);
+
+    await demoFetch("/campaign/profiles/nova_plays/archived", { method: "PUT", body: JSON.stringify({ archived: true }) });
+    const nova = (await demoFetch<(CampaignProfile & { archived?: boolean })[]>("/campaign/profiles")).find((p) => p.name === "nova_plays");
+    expect(nova).toMatchObject({ archived: true, active: false });
+
+    const all = await demoFetch<CampaignSummary>("/campaign/summary");
+    const one = await demoFetch<CampaignSummary & { views_by_week?: unknown[] }>("/campaign/summary?profile=lumen_quest");
+    const total = (s: CampaignSummary) => Object.values(s.counts).reduce((a, b) => a + (b ?? 0), 0);
+    expect(total(one)).toBeLessThan(total(all));
+    expect(one.views_by_week).toHaveLength(8);
+  });
 });

@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, ExternalLink } from "lucide-react";
 import { CampaignChat } from "@/components/CampaignChat";
 import { CampaignChecklist } from "@/components/CampaignChecklist";
 import { checklist } from "@/lib/checklist";
-import { CampaignClips } from "@/components/CampaignClips";
 import { CampaignExampleClips } from "@/components/CampaignExampleClips";
 import { CampaignFacecam } from "@/components/CampaignFacecam";
 import { CampaignOverlay } from "@/components/CampaignOverlay";
@@ -16,23 +15,21 @@ import { CampaignRules } from "@/components/CampaignRules";
 import { CampaignSettingsForm } from "@/components/CampaignSettingsForm";
 import { CampaignTaste } from "@/components/CampaignTaste";
 import { CampaignYaml } from "@/components/CampaignYaml";
-import { LiveWatch } from "@/components/LiveWatch";
+import { NewClipBox } from "@/components/NewClipBox";
 import { MissingKeys, ProblemFix, ReadyBadge, keyProblems, lengthText, ownProblems, sourceText } from "@/components/CampaignsClient";
 import { api } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import type { CampaignProfileDetail, ConnectedAccounts, MaterialItem } from "@/lib/types";
 
-const TABS = [
-  { id: "skapa", label: "Create clips" },
-  { id: "klipp", label: "Clips" },
-  { id: "exempel", label: "Example clips" },
-  { id: "smak", label: "Learning" },
-  { id: "material", label: "Material" },
-  { id: "installningar", label: "Set up" },
-] as const;
-type Tab = (typeof TABS)[number]["id"];
+/** Kampanjens delar, var och en en egen sida i sidomenyn. id:t är de gamla flikarnas. */
+export const SECTIONS = {
+  skapa: { label: "Create clips", href: "/create" },
+  smak: { label: "Learning", href: "/learning" },
+  material: { label: "Material", href: "/material" },
+  installningar: { label: "Campaign setup", href: "/setup" },
+} as const;
+export type Section = keyof typeof SECTIONS;
 
-/** Underflikarna i Ställ in. id:t står kvar från de gamla flikarna, så att gamla länkar fungerar. */
+/** Underflikarna i Campaign setup. id:t står kvar från de gamla flikarna, så att gamla länkar fungerar. */
 const PARTS = [
   { id: "oversikt", label: "Overview" },
   { id: "overlay", label: "Overlay" },
@@ -40,20 +37,17 @@ const PARTS = [
   { id: "profil", label: "Advanced (YAML)" },
 ] as const;
 type Part = (typeof PARTS)[number]["id"];
-const isPart = (value?: string): value is Part => PARTS.some((p) => p.id === value);
-const isTab = (value?: string): value is Tab => TABS.some((t) => t.id === value);
+export const isPart = (value?: string): value is Part => PARTS.some((p) => p.id === value);
 
 // Problem som checklistan redan visar.
 const IN_CHECKLIST = ["The overlay image is missing", "Facecam and game boxes"];
 
 const LEAVE = "You have unsaved changes. Do you want to leave them?";
 
-/** Kampanjen behöver ställas in innan klippen blir godkända: då öppnar sidan Ställ in. */
-const needsSetup = (p: CampaignProfileDetail) => !p.links.content_rewards || ownProblems(p).length > 0;
-
-export function CampaignDetailClient({ id, tab: tabParam, part: partParam, chat, created, twitchWarning }: {
+/** En del av den valda kampanjen: rubriken, checklistan och delens innehåll. */
+export function CampaignDetailClient({ id, section: tab, part: partParam, chat, created, twitchWarning }: {
   id: string;
-  tab?: string;
+  section: Section;
   part?: string;
   chat?: number;
   /** Kampanjen skapades nyss (?skapad=1). */
@@ -62,13 +56,11 @@ export function CampaignDetailClient({ id, tab: tabParam, part: partParam, chat,
   twitchWarning?: boolean;
 }) {
   const router = useRouter();
-  const pathname = usePathname();
   const [profile, setProfile] = useState<CampaignProfileDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Ställ in, Avancerat (YAML) och Facecam säger till när de har osparade ändringar.
   const [dirty, setDirty] = useState(false);
-  const tabs = useRef<HTMLDivElement>(null);
-  // Materialet används av Skapa klipp, Klipp och Material, så det hämtas en gång.
+  // Materialet används av Skapa klipp och Material.
   const [material, setMaterial] = useState<MaterialItem[] | null>(null);
   const [materialError, setMaterialError] = useState<string | null>(null);
   // Kontona används av checklistan och formuläret i Ställ in.
@@ -85,23 +77,8 @@ export function CampaignDetailClient({ id, tab: tabParam, part: partParam, chat,
       .catch((err) => setAccountsError(err instanceof Error ? err.message : "Could not load the accounts"));
   }, [id]);
 
-  // Gamla länkar (?tab=facecam, ?del=exempel) öppnar rätt flik. Utan flik: Ställ in tills kampanjen är inställd.
-  const tab: Tab = isTab(tabParam)
-    ? tabParam
-    : isPart(tabParam)
-      ? "installningar"
-      : partParam === "exempel"
-        ? "exempel"
-        : profile && needsSetup(profile)
-          ? "installningar"
-          : "skapa";
-  const part: Part = isPart(tabParam) ? tabParam : isPart(partParam) ? partParam : "oversikt";
+  const part: Part = isPart(partParam) ? partParam : "oversikt";
   const camera = profile?.facecam?.camera ?? true;
-
-  // På en smal skärm kan vald flik ligga utanför den rullbara raden. Rulla fram den.
-  useEffect(() => {
-    tabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [tab, profile]);
 
   // Länkar med #ankare (till exempel #lankar från checklistan) rullar fram fältet när delen har ritats.
   useEffect(() => {
@@ -138,13 +115,15 @@ export function CampaignDetailClient({ id, tab: tabParam, part: partParam, chat,
     };
   }, [dirty]);
 
-  function openTab(next: Tab, nextPart: Part = "oversikt") {
-    if ((next === tab && (next !== "installningar" || nextPart === part)) || (dirty && !window.confirm(LEAVE))) return;
-    router.replace(`${pathname}?tab=${next}${next === "installningar" ? `&del=${nextPart}` : ""}`, { scroll: false });
+  function openPart(nextPart: Part) {
+    if (nextPart === part || (dirty && !window.confirm(LEAVE))) return;
+    // ?kampanj= visar en avstängd kampanj utan att välja den. Den ska följa med när fliken byts.
+    const kampanj = new URLSearchParams(window.location.search).get("kampanj");
+    router.replace(`/setup?del=${nextPart}${kampanj ? `&kampanj=${encodeURIComponent(kampanj)}` : ""}`, { scroll: false });
   }
 
   function openChat(chatId?: number) {
-    router.replace(`${pathname}?tab=skapa${chatId ? `&chatt=${chatId}` : ""}`, { scroll: false });
+    router.replace(`/create${chatId ? `?chatt=${chatId}` : ""}`, { scroll: false });
   }
 
   function load() {
@@ -177,9 +156,7 @@ export function CampaignDetailClient({ id, tab: tabParam, part: partParam, chat,
 
   return (
     <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">
-      <Link href="/campaigns" className="text-sm text-muted-foreground hover:text-foreground">
-        Campaigns
-      </Link>
+      <p className="text-sm text-muted-foreground">{SECTIONS[tab].label}</p>
       <div className="mt-1 flex flex-wrap items-center gap-3">
         <h1 className="text-3xl font-bold tracking-tight">{profile.streamer}</h1>
         <ReadyBadge profile={profile} />
@@ -199,7 +176,7 @@ export function CampaignDetailClient({ id, tab: tabParam, part: partParam, chat,
           </a>
         ) : (
           <Link
-            href={`/campaigns/${profile.name}?tab=installningar&del=oversikt#lankar`}
+            href="/setup?del=oversikt#lankar"
             className="text-muted-foreground underline underline-offset-4 hover:text-foreground"
           >
             Add the link to the campaign
@@ -237,48 +214,33 @@ export function CampaignDetailClient({ id, tab: tabParam, part: partParam, chat,
           ))}
         </ul>
       )}
-      <LiveWatch profile={profile.name} />
+      <div className="mt-7" />
 
-      <div
-        ref={tabs}
-        role="tablist"
-        aria-label="Campaign sections"
-        // På smal skärm bryts raden, så att ingen flik göms. Varje flik har då sin egen linje.
-        // På bred skärm är linjen en skugga inuti raden.
-        className="mt-7 mb-6 flex flex-wrap sm:flex-nowrap sm:gap-1 sm:overflow-x-auto sm:shadow-[inset_0_-1px_0_var(--color-line)]"
-      >
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            role="tab"
-            aria-selected={tab === t.id}
-            // Fliken står i adressen, så att länkar kan öppna rätt flik.
-            onClick={() => openTab(t.id)}
-            className={cn(
-              "shrink-0 border-b-2 border-line px-3 py-2 text-sm whitespace-nowrap text-muted-foreground hover:text-foreground sm:border-transparent",
-              "aria-selected:border-brand aria-selected:text-foreground"
-            )}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
-
-      {tab === "skapa" && <CampaignChat profile={profile} material={material} chatId={chat} onOpen={openChat} />}
-      {tab === "klipp" && <CampaignClips profile={profile} material={material} />}
-      {tab === "exempel" && <CampaignExampleClips id={profile.name} link={profile.links.content_rewards} />}
+      {tab === "skapa" && (
+        <>
+          <NewClipBox campaign={profile.name} />
+          <h2 className="mt-10 mb-3 text-lg font-semibold">Chat</h2>
+          <CampaignChat profile={profile} material={material} chatId={chat} onOpen={openChat} />
+        </>
+      )}
       {tab === "smak" && <CampaignTaste id={profile.name} />}
-      {tab === "material" && <CampaignMaterial profile={profile} material={material} error={materialError} />}
+      {tab === "material" && (
+        <>
+          <CampaignMaterial profile={profile} material={material} error={materialError} />
+          <h2 className="mt-10 mb-3 text-lg font-semibold">Example clips</h2>
+          <CampaignExampleClips id={profile.name} link={profile.links.content_rewards} />
+        </>
+      )}
       {tab === "installningar" && (
         <>
           {/* Två rader på smal skärm, så att ingen del göms. */}
-          <div role="tablist" aria-label="Set up" className="mb-6 flex flex-wrap gap-1.5 text-sm">
+          <div role="tablist" aria-label="Campaign setup" className="mb-6 flex flex-wrap gap-1.5 text-sm">
             {parts.map((p) => (
               <button
                 key={p.id}
                 role="tab"
                 aria-selected={part === p.id}
-                onClick={() => openTab("installningar", p.id)}
+                onClick={() => openPart(p.id)}
                 className="rounded-[9px] border border-line px-3 py-1.5 whitespace-nowrap text-muted-foreground hover:text-foreground aria-selected:border-[#3a3a44] aria-selected:bg-panel aria-selected:text-foreground"
               >
                 {p.label}

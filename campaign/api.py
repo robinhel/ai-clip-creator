@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
+import yaml
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request
 from fastapi import Path as PathParam
 from fastapi.responses import FileResponse
@@ -21,7 +22,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import editor, estimate, link, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
+from . import editor, estimate, link, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
@@ -31,7 +32,7 @@ from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
 from .pipeline import finish_run, run_campaign_vod
 from .profile import PLATFORMS, Profile, load_profile
-from .rules import NO_CAMPAIGN, NO_FORMAT, OLD_NO_FORMAT
+from .rules import NO_FORMAT, OLD_NO_FORMAT
 from .schedule import ScheduleError, _require_campaign
 from .vodinfo import VodNotFound, vod_facts
 
@@ -178,6 +179,7 @@ def _describe_profile(name: str, settings: Settings, path: Path | None = None) -
         "state": campaign_state(blocking, problems),
         "ready": not (blocking or keys),
         "active": profile.active,
+        "archived": profile.archived,
         "facecam": {"required": profile.facecam_required, "camera": profile.facecam_required or mode == "stacked",
                     "rects_set": rects_set},
         "scout_ref": profile.raw.get("scout_ref") if isinstance(profile.raw.get("scout_ref"), str) else None,
@@ -193,7 +195,7 @@ def list_profiles(settings: Settings = Depends(get_settings)) -> list[dict]:
         except (SystemExit, Exception) as error:  # en trasig fil ska inte dölja de andra kampanjerna
             result.append({"name": name, "streamer": "", "campaign": name, "language": "",
                            "channel": "", "clip_min_s": None, "clip_max_s": None,
-                           "formats": [], "ready": False, "active": True, "source": "twitch",
+                           "formats": [], "ready": False, "active": True, "archived": False, "source": "twitch",
                            "problems": [f"The campaign file cannot be read: {error}"], "key_problems": [],
                            "state": "Not ready"})
     return result
@@ -280,7 +282,6 @@ def vod_info(vod_id: str = PathParam(pattern=r"^\d{6,15}$"),
 # ---------- länk till en video var som helst ----------
 
 TWITCH_LINK = "This is a Twitch link. Use the VOD."
-TWITCH_NO_CAMPAIGN = "A Twitch VOD needs a campaign for its channel. Choose the channel's campaign."
 
 
 def _link_facts(url: str, fresh: bool = False) -> dict:
@@ -304,7 +305,7 @@ def _takes_links(profile: Profile) -> bool:
 
 
 def _link_campaigns(settings: Settings) -> list[str]:
-    """Aktiva kampanjer som tar länkar, och sist alltid utan kampanj (_ingen)."""
+    """Aktiva kampanjer som tar länkar."""
     names = []
     for name in _profile_names(settings):
         try:
@@ -313,7 +314,14 @@ def _link_campaigns(settings: Settings) -> list[str]:
             continue
         if profile.active and _takes_links(profile):
             names.append(name)
-    return [*names, NO_CAMPAIGN]
+    return names
+
+
+def _fits(names: list[str]) -> str:
+    """Kampanjerna som passar, eller att Robin kan skapa en ny. Svansen på felet när den valda inte passar."""
+    if names:
+        return f"Campaigns that fit: {', '.join(names)}. Choose one of them, or create a new campaign."
+    return "No campaign fits. Create a new campaign under Campaigns."
 
 
 @router.get("/link", summary="Facts about a video from a link before the project starts")
@@ -397,16 +405,14 @@ def create_run(
     url = body.url or ""  # redan utan mellanslag (_vod_or_url)
     vod_id = link.twitch_vod(url) if url else None
     if vod_id:  # en Twitch-länk går den vanliga vägen, med kanalkollen
-        if body.profile == NO_CAMPAIGN:
-            raise HTTPException(400, TWITCH_NO_CAMPAIGN)
         try:  # samma kontroll som ett VOD-id (6-15 siffror); model_copy kör den inte
             body = CampaignRunCreate(**{**body.model_dump(), "vod_id": vod_id, "url": None})
         except ValidationError as error:
             raise HTTPException(400, "The Twitch link has no valid VOD number. "
                                      "Paste the link to the whole VOD.") from error
         url = ""
-    # Dold kampanj, som _ingen: bara livebevakningen kör den. En länk får köras utan kampanj.
-    if body.profile.startswith("_") and not (url and body.profile == NO_CAMPAIGN):
+    # Dold kampanj, som _ingen: bara livebevakningen kör den. En länk hamnar alltid i en riktig kampanj.
+    if body.profile.startswith("_"):
         raise HTTPException(404, f"The campaign {body.profile} does not exist.")
     return _create_run(body, request, background_tasks, db, settings, source_url=url or None)
 
@@ -427,9 +433,10 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
     source_url: en länk till en video var som helst. Utan own_file hämtas videon från länken."""
     vod_id = body.vod_id or link.link_id(source_url or "")
     profile = _profile(body.profile, settings)
-    if source_url and profile.name != NO_CAMPAIGN and not _takes_links(profile):
+    if source_url and not _takes_links(profile):
         raise HTTPException(400, f"The campaign {profile.name} only takes videos from its own source, "
-                                 "not from a link. Turn on source.links in the campaign to allow links.")
+                                 "not from a link. Turn on source.links in the campaign to allow links. "
+                                 + _fits(_link_campaigns(settings)))
     ready = _describe_profile(profile.name, settings)
     if not ready["ready"]:
         raise HTTPException(400, " ".join(ready["problems"]))
@@ -464,7 +471,9 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
         if not facts["channel"] or facts["channel"] != ready["channel"].lower():
             raise HTTPException(400, f"The VOD is from {facts['channel_name'] or 'an unknown channel'}, not from "
                                      f"the campaign's channel {ready['channel']}. The campaign may only use "
-                                     "the streamer's own streams.")
+                                     "the streamer's own streams. "
+                                     + _fits([p["name"] for p in list_profiles(settings)
+                                              if p["active"] and p["channel"].lower() == facts["channel"]]))
         _check_space(facts, settings, disk)
 
     focus = body.focus.strip()
@@ -1023,19 +1032,28 @@ def put_preferences(body: Preferences, settings: Settings = Depends(get_settings
 
 
 @router.get("/summary", summary="Budget, number of clips per status and to do")
-def summary(settings: Settings = Depends(get_settings)) -> dict:
+def summary(profile: str | None = None, settings: Settings = Depends(get_settings)) -> dict:
+    """profile: antalen, Att göra, intjänat och visningarna gäller bara den kampanjen, även om den är avstängd."""
     log = _log(settings)
-    off = _turned_off(settings)
     every = log.list()
-    clips = [c for c in every if c["profile"] not in off]
+    if profile:
+        every = [c for c in every if c["profile"] == profile]
+    off = set() if profile else _turned_off(settings)
+    # Raderade kampanjer syns bara i intäkterna.
+    hidden = off if profile else off | _deleted(settings)
+    clips = [c for c in every if c["profile"] not in hidden]
     counts: dict[str, int] = {}
     for clip in clips:
         counts[clip["status"]] = counts.get(clip["status"], 0) + 1
     # Intäkterna räknar också postade klipp från avstängda kampanjer, som Statistik visar.
     earned = [c for c in every if c["profile"] not in off or c["status"] in POST_STATUSES]
     # Budgeten gäller alla kampanjer, så den räknas som förut.
-    return {"budget": budget_from_settings(settings).summary(), "counts": counts, "todo": log.todo(skip=off),
-            "disk": storage(settings), "earnings": _earnings(earned, settings, log.posts())}
+    # Att göra: en vald kampanj hoppar över alla andra.
+    skip = {c["profile"] for c in log.list()} - {profile} if profile else hidden
+    posts = log.posts()
+    return {"budget": budget_from_settings(settings).summary(), "counts": counts, "todo": log.todo(skip=skip),
+            "disk": storage(settings), "earnings": _earnings(earned, settings, posts),
+            "views_by_week": overview.views_by_week(earned, posts)}
 
 
 @router.get("/viral-formats", summary="Postade klipp, visningar och engagemang per viralt format")
@@ -1056,6 +1074,23 @@ def _payout(views: int, payment: dict) -> float:
     return round(usd, 2) if usd >= float(payment.get("min_payout_usd") or 0) else 0.0
 
 
+def _deleted(settings: Settings) -> set[str]:
+    """Kampanjerna som har raderats: klippdata/raderade/<id>.yaml."""
+    return {p.stem for p in (settings.data_dir / "raderade").glob("*.yaml")}
+
+
+def _deleted_payment(profile: str, settings: Settings) -> dict:
+    """Betalningsreglerna för en raderad kampanj, ur klippdata/raderade/<id>.yaml. Saknas filen: inga regler."""
+    path = settings.data_dir / "raderade" / f"{profile}.yaml"
+    if Path(profile).name != profile or not path.is_file():  # id:t ur klipploggen får inte peka ut ur mappen
+        return {}
+    try:
+        payment = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("payment")
+    except (OSError, yaml.YAMLError, AttributeError):
+        return {}
+    return payment if isinstance(payment, dict) else {}
+
+
 def _earnings(clips: list[dict], settings: Settings, posts: list[dict]) -> dict:
     """Intäkter per klipp och månad. min_views och taket gäller varje inlägg för sig, så ett klipp med
     inlägg räknas per inlägg. Utbetalt gäller betalda inlägg: vad Whop betalade när beloppet är ifyllt, annars
@@ -1072,8 +1107,8 @@ def _earnings(clips: list[dict], settings: Settings, posts: list[dict]) -> dict:
         if clip["profile"] not in payments:
             try:
                 payments[clip["profile"]] = load_profile(clip["profile"], settings.profiles_dir).payment
-            except (SystemExit, Exception):  # kampanjen finns inte längre: inget att räkna med
-                payments[clip["profile"]] = {}
+            except (SystemExit, Exception):  # kampanjen finns inte längre: reglerna som sparades när den raderades
+                payments[clip["profile"]] = _deleted_payment(clip["profile"], settings)
         parts = by_clip.get(clip["id"]) or [{"views": clip["views"], "status": clip["status"], "paid_usd": None}]
         usd = 0.0
         for part in parts:

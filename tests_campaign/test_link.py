@@ -515,14 +515,15 @@ def test_link_info_has_facts_estimate_and_campaigns_that_take_links(client, sett
     body = client.get("/campaign/link", params={"url": URL}).json()
     assert body["vod_id"] == link.link_id(URL) and body["site"] == "Youtube"
     assert body["downloaded"] is False and body["estimate"]["fits"] is True
-    assert body["campaigns"] == ["_ingen"]  # Timmy har inte source.links: true
+    assert (
+        body["campaigns"] == []
+    )  # Timmy har inte source.links: true, och _ingen är aldrig ett val
     assert body["problems"] == []
     assert "fast_campaigns" in body
 
     _links_on(settings)
     assert client.get("/campaign/link", params={"url": URL}).json()["campaigns"] == [
-        "skiimasktimmy",
-        "_ingen",
+        "skiimasktimmy"
     ]
 
 
@@ -640,20 +641,11 @@ def test_a_live_link_or_too_little_disk_is_refused(
     assert started == []
 
 
-def test_no_campaign_is_allowed_with_a_link_but_not_with_a_vod(
-    client, settings, started, ydl
-) -> None:
+def test_no_campaign_is_refused_with_a_link_and_with_a_vod(client, settings, started, ydl) -> None:
     _ingen(settings)
-    assert (
-        client.post("/campaign/runs", json={"profile": "_ingen", "vod_id": VOD}).status_code == 404
-    )
-    response = client.post("/campaign/runs", json={"profile": "_ingen", "url": URL})
-    assert response.status_code == 201, response.text
-    ((args, kwargs),) = started
-    assert args[2] == "_ingen" and kwargs["url"] == URL
-    shutil.copy(PAKET / "profiles" / "_ingen.yaml", settings.profiles_dir / "_annan.yaml")
-    client.app.state.active_run_id = None
-    assert client.post("/campaign/runs", json={"profile": "_annan", "url": URL}).status_code == 404
+    for body in ({"vod_id": VOD}, {"url": URL}, {"url": f"https://www.twitch.tv/videos/{VOD}"}):
+        assert client.post("/campaign/runs", json={"profile": "_ingen", **body}).status_code == 404
+    assert started == []
 
 
 def test_run_again_on_a_link_downloads_it_again_when_the_file_is_gone(
@@ -703,8 +695,8 @@ def test_run_again_on_a_link_with_the_file_left_runs_the_file(
 def test_a_link_project_is_a_card_on_home_and_no_own_files_project(
     client, settings, started, ydl
 ) -> None:
-    _ingen(settings)
-    run = client.post("/campaign/runs", json={"profile": "_ingen", "url": URL}).json()
+    _links_on(settings)
+    run = client.post("/campaign/runs", json={"profile": "skiimasktimmy", "url": URL}).json()
     (card,) = [r for r in client.get("/campaign/runs").json() if r["run_id"] == run["id"]]
     assert card["project_id"] is None and card["source_url"] == URL
     assert card["vod_id"] == link.link_id(URL) and card["title"] == "Long stream"
@@ -734,20 +726,6 @@ def test_another_site_may_not_ask_for_link_facts(client, ydl) -> None:
         "/campaign/link", params={"url": URL}, headers={"Sec-Fetch-Site": "same-origin"}
     )
     assert same.status_code == 200
-
-
-def test_a_twitch_link_without_a_campaign_asks_for_the_channels_campaign(
-    client, settings, started, ydl
-) -> None:
-    _ingen(settings)
-    response = client.post(
-        "/campaign/runs", json={"profile": "_ingen", "url": f"https://www.twitch.tv/videos/{VOD}"}
-    )
-    assert response.status_code == 400
-    assert response.json()["detail"] == (
-        "A Twitch VOD needs a campaign for its channel. Choose the channel's campaign."
-    )
-    assert started == []
 
 
 def test_only_network_and_yt_dlp_errors_become_502(client, ydl, caplog) -> None:

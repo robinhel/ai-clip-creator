@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, ExternalLink, Eye, EyeOff, Loader2, RefreshCw, XCircle } from "lucide-react";
+import { CleanupClient } from "@/components/CleanupClient";
 import { Button } from "@/components/ui/button";
 import { ScoutCountryCard } from "@/components/ScoutCountryCard";
 import { InstagramCard } from "@/components/InstagramCard";
@@ -587,6 +588,7 @@ export function SettingsClient({ tiktokResult, tiktokReason }: { tiktokResult?: 
       />
       <SubmitHelperCard />
       <ScoutCountryCard />
+      <CleanupClient />
       {error && (
         <p role="alert" className="mt-6 rounded-lg border border-[#4d1d1d] bg-[#1c0f10] px-3 py-2 text-sm text-[#fca5a5]">
           {error}
