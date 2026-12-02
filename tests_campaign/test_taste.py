@@ -877,6 +877,9 @@ def test_trasigt_transkript_ger_cold_open_none_och_analysen_fortsatter(root, set
     reads: list[str] = []
     real = taste.Transcript.from_json
     monkeypatch.setattr(taste.Transcript, "from_json", lambda text: reads.append(text) or real(text))
+    measured_reads: list[int] = []
+    moments = taste._moments
+    monkeypatch.setattr(taste, "_moments", lambda *a: measured_reads.append(len(reads)) or moments(*a))
     viral.save(
         "testkamp",
         [
@@ -888,4 +891,4 @@ def test_trasigt_transkript_ger_cold_open_none_och_analysen_fortsatter(root, set
     taste.analyse("testkamp", brain=Brain(settings, budget, client=FakeClient(ANSWER)))
 
     assert [c["taste"]["cold_open"] for c in viral.load("testkamp")] == [None, None]
-    assert len(reads) == 1  # VOD:ens transkript läses en gång per analys
+    assert measured_reads == [1]  # mätningen läser VOD:ens transkript en gång, inte en gång per klipp

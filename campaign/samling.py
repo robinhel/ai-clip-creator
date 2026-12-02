@@ -526,10 +526,9 @@ def _has_channel(settings, profile) -> bool:
     return isinstance(data, dict) and bool(data.get("channels"))
 
 
-def _profile_terms(settings) -> list[str]:
-    """Streamer, spel och stil för varje aktiv kampanj med streamer. Filer som börjar med _ och trasiga filer
-    hoppas över."""
-    terms: list[str] = []
+def _streamer_profiles(settings) -> list:
+    """Aktiva kampanjer med streamer. Filer som börjar med _ och trasiga filer hoppas över."""
+    profiles = []
     for path in sorted(settings.profiles_dir.glob("*.yaml")):
         if path.stem.startswith("_"):
             continue
@@ -538,8 +537,23 @@ def _profile_terms(settings) -> list[str]:
         except (SystemExit, Exception):  # en trasig kampanj stoppar inte de andra
             continue
         if profile.active and _has_channel(settings, profile):
-            terms += [profile.streamer, *profile.preferred_games, profile.style]
-    return terms
+            profiles.append(profile)
+    return profiles
+
+
+def _profile_terms(settings) -> list[str]:
+    """Streamer, spel och stil för varje aktiv kampanj med streamer."""
+    return [
+        term
+        for profile in _streamer_profiles(settings)
+        for term in (profile.streamer, *profile.preferred_games, profile.style)
+    ]
+
+
+def _shorts_channels(settings) -> list[str]:
+    """Kanalerna Shorts-aktören söker på: twitch och streamerna. Spel och hashtags gav inga träffar (prov 2026-12-02)."""
+    names = ["twitch", *(p.streamer for p in _streamer_profiles(settings))]
+    return list(dict.fromkeys(slug for name in names if (slug := _slug(name))))
 
 
 def _content_rewards_tags(settings) -> list[tuple[int, list[str]]]:
@@ -587,11 +601,14 @@ def refresh_general(
         return f"Apify skipped: clips for learning were fetched {_stamp(last)}. Next fetch {_stamp(soonest)} at the earliest."
     terms = general_terms(settings)
     budget = budget_from_settings(settings)
-    # shortcut: Shorts-aktören söker bara på kanaler (Apify Store 2026-12-02), så termerna skickas som kanalnamn.
-    # Kontrollera i det riktiga provet vilka kanaler som ger klipp.
+    # Shorts-aktören söker bara på kanaler (Apify Store 2026-12-02), så den får kanalnamn, inte termerna.
     runs = [
         ("TikTok", apify.TIKTOK, {"hashtags": terms, "resultsPerPage": PER_QUERY}),
-        ("Shorts", apify.SHORTS, {"channels": terms, "maxResultsShorts": PER_QUERY}),
+        (
+            "Shorts",
+            apify.SHORTS,
+            {"channels": _shorts_channels(settings), "maxResultsShorts": PER_QUERY},
+        ),
     ]
     lines, tried = [], False  # tried: något kunde kosta, inte bara stoppat av vår egen budget
     with nullcontext(http) if http is not None else httpx.Client() as client:

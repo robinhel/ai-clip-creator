@@ -143,18 +143,16 @@ def _seconds(value: object) -> float | None:
 
 
 def _hashtags(tags: object, text: str) -> list[str]:
-    """Små bokstäver utan #, utan dubbletter: aktörens lista (strängar eller {name}) och sedan #taggar i texten."""
+    """Små bokstäver utan #, utan dubbletter: aktörens lista (strängar eller {name}) och sedan #taggar i texten.
+    Bara a-z, siffror och _: "fypシ" och liknande är varianter av allmänna taggar och skulle slinka förbi."""
     found = (
         [t.get("name") if isinstance(t, dict) else t for t in tags]
         if isinstance(tags, list)
         else []
     )
     found += re.findall(r"#(\w+)", text)
-    return list(
-        dict.fromkeys(
-            t.strip().lstrip("#").lower() for t in found if isinstance(t, str) and t.strip("# ")
-        )
-    )
+    tags = (t.strip().lstrip("#").lower() for t in found if isinstance(t, str))
+    return list(dict.fromkeys(t for t in tags if re.fullmatch(r"[a-z0-9_]+", t)))
 
 
 def parse(items: list) -> list[dict]:
