@@ -214,6 +214,18 @@ def test_cliplog_blocks_same_part_of_vod_twice(settings):
     assert not log.overlaps("v1", 110.0, 140.0)
 
 
+def test_cliplog_overlaps_lets_a_variant_of_the_same_family_through(settings):
+    log = ClipLog(settings.data_dir / "klipp.db")
+    root = log.add(vod_id="v1", profile="p", file="a.mp4", title="t", caption="c", start_s=100.0, end_s=130.0)
+    version = log.add(vod_id="v1", profile="p", file="a.v1.mp4", title="t", caption="c", start_s=103.0,
+                      end_s=128.0, version_of=root)
+    other = log.add(vod_id="v1", profile="p", file="b.mp4", title="t", caption="c", start_s=300.0, end_s=330.0)
+    assert log.overlaps("v1", 105.0, 125.0)  # utan family_of: som förut
+    assert not log.overlaps("v1", 105.0, 125.0, family_of=root)
+    assert not log.overlaps("v1", 105.0, 125.0, family_of=version)  # familjen hittas från en version också
+    assert log.overlaps("v1", 105.0, 125.0, family_of=other)  # en annan familj är en dubblett
+
+
 def test_cliplog_rejects_unknown_status(settings):
     log = ClipLog(settings.data_dir / "klipp.db")
     clip_id = log.add(vod_id="v1", profile="p", file="a.mp4", title="t", caption="c")
