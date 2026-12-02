@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
 import { PLATFORM_LABEL } from "@/components/CampaignStatusBadge";
+import { OtherWinners } from "@/components/OtherWinners";
 import type { CampaignLearning, CampaignTaste as TasteData, EfterliknaJob, FormatChoice, ProfileChange, ProfileChanges, Taste, TasteExample, ViralClip } from "@/lib/types";
 
 const num = new Intl.NumberFormat("en-US");
@@ -16,7 +17,9 @@ const SOURCES: Record<ViralClip["source"], string> = {
   content_rewards: "Content Rewards",
   link: "Own link",
 };
-type Busy = "collect" | "link" | "analyse" | "efterlikna" | null;
+type Busy = "collect" | "link" | "analyse" | "efterlikna" | "recreate" | null;
+/** GET /taste ger recreated: true på ett toppklipp som redan har ett eget klipp (anteckningen Förebild:). */
+type Outlier = ViralClip & { recreated?: boolean };
 const VOD_ID = /^[A-Za-z0-9_-]{1,80}$/; // mappens namn i work/, som servern kräver
 const MOST_CLIPS = 20;
 
@@ -172,6 +175,7 @@ export function CampaignTaste({ id }: { id: string }) {
   const { learning, error: learningError } = useLearning(id, tasteUpdated);
   const [error, setError] = useState<ActError | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
+  const [recreating, setRecreating] = useState<string | null>(null);
 
   /** Ett anrop i taget. true när det gick. */
   async function act(kind: Exclude<Busy, null>, call: () => Promise<TasteData>) {
@@ -243,7 +247,17 @@ export function CampaignTaste({ id }: { id: string }) {
         <EfterliknaStatus job={data.efterlikna} error={efterliknaError(error)} />
       </section>
 
-      <Outliers clips={clips} />
+      <Outliers
+        clips={clips}
+        blocked={blocked}
+        busyUrl={busy === "recreate" ? recreating : null}
+        onRecreate={(url) => {
+          setRecreating(url);
+          // 202 utan smaken: running gör att sidan läser smaken tills jobbet är klart
+          void act("recreate", () => api.campaign.profile.recreate(id, url).then(() => ({ ...data, running: true })));
+        }}
+      />
+      <OtherWinners profileId={id} />
     </div>
   );
 }
@@ -480,8 +494,19 @@ function EfterliknaStatus({ job, error }: { job?: EfterliknaJob | null; error: s
   );
 }
 
-/** Avvikarna: titel, källa, visningar, visningar per dag, outlier och platsen i strömmen. */
-function Outliers({ clips }: { clips: ViralClip[] }) {
+/** Avvikarna: titel, källa, visningar, visningar per dag, outlier och platsen i strömmen. Ett klipp med plats i
+ * strömmen har knappen Recreate, som gör ett eget klipp ur VOD:en; Recreated när det redan finns. */
+function Outliers({
+  clips,
+  blocked,
+  busyUrl,
+  onRecreate,
+}: {
+  clips: Outlier[];
+  blocked: boolean;
+  busyUrl: string | null;
+  onRecreate: (url: string) => void;
+}) {
   return (
     <section>
       <h2 className="mb-3 text-[13px] text-muted-foreground">Outliers</h2>
@@ -500,6 +525,16 @@ function Outliers({ clips }: { clips: ViralClip[] }) {
               <p className="shrink-0 text-xs text-muted-foreground">
                 {viewsText(c)}
                 {c.outlier != null && <span className="ml-2 font-semibold text-foreground">{c.outlier.toFixed(1)}x</span>}
+                {c.recreated ? (
+                  <span className="ml-3 font-medium text-foreground">Recreated</span>
+                ) : (
+                  c.location && (
+                    <Button size="sm" variant="outline" className="ml-3" disabled={blocked} onClick={() => onRecreate(c.url)}>
+                      {busyUrl === c.url ? <Loader2 className="animate-spin" aria-hidden /> : <RotateCw aria-hidden />}
+                      Recreate
+                    </Button>
+                  )
+                )}
               </p>
             </li>
           ))}
