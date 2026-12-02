@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { CleanupError, cleanupError, errorText } from "./cleanupApi";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { CleanupError, cleanupApi, cleanupError, errorText } from "./cleanupApi";
 
 describe("cleanupError", () => {
   it("reads a 409 with message, reasons and posts", () => {
@@ -35,5 +35,38 @@ describe("errorText", () => {
 
   it("uses the fallback for something that is not an error", () => {
     expect(errorText("nope", "Could not delete")).toBe("Could not delete");
+  });
+});
+
+describe("cleanupApi calls", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubFetch(answer: unknown) {
+    const spy = vi.fn(async () => new Response(JSON.stringify(answer), { status: 200 }));
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  }
+  const sent = (spy: ReturnType<typeof stubFetch>) => {
+    const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
+    return { url, method: init.method, body: JSON.parse(String(init.body)) };
+  };
+
+  it("reads the deleted campaigns", async () => {
+    const list = [{ id: "old", name: "Old campaign", earned: 12.5, paid: 10 }];
+    const spy = stubFetch({ campaigns: list });
+    expect(await cleanupApi.deleted()).toEqual(list);
+    expect(spy.mock.calls[0][0]).toBe("/api/campaign/deleted");
+  });
+
+  it.each([
+    ["backups", "/api/campaign/cleanup/backups"],
+    ["scheduled", "/api/campaign/cleanup/scheduled"],
+    ["scout", "/api/campaign/cleanup/scout"],
+  ] as const)("sends dry_run to %s both ways", async (name, url) => {
+    for (const dryRun of [true, false]) {
+      const spy = stubFetch({});
+      await cleanupApi[name](dryRun);
+      expect(sent(spy)).toEqual({ url, method: "POST", body: { dry_run: dryRun } });
+    }
   });
 });
