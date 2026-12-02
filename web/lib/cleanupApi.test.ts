@@ -69,4 +69,20 @@ describe("cleanupApi calls", () => {
       expect(sent(spy)).toEqual({ url, method: "POST", body: { dry_run: dryRun } });
     }
   });
+
+  it("deletes a clip by id", async () => {
+    const spy = stubFetch({ clip_id: 7, freed_bytes: 10, freed_gb: 0, files_deleted: [] });
+    expect((await cleanupApi.deleteClip(7)).clip_id).toBe(7);
+    const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
+    expect([url, init.method]).toEqual(["/api/campaign/clips/7", "DELETE"]);
+  });
+
+  it("gives the reasons and posts when a clip cannot be deleted", async () => {
+    const post = { id: 3, platform: "tiktok", account: "a", url: "https://x", status: "postad", views: 10 };
+    const detail = { message: "The clip cannot be deleted.", reasons: ["The clip has 1 post."], posts: [post] };
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ detail }), { status: 409 })));
+    const err = await cleanupApi.deleteClip(7).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CleanupError);
+    expect(err).toMatchObject({ status: 409, message: detail.message, reasons: detail.reasons, posts: [post] });
+  });
 });

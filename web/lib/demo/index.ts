@@ -86,6 +86,27 @@ function viewsByWeek(clips: CampaignClip[]) {
   });
 }
 
+/** What the app learned for a campaign (GET /learning): only the views. The rest is empty in the demo. */
+function learning(profile: string) {
+  const clips = state().clips.filter((c) => c.profile === profile);
+  const views = clips
+    .flatMap((c) => (c.posts ?? []).map((p) => ({ clip_id: c.id, title: c.title, platform: p.platform, url: p.url, views: p.views, likes: p.likes, created: p.created })))
+    .sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
+  return { examples: [], yes_rate_weeks: [], reject_reasons: [], views, recreated: { made: 0, yes: 0, rejected: 0 } };
+}
+
+/** The app's own changes to a campaign (GET /changes), newest first. */
+function changes() {
+  const day = (n: number) => new Date(Date.parse(DEMO_NOW) - n * 86_400_000).toISOString();
+  return {
+    progress: { measured: 30, needed: 30 },
+    changes: [
+      { id: 2, key: "caption.hashtags", old_value: ["#gaming", "#twitch"], new_value: ["#arcraiders", "#gaming", "#twitchclips"], why: "Top clips put the game name first.", at: day(3), undone_at: null, status: "active" },
+      { id: 1, key: "clip_max_s", old_value: 45, new_value: 32, why: "Shorter clips got 2.4x more views per day.", at: day(5), undone_at: null, status: "active" },
+    ],
+  };
+}
+
 /** The whole app, or one campaign with ?profile=. */
 function summary(profile: string | null): CampaignSummary & { views_by_week?: { week: string; views: number }[] } {
   const clips = state().clips.filter((c) => !profile || c.profile === profile);
@@ -206,6 +227,11 @@ const GET: [RegExp, Handler][] = [
       .filter((r) => r.profile === name)
       .map((r) => ({ vod_id: r.vod_id, title: r.title, kind: r.project_id != null ? "local" : "twitch", created: r.created, duration_s: r.duration_s, has_video: false, has_transcript: r.status === "done", clips: Object.values(r.clip_counts).reduce((a, b) => a + (b ?? 0), 0), run_id: r.run_id }))],
   [/^\/campaign\/profiles\/([^/]+)\/chats$/, () => []],
+  [/^\/campaign\/profiles\/([^/]+)\/learning$/, ([name]) => learning(findProfile(name).name)],
+  [/^\/campaign\/profiles\/([^/]+)\/changes$/, ([name]) => {
+    findProfile(name); // 400 for a campaign that does not exist, as on the server
+    return changes();
+  }],
   [/^\/campaign\/profiles\/([^/]+)\/reframe$/, () => ({ mode: "split", split_ratio: 0.36, webcam_rect: [1440, 0, 480, 270], webcam_rects: [[1440, 0, 480, 270]], gameplay_rect: [240, 0, 1440, 1080], source_width: 1920, source_height: 1080, webcam_aspect: 16 / 9, gameplay_aspect: 4 / 3 })],
   [/^\/campaign\/runs$/, () => runs()],
   [/^\/campaign\/runs\/(\d+)$/, ([id]) => runDetail(findRun(Number(id)))],
