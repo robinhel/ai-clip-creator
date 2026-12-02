@@ -44,7 +44,8 @@ const OLD: [RegExp, (...groups: string[]) => string][] = [
 
 const OLD_FIXED: Record<string, string> = {
   "Klippet har inget format ännu. Välj ett när du godkänner.": "The clip has no format yet. Choose one when you approve.",
-  "Klippet har ingen kampanj. Välj kampanj först.": "The clip has no campaign. Choose a campaign first.",
+  // Den gamla spärren för _ingen. Klippet är nu i General (etapp C), så texten säger att kontrollen ska göras om.
+  "Klippet har ingen kampanj. Välj kampanj först.": "The clip is a General clip now. Run the rule check again.",
   "Klippet saknar ljud. Streamens ljud måste höras.": "The clip has no sound. The stream's sound must be heard.",
   "Texten på skärmen saknas.": "The on-screen text is missing.",
   "Overlayen saknas. Lägg bilden i overlays/ och kör finish igen.": "The overlay is missing. Put the image in overlays/ and run finish again.",

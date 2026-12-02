@@ -1,0 +1,45 @@
+import { DEMO, demoFetch } from "./demo";
+import type { OtherWinner } from "./types";
+
+// General, läget utan kampanj (etapp C). Egen liten fetch mot proxyn, som overviewApi.ts och cleanupApi.ts.
+
+/** Standardprofilen för General, under Settings (beslut 33). */
+export interface GeneralSettings {
+  forbidden_words: string[];
+  overlay: { required: boolean; file: string | null };
+  caption: { template: string; hashtags: string[] };
+}
+
+async function generalFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+  if (DEMO) return demoFetch<T>(path, init);
+  const res = await fetch(`/api${path}`, {
+    ...init,
+    // FormData: webbläsaren sätter typen med gränsen mellan delarna själv.
+    headers: init.body instanceof FormData ? undefined : { "Content-Type": "application/json" },
+  });
+  if (res.ok) return res.json() as Promise<T>;
+  let detail: unknown;
+  try {
+    detail = JSON.parse(await res.text()).detail;
+  } catch {
+    detail = undefined;
+  }
+  if (res.status === 503 && detail === "Backend unavailable") {
+    throw new Error("The app server is not running. Start it and press Try again.");
+  }
+  if (typeof detail === "string") throw new Error(detail);
+  throw new Error(`The server answered with error ${res.status}. Try again.`);
+}
+
+export const generalApi = {
+  settings: () => generalFetch<GeneralSettings>("/campaign/general/settings"),
+  save: (settings: GeneralSettings) =>
+    generalFetch<GeneralSettings>("/campaign/general/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  overlay: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return generalFetch<GeneralSettings>("/campaign/general/overlay", { method: "POST", body: form });
+  },
+  /** De allmänna toppklippen, samma form som en kampanjs winners. */
+  winners: () => generalFetch<OtherWinner[]>("/campaign/general/winners"),
+};

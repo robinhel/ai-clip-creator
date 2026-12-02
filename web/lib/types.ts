@@ -54,7 +54,7 @@ export interface CampaignRunCreate {
   profile: string;
   /** En Twitch-VOD. Annars url. */
   vod_id?: string;
-  /** En videolänk var som helst. Då får profile vara "_ingen". */
+  /** En videolänk var som helst. profile får vara "_ingen", General. */
   url?: string;
   game?: string;
   start_s?: number;
@@ -1327,7 +1327,7 @@ export interface LinkInfo {
   live: boolean;
   downloaded: boolean;
   estimate: VodInfo["estimate"];
-  /** Kampanjer som passar. Sist alltid "_ingen", ingen kampanj. */
+  /** Kampanjer som passar. Sist alltid "_ingen", General. */
   campaigns: string[];
   fast_campaigns: string[];
   problems: string[];
