@@ -27,7 +27,7 @@ describe("topClips", () => {
     const top = topClips([
       post(1, 100, "2026-11-20T12:00:00"),
       post(2, 5000, "2026-11-21T12:00:00", { likes: 40 }),
-      post(2, 1000, "2026-11-22T12:00:00", { platform: "youtube", likes: 2 }),
+      post(2, 1000, "2026-11-22T12:00:00", { platform: "youtube_shorts", likes: 2 }),
       post(3, 3000, "2026-11-23T12:00:00"),
       post(4, 2000, "2026-11-24T12:00:00"),
       post(5, null, "2026-11-25T12:00:00"),
@@ -39,7 +39,7 @@ describe("topClips", () => {
     ]);
     expect(top[0].likes).toBe(42);
     expect(top[0].url).toBe("https://x/2/2026-11-21T12:00:00"); // inlägget med flest visningar
-    expect(top[0].platforms).toEqual(["tiktok", "youtube"]);
+    expect(top[0].platforms).toEqual(["tiktok", "youtube_shorts"]);
   });
 
   it("tar inte med klipp utan visningar", () => {
