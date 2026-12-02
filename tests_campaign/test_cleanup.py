@@ -439,7 +439,7 @@ def test_backups_keep_the_three_newest_per_file(client, settings) -> None:
     assert dry["freed_bytes"] == 200
     assert all(p.exists() for group in made.values() for p in group)
 
-    done = client.post("/campaign/cleanup/backups", json={}).json()
+    done = client.post("/campaign/cleanup/backups", json={"dry_run": False}).json()
 
     assert done["dry_run"] is False and sorted(done["removed"]) == sorted(dry["removed"])
     left = {p.name for group in made.values() for p in group if p.exists()}
@@ -471,7 +471,9 @@ def test_old_scheduled_posts_and_hidden_scout_suggestions(client, settings) -> N
     dry = client.post("/campaign/cleanup/scheduled", json={"dry_run": True}).json()
     assert (dry["removed"], dry["dry_run"]) == (2, True)
     assert len(_sql(settings, "SELECT id FROM scheduled_posts")) == 5
-    assert client.post("/campaign/cleanup/scheduled", json={}).json()["removed"] == 2
+    assert (
+        client.post("/campaign/cleanup/scheduled", json={"dry_run": False}).json()["removed"] == 2
+    )
     assert sorted(r[0] for r in _sql(settings, "SELECT status FROM scheduled_posts")) == [
         "cancelled",
         "failed",
@@ -479,7 +481,7 @@ def test_old_scheduled_posts_and_hidden_scout_suggestions(client, settings) -> N
     ]
 
     assert client.post("/campaign/cleanup/scout", json={"dry_run": True}).json()["removed"] == 1
-    assert client.post("/campaign/cleanup/scout", json={}).json()["removed"] == 1
+    assert client.post("/campaign/cleanup/scout", json={"dry_run": False}).json()["removed"] == 1
     assert sorted(r[0] for r in _sql(settings, "SELECT ref FROM scout_campaigns")) == ["b", "c"]
 
 

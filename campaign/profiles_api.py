@@ -521,6 +521,13 @@ def _no_files(files: tuple[Path, ...], profile_id: str) -> None:
         raise HTTPException(409, f"The campaign {profile_id} already exists.")
 
 
+def _not_deleted(profile_id: str, settings: Settings) -> None:
+    """Intjänat för en raderad kampanj räknas på dess id, så id:t kan inte användas igen."""
+    if (settings.data_dir / "raderade" / f"{profile_id}.yaml").exists():
+        raise HTTPException(400, f"A deleted campaign had the ID {profile_id}. Its earnings are still counted "
+                                 "under that ID, so a new campaign cannot use it.")
+
+
 def _template(settings: Settings) -> Path:
     template = settings.root / TEMPLATE_CONFIG
     if not template.is_file():
@@ -564,6 +571,7 @@ def create_profile(body: NewCampaign, settings: Settings = Depends(get_settings)
     warning = None if body.source == "local" else _check_channel(profile_id)
     with _write_lock:
         _no_files(files, profile_id)
+        _not_deleted(profile_id, settings)
         with _bad_request():
             _write_new(profile_id, body, template, settings)
     return {**_detail(profile_id, settings), "warning": warning}

@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
-from campaign import api, cleanup, cleanup_api, profiles_api
+from campaign import api, cleanup, profiles_api
 from campaign.live import LiveState
 
 from .test_cleanup import (

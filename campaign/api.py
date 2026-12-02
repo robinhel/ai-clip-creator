@@ -1039,7 +1039,9 @@ def summary(profile: str | None = None, settings: Settings = Depends(get_setting
     if profile:
         every = [c for c in every if c["profile"] == profile]
     off = set() if profile else _turned_off(settings)
-    clips = [c for c in every if c["profile"] not in off]
+    # Raderade kampanjer syns bara i intäkterna.
+    hidden = off if profile else off | _deleted(settings)
+    clips = [c for c in every if c["profile"] not in hidden]
     counts: dict[str, int] = {}
     for clip in clips:
         counts[clip["status"]] = counts.get(clip["status"], 0) + 1
@@ -1047,7 +1049,7 @@ def summary(profile: str | None = None, settings: Settings = Depends(get_setting
     earned = [c for c in every if c["profile"] not in off or c["status"] in POST_STATUSES]
     # Budgeten gäller alla kampanjer, så den räknas som förut.
     # Att göra: en vald kampanj hoppar över alla andra.
-    skip = {c["profile"] for c in log.list()} - {profile} if profile else off
+    skip = {c["profile"] for c in log.list()} - {profile} if profile else hidden
     posts = log.posts()
     return {"budget": budget_from_settings(settings).summary(), "counts": counts, "todo": log.todo(skip=skip),
             "disk": storage(settings), "earnings": _earnings(earned, settings, posts),
@@ -1070,6 +1072,11 @@ def _payout(views: int, payment: dict) -> float:
     if payment.get("max_payout_per_clip_usd") is not None:
         usd = min(usd, float(payment["max_payout_per_clip_usd"]))
     return round(usd, 2) if usd >= float(payment.get("min_payout_usd") or 0) else 0.0
+
+
+def _deleted(settings: Settings) -> set[str]:
+    """Kampanjerna som har raderats: klippdata/raderade/<id>.yaml."""
+    return {p.stem for p in (settings.data_dir / "raderade").glob("*.yaml")}
 
 
 def _deleted_payment(profile: str, settings: Settings) -> dict:

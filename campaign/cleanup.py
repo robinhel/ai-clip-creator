@@ -8,6 +8,7 @@ de kvar på disken, men inget klipp pekar på en fil som saknas utan att raden o
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -15,10 +16,12 @@ import sqlite3
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from typing import NamedTuple
 
 import yaml
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from . import runinfo, vodfiles
@@ -43,6 +46,7 @@ BACKUPS = (
 )
 PROFILE_ID = re.compile(r"^[a-z0-9][a-z0-9_]{1,39}$")  # samma som profile_edit.ID
 BAD_ID = "The campaign ID may only have lowercase letters, digits and _ (2–40 characters)."
+logger = logging.getLogger(__name__)
 
 Busy = Callable[
     [str, int], bool
@@ -241,6 +245,16 @@ def _write(settings: Settings) -> Iterator[sqlite3.Connection]:
         db.close()
 
 
+@contextmanager
+def _reader(settings: Settings) -> Iterator[sqlite3.Connection]:
+    """En vanlig anslutning som bara läser, utan skrivlås."""
+    db = sqlite3.connect(settings.data_dir / "klipp.db")
+    try:
+        yield db
+    finally:
+        db.close()
+
+
 def _has_table(db: sqlite3.Connection, name: str) -> bool:
     query = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?"
     return bool(db.execute(query, (name,)).fetchone())
@@ -340,16 +354,22 @@ def _forget(db: sqlite3.Connection, clip_ids: Iterable[int]) -> None:
 
 
 def _delete_clipsmith_runs(session: Session, run_ids: list[int]) -> None:
+    """Körningarna i clipsmith.db. Klipp.db är redan committad, så ett fel här loggas, och filerna tas ändå
+    bort: annars pekar inget längre på dem."""
     from clipsmith.db.models import Clip, PipelineEvent, Run
 
     if not run_ids:
         return
-    session.query(PipelineEvent).filter(PipelineEvent.run_id.in_(run_ids)).delete(
-        synchronize_session=False
-    )
-    session.query(Clip).filter(Clip.run_id.in_(run_ids)).delete(synchronize_session=False)
-    session.query(Run).filter(Run.id.in_(run_ids)).delete(synchronize_session=False)
-    session.commit()
+    try:
+        session.query(PipelineEvent).filter(PipelineEvent.run_id.in_(run_ids)).delete(
+            synchronize_session=False
+        )
+        session.query(Clip).filter(Clip.run_id.in_(run_ids)).delete(synchronize_session=False)
+        session.query(Run).filter(Run.id.in_(run_ids)).delete(synchronize_session=False)
+        session.commit()
+    except SQLAlchemyError:
+        session.rollback()
+        logger.exception("Körningarna %s kunde inte tas bort i clipsmith.db", run_ids)
 
 
 # ---------- radera klipp ----------
@@ -396,6 +416,15 @@ def _run_meta(settings: Settings, run_id: int, busy: Busy) -> dict:
     return meta
 
 
+def _check_run_clips(db: sqlite3.Connection, ids: list[int]) -> None:
+    """Blocked med skälen och posterna för alla klippen."""
+    found = [_blockers(db, clip_id, set(ids)) for clip_id in ids]
+    reasons = [r for clip_reasons, _ in found for r in clip_reasons]
+    if reasons:
+        posts = [p for _, clip_posts in found for p in clip_posts]
+        raise Blocked("The project cannot be deleted.", reasons, posts)
+
+
 def delete_run(settings: Settings, run_id: int, busy: Busy, session: Session) -> dict:
     """Körningen i klipp.db och clipsmith.db, med klippen och filerna i out/. VOD-filen tas bort när ingen annan
     körning använder den. Blocked när körningen pågår, eller ett klipp har poster eller annat som stoppar."""
@@ -405,9 +434,7 @@ def delete_run(settings: Settings, run_id: int, busy: Busy, session: Session) ->
         clips = _clips(db)
         runs = [dict(r) for r in db.execute("SELECT run_id, vod_id, profile FROM runs")]
         ids = _run_clip_ids(meta, clips, runs, settings)
-        reasons = [r for clip_id in ids for r in _blockers(db, clip_id, set(ids))[0]]
-        if reasons:
-            raise Blocked("The project cannot be deleted.", reasons)
+        _check_run_clips(db, ids)
         taken = _taken(c for c in clips if c["id"] not in ids)
         paths = [
             run_dir,
@@ -454,11 +481,10 @@ def _raw(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _deletable_config(name: object, used: set) -> bool:
+def _deletable_config(name: str, used: set[str]) -> bool:
     """En config.<något>.yaml direkt i projektmappen som ingen annan kampanj använder. Aldrig config.yaml."""
     return (
-        isinstance(name, str)
-        and Path(name).name == name
+        Path(name).name == name
         and name.startswith("config.")
         and name.endswith(".yaml")
         and name not in used | {"config.yaml"}
@@ -468,18 +494,24 @@ def _deletable_config(name: object, used: set) -> bool:
 def _config_files(profile_id: str, raw: dict, settings: Settings) -> list[Path]:
     """Kampanjens clipsmith-config, och config.<id>.yaml, när ingen annan kampanj använder dem."""
     names = {raw.get("clipsmith_config"), f"config.{profile_id}.yaml"}
-    used = {
-        _raw(p).get("clipsmith_config")
-        for p in settings.profiles_dir.glob("*.yaml")
-        if p.stem != profile_id
-    }
-    return [settings.root / name for name in names if _deletable_config(name, used)]
+    others = (_raw(p) for p in settings.profiles_dir.glob("*.yaml") if p.stem != profile_id)
+    used = {name for raw in others if isinstance(name := raw.get("clipsmith_config"), str)}
+    return [
+        settings.root / name
+        for name in names
+        if isinstance(name, str) and _deletable_config(name, used)
+    ]
+
+
+def _saved_path(profile_id: str, settings: Settings) -> Path:
+    return settings.data_dir / "raderade" / f"{profile_id}.yaml"
 
 
 def _save_payment(profile_id: str, raw: dict, settings: Settings) -> Path:
-    """Betalningsreglerna i klippdata/raderade/<id>.yaml, så att intjänat fortsätter stämma."""
+    """Betalningsreglerna och namnet i klippdata/raderade/<id>.yaml, så att intjänat fortsätter stämma.
+    En fil som redan finns skrivs aldrig över: Blocked."""
     payment = raw.get("payment")
-    saved = settings.data_dir / "raderade" / f"{profile_id}.yaml"
+    saved = _saved_path(profile_id, settings)
     saved.parent.mkdir(parents=True, exist_ok=True)
     data = {
         "id": profile_id,
@@ -487,8 +519,22 @@ def _save_payment(profile_id: str, raw: dict, settings: Settings) -> Path:
         "deleted": datetime.now(timezone.utc).isoformat(timespec="seconds"),
         "payment": payment if isinstance(payment, dict) else {},
     }
-    saved.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    try:
+        with saved.open("x", encoding="utf-8") as file:
+            file.write(yaml.safe_dump(data, allow_unicode=True, sort_keys=False))
+    except FileExistsError as error:
+        raise _saved_before(profile_id, settings) from error
     return saved
+
+
+def _saved_before(profile_id: str, settings: Settings) -> Blocked:
+    return Blocked(
+        "The campaign cannot be deleted.",
+        [
+            f"A deleted campaign with the ID {profile_id} is already saved in {_rel(_saved_path(profile_id, settings), settings)}. "
+            "Its earnings use that file, so it is not written over."
+        ],
+    )
 
 
 def _kept(db: sqlite3.Connection, own: list[dict]) -> set[int]:
@@ -505,6 +551,8 @@ def _check_campaign(profile_id: str, confirm: str | None, settings: Settings) ->
     raw = _raw(path)
     if raw.get("archived") is not True:
         raise Blocked("Archive the campaign first. Only archived campaigns can be deleted.", [])
+    if _saved_path(profile_id, settings).exists():
+        raise _saved_before(profile_id, settings)
     return path, raw
 
 
@@ -525,6 +573,15 @@ def _remove_vods_of(vod_ids: Iterable[str], settings: Settings) -> tuple[int, li
             freed += size
             removed.append(vod_id)
     return freed, removed
+
+
+def _stop_watching(profile_id: str, settings: Settings) -> None:
+    """Kampanjen bort ur livebevakningen i klippdata/live.json."""
+    from .live import LiveState
+
+    live = LiveState(settings)
+    if profile_id in live.watching():
+        live.set_watching(profile_id, False)
 
 
 def delete_campaign(
@@ -548,14 +605,17 @@ def delete_campaign(
         if reasons:
             raise Blocked("The campaign cannot be deleted yet.", reasons)
         kept = _kept(db, own)
-        saved = _save_payment(profile_id, raw, settings)
         files = _loose_files(
             own, run_dirs, settings, _taken(c for c in clips if c["profile"] != profile_id)
         )
         _forget(db, ids - kept)
         db.execute("DELETE FROM runs WHERE profile = ?", (profile_id,))
         projects = db.execute("DELETE FROM projects WHERE profile = ?", (profile_id,)).rowcount
+        saved = _save_payment(
+            profile_id, raw, settings
+        )  # sist: ett fel före COMMIT lämnar ingen fil
     _delete_clipsmith_runs(session, [r["run_id"] for r in own_runs])
+    _stop_watching(profile_id, settings)
     learned = [settings.data_dir / folder / f"{profile_id}.json" for folder in ("viral", "smak")]
     freed, removed = _remove(
         [*run_dirs, *files, path, *_config_files(profile_id, raw, settings), *learned], settings
@@ -593,8 +653,9 @@ def _top_clips(log: Log, vod_id: str) -> list[dict]:
     ]
 
 
-def _vods(profile_id: str, log: Log, busy: Busy, settings: Settings) -> list[dict]:
-    """VOD:erna för kampanjens körningar: vad Ta bort frigör, om de används nu, andra kampanjer och toppklipp."""
+def _vods(profile_id: str, log: Log, busy: Busy, size: Callable[[str], int | None]) -> list[dict]:
+    """VOD:erna för kampanjens körningar: vad Ta bort frigör (size), om de används nu, andra kampanjer och
+    toppklipp."""
     out = []
     for vod_id in sorted({r["vod_id"] for r in log.runs if r["profile"] == profile_id}):
         same = [r for r in log.runs if r["vod_id"] == vod_id]
@@ -602,7 +663,7 @@ def _vods(profile_id: str, log: Log, busy: Busy, settings: Settings) -> list[dic
             {
                 "vod_id": vod_id,
                 "run_ids": [r["run_id"] for r in same if r["profile"] == profile_id],
-                "bytes": vodfiles.size(vod_id, settings) or 0,
+                "bytes": size(vod_id) or 0,
                 "in_use": any(busy(vod_id, r["run_id"]) for r in same),
                 "other_campaigns": sorted({r["profile"] for r in same} - {profile_id}),
                 "top_clips": _top_clips(log, vod_id),
@@ -618,13 +679,24 @@ def _folder_bytes(path: Path) -> int:
         return 0
 
 
-def _campaign_disk(profile_id: str, log: Log, settings: Settings) -> tuple[int, int]:
-    """Byte i work/ (VOD-mapparna, en delad VOD räknas för varje kampanj) och i out/ (körningarnas mappar och
-    klippen utanför dem)."""
-    own_runs = [r for r in log.runs if r["profile"] == profile_id]
+def _vod_disk(vod_ids: Iterable[str], settings: Settings) -> dict[str, tuple[int, int]]:
+    """Per VOD, räknat en gång: byte i work/<vod>/ och det som Ta bort frigör."""
     work_base = [settings.work_dir.resolve()]
-    folders = [settings.work_dir / vod for vod in {r["vod_id"] for r in own_runs}]
-    work = sum(_folder_bytes(f) for f in folders if _inside(f, work_base))
+    out = {}
+    for vod_id in vod_ids:
+        folder = settings.work_dir / vod_id
+        work = _folder_bytes(folder) if _inside(folder, work_base) else 0
+        out[vod_id] = (work, vodfiles.size(vod_id, settings) or 0)
+    return out
+
+
+def _campaign_disk(
+    profile_id: str, log: Log, disk: dict[str, tuple[int, int]], settings: Settings
+) -> tuple[int, int]:
+    """Byte i work/ (VOD-mapparna ur disk, en delad VOD räknas för varje kampanj) och i out/ (körningarnas
+    mappar och klippen utanför dem)."""
+    own_runs = [r for r in log.runs if r["profile"] == profile_id]
+    work = sum(disk[vod][0] for vod in {r["vod_id"] for r in own_runs})
     run_dirs = [_run_dir(r, settings) for r in own_runs]
     own = (c for c in log.clips if c["profile"] == profile_id)
     loose = sum(p.lstat().st_size for p in _loose_files(own, run_dirs, settings, set()))
@@ -726,7 +798,7 @@ def _old_rows(db: sqlite3.Connection, what: str) -> list:
 def remove_old(settings: Settings, what: str, dry_run: bool) -> dict:
     """what: "scheduled" eller "scout". dry_run: bara antalet och listan."""
     table, key, _ = OLD_ROWS[what]
-    with _write(settings) as db:
+    with _reader(settings) if dry_run else _write(settings) as db:
         rows = _old_rows(db, what)
         if rows and not dry_run:
             db.execute(f"DELETE FROM {table} WHERE {key} IN ({_marks(rows)})", rows)
@@ -753,11 +825,16 @@ def remove_vods(settings: Settings, profile_id: str, force: bool, busy: Busy) ->
     log = _read(settings)
     _check_vod_campaign(profile_id, log, settings)
     removed, skipped, warnings, freed = [], [], [], 0
-    for vod in (v for v in _vods(profile_id, log, busy, settings) if v["bytes"]):
+    size = partial(vodfiles.size, settings=settings)
+    for vod in (v for v in _vods(profile_id, log, busy, size) if v["bytes"]):
         if vod["in_use"]:
             skipped.append(
                 {"vod_id": vod["vod_id"], "reason": "A project is using the VOD file right now."}
             )
+        elif vod["other_campaigns"]:
+            others = ", ".join(vod["other_campaigns"])
+            reason = f"The campaign {others} also uses the VOD file. Delete it from there."
+            skipped.append({"vod_id": vod["vod_id"], "reason": reason})
         elif vod["top_clips"] and not force:
             warnings.append(
                 {"vod_id": vod["vod_id"], "bytes": vod["bytes"], "clips": vod["top_clips"]}
@@ -776,11 +853,13 @@ def remove_vods(settings: Settings, profile_id: str, force: bool, busy: Busy) ->
     }
 
 
-def _describe(name: str, log: Log, busy: Busy, settings: Settings) -> dict:
+def _describe(
+    name: str, log: Log, busy: Busy, disk: dict[str, tuple[int, int]], settings: Settings
+) -> dict:
     path = settings.profiles_dir / f"{name}.yaml"
     exists = path.is_file()
     raw = _raw(path) if exists else {}
-    work, out = _campaign_disk(name, log, settings)
+    work, out = _campaign_disk(name, log, disk, settings)
     return {
         "profile": name,
         "campaign": raw.get("campaign") or raw.get("name") or name,
@@ -789,7 +868,7 @@ def _describe(name: str, log: Log, busy: Busy, settings: Settings) -> dict:
         "active": exists and raw.get("active", True) is not False,
         "work_bytes": work,
         "out_bytes": out,
-        "vods": _vods(name, log, busy, settings),
+        "vods": _vods(name, log, busy, lambda vod_id: disk[vod_id][1]),
     }
 
 
@@ -800,14 +879,12 @@ def overview(settings: Settings, busy: Busy) -> dict:
         r["profile"] for r in log.runs
     }
     groups = backups(settings)
-    db = sqlite3.connect(settings.data_dir / "klipp.db")  # _read har skapat filen
-    try:
+    with _reader(settings) as db:
         scheduled, scout = len(_old_rows(db, "scheduled")), len(_old_rows(db, "scout"))
-    finally:
-        db.close()
+    disk = _vod_disk({r["vod_id"] for r in log.runs}, settings)
     return {
         "campaigns": [
-            _describe(name, log, busy, settings) for name in sorted(n for n in names if n)
+            _describe(name, log, busy, disk, settings) for name in sorted(n for n in names if n)
         ],
         "backups": _public_backups(groups),
         "backups_remove_bytes": sum(f["bytes"] for g in groups for f in g["remove"]),
