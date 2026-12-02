@@ -354,3 +354,90 @@ def test_recreated_clips_are_counted_on_their_own():
     ]
     assert metrics.recreated(clips) == {"made": 3, "yes": 1, "rejected": 1}
     assert [c["note"] for c in metrics.own(clips)] == [None]
+
+
+# ---------- fixrunda 1 ----------
+
+
+def _running_project(monkeypatch, run_id) -> None:
+    """Appen i sys.modules med en körning igång (app.state.active_run_id)."""
+    import sys
+    from types import SimpleNamespace
+
+    app = SimpleNamespace(state=SimpleNamespace(active_run_id=run_id))
+    monkeypatch.setitem(sys.modules, "clipsmith.api.app", SimpleNamespace(app=app))
+
+
+def test_daily_waits_while_a_project_runs(settings, campaign, made, monkeypatch):  # F3
+    viral.save(campaign, [top("u1", 12000)])
+    _running_project(monkeypatch, 3)
+    aterskapa.daily(settings, now=NOW)
+    assert made == [] and aterskapa.due(settings, now=NOW)  # dygnet är inte gjort
+    _running_project(monkeypatch, None)
+    aterskapa.daily(settings, now=NOW)
+    assert [c["url"] for c in made] == ["u1"]
+
+
+def test_daily_waits_while_an_edit_runs(settings, campaign, made):  # F3
+    from campaign import editor
+
+    viral.save(campaign, [top("u1", 12000)])
+    with editor.lock:
+        aterskapa.daily(settings, now=NOW)
+    assert made == [] and aterskapa.due(settings, now=NOW)
+
+
+def test_the_variant_is_made_under_the_edit_lock_with_the_model_note(settings, vod, monkeypatch):  # F3 F6
+    from campaign import editor
+
+    seen: list = []
+
+    def variant(settings, log, clip_id):
+        seen.append(editor.lock.locked())
+        return log.add(vod_id=VOD, profile="skiimasktimmy", file="", title="v", caption="", version_of=clip_id)
+
+    monkeypatch.setattr(versions, "variant", variant, raising=False)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    clip_id = run_one(settings, log, top())
+    (child,) = [c for c in log.list() if c["version_of"] == clip_id]
+    assert seen == [True] and not editor.lock.locked()
+    assert child["note"] == log.get(clip_id)["note"]
+    assert metrics.recreated(log.list())["made"] == 2
+
+
+def test_run_one_holds_the_recreate_lock(settings, vod, variants):  # F4
+    log = ClipLog(settings.data_dir / "klipp.db")
+    seen: list = []
+    cut, finish = fake_steps(settings, log)
+
+    def locked_cut(picks, clip_dir):
+        seen.append(efterlikna.recreate_lock.locked())
+        cut(picks, clip_dir)
+
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    efterlikna.run_one(settings, log, profile, top(), brain=FakeBrain({"headline": "a", "title": "b"}),
+                       cut=locked_cut, finish=finish)
+    assert seen == [True] and not efterlikna.recreate_lock.locked()
+
+
+def test_the_model_note_is_built_and_read_in_one_place(settings):  # F5
+    note = metrics.model_note(URL, 20000)
+    assert note == f"Förebild: {URL} (20000 visningar)"
+    assert metrics.model_url(note) == URL and metrics.model_url("Annat") is None
+    log = ClipLog(settings.data_dir / "klipp.db")
+    log.update(log.add(vod_id=VOD, profile="p", file="", title="x", caption=""), note=note)
+    assert efterlikna.recreated(log, URL) and not efterlikna.recreated(log, URL + "2")
+    assert metrics.is_recreated({"note": note}) and not metrics.is_recreated({"note": None})
+
+
+def test_top_reads_the_log_once(settings):  # F7
+    class Counting(ClipLog):
+        reads = 0
+
+        def list(self, *args, **kwargs):
+            Counting.reads += 1
+            return super().list(*args, **kwargs)
+
+    log = Counting(settings.data_dir / "klipp.db")
+    aterskapa._top([top(f"u{n}") for n in range(4)], {}, log)
+    assert Counting.reads == 1

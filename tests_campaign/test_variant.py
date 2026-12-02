@@ -160,3 +160,44 @@ def test_the_route_refuses_unknown_clips_wrong_n_and_a_running_job(vclip) -> Non
         assert _variants(client, clip_id, 1).status_code == 409
     finally:
         versions_api._variant_job.release()
+
+
+# ---------- fixrunda 1 ----------
+
+
+@needs_ffmpeg
+def test_an_unexpected_error_before_the_job_releases_the_lock(vclip, monkeypatch) -> None:  # noqa: F811  F2
+    from campaign import versions_api
+
+    client, _, clip_id = vclip
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("probe")
+
+    monkeypatch.setattr(versions, "_ready", broken)
+    with pytest.raises(RuntimeError):
+        _variants(client, clip_id, 1)
+    assert not versions_api._variant_job.locked()
+
+
+def test_the_job_stops_when_a_project_starts(settings, monkeypatch) -> None:  # F3
+    from types import SimpleNamespace
+
+    from campaign import versions_api
+
+    made: list = []
+    monkeypatch.setattr(versions, "variant", lambda settings, log, clip_id: made.append(clip_id))
+    app = SimpleNamespace(state=SimpleNamespace(active_run_id=4))
+    assert versions_api._variant_job.acquire(blocking=False)
+    versions_api._make_variants(settings, 1, 2, app)
+    assert made == [] and not versions_api._variant_job.locked() and not editor.lock.locked()
+
+
+def test_the_length_counts_only_the_originals_pieces(settings) -> None:  # F13
+    from campaign import variant
+
+    set_profile(settings, clip={"min_seconds": 5, "max_seconds": 60})
+    answer = {"start": 0.0, "end": 8.0, "cuts": []}
+    keep = [[0.0, 2.0], [6.0, 8.0]]  # originalet hoppar över 2-6: bara 4 s blir kvar
+    assert variant._checked(answer, _profile(settings), [(1.0, 9.0)], 10.0) is not None
+    assert variant._checked(answer, _profile(settings), [(1.0, 9.0)], 10.0, keep) is None

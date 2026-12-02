@@ -146,3 +146,42 @@ def test_winners_are_other_campaigns_clips_most_views_first(client, settings) ->
 def test_winners_without_a_general_list_is_empty_and_unknown_campaign_404(client, settings) -> None:  # noqa: F811
     assert client.get("/campaign/profiles/skiimasktimmy/winners").json() == []
     assert client.get("/campaign/profiles/finnsinte/winners").status_code == 404
+
+
+# ---------- fixrunda 1 ----------
+
+
+def test_winners_leave_out_own_clips_with_a_slash_and_skip_broken_rows(client, settings) -> None:  # noqa: F811  F8
+    set_profile(settings, links={"content_rewards": OWN_CR})
+    Scout(settings)
+    with sqlite3.connect(settings.data_dir / "klipp.db") as db:
+        for ref, data in (("egen/kampanj", json.dumps({"cr_url": OWN_CR + "/"})), ("trasig", "{inte json"),
+                          ("lista", "[]")):
+            db.execute("INSERT INTO scout_campaigns (ref, data, first_seen, updated) VALUES (?, ?, '', '')",
+                       (ref, data))
+    _general(settings, _clip("https://t/1", 20000, "annan/a"), _clip("https://t/3", 99999, "egen/kampanj"))
+    winners = client.get("/campaign/profiles/skiimasktimmy/winners").json()
+    assert [w["url"] for w in winners] == ["https://t/1"]
+
+
+def test_winners_gives_at_most_ten(client, settings) -> None:  # noqa: F811  F15
+    _general(settings, *(_clip(f"https://t/{n}", 1000 + n, "annan/a") for n in range(12)))
+    assert len(client.get("/campaign/profiles/skiimasktimmy/winners").json()) == 10
+
+
+def test_the_model_url_goes_before_a_link_in_the_message(client, chatapp, fetched) -> None:  # noqa: F811  F11
+    chatapp.script.answers += [WHY, {"hits": []}]
+    response = client.post("/campaign/profiles/skiimasktimmy/chats",
+                           json={"message": "som https://www.tiktok.com/@x/video/1", "model_url": TIKTOK})
+    assert response.status_code == 201 and fetched == [("ytdlp", TIKTOK)]
+
+
+def test_a_broken_model_cache_is_made_again(client, chatapp, fetched, settings) -> None:  # noqa: F811  F12
+    import hashlib
+
+    folder = settings.data_dir / "viral" / "models"
+    folder.mkdir(parents=True)
+    (folder / f"{hashlib.sha1(TIKTOK.encode()).hexdigest()[:16]}.json").write_text("{trasig", encoding="utf-8")
+    chatapp.script.answers += [WHY, {"hits": []}]
+    response = client.post("/campaign/profiles/skiimasktimmy/chats", json={"model_url": TIKTOK})
+    assert response.status_code == 201 and fetched == [("ytdlp", TIKTOK)]

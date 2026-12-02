@@ -66,3 +66,33 @@ def test_the_taste_marks_top_clips_that_are_already_recreated(client, settings):
     clip_id = log.add(vod_id="1", profile="skiimasktimmy", file="", title="a", caption="")
     log.update(clip_id, note=f"Förebild: {CLIP['url']} (90000 visningar)")
     assert client.get(f"{BASE}/taste").json()["clips"][0]["recreated"] is True
+
+
+# ---------- fixrunda 1 ----------
+
+
+def test_a_job_that_exits_is_not_left_running(monkeypatch):  # F1
+    from campaign import taste_api
+
+    monkeypatch.setattr(taste_api, "JOBS", {})
+
+    def work():
+        raise SystemExit("No clips found")
+
+    taste_api._run("skiimasktimmy", work)
+    assert taste_api.JOBS["skiimasktimmy"] == {"running": False, "error": "No clips found"}
+
+
+def test_recreate_gives_409_when_a_project_is_running(client, local, runs):  # noqa: F811  F3
+    client.app.state.active_run_id = 7
+    response = client.post(f"{BASE}/viral/recreate", json={"url": CLIP["url"]})
+    assert response.status_code == 409 and "project" in response.json()["detail"]
+    assert runs == []
+
+
+def test_recreate_without_a_clip_tells_why(client, local, monkeypatch):  # noqa: F811  F9
+    monkeypatch.setattr(efterlikna, "run_one", lambda *a, **kw: None)
+    assert client.post(f"{BASE}/viral/recreate", json={"url": CLIP["url"]}).status_code == 202
+    body = client.get(f"{BASE}/taste").json()
+    assert body["running"] is False
+    assert body["error"].startswith("Nothing made:")
