@@ -155,7 +155,8 @@ function tasteStatus(data: TasteData, error: ActError | null) {
  * nej-orsaker och visningar). Här finns också knapparna som hämtar och analyserar de virala klippen. */
 export function CampaignTaste({ id }: { id: string }) {
   const { data, setData, loadError, retry } = useTaste(id);
-  const { learning, error: learningError } = useLearning(id, data ? (data.taste?.updated ?? "") : null);
+  const tasteUpdated = data ? (data.taste?.updated ?? "") : null;
+  const { learning, error: learningError } = useLearning(id, tasteUpdated);
   const [error, setError] = useState<ActError | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
 
@@ -211,7 +212,7 @@ export function CampaignTaste({ id }: { id: string }) {
       <JobStatus {...tasteStatus(data, error)} />
 
       <TasteRules taste={taste} text={text} />
-      <AppChanges id={id} tasteUpdated={data.taste?.updated ?? ""} />
+      <AppChanges id={id} tasteUpdated={tasteUpdated} />
       <Progress id={id} learning={learning} error={learningError} />
 
       <section className="space-y-3">
@@ -597,29 +598,41 @@ function AppChanges({ id, tasteUpdated }: { id: string; tasteUpdated: string | n
     <Part title="Changes the app made" empty={changes.changes.length ? null : empty}>
       <ol className="divide-y divide-line rounded-[10px] border border-line bg-panel">
         {changes.changes.map((c) => (
-          <li key={c.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 px-4 py-3 text-sm">
-            <div className="min-w-0 space-y-1">
-              <p>
-                <span className="font-medium">{c.key}</span>: {valueText(c.old_value)} &rarr; {valueText(c.new_value)}
-              </p>
-              {c.why && <p>Why: {c.why}</p>}
-              <p className="text-xs text-muted-foreground">{changeState(c)}</p>
-              {notes[c.id] && (
-                <p role={notes[c.id].bad ? "alert" : "status"} className={notes[c.id].bad ? "text-xs text-bad" : "text-xs"}>
-                  {notes[c.id].text}
-                </p>
-              )}
-            </div>
-            {c.status === "active" && (
-              <Button variant="outline" size="sm" onClick={() => undo(c)} disabled={undoing !== null}>
-                {undoing === c.id ? <Loader2 className="animate-spin" aria-hidden /> : <Undo2 aria-hidden />}
-                Undo
-              </Button>
-            )}
-          </li>
+          <ChangeRow key={c.id} change={c} note={notes[c.id]} undoing={undoing} onUndo={() => undo(c)} />
         ))}
       </ol>
     </Part>
+  );
+}
+
+/** En ändring: nyckel, gammalt och nytt värde, varför, tid och Ångra medan den gäller. note är svaret på Ångra. */
+function ChangeRow({ change: c, note, undoing, onUndo }: {
+  change: ProfileChange;
+  note?: { text: string; bad: boolean };
+  undoing: number | null;
+  onUndo: () => void;
+}) {
+  return (
+    <li className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 px-4 py-3 text-sm">
+      <div className="min-w-0 space-y-1">
+        <p>
+          <span className="font-medium">{c.key}</span>: {valueText(c.old_value)} &rarr; {valueText(c.new_value)}
+        </p>
+        {c.why && <p>Why: {c.why}</p>}
+        <p className="text-xs text-muted-foreground">{changeState(c)}</p>
+        {note && (
+          <p role={note.bad ? "alert" : "status"} className={note.bad ? "text-xs text-bad" : "text-xs"}>
+            {note.text}
+          </p>
+        )}
+      </div>
+      {c.status === "active" && (
+        <Button variant="outline" size="sm" onClick={onUndo} disabled={undoing !== null}>
+          {undoing === c.id ? <Loader2 className="animate-spin" aria-hidden /> : <Undo2 aria-hidden />}
+          Undo
+        </Button>
+      )}
+    </li>
   );
 }
 
