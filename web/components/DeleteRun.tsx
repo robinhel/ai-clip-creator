@@ -46,7 +46,8 @@ function DeleteRunDialog({ runId, onClose, onDone }: { runId: number; onClose: (
     }
   }
 
-  const blocked = error instanceof CleanupError ? error : null;
+  // Bara 409 betyder att körningen inte får raderas. Andra fel går att försöka igen.
+  const blocked = error instanceof CleanupError && error.status === 409 ? error : null;
   return (
     <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
       <DialogContent className="gap-4 p-5 sm:max-w-md">
@@ -67,7 +68,12 @@ function DeleteRunDialog({ runId, onClose, onDone }: { runId: number; onClose: (
             ))}
           </ul>
         )}
-        {blocked && <Posts posts={blocked.posts} />}
+        {blocked && blocked.posts.length > 0 && (
+          <div className="space-y-1">
+            <p className="text-sm font-medium">Blocked by these posts</p>
+            <Posts posts={blocked.posts} />
+          </div>
+        )}
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="h-9" onClick={onClose} disabled={busy}>
             No, keep it

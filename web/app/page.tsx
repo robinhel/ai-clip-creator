@@ -18,5 +18,6 @@ export default async function Page() {
 
   const id = await getSelectedCampaign();
   if (!id) return <main className="w-full max-w-[1180px] px-6 py-9 md:px-11"><NoCampaign /></main>;
-  return <CampaignOverview profile={id} />;
+  // key: ny kampanj ger nytt tillstånd, inte förra kampanjens siffror.
+  return <CampaignOverview key={id} profile={id} />;
 }

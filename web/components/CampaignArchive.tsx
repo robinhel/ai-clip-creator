@@ -1,11 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Archive, Loader2, RotateCcw, Trash2 } from "lucide-react";
 import { diskSize } from "@/components/DeleteVod";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { cleanupApi, errorText, type DeleteCampaignResult } from "@/lib/cleanupApi";
+import { cleanupApi, errorText, type DeleteCampaignResult, type DeletedCampaign } from "@/lib/cleanupApi";
+import { usd } from "@/lib/utils";
 import type { CampaignProfile } from "@/lib/types";
 
 /** archived kommer från servern (del 1). Saknas fältet räknas kampanjen som inte arkiverad. */
@@ -42,9 +43,8 @@ function DeleteResult({ result }: { result: DeleteCampaignResult }) {
   );
 }
 
-/** Frågan före radera: vad som tas bort, vad som sparas, och kampanjens id som Robin skriver. */
+/** Frågan före radera: vad som tas bort och vad som sparas. Yes, delete skickar id:t som confirm (beslut 20). */
 function DeleteCampaignDialog({ profile: p, onClose, onDone }: { profile: ArchiveProfile; onClose: () => void; onDone: (r: DeleteCampaignResult) => void }) {
-  const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,27 +79,14 @@ function DeleteCampaignDialog({ profile: p, onClose, onDone }: { profile: Archiv
             <li>The posts, the views and the earnings, with the campaign&apos;s payment rules.</li>
           </ul>
         </div>
-        <label className="block space-y-1.5 text-sm">
-          <span>
-            Type <span className="font-mono">{p.name}</span> to delete
-          </span>
-          <input
-            value={typed}
-            onChange={(e) => setTyped(e.target.value)}
-            disabled={busy}
-            autoComplete="off"
-            spellCheck={false}
-            className="h-9 w-full rounded-lg border border-line bg-background px-2.5 font-mono text-sm outline-none focus:border-brand"
-          />
-        </label>
         <ErrorLine text={error} />
         <div className="flex flex-wrap justify-end gap-2">
           <Button variant="outline" className="h-9" onClick={onClose} disabled={busy}>
             No, keep it
           </Button>
-          <Button variant="destructive" className="h-9" onClick={remove} disabled={busy || typed !== p.name}>
+          <Button variant="destructive" className="h-9" onClick={remove} disabled={busy}>
             {busy && <Loader2 className="animate-spin" aria-hidden />}
-            Yes, delete the campaign
+            Yes, delete
           </Button>
         </div>
       </DialogContent>
@@ -148,13 +135,46 @@ function ArchivedCard({ profile: p, onRestore, onDeleted }: { profile: ArchivePr
   );
 }
 
-/** Fliken Archive: arkiverade kampanjer med Restore och Delete. */
+/** Vad raderade kampanjer tjänade (beslut 21). Inget block när listan är tom. */
+function DeletedEarnings({ campaigns }: { campaigns: DeletedCampaign[] }) {
+  if (campaigns.length === 0) return null;
+  return (
+    <section aria-label="Deleted campaigns" className="mt-8 max-w-[760px]">
+      <h2 className="text-lg font-semibold">Deleted campaigns</h2>
+      <p className="mt-1 text-sm text-muted-foreground">What they earned. The posts and the earnings are kept after a delete.</p>
+      <ul className="mt-3 divide-y divide-line rounded-2xl border border-line">
+        {campaigns.map((c) => (
+          <li key={c.id} className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 px-4 py-2.5 text-sm">
+            <span className="min-w-0 font-medium break-words">{c.name}</span>
+            <span className="text-muted-foreground tabular-nums">
+              Earned <span className="text-foreground">{usd.format(c.earned)}</span>, paid{" "}
+              <span className="text-foreground">{usd.format(c.paid)}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Fliken Archive: arkiverade kampanjer med Restore och Delete, och vad raderade kampanjer tjänade. */
 export function CampaignArchive({ profiles, onRestore, onDeleted }: {
   profiles: ArchiveProfile[];
   onRestore: (p: ArchiveProfile) => Promise<void>;
   onDeleted: (name: string) => void;
 }) {
   const [result, setResult] = useState<DeleteCampaignResult | null>(null);
+  const [deleted, setDeleted] = useState<DeletedCampaign[]>([]);
+  const [deletedError, setDeletedError] = useState<string | null>(null);
+
+  function loadDeleted() {
+    cleanupApi
+      .deleted()
+      .then(setDeleted)
+      .catch((err) => setDeletedError(errorText(err, "Could not load the deleted campaigns")));
+  }
+  useEffect(loadDeleted, []);
+
   return (
     <>
       <p className="max-w-[760px] text-muted-foreground">
@@ -179,10 +199,17 @@ export function CampaignArchive({ profiles, onRestore, onDeleted }: {
             onDeleted={(r) => {
               setResult(r);
               onDeleted(p.name);
+              loadDeleted();
             }}
           />
         ))}
       </div>
+      <DeletedEarnings campaigns={deleted} />
+      {deletedError && (
+        <div className="mt-8 max-w-[760px]">
+          <ErrorLine text={deletedError} />
+        </div>
+      )}
     </>
   );
 }

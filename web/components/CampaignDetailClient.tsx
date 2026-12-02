@@ -117,7 +117,9 @@ export function CampaignDetailClient({ id, section: tab, part: partParam, chat, 
 
   function openPart(nextPart: Part) {
     if (nextPart === part || (dirty && !window.confirm(LEAVE))) return;
-    router.replace(`/setup?del=${nextPart}`, { scroll: false });
+    // ?kampanj= visar en avstängd kampanj utan att välja den. Den ska följa med när fliken byts.
+    const kampanj = new URLSearchParams(window.location.search).get("kampanj");
+    router.replace(`/setup?del=${nextPart}${kampanj ? `&kampanj=${encodeURIComponent(kampanj)}` : ""}`, { scroll: false });
   }
 
   function openChat(chatId?: number) {

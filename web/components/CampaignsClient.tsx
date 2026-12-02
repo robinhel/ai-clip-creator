@@ -2,8 +2,10 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, KeyRound, Plus } from "lucide-react";
 import { ArchiveButton, CampaignArchive, ErrorLine, type ArchiveProfile } from "@/components/CampaignArchive";
+import { Toggle } from "@/components/CampaignSwitcher";
 import { ScoutClient } from "@/components/ScoutClient";
 import { buttonVariants } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -92,31 +94,6 @@ export function lengthText(p: CampaignProfile): string {
 export const sourceText = (p: CampaignProfile) =>
   p.source === "local" || (!p.channel && p.source !== "twitch") ? "Uploads" : `twitch.tv/${p.channel}`;
 
-/** Av eller på. Avstängda kampanjer döljs i appen utom här. */
-function ActiveSwitch({ profile: p, busy, onChange }: { profile: CampaignProfile; busy: boolean; onChange: () => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={p.active}
-      aria-label={`Show ${p.streamer} in the app`}
-      disabled={busy}
-      onClick={onChange}
-      className="relative z-10 inline-flex items-center gap-2 rounded-full text-xs text-muted-foreground focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-60"
-    >
-      <span
-        className={cn(
-          "flex h-5 w-9 items-center rounded-full border p-0.5 transition-colors",
-          p.active ? "border-brand bg-brand" : "border-line bg-[#1c1c22]"
-        )}
-      >
-        <span className={cn("size-3.5 rounded-full bg-white transition-transform", p.active && "translate-x-4")} />
-      </span>
-      {p.active ? "On" : "Off"}
-    </button>
-  );
-}
-
 const TABS = [
   { id: "mina", label: "My campaigns", href: "/campaigns" },
   { id: "nya", label: "New campaigns", href: "/campaigns?flik=nya" },
@@ -126,6 +103,8 @@ const TABS = [
 export type CampaignsTab = (typeof TABS)[number]["id"];
 
 export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
+  // refresh: växlaren och menyn läser kampanjerna på servern (layout.tsx) och ska visa ändringen direkt.
+  const router = useRouter();
   const [profiles, setProfiles] = useState<ArchiveProfile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -136,6 +115,7 @@ export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
     try {
       const saved = await api.campaign.profile.setActive(p.name, !p.active);
       setProfiles((list) => list?.map((q) => (q.name === p.name ? { ...q, active: saved.active } : q)) ?? null);
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not change the campaign");
     } finally {
@@ -153,6 +133,7 @@ export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
     try {
       await cleanupApi.setArchived(p.name, true);
       markArchived(p.name, true);
+      router.refresh();
     } catch (err) {
       setError(errorText(err, "Could not archive the campaign"));
     } finally {
@@ -163,6 +144,7 @@ export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
   async function restore(p: ArchiveProfile) {
     await cleanupApi.setArchived(p.name, false);
     markArchived(p.name, false);
+    router.refresh();
   }
 
   const mine = profiles?.filter((p) => !p.archived) ?? null;
@@ -211,7 +193,10 @@ export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
             <CampaignArchive
               profiles={profiles.filter((p) => p.archived)}
               onRestore={restore}
-              onDeleted={(name) => setProfiles((list) => list?.filter((q) => q.name !== name) ?? null)}
+              onDeleted={(name) => {
+                setProfiles((list) => list?.filter((q) => q.name !== name) ?? null);
+                router.refresh();
+              }}
             />
           )}
         </>
@@ -285,7 +270,11 @@ function CampaignCard({ profile: p, busy, onToggle, onArchive }: {
         </div>
         <div className="flex items-center gap-3">
           {p.active && <ReadyBadge profile={p} />}
-          <ActiveSwitch profile={p} busy={busy} onChange={onToggle} />
+          {/* Av eller på. Avstängda kampanjer döljs i appen utom här. */}
+          <span className="relative z-10 inline-flex items-center gap-2 text-xs text-muted-foreground">
+            <Toggle on={p.active} busy={busy} onClick={onToggle} name={p.streamer || p.name} />
+            {p.active ? "On" : "Off"}
+          </span>
           <ArchiveButton busy={busy} onClick={onArchive} />
         </div>
       </div>

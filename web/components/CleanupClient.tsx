@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Loader2, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, Loader2, Trash2 } from "lucide-react";
 import { ErrorLine } from "@/components/CampaignArchive";
 import { diskSize } from "@/components/DeleteVod";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import {
   type CleanupVod,
   type CleanupVodsResult,
 } from "@/lib/cleanupApi";
+import { campaignLabel, hasCampaign } from "@/lib/campaignName";
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
@@ -52,6 +53,34 @@ function vodsResultText(r: CleanupVodsResult): string {
   return `${plural(r.removed.length, "VOD file")} deleted, ${diskSize(r.freed_bytes)} freed.${skipped}`;
 }
 
+/** VOD-filer som sparades för att de har toppklipp, och "Delete them too (force)", som frågar en gång till. */
+function ForceAgain({ result, busy, ask, onAsk, onYes }: {
+  result: CleanupVodsResult;
+  busy: boolean;
+  ask: boolean;
+  onAsk: (ask: boolean) => void;
+  onYes: () => void;
+}) {
+  return (
+    <div className="space-y-2 text-sm text-warn">
+      <p>
+        ⚠️ Kept because they have top clips:{" "}
+        {result.warnings.map((w) => `${w.vod_id} (${diskSize(w.bytes)}, ${plural(w.clips.length, "clip")})`).join(", ")}.
+      </p>
+      {ask ? (
+        <div className="space-y-2 rounded-lg border border-line p-3 text-foreground">
+          <p>These VOD files are deleted, even though they have top clips. The clips keep their own files.</p>
+          <ConfirmRow label="Yes, delete them too" busy={busy} onYes={onYes} onNo={() => onAsk(false)} />
+        </div>
+      ) : (
+        <Button variant="destructive" className="h-8 text-[13px]" disabled={busy} onClick={() => onAsk(true)}>
+          Delete them too (force)
+        </Button>
+      )}
+    </div>
+  );
+}
+
 /** En kampanj: disken, VOD-filerna och knappen Delete VOD files. */
 function CampaignDisk({ c, onChanged }: { c: CleanupCampaign; onChanged: () => void }) {
   const [open, setOpen] = useState(false);
@@ -59,6 +88,8 @@ function CampaignDisk({ c, onChanged }: { c: CleanupCampaign; onChanged: () => v
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<CleanupVodsResult | null>(null);
+  // "Delete them too (force)" frågar en gång till innan filerna med toppklipp tas bort.
+  const [askForce, setAskForce] = useState(false);
 
   async function run(withForce: boolean) {
     setBusy(true);
@@ -66,6 +97,7 @@ function CampaignDisk({ c, onChanged }: { c: CleanupCampaign; onChanged: () => v
     try {
       setResult(await cleanupApi.vods(c.profile, withForce));
       setOpen(false);
+      setAskForce(false);
       onChanged();
     } catch (err) {
       setError(errorText(err, "Could not delete the VOD files"));
@@ -80,7 +112,7 @@ function CampaignDisk({ c, onChanged }: { c: CleanupCampaign; onChanged: () => v
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <p className="font-medium">
-            {c.campaign || c.profile}
+            {hasCampaign(c.profile) ? c.campaign || c.profile : campaignLabel(c.profile)}
             {!c.exists && <span className="text-muted-foreground"> (deleted)</span>}
             {c.archived && <span className="text-muted-foreground"> (archived)</span>}
           </p>
@@ -88,7 +120,7 @@ function CampaignDisk({ c, onChanged }: { c: CleanupCampaign; onChanged: () => v
             work {diskSize(c.work_bytes)}, out {diskSize(c.out_bytes)}, {plural(c.vods.length, "VOD file")} {diskSize(vodBytes)}
           </p>
         </div>
-        {c.vods.length > 0 && !open && (
+        {vodBytes > 0 && !open && (
           <Button variant="outline" className="h-8 text-[13px]" onClick={() => setOpen(true)}>
             <Trash2 aria-hidden />
             Delete VOD files
@@ -121,16 +153,7 @@ function CampaignDisk({ c, onChanged }: { c: CleanupCampaign; onChanged: () => v
       <ErrorLine text={error} />
       {result && <Done text={vodsResultText(result)} />}
       {result && result.warnings.length > 0 && (
-        <div className="space-y-2 text-sm text-warn">
-          <p>
-            ⚠️ Kept because they have top clips:{" "}
-            {result.warnings.map((w) => `${w.vod_id} (${diskSize(w.bytes)}, ${plural(w.clips.length, "clip")})`).join(", ")}.
-          </p>
-          <Button variant="destructive" className="h-8 text-[13px]" disabled={busy} onClick={() => run(true)}>
-            {busy && <Loader2 className="animate-spin" aria-hidden />}
-            Delete them too (force)
-          </Button>
-        </div>
+        <ForceAgain result={result} busy={busy} ask={askForce} onAsk={setAskForce} onYes={() => run(true)} />
       )}
     </li>
   );
@@ -267,19 +290,29 @@ export function CleanupClient() {
   const [error, setError] = useState<string | null>(null);
 
   function load() {
+    setError(null);
     cleanupApi
       .overview()
       .then(setOverview)
       .catch((err) => setError(errorText(err, "Could not load the disk use")));
   }
-  useEffect(load, []);
 
+  // Disken räknas först när delen öppnas, inte vid varje besök på Settings: det tar tid på servern.
   return (
-    <section id="stada" aria-label="Clean up" className="mt-4 scroll-mt-24 space-y-5 rounded-2xl border border-line bg-panel p-5">
-      <div>
-        <h2 className="text-lg font-semibold">Clean up</h2>
-        <p className="mt-1 text-sm text-muted-foreground">Free disk space and remove old things. Every button shows what is deleted first.</p>
-      </div>
+    <details
+      id="stada"
+      onToggle={(e) => e.currentTarget.open && !overview && load()}
+      className="group mt-4 scroll-mt-24 rounded-2xl border border-line bg-panel space-y-5 p-5"
+    >
+      <summary className="cursor-pointer list-none rounded-md focus-visible:outline-2 focus-visible:outline-brand [&::-webkit-details-marker]:hidden">
+        <h2 className="flex items-center gap-2 text-lg font-semibold">
+          <ChevronDown className="size-4 transition-transform group-open:rotate-180" aria-hidden />
+          Clean up
+        </h2>
+        <span className="mt-1 block text-sm text-muted-foreground">
+          Free disk space and remove old things. Every button shows what is deleted first.
+        </span>
+      </summary>
       <ErrorLine text={error} />
       {!overview && !error && <p className="text-sm text-muted-foreground">Loading the disk use…</p>}
       {overview && (
@@ -321,6 +354,6 @@ export function CleanupClient() {
           />
         </>
       )}
-    </section>
+    </details>
   );
 }

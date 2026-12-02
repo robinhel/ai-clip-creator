@@ -27,8 +27,8 @@ export function NoCampaign({ className }: { className?: string }) {
   );
 }
 
-/** På och av för en kampanj, som en strömbrytare. */
-function Toggle({ on, busy, onClick, name }: { on: boolean; busy: boolean; onClick: () => void; name: string }) {
+/** På och av för en kampanj, som en strömbrytare. Används i växlaren och på korten under Campaigns. */
+export function Toggle({ on, busy, onClick, name }: { on: boolean; busy: boolean; onClick: () => void; name: string }) {
   return (
     <button
       type="button"
@@ -97,7 +97,8 @@ export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] |
       ) : (
         <ul className="mt-1 flex flex-wrap gap-1 md:flex-col">
           {running.map((p) => (
-            <li key={p.name}>
+            // max-w-full: ett långt namn kortas med … i stället för att göra raden bredare än en mobil.
+            <li key={p.name} className="max-w-full">
               <button
                 type="button"
                 aria-pressed={p.name === selected}
