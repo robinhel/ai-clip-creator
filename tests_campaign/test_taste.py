@@ -48,6 +48,7 @@ ANSWER = {
 
 NO_STYLE = {**PICKED, "hook_style": None}  # mätt utan bild: hook-stilen är okänd
 HOOK_JPG = b"\xff\xd8bild"
+REAL_HOOK_FRAME = taste._hook_frame  # innan fixturen nedan byter ut den
 
 
 @pytest.fixture(autouse=True)
@@ -749,3 +750,14 @@ def test_analyse_sparar_hook_stilen_pa_klippet(settings, budget, fake_frame):
     assert purposes == ["hook-stil", "smak"]
     assert fake_frame == [True]  # bilden togs medan videon fanns
     assert viral.load("testkamp")[0]["taste"] == {**PICKED, "hook_style": "serif"}
+
+
+
+@needs_ffmpeg
+def test_hook_frame_tar_en_bild_med_riktig_ffmpeg(tmp_path):
+    video = make_clip(tmp_path / "video.mp4", size="36x64", seconds=2)
+    frame = tmp_path / "hook.jpg"
+
+    REAL_HOOK_FRAME(video, frame)
+
+    assert frame.read_bytes()[:2] == b"\xff\xd8"  # en jpg

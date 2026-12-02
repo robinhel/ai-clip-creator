@@ -31,6 +31,7 @@ from clipsmith.models.transcript import Transcript
 from . import locate
 from .brain import Brain
 from .config import load_settings
+from .media import need, run
 
 log = logging.getLogger(__name__)
 
@@ -49,6 +50,16 @@ EXAMPLE_SOURCES = ("content_rewards", "twitch", "link")
 MAX_AGE_DAYS = 7  # äldre smak samlas och analyseras om före nästa körning (beslut 7)
 RETRY_AFTER = timedelta(hours=24)  # så länge väntar ett nytt försök efter en misslyckad analys
 WHY_MAX = 160  # tecken per varför: exemplen ligger i varje val
+HOOK_FRAME_S = 1.0  # bilden som Haiku läser rubrikens typsnitt på
+HOOK_SYSTEM = (
+    "You see one frame from the start of a short vertical gaming clip. Say which typeface the big "
+    "headline text on it uses: sans (sans-serif) or serif. Say none when there is no headline."
+)
+HOOK_SCHEMA = {
+    "type": "object",
+    "properties": {"style": {"type": "string", "enum": ["sans", "serif", "none"]}},
+    "required": ["style"],
+}
 # Kampanjer som analyseras just nu. Knappen Analyse och bakgrunden före en körning går båda genom låset.
 _busy: set[str] = set()
 _busy_lock = threading.Lock()
@@ -193,13 +204,13 @@ def _numbers(clips: list[dict], work_dir: Path) -> dict:
     }
 
 
-def _measure_missing(clips: list[dict]) -> list[dict]:
+def _measure_missing(clips: list[dict], brain: Brain | None) -> list[dict]:
     """Mät de klipp som har en CDN-video och inte är mätta. Returnerar de som mättes nu.
     Ett klipp som inte går att hämta eller mäta loggas och hoppas över."""
     done = []
     for clip in [c for c in clips if _needs_measure(c)]:
         try:
-            _measure_one(clip)
+            _measure_one(clip, brain)
         except (httpx.HTTPError, RuntimeError, ValueError, OSError) as error:
             log.warning("Could not measure %s (%s): skipped", clip["id"], type(error).__name__)
             continue
@@ -218,17 +229,47 @@ def _cdn_url(clip: dict) -> str | None:
     return url if parts.scheme == "https" and parts.hostname == CDN_HOST else None
 
 
-def _measure_one(clip: dict) -> None:
-    """Ladda ner CDN-videon, mät den, leta stället i strömmen och radera videon."""
+def _measure_one(clip: dict, brain: Brain | None) -> None:
+    """Ladda ner CDN-videon, mät den och rubrikens typsnitt, leta stället i strömmen och radera videon."""
     with tempfile.TemporaryDirectory(prefix="smak-cdn-") as tmp:  # videon raderas med mappen
         video = Path(tmp) / "video.mp4"
         _download(str(_cdn_url(clip)), video)
-        taste = measure(video)
+        taste = {**measure(video), "hook_style": _hook_style(video, brain)}
         place = locate.try_locate({**clip, "path": str(video)})
     clip["taste"] = taste
     clip["measured"] = True
     if place:
         clip["location"] = place
+
+
+def _hook_frame(video: Path, frame: Path) -> None:
+    run([need("ffmpeg"), "-y", "-v", "error", "-ss", f"{HOOK_FRAME_S}", "-i", str(video), "-frames:v", "1",
+         "-vf", "scale=540:-2", "-q:v", "4", str(frame)])
+
+
+def _hook_style(video: Path, brain: Brain | None) -> str | None:
+    """Rubrikens typsnitt enligt Haiku på en bild ur videon: "sans" eller "serif". None utan Brain, utan
+    rubrik eller vid fel. Ett fel stoppar aldrig mätningen."""
+    from .viral_analys import MODEL, _image
+
+    if brain is None or not brain.available:
+        return None
+    frame = video.with_name("hook.jpg")
+    try:
+        _hook_frame(video, frame)
+        answer = brain.ask(
+            purpose="hook-stil",
+            model=MODEL,
+            system=HOOK_SYSTEM,
+            content=[_image(frame), {"type": "text", "text": "Which typeface does the headline use?"}],
+            schema=HOOK_SCHEMA,
+            max_tokens=50,
+        )
+    except (Exception, SystemExit) as error:  # SystemExit från need() när ffmpeg saknas
+        log.warning("Hook style unknown for %s: %s: %s", video.name, type(error).__name__, error)
+        return None
+    style = answer.get("style")
+    return style if style in ("sans", "serif") else None
 
 
 def _download(url: str, path: Path) -> None:
@@ -397,7 +438,7 @@ def _analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
 
     settings = load_settings()
     clips = viral.load(profile)
-    measured = _measured_top(profile, clips, top_n)
+    measured = _measured_top(profile, clips, top_n, brain)
     moments = _moments(clips, top_n, settings.work_dir)
     if not measured and not moments:
         raise ValueError(
@@ -419,11 +460,11 @@ def _analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
     return result
 
 
-def _measured_top(profile, clips: list[dict], top_n: int) -> list[dict]:
+def _measured_top(profile, clips: list[dict], top_n: int, brain: Brain | None) -> list[dict]:
     """De top_n största avvikarna som inte är Twitch-klipp, mätta om det går. Bara de mätta returneras."""
 
     top = _top([c for c in clips if c.get("source") != "twitch"], top_n)
-    done = _measure_missing(top)
+    done = _measure_missing(top, brain)
     if done:
         _save_measured(profile, done)
     return [c for c in top if c.get("taste")]
