@@ -17,6 +17,7 @@ const one = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
 
 /** "6.2 GB", eller "350 MB" under 1 GB. */
 export function diskSize(bytes: number): string {
+  if (bytes <= 0) return "0 MB";
   return bytes >= GB ? `${one.format(bytes / GB)} GB` : `${Math.max(1, Math.round(bytes / MB))} MB`;
 }
 
