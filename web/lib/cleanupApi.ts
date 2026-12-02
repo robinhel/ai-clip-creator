@@ -35,6 +35,11 @@ export interface DeleteRunResult extends FreedBytes {
   files_deleted: string[];
 }
 
+export interface DeleteClipResult extends FreedBytes {
+  clip_id: number;
+  files_deleted: string[];
+}
+
 export interface CleanupVod {
   vod_id: string;
   run_ids: number[];
@@ -158,6 +163,7 @@ export const cleanupApi = {
       `/campaign/profiles/${encodeURIComponent(id)}?confirm=${encodeURIComponent(id)}`,
       { method: "DELETE" }
     ),
+  deleteClip: (id: number) => cleanupFetch<DeleteClipResult>(`/campaign/clips/${id}`, { method: "DELETE" }),
   deleteRun: (id: number) => cleanupFetch<DeleteRunResult>(`/campaign/runs/${id}`, { method: "DELETE" }),
   overview: () => cleanupFetch<CleanupOverview>("/campaign/cleanup"),
   deleted: () => cleanupFetch<{ campaigns: DeletedCampaign[] }>("/campaign/deleted").then((r) => r.campaigns),
