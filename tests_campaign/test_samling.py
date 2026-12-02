@@ -520,7 +520,7 @@ def test_the_search_is_built_from_the_base_list_active_streamer_profiles_and_top
             "url": "https://www.youtube.com/shorts/a",
             "views": 70000,
             "platform": "youtube",
-            "source": "apify",
+            "source": "apify_general",
             "hashtags": ["warzone"],
             "title": "",
         },
@@ -528,7 +528,8 @@ def test_the_search_is_built_from_the_base_list_active_streamer_profiles_and_top
     )
     terms = samling.general_terms(settings)
     assert terms[:6] == ["twitchclips", "twitch", "streamer", "skiimasktimmy", "bodycam", "gta"]
-    assert "callofduty" in terms and "warzone" in terms
+    assert "callofduty" in terms
+    assert "warzone" not in terms  # bara Content Rewards-klippen, annars matar sökningen sig själv
     assert "fyp" not in terms  # för allmän för att säga något
     assert len(terms) == len(set(terms))
     assert not {"blizzardentertainment", "worldofwarcraft", "avstangd", "twitchkanal"} & set(terms)
@@ -665,3 +666,40 @@ def test_apify_views_without_a_token_or_an_answer_is_an_error(settings) -> None:
         )
     with pytest.raises(apify.Stopped, match="no views"):
         samling.apify_views(_settings(settings), url, http=FakeApify(0.0, []).client(), now=NOW)
+
+
+def test_learning_clips_have_their_own_source_and_stay_out_of_robins_list(settings) -> None:
+    fake = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    con = samling.connect(settings.data_dir / "samling.db")
+    assert {s for (s,) in con.execute("SELECT DISTINCT source FROM posts")} == {"apify_general"}
+    later = NOW + timedelta(hours=3)
+    fake.requests.clear()
+    samling.refresh_general(settings, http=fake.client(), now=later)  # inom veckan: ingen hämtning
+    assert samling._speeds(con, later) == ([], [])
+    post(con, "https://www.tiktok.com/@robin/video/9", "robin", 5, (10, 20))  # Robins samling
+    assert [p["url"] for p in samling.general_posts(settings)] == [
+        "https://tiktok.com/@x/video/1",
+        "https://youtube.com/shorts/abc",
+    ]
+
+
+def test_old_rows_without_hashtags_are_unknown_not_empty(settings) -> None:
+    con = samling.connect(settings.data_dir / "samling.db")
+    samling.record(
+        con,
+        {"url": "https://www.tiktok.com/@x/video/5", "views": 10, "source": "apify_general"},
+        NOW,
+    )
+    [row] = samling.general_posts(settings)
+    assert row["hashtags"] is None
+
+
+def test_refresh_general_runs_at_most_once_in_six_days(settings) -> None:
+    fake = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    fake.requests.clear()
+    text = samling.refresh_general(settings, http=fake.client(), now=NOW + timedelta(days=5))
+    assert not fake.requests and "skipped" in text and "2026-12-02" in text
+    samling.refresh_general(settings, http=fake.client(), now=NOW + timedelta(days=6, hours=1))
+    assert fake.runs(apify.TIKTOK)

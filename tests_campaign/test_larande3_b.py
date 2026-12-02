@@ -472,3 +472,161 @@ def test_larande3_rounds_do_not_overlap_the_write_lock(settings, setup) -> None:
         assert thread.is_alive()  # väntar på låset
     thread.join(5)
     assert _config_clip(settings) == (30, 50)
+
+
+# ---------- Fixrunda 1 ----------
+
+
+def test_larande3_a_profile_over_the_cap_gets_no_new_tags(settings, setup) -> None:
+    path = settings.profiles_dir / "skiimasktimmy.yaml"
+    text = edit.update_profile(
+        path.read_text(encoding="utf-8"),
+        {"caption.must_include": ["#clutch", "#ad"], "caption.max_extra_hashtags": 6},
+    )
+    path.write_text(text, encoding="utf-8")  # 4 egna + spelets + 2 i must_include = 7 av 6
+    settings.general = _posts(top_tags=["bodycam", "extraction"], low_length=38.0)
+    assert larande.run_round(_profile(settings), settings) == []
+    assert "#bodycam" not in _yaml(settings)["caption"]["hashtags"]
+
+
+def test_larande3_swear_odd_and_common_tags_are_never_added(settings, setup) -> None:
+    tags = ["fyp", "bullshit", "two words", "viral", "bodycam"]
+    settings.general = _posts(top_tags=tags, low_length=38.0)
+    larande.run_round(_profile(settings), settings)
+    assert _yaml(settings)["caption"]["hashtags"][4:] == ["#bodycam"]
+
+
+def test_larande3_top_and_low_are_counted_per_source(settings, setup) -> None:
+    # Apify-klippen har mycket fler visningar; i en gemensam lista hamnar alla Content Rewards-klipp i låg
+    settings.general = [_post(10_000 + i, 30.0) for i in range(30)]
+    _save_cr(
+        settings,
+        [{**_cr(100 + i), "title": "insane #loot run"} for i in range(10)]
+        + [{**_cr(50 + i), "title": "calm run"} for i in range(10)]
+        + [{**_cr(10 + i), "title": "calm run"} for i in range(10)],
+    )
+    larande.run_round(_profile(settings), settings)
+    assert "#loot" in _yaml(settings)["caption"]["hashtags"]
+
+
+def test_larande3_the_round_reads_the_profile_again_after_the_apify_fetch(
+    settings, setup, monkeypatch
+) -> None:
+    path = settings.profiles_dir / "skiimasktimmy.yaml"
+
+    def robin_edits(s):
+        data = _yaml(settings)
+        mine = [*data["caption"]["hashtags"], "#mine"]
+        path.write_text(
+            edit.update_profile(path.read_text(encoding="utf-8"), {"caption.hashtags": mine}),
+            encoding="utf-8",
+        )
+        return "0 clips"
+
+    monkeypatch.setattr(samling, "refresh_general", robin_edits)
+    settings.general = _posts(top_tags=["bodycam"], low_length=38.0)
+    larande.run_round(_profile(settings), settings)
+    hashtags = _yaml(settings)["caption"]["hashtags"]
+    assert "#mine" in hashtags and "#bodycam" in hashtags
+
+
+def test_larande3_an_http_error_skips_that_key_and_the_notice_still_comes(
+    settings, setup, monkeypatch
+) -> None:
+    from fastapi import HTTPException
+
+    real = profiles_api.save_change
+
+    def save(profile_id, key, value, why, s):
+        if key == "clip.max_seconds":
+            raise HTTPException(400, "broken")
+        return real(profile_id, key, value, why, s)
+
+    monkeypatch.setattr(profiles_api, "save_change", save)
+    settings.general = _posts()
+    changes = larande.run_round(_profile(settings), settings)
+    assert [c["key"] for c in changes] == ["clip.min_seconds"]
+    assert len(setup) == 1
+
+
+def test_larande3_the_notice_comes_for_saved_changes_when_a_later_one_breaks(
+    settings, setup, monkeypatch
+) -> None:
+    real = profiles_api.save_change
+
+    def save(profile_id, key, value, why, s):
+        if key == "clip.max_seconds":
+            raise RuntimeError("disk full")
+        return real(profile_id, key, value, why, s)
+
+    monkeypatch.setattr(profiles_api, "save_change", save)
+    settings.general = _posts()
+    with pytest.raises(RuntimeError):
+        larande.run_round(_profile(settings), settings)
+    [(message, _)] = setup
+    assert "1" in message
+
+
+def test_larande3_progress_is_the_most_clips_for_one_measure_up_to_30(settings, setup) -> None:
+    only_length = [{**_post(100 + i, 30.0), "hashtags": None} for i in range(10)]
+    only_tags = [{**_post(10 + i, 0), "length_s": None, "hashtags": ["a"]} for i in range(12)]
+    settings.general = only_length + only_tags
+    assert larande.progress(_profile(settings), settings)["measured"] == 12
+    settings.general = _posts(n=20)
+    assert larande.progress(_profile(settings), settings) == {"measured": 30, "needed": 30}
+
+
+def test_larande3_a_newer_change_replaces_the_older_one_which_cannot_be_undone(
+    settings, client
+) -> None:
+    first = profiles_api.save_change("skiimasktimmy", "edit.cold_open", False, "why", settings)
+    second = profiles_api.save_change("skiimasktimmy", "edit.cold_open", True, "why", settings)
+    other = profiles_api.save_change(
+        "skiimasktimmy", "on_screen_text.hook_style", "serif", "why", settings
+    )
+    rows = {c["id"]: c["status"] for c in _changes(settings)}
+    assert rows == {first: "replaced", second: "active", other: "active"}
+    answer = client.post(f"/campaign/profiles/skiimasktimmy/changes/{first}/undo")
+    assert answer.status_code == 400 and "newer" in answer.json()["detail"]
+    assert _yaml(settings)["edit"]["cold_open"] is True
+
+
+def test_larande3_undo_of_a_key_the_app_may_not_change_answers_400(settings, client) -> None:
+    change_id = ProfileChanges(settings.data_dir / "klipp.db").add(
+        "skiimasktimmy", "payment.cpm_usd", 1, 2, "planted"
+    )
+    answer = client.post(f"/campaign/profiles/skiimasktimmy/changes/{change_id}/undo")
+    assert answer.status_code == 400 and "payment.cpm_usd" in answer.json()["detail"]
+
+
+# ---------- CLI ----------
+
+
+def test_larande3_check_setup_shows_apify_without_the_value(settings, capsys) -> None:
+    from types import SimpleNamespace
+
+    from campaign import cli
+
+    args = SimpleNamespace(profile="skiimasktimmy")
+    settings.apify_token = "hemlig-apify-123"
+    cli.cmd_check_setup(args, settings)
+    out = capsys.readouterr().out
+    assert "APIFY_TOKEN" in out and "hemlig-apify-123" not in out
+    settings.apify_token = ""
+    cli.cmd_check_setup(args, settings)
+    assert "APIFY_TOKEN" in capsys.readouterr().out
+
+
+def test_larande3_samla_mat_counts_apify_in_the_budget(settings, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from campaign import cli
+    from campaign.budget import Budget
+
+    seen: dict = {}
+    monkeypatch.setattr(samling, "load_config", lambda root: {})
+    monkeypatch.setattr(
+        samling, "measure", lambda con, cfg, token, now, **kw: seen.update(kw) or ["ok"]
+    )
+    cli.cmd_samla(SimpleNamespace(samla="mat"), settings)
+    assert isinstance(seen.get("budget"), Budget)
