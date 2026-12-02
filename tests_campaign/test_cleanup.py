@@ -575,3 +575,15 @@ def test_delete_campaign_keeps_the_original_of_a_posted_version(client, settings
     assert (body["clips_deleted"], body["clips_kept"]) == ([], [original, version])
     assert _log(settings).family(version) == [original, version]
     assert not any(path.exists() for path in original_files)
+
+
+@pytest.mark.parametrize("vod_id", ["..", "."])
+def test_delete_run_never_leaves_out_with_a_strange_vod_id(client, settings, vod_id) -> None:
+    settings.out_dir.mkdir()
+    run_id = _project(settings, "skiimasktimmy", vod_id)
+    keep = (settings.out_dir / vod_id / f"run_{run_id}" / "picks.json").resolve()
+    keep.parent.mkdir(parents=True, exist_ok=True)
+    keep.write_text("[]", encoding="utf-8")
+    assert client.delete(f"/campaign/runs/{run_id}").status_code == 200
+    assert keep.exists()
+    assert settings.out_dir.exists()

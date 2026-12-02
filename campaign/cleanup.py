@@ -175,8 +175,17 @@ def _clip_files(clip: dict, settings: Settings, taken: set[Path]) -> list[Path]:
     return sorted(path for path in found if _real(str(path)) not in taken)
 
 
+def _vod_out(vod_id: str, settings: Settings) -> Path:
+    """out/<vod>/. Ett VOD-id som inte är en mapp direkt i out/ (till exempel '..') ger en mapp som inte finns,
+    så att inget utanför out/<vod>/ tas bort."""
+    folder = settings.out_dir / vod_id
+    if not vod_id or folder.resolve().parent != settings.out_dir.resolve():
+        return settings.out_dir / ".unsafe-vod-id"
+    return folder
+
+
 def _run_dir(meta: dict, settings: Settings) -> Path:
-    return settings.out_dir / meta["vod_id"] / f"run_{meta['run_id']}"
+    return _vod_out(meta["vod_id"], settings) / f"run_{meta['run_id']}"
 
 
 def _in_dirs(clip: dict, dirs: list[Path]) -> bool:
@@ -408,7 +417,7 @@ def delete_run(settings: Settings, run_id: int, busy: Busy, session: Session) ->
         db.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
     _delete_clipsmith_runs(session, [run_id])
     freed, removed = _remove(paths, settings)
-    _rmdir_empty(settings.out_dir / meta["vod_id"])
+    _rmdir_empty(_vod_out(meta["vod_id"], settings))
     shared = any(r["vod_id"] == meta["vod_id"] and r["run_id"] != run_id for r in runs)
     vod_freed = 0 if shared else _remove_vod(meta["vod_id"], settings)
     return {
@@ -552,7 +561,7 @@ def delete_campaign(
         [*run_dirs, *files, path, *_config_files(profile_id, raw, settings), *learned], settings
     )
     for vod_id in {r["vod_id"] for r in own_runs}:
-        _rmdir_empty(settings.out_dir / vod_id)
+        _rmdir_empty(_vod_out(vod_id, settings))
     others = {r["vod_id"] for r in runs if r["profile"] != profile_id}
     vod_freed, vods = _remove_vods_of({r["vod_id"] for r in own_runs} - others, settings)
     return {
