@@ -377,6 +377,16 @@ def _duration(seconds: int) -> str:
     return f"{hours}h{rest // 60}m{rest % 60}s"
 
 
+def _learning_round(profile: Profile, settings: Settings) -> None:
+    """Lärandets runda efter en ny smak (etapp 3). Ett fel loggas och stoppar aldrig körningen."""
+    from . import larande
+
+    try:
+        larande.run_round(profile, settings)
+    except Exception as error:
+        log.warning("Lärandet för %s gick inte: %s: %s", profile.name, type(error).__name__, error)
+
+
 def start_taste_refresh(profile: Profile, settings: Settings) -> threading.Thread | None:
     """Samla och analysera kampanjens virala klipp i bakgrunden när smaken saknas eller är äldre än 7 dagar
     (beslut 7). Körningen väntar inte: valet läser smakfilen när det börjar, ny om analysen hann klart under
@@ -398,6 +408,8 @@ def start_taste_refresh(profile: Profile, settings: Settings) -> threading.Threa
         except Exception as error:  # ett fel i insamlingen eller analysen stoppar aldrig körningen
             log.warning("Smaken för %s uppdaterades inte: %s: %s", profile.name, type(error).__name__, error)
             taste.mark_failed(profile, settings.data_dir)
+        else:
+            _learning_round(profile, settings)
         finally:
             taste.release(profile)
 

@@ -28,7 +28,8 @@ from . import profile_edit as edit
 from .api import _describe_profile, _log, _profile_names, get_settings
 from .config import Settings
 from .media import need, probe, run
-from .profile import Profile, load_profile
+from .profile import HOOK_STYLES, Profile, load_profile
+from .profile_changes import ProfileChanges
 from .tiktok import TikTok
 from .youtube import YouTube
 
@@ -767,6 +768,96 @@ def put_settings(profile_id: str, body: CampaignSettings, settings: Settings = D
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     return _detail(profile_id, settings)
+
+
+# ---------- appens egna ändringar (lärandet, beslut 17, 18, 29 och 32) ----------
+
+# Det enda appen själv får ändra. Briefens krav (must_include, text på bilden, overlay, facecam) ändras aldrig.
+CONFIG_KEYS = ("clip.min_seconds", "clip.max_seconds")  # appens längd i config.<id>.yaml
+PROFILE_DEFAULTS: dict[str, object] = {"edit.cold_open": True, "on_screen_text.hook_style": "sans",
+                                       "caption.hashtags": []}  # värdet när fältet saknas i profilen
+CHANGEABLE = (*CONFIG_KEYS, *PROFILE_DEFAULTS)
+
+
+def _change_log(settings: Settings) -> ProfileChanges:
+    return ProfileChanges(settings.data_dir / "klipp.db")
+
+
+def _read_value(profile_id: str, profile: Profile, key: str, settings: Settings) -> object:
+    if key in CONFIG_KEYS:
+        return _clip_of(_config_path(profile, settings))[CONFIG_KEYS.index(key)]
+    data = _as_dict(edit.parse_yaml(_profile_path(profile_id, settings).read_bytes().decode("utf-8")))
+    value = _current(data, key)
+    return PROFILE_DEFAULTS[key] if value is edit.DELETE or value is None else value
+
+
+def _write_value(profile_id: str, profile: Profile, key: str, value: object, settings: Settings) -> None:
+    """Samma kontroller och atomiska skrivning som formuläret. ValueError när värdet inte går att spara."""
+    if key in CONFIG_KEYS:
+        config = _config_path(profile, settings)
+        field = key.partition(".")[2]
+        body = CampaignSettings.model_validate({"clip_min_s" if field == "min_seconds" else "clip_max_s": value})
+        _check_lengths(body, profile, _clip_of(config))
+        _write_lengths(config, {field: int(value)})  # type: ignore[call-overload]
+        return
+    path = _profile_path(profile_id, settings)
+    text = path.read_bytes().decode("utf-8")
+    new_text = edit.update_profile(text, {key: value})
+    edit.check_profile_text(new_text, profile_id, settings.root)
+    edit.write_atomic(path, new_text.encode("utf-8"), check=_check_answer(profile_id, settings))
+    edit.write_atomic(settings.profiles_dir / f".{profile_id}.yaml.bak", text.encode("utf-8"))
+
+
+def save_change(profile_id: str, key: str, value: object, why: str, settings: Settings) -> int | None:
+    """Appens egen ändring av en nyckel, loggad i profile_changes. None när värdet redan är det nya.
+    ValueError för en nyckel som inte får ändras och för ett värde som inte klarar kontrollerna."""
+    if key not in CHANGEABLE:
+        raise ValueError(f"The app may not change {key}.")
+    if key == "on_screen_text.hook_style" and value not in HOOK_STYLES:  # load_profile tar vad som helst
+        raise ValueError("on_screen_text.hook_style must be sans or serif.")
+    with _write_lock:
+        profile = _load(profile_id, settings)
+        old = _read_value(profile_id, profile, key, settings)
+        if _same(old, value):
+            return None
+        _write_value(profile_id, profile, key, value, settings)
+        return _change_log(settings).add(profile_id, key, old, value, why)
+
+
+def undo_change(profile_id: str, change_id: int, settings: Settings) -> dict:
+    """Lägger tillbaka bara den nyckeln. Har Robin ändrat värdet själv rörs inget. Inget lås mot nästa runda."""
+    log = _change_log(settings)
+    with _write_lock:
+        change = log.get(profile_id, change_id)
+        if change is None:
+            raise HTTPException(404, "The change does not exist.")
+        if change["status"] != "active":
+            return {"status": change["status"], "message": "This change is already handled."}
+        profile = _load(profile_id, settings)
+        if not _same(_read_value(profile_id, profile, change["key"], settings), change["new_value"]):
+            log.mark(change_id, "changed_by_you")
+            return {"status": "changed_by_you", "message": "You have changed it yourself, so nothing was touched."}
+        _write_value(profile_id, profile, change["key"], change["old_value"], settings)
+        log.mark(change_id, "undone")
+    return {"status": "undone", "message": f"{change['key']} is back to {change['old_value']!r}."}
+
+
+@router.get("/profiles/{profile_id}/changes", summary="The app's own changes to the campaign, newest first")
+def get_changes(profile_id: str, settings: Settings = Depends(get_settings)) -> dict:
+    from . import larande
+
+    profile = _load(profile_id, settings)
+    return {"progress": larande.progress(profile, settings), "changes": _change_log(settings).list(profile_id)}
+
+
+@router.post("/profiles/{profile_id}/changes/{change_id}/undo", summary="Undo one of the app's own changes",
+             dependencies=[Depends(verify_api_key)])
+def post_undo(profile_id: str, change_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    _profile_path(profile_id, settings)
+    try:
+        return undo_change(profile_id, change_id, settings)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
 
 
 # ---------- facecam och spelruta ----------
