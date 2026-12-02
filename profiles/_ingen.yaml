@@ -1,18 +1,18 @@
-# Den dolda kampanjen för liveklipp utan kampanj (Bevaka live på Hem).
-# Filen börjar med _ och syns därför inte i appens listor över kampanjer.
-# Ett klipp med den här profilen får alltid problemet "Klippet har ingen kampanj. Välj kampanj först."
-# och kan inte godkännas eller postas förrän en kampanj är vald.
+# Läget General: klipp utan riktig kampanj, från vilken kanal eller länk som helst, och fria liveklipp.
+# Filen börjar med _ och syns därför inte i appens listor över kampanjer. Appen visar den som General.
+# Klippen följer samma regler som andra klipp: de postas efter grön regelkontroll och Robins ja.
+# Förbjudna ord, overlay och caption ändras i appen under Settings, General.
 
 name: _ingen
 streamer: Twitch-kanal   # bara en etikett: körningen sparar kanalens namn för sig
-campaign: "Utan kampanj"
+campaign: General
 language: en
 
 clipsmith_config: config.live.yaml   # 9:16 ur mitten, inbränd undertext, 15–45 s
 
 clip:
   # Bara regelkontrollen. Klippens längd väljs i config.live.yaml (15-45 s), som ligger inom de här
-  # gränserna. Vida gränser: kampanjen som väljs sedan har sina egna.
+  # gränserna.
   min_seconds: 5
   max_seconds: 180
 

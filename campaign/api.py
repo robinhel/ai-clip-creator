@@ -32,8 +32,7 @@ from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
 from .pipeline import finish_run, run_campaign_vod
 from .profile import PLATFORMS, Profile, load_profile
-from .rules import NO_FORMAT, OLD_NO_FORMAT
-from .schedule import ScheduleError, _require_campaign
+from .rules import NO_CAMPAIGN, NO_FORMAT, OLD_NO_FORMAT
 from .vodinfo import VodNotFound, vod_facts
 
 router = APIRouter(prefix="/campaign", tags=["campaign"])
@@ -411,8 +410,8 @@ def create_run(
             raise HTTPException(400, "The Twitch link has no valid VOD number. "
                                      "Paste the link to the whole VOD.") from error
         url = ""
-    # Dold kampanj, som _ingen: bara livebevakningen kör den. En länk hamnar alltid i en riktig kampanj.
-    if body.profile.startswith("_"):
+    # Dolda kampanjer finns inte här, utom General (_ingen), som tar alla kanaler och länkar.
+    if body.profile.startswith("_") and body.profile != NO_CAMPAIGN:
         raise HTTPException(404, f"The campaign {body.profile} does not exist.")
     return _create_run(body, request, background_tasks, db, settings, source_url=url or None)
 
@@ -433,7 +432,8 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
     source_url: en länk till en video var som helst. Utan own_file hämtas videon från länken."""
     vod_id = body.vod_id or link.link_id(source_url or "")
     profile = _profile(body.profile, settings)
-    if source_url and not _takes_links(profile):
+    general = profile.name == NO_CAMPAIGN
+    if source_url and not (general or _takes_links(profile)):
         raise HTTPException(400, f"The campaign {profile.name} only takes videos from its own source, "
                                  "not from a link. Turn on source.links in the campaign to allow links. "
                                  + _fits(_link_campaigns(settings)))
@@ -468,7 +468,7 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
         facts = _facts(vod_id, fresh=True)  # färska fakta, så att diskkollen har rätt längd
         if facts["live"]:
             raise HTTPException(400, LIVE)
-        if not facts["channel"] or facts["channel"] != ready["channel"].lower():
+        if not general and (not facts["channel"] or facts["channel"] != ready["channel"].lower()):
             raise HTTPException(400, f"The VOD is from {facts['channel_name'] or 'an unknown channel'}, not from "
                                      f"the campaign's channel {ready['channel']}. The campaign may only use "
                                      "the streamer's own streams. "
@@ -486,7 +486,9 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
         # Kollas igen här, där ingen annan körning kan skriva filen: en halv video används aldrig.
         if own_file is None and _mp4(vod_id, settings).exists() and not _downloaded(facts, settings):
             _remove_half_download(vod_id, settings)
-        run = Run(vod_id=vod_id, channel=ready["channel"], status=RunStatus.pending)
+        # General har ingen egen kanal: körningen får videons.
+        channel = (facts.get("channel") or "") if general else ready["channel"]
+        run = Run(vod_id=vod_id, channel=channel, status=RunStatus.pending)
         db.add(run)
         db.commit()
         db.refresh(run)
@@ -900,17 +902,6 @@ def patch_clip(clip_id: int, body: ClipPatch, settings: Settings = Depends(get_s
             editor.lock.release()
 
 
-def _check_campaign(clip: dict, status: str = "postad") -> None:
-    """Ett klipp utan kampanj (_ingen) blir aldrig godkänt eller postat, oavsett problemlistan.
-    Samma spärr som schemat."""
-    if status not in ("godkand", *POST_STATUSES):
-        return
-    try:
-        _require_campaign(clip)
-    except ScheduleError as error:
-        raise HTTPException(400, str(error)) from error
-
-
 def _patch_clip(clip_id: int, body: ClipPatch, settings: Settings) -> dict:
     log = _log(settings)
     clip = _get(log, clip_id)
@@ -945,7 +936,6 @@ def _patch_clip(clip_id: int, body: ClipPatch, settings: Settings) -> dict:
     if new and new != status:
         if new not in NEXT_STATUS[status]:
             raise HTTPException(400, f"A clip with status {status} cannot become {new}.")
-        _check_campaign(clip, new)
         if new == "godkand":
             if problems:
                 raise HTTPException(400, "The clip has problems. Fix them before you approve.")

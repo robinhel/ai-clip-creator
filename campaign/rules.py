@@ -10,9 +10,8 @@ from .profile import Profile
 NO_FORMAT = "The clip has no format yet. Choose one when you approve."
 # Samma varning i klipp från före översättningen. Den finns kvar i klipp.db och döljs på samma sätt.
 OLD_NO_FORMAT = "Klippet har inget format ännu. Välj ett när du godkänner."
-# Den dolda kampanjen för liveklipp utan kampanj (profiles/_ingen.yaml).
+# Läget General (profiles/_ingen.yaml): klipp utan riktig kampanj. Klippen följer samma regler som andra klipp.
 NO_CAMPAIGN = "_ingen"
-NO_CAMPAIGN_PROBLEM = "The clip has no campaign. Choose a campaign first."
 # Början på för kort-felet. drafts.with_advice lägger till ett råd efter det.
 TOO_SHORT = "The campaign requires at least"
 
@@ -25,11 +24,6 @@ def check_source(info: dict) -> list[str]:
             "Set reframe.mode: stacked (or center) in the config."
         ]
     return []
-
-
-def check_campaign(profile: Profile) -> list[str]:
-    """Ett klipp utan kampanj kan bara nekas: det har alltid ett problem tills en kampanj är vald."""
-    return [NO_CAMPAIGN_PROBLEM] if profile.name == NO_CAMPAIGN else []
 
 
 def _sound(info: dict, manifest: dict) -> list[str]:
@@ -63,7 +57,6 @@ def check_clip(
     """
     problems: list[str] = list(check_source(info))
     warnings: list[str] = []
-    problems += check_campaign(profile)
 
     length = f"{info['duration']:.1f}"
     if info["duration"] < profile.min_seconds:

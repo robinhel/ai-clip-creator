@@ -68,6 +68,10 @@ def check_caption(text: str, profile: Profile) -> list[str]:
         problems.append(f"Caption still has the placeholder {placeholder.group()}. Write your own text.")
     # Ingen kampanj tillåter svordomar (rubrik.SWEAR: hela ord, även maskerade som f*ck och som hashtag #bullshit).
     problems += [f"Caption has a swear word: {match.group()}. Remove it." for match in SWEAR.finditer(text)]
+    for word in profile.forbidden_words:  # hela ord, oavsett stora och små bokstäver
+        found = re.search(rf"(?<!\w){re.escape(word)}(?!\w)", text, re.IGNORECASE)
+        if found:
+            problems.append(f"Caption has a forbidden word: {found.group()}. Remove it.")
     tag_line = profile.caption_tag_line
     must_text, where = text, ""
     if tag_line:

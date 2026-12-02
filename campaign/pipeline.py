@@ -124,7 +124,7 @@ def signals_mode(profile: Profile, settings: Settings) -> bool:
 def finish(vod_id: str, profile: Profile, settings: Settings, game: str | None,
            run_id: int | None = None, stop: Callable[[], None] = lambda: None) -> list[dict]:
     """I snabbläget ingen bildgranskning och ingen Claude-budget, också när klippen görs klara igen. Inte heller
-    utan kampanj (_ingen): den har inga bildregler att granska mot."""
+    i General (_ingen): den har inga bildregler att granska mot."""
     review = profile.name != NO_CAMPAIGN and not signals_mode(profile, settings)
     log = ClipLog(settings.data_dir / "klipp.db")
     brain = Brain(settings, budget_from_settings(settings)) if review else None
@@ -167,7 +167,7 @@ def _twitch_ids(vod_id: str, channel: str, secrets) -> tuple[str, str]:
 
 
 def _channel(cfg, profile: Profile, meta: dict) -> str:
-    """Kanalen som körningen gäller. Liveklipp utan kampanj: kanalen som bevakas, sparad i körningen."""
+    """Kanalen som körningen gäller. General: kanalen som bevakas eller videons kanal, sparad i körningen."""
     if profile.name == NO_CAMPAIGN and meta.get("channel_name"):
         return meta["channel_name"]
     return cfg.channels[0] if cfg.channels else profile.streamer.lower()

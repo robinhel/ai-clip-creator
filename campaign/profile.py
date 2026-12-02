@@ -41,6 +41,7 @@ class Profile:
     hashtags: list[str] = field(default_factory=list)
     game_hashtag: bool = True
     caption_template: str = "{title}"
+    forbidden_words: list[str] = field(default_factory=list)  # hela ord som inte får stå i captionen
     lufs: float = -14.0
     engagement: list[dict] = field(default_factory=list)
     payment: dict = field(default_factory=dict)
@@ -211,6 +212,13 @@ def _search_scope(data: dict) -> str:
     return scope
 
 
+def _forbidden_words(data: dict) -> list[str]:
+    value = data.get("forbidden_words") or []
+    if not (isinstance(value, list) and all(isinstance(word, str) for word in value)):
+        raise SystemExit("forbidden_words must be a list of words, for example forbidden_words: [casino].")
+    return [word.strip() for word in value if word.strip()]
+
+
 def _style(data: dict) -> str:
     try:
         return check_style(str(data.get("style") or "").strip().lower())
@@ -263,6 +271,7 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         hashtags=list(caption.get("hashtags") or []),
         game_hashtag=bool(caption.get("game_hashtag", True)),
         caption_template=caption.get("template", "{title}"),
+        forbidden_words=_forbidden_words(data),
         lufs=_number(data.get("audio") or {}, "lufs", -14, "audio.lufs"),
         engagement=list(data.get("engagement_min_percent") or []),
         payment=dict(data.get("payment") or {}),

@@ -17,7 +17,6 @@ from clipsmith.api.deps import verify_api_key
 
 from .api import (
     NEXT_STATUS,
-    _check_campaign,
     _check_min_views,
     _get,
     _link_problem,
@@ -86,7 +85,6 @@ def add_post(clip_id: int, body: NewPost, response: Response, settings: Settings
     clip = _get(log, clip_id)
     if clip["status"] not in ("godkand", "postad", "inskickad", "analytics_inskickad", "betald"):
         raise HTTPException(400, "The clip must be approved before it is posted.")
-    _check_campaign(clip)
     if clip["problems"]:
         raise HTTPException(400, "The clip has problems. It may not be posted.")
     url = body.url.strip()

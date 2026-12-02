@@ -1,5 +1,5 @@
-# clipsmith-inställningar för liveklipp utan kampanj (den dolda kampanjen profiles/_ingen.yaml).
-# Live-klipparen spelar in kanalen själv, så ingen kanal behövs här.
+# clipsmith-inställningar för läget General (profiles/_ingen.yaml): fria liveklipp och videor utan kampanj.
+# General tar alla kanaler och länkar, och live-klipparen spelar in kanalen själv, så ingen kanal behövs här.
 # Fälten följer src/clipsmith/config/models.py, som config.timmy.yaml.
 # Ingen cloud:-del och inga nycklar.
 
