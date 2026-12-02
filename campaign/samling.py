@@ -344,6 +344,15 @@ def _run(
     return posts, booked[0][1], booked[0][2]
 
 
+def _search_input(settings: dict, per_query: int) -> dict:
+    return {
+        "hashtags": [str(h).lstrip("#") for h in settings.get("hashtags") or []],
+        "searchQueries": [str(s) for s in settings.get("search") or []],
+        "profiles": [str(p).lstrip("@") for p in settings.get("profiles") or []],
+        "resultsPerPage": per_query,
+    }
+
+
 def _apify(
     con, settings: dict, token: str, now: datetime, http: httpx.Client, budget: Budget | None = None
 ) -> list[str]:
@@ -364,12 +373,7 @@ def _apify(
             f"Apify: {len(first)} inlägg väntar på andra mätningen; mät igen om tidigast {_stamp(soonest)}."
         ]
     else:
-        run_input = {
-            "hashtags": [str(h).lstrip("#") for h in settings.get("hashtags") or []],
-            "searchQueries": [str(s) for s in settings.get("search") or []],
-            "profiles": [str(p).lstrip("@") for p in settings.get("profiles") or []],
-            "resultsPerPage": per_query,
-        }
+        run_input = _search_input(settings, per_query)
         if not any(run_input[k] for k in ("hashtags", "searchQueries", "profiles")):
             return ["Apify: inga hashtags, sökningar eller konton i samling.yaml."]
     try:
@@ -526,18 +530,23 @@ def _profile_terms(settings) -> list[str]:
     return terms
 
 
-def _top_hashtags(settings, con: sqlite3.Connection) -> list[str]:
-    """De vanligaste hashtags i de TOP_CLIPS mest visade toppklippen: Content Rewards-klippen i den allmänna listan
-    och sparade Apify-klipp."""
+def _content_rewards_tags(settings) -> list[tuple[int, list[str]]]:
+    """(visningar, #taggar i titeln) för klippen i den allmänna listan. Tom när filen saknas eller är trasig."""
     try:
         general = load_general(settings.data_dir)
     except (OSError, ValueError):
-        general = []
-    clips = [
+        return []
+    return [
         (c.get("views") or 0, re.findall(r"#(\w+)", str(c.get("title") or "")))
         for c in general
         if isinstance(c, dict)
     ]
+
+
+def _top_hashtags(settings, con: sqlite3.Connection) -> list[str]:
+    """De vanligaste hashtags i de TOP_CLIPS mest visade toppklippen: Content Rewards-klippen i den allmänna listan
+    och sparade Apify-klipp."""
+    clips = _content_rewards_tags(settings)
     clips += [(p["views"] or 0, p["hashtags"]) for p in _general_rows(con)]
     clips.sort(key=lambda clip: clip[0], reverse=True)
     counts = Counter(tag.lower() for _, tags in clips[:TOP_CLIPS] for tag in set(tags))
@@ -594,6 +603,15 @@ def refresh_general(
     return "Apify: " + "; ".join(lines)
 
 
+def _per_day(views: int | None, created: str | None, seen: str | None) -> float | None:
+    if views is None or not (created and seen):
+        return None
+    days = (_time(seen) - _time(created)).total_seconds() / 86400
+    return views / max(
+        days, 1.0
+    )  # yngre än ett dygn räknas som ett dygn, annars blir farten orimlig
+
+
 def _general_rows(con: sqlite3.Connection) -> list[dict]:
     rows = con.execute(
         """SELECT p.url, p.platform, p.created, p.length_s, p.hashtags,
@@ -603,18 +621,12 @@ def _general_rows(con: sqlite3.Connection) -> list[dict]:
     ).fetchall()
     posts = []
     for url, platform, created, length_s, tags, views, seen in rows:
-        per_day = None
-        if views is not None and created and seen:
-            days = (_time(seen) - _time(created)).total_seconds() / 86400
-            per_day = views / max(
-                days, 1.0
-            )  # yngre än ett dygn räknas som ett dygn, annars blir farten orimlig
         posts.append(
             {
                 "url": url,
                 "platform": platform,
                 "views": views,
-                "views_per_day": per_day,
+                "views_per_day": _per_day(views, created, seen),
                 "length_s": length_s,
                 "hashtags": json.loads(tags) if tags else [],
                 "created": created,
@@ -645,6 +657,7 @@ def apify_views(
             settings.apify_token,
             {"postURLs": [url], "resultsPerPage": 1},
             now or datetime.now(UTC),
+            run_cap=apify.MIN_CHARGE_USD,  # ett inlägg: det lägsta taket aktören godtar
             budget=budget_from_settings(settings),
             purpose="apify views",
         )

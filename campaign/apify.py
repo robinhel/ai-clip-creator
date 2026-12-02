@@ -72,19 +72,26 @@ def limits(http: httpx.Client, token: str) -> tuple[float, datetime | None, floa
         raise Stopped(
             "could not read this month's usage at Apify (the answer lacks monthlyUsageUsd)."
         )
+    return float(usage), _cycle_start(data), _month_cap(data)
+
+
+def _month_cap(data: dict) -> float:
     account = data.get("limits")
     most = account.get("maxMonthlyUsageUsd") if isinstance(account, dict) else None
     if not isinstance(most, (int, float)):
         raise Stopped(
             "could not read the account's limit at Apify (the answer lacks maxMonthlyUsageUsd)."
         )
+    return float(most) * MONTH_SHARE
+
+
+def _cycle_start(data: dict) -> datetime | None:
     cycle = data.get("monthlyUsageCycle")
     start = cycle.get("startAt") if isinstance(cycle, dict) else None
     try:
-        start = datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(UTC)
+        return datetime.fromisoformat(start.replace("Z", "+00:00")).astimezone(UTC)
     except (AttributeError, ValueError):
-        start = None
-    return float(usage), start, float(most) * MONTH_SHARE
+        return None
 
 
 def charge_for(
@@ -156,23 +163,10 @@ def parse(items: list) -> list[dict]:
     ("00:00:26"), hashtags, date och channelName. Fältnamnen är lästa i aktörernas sidor i Apify Store 2026-12-02."""
     posts = []
     for item in items:
-        if not isinstance(item, dict):
+        fields = _fields(item) if isinstance(item, dict) else None
+        if fields is None or not isinstance(fields[1], int):
             continue
-        if isinstance(item.get("webVideoUrl"), str):
-            url, views, platform = item["webVideoUrl"], item.get("playCount"), "tiktok"
-            name, text = _nested(item, "authorMeta", "name"), str(item.get("text") or "")
-            length = _nested(item, "videoMeta", "duration")
-        elif isinstance(item.get("url"), str):
-            url, views, platform = item["url"], item.get("viewCount"), "youtube"
-            name, text, length = (
-                item.get("channelName"),
-                str(item.get("title") or ""),
-                item.get("duration"),
-            )
-        else:
-            continue
-        if not isinstance(views, int):
-            continue
+        url, views, platform, name, text, length = fields
         posts.append(
             {
                 "url": url,
@@ -187,6 +181,25 @@ def parse(items: list) -> list[dict]:
             }
         )
     return posts
+
+
+def _fields(item: dict) -> tuple | None:
+    """Länk, visningar, plattform, konto, text och längd ur en TikTok- eller Shorts-rad. None utan länk."""
+    if isinstance(item.get("webVideoUrl"), str):
+        text = str(item.get("text") or "")
+        name, length = _nested(item, "authorMeta", "name"), _nested(item, "videoMeta", "duration")
+        return item["webVideoUrl"], item.get("playCount"), "tiktok", name, text, length
+    if isinstance(item.get("url"), str):
+        text = str(item.get("title") or "")
+        return (
+            item["url"],
+            item.get("viewCount"),
+            "youtube",
+            item.get("channelName"),
+            text,
+            item.get("duration"),
+        )
+    return None
 
 
 def run(

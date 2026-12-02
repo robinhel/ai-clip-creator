@@ -654,6 +654,7 @@ def test_apify_views_reads_one_tiktok_post(settings) -> None:
     assert samling.apify_views(_settings(settings), url, http=fake.client(), now=NOW) == 777
     (run,) = fake.runs(apify.TIKTOK)
     assert json.loads(run.content)["postURLs"] == [url]
+    assert float(run.url.params["maxTotalChargeUsd"]) == apify.MIN_CHARGE_USD
 
 
 def test_apify_views_without_a_token_or_an_answer_is_an_error(settings) -> None:
