@@ -16,7 +16,7 @@ from campaign import api, keys, streams
 from clipsmith.config.loaders import load_secrets
 
 NAMES = ("TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET", "ANTHROPIC_API_KEY", "BERGET_API_KEY",
-         "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET")
+         "TIKTOK_CLIENT_KEY", "TIKTOK_CLIENT_SECRET", "APIFY_TOKEN")
 CLIENT_ID = "abcdefghij0123456789klmnopqrst"
 SECRET = "zyxwvutsrq9876543210ponmlkjihg"
 ENV = """# Robins nycklar
@@ -96,13 +96,13 @@ def test_get_shows_the_groups_and_what_is_set_without_values(client, env, monkey
     answer = response.json()
     assert [(g["id"], g["label"]) for g in answer["groups"]] == [
         ("twitch", "Twitch"), ("anthropic", "Claude"), ("berget", "Berget (transcription)"), ("tiktok", "TikTok"),
-        ("youtube", "YouTube"), ("instagram", "Instagram")]
+        ("youtube", "YouTube"), ("instagram", "Instagram"), ("apify", "Apify (popular clips for learning)")]
     assert answer["groups"][0]["keys"][0] == {"name": "TWITCH_CLIENT_ID", "label": "Client ID", "set": False}
     assert _set(answer) == {"TWITCH_CLIENT_ID": False, "TWITCH_CLIENT_SECRET": True, "ANTHROPIC_API_KEY": True,
                             "BERGET_API_KEY": False, "TIKTOK_CLIENT_KEY": True, "TIKTOK_CLIENT_SECRET": False,
                             "YOUTUBE_CLIENT_ID": False, "YOUTUBE_CLIENT_SECRET": False,
                             "INSTAGRAM_APP_ID": False, "INSTAGRAM_APP_SECRET": False,
-                            "INSTAGRAM_LOGIN_CONFIG_ID": False}
+                            "INSTAGRAM_LOGIN_CONFIG_ID": False, "APIFY_TOKEN": False}
     assert SECRET not in response.text and CLIENT_ID not in response.text and "gammaltvarde" not in response.text
 
 
@@ -321,3 +321,14 @@ def test_the_compose_files_set_the_same_network(settings) -> None:
         compose = yaml.safe_load((PAKET / name).read_text(encoding="utf-8"))
         assert compose["services"]["api"]["environment"]["TRUSTED_PROXY_NET"] == COMPOSE_NET, name
         assert compose["networks"]["default"]["ipam"]["config"] == [{"subnet": COMPOSE_NET}], name
+
+
+def test_apify_token_shows_in_the_setup_check_as_set_or_not_without_the_value(settings, env, monkeypatch) -> None:
+    monkeypatch.setattr(keys, "_tools", lambda: [])
+    client = _client(settings)
+    row = next(c for c in client.get("/campaign/setup").json()["checks"] if c["id"] == "apify")
+    assert row["ok"] is False and "Missing" in row["detail"]
+    monkeypatch.setenv("APIFY_TOKEN", SECRET)
+    response = client.get("/campaign/setup")
+    row = next(c for c in response.json()["checks"] if c["id"] == "apify")
+    assert row["ok"] is True and SECRET not in response.text

@@ -459,3 +459,55 @@ def test_the_schedule_thread_starts_the_daily_fetch(settings, monkeypatch):
     with pytest.raises(_Stop):
         schedule._loop(settings)
     assert started == [settings]  # två varv samma dygn: en hämtning
+
+
+# ---------- etapp 3: Apify som reserv när TikTok blockerar ----------
+
+
+@pytest.fixture
+def by_apify(monkeypatch):
+    from campaign import samling
+
+    calls: list[str] = []
+    answers: dict = {}
+
+    def fake(settings, url, **kwargs):
+        calls.append(url)
+        answer = answers.get(url, 0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(samling, "apify_views", fake)
+    return {"calls": calls, "answers": answers}
+
+
+def test_a_blocked_tiktok_post_is_read_with_apify(settings, ytdlp, by_apify):
+    post_id = _post(settings, "tiktok", TT)
+    ytdlp.answers[TT] = "[TikTok] 111: Your IP address is blocked from accessing this post"
+    by_apify["answers"][TT] = 4321
+    assert visningar.fetch(settings, now=NOW) == (1, 1)
+    assert by_apify["calls"] == [TT]
+    post = _log(settings).get_post(post_id)
+    assert post["views"] == 4321 and post["likes"] is None
+
+
+def test_other_tiktok_errors_and_blocked_youtube_do_not_use_apify(settings, ytdlp, by_apify):
+    _post(settings, "tiktok", TT)
+    _post(settings, "youtube_shorts", YT)
+    ytdlp.answers[TT] = "Video unavailable"
+    ytdlp.answers[YT] = "Your IP address is blocked"
+    assert visningar.fetch(settings, now=NOW) == (2, 0)
+    assert by_apify["calls"] == []
+
+
+def test_when_apify_also_fails_the_post_is_skipped(settings, ytdlp, by_apify, caplog):
+    from campaign import apify
+
+    post_id = _post(settings, "tiktok", TT)
+    ytdlp.answers[TT] = "Your IP address is blocked"
+    by_apify["answers"][TT] = apify.Stopped("APIFY_TOKEN is not set.")
+    caplog.set_level(logging.WARNING, logger="campaign.visningar")
+    assert visningar.fetch(settings, now=NOW) == (1, 0)
+    assert _log(settings).get_post(post_id)["views"] is None
+    assert "APIFY_TOKEN" in caplog.text
