@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { CampaignDetailClient } from "@/components/CampaignDetailClient";
-import { NoCampaign } from "@/components/CampaignSwitcher";
+import { redirect } from "next/navigation";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
 export const metadata: Metadata = { title: "Campaign setup · Clips" };
@@ -14,7 +15,8 @@ const one = (value: Query) => (typeof value === "string" ? value : undefined);
 export default async function SetupPage({ searchParams }: Props) {
   const { del, skapad, varning, kampanj } = await searchParams;
   const id = await getSelectedCampaign(one(kampanj));
-  if (!id) return <main className="w-full max-w-[1180px] px-6 py-9 md:px-11"><NoCampaign /></main>;
+  // General har ingen Overview, Material eller Campaign setup (beslut 24).
+  if (id === NO_CAMPAIGN) redirect("/create");
   return (
     <CampaignDetailClient
       key={id}

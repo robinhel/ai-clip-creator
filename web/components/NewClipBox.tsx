@@ -10,6 +10,7 @@ import { LiveWatch } from "@/components/LiveWatch";
 import { isActive } from "@/components/ProjectCard";
 import { api } from "@/lib/api";
 import { DEMO, DEMO_OFF } from "@/lib/demo";
+import { campaignLabel, NO_CAMPAIGN } from "@/lib/campaignName";
 import { handOverFiles } from "@/lib/handoff";
 import { runningCampaigns, setSelectedCampaign } from "@/lib/selectedCampaign";
 import { finishCost } from "@/lib/transcription";
@@ -201,6 +202,8 @@ function videoFiles(list: FileList | null): File[] {
  */
 export function NewClipBox({ campaign }: { campaign: string }) {
   const router = useRouter();
+  // General tar alla kanaler och länkar, och har ingen profil att vara redo.
+  const general = campaign === NO_CAMPAIGN;
   const [link, setLink] = useState("");
   const [vod, setVod] = useState<VodInfo | null>(null);
   const [vodError, setVodError] = useState<string | null>(null);
@@ -243,7 +246,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
     setStreamsError(false);
     api.campaign
       .streams()
-      .then((list) => setStreams(list.filter((s) => s.campaigns.includes(campaign))))
+      .then((list) => setStreams(general ? list : list.filter((s) => s.campaigns.includes(campaign))))
       .catch(() => setStreamsError(true));
   }
 
@@ -257,7 +260,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
       .catch((err) => setLoadError(err instanceof Error ? err.message : "Could not load the campaign"));
     // Egen hämtning: Twitch kan vara långsam, och ett fel här ska inte stoppa resten av sidan.
     loadStreams();
-    // loadStreams läser bara campaign, som redan står i listan.
+    // loadStreams läser bara campaign (och general, som följer campaign), som redan står i listan.
   }, [campaign]);
 
   useEffect(() => {
@@ -350,7 +353,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
   const thing = linkVideo ? "video" : "stream";
   const profile = profiles.find((p) => p.name === campaign) ?? null;
   // Kanalen hör inte till den valda kampanjen. Starten går ändå, och servern säger vad som gäller.
-  const fits = !video || video.campaigns.includes(campaign);
+  const fits = general || !video || video.campaigns.includes(campaign);
   // Kampanjer som passar kanalen, att byta till.
   const others = useMemo(
     () => runningCampaigns(profiles).filter((p) => p.name !== campaign && video?.campaigns.includes(p.name)),
@@ -410,7 +413,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
     }
     if (!fast && focus.length > FOCUS_MAX) blockers.push({ text: `Look for can be at most ${FOCUS_MAX} characters.` });
   }
-  const canStart = !!video && !!profile && blockers.length === 0 && !starting;
+  const canStart = !!video && (general || !!profile) && blockers.length === 0 && !starting;
   // Samma stream och kampanj är samma projekt. En ny körning hamnar i det projektet.
   const existing = video ? runs?.find((r) => r.vod_id === video.vod_id && r.profile === campaign) : undefined;
 
@@ -444,7 +447,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
 
   /** Hämta klipp på kortet: startar direkt med kampanjens val när kampanjen är redo. */
   async function quickFetch(s: StreamInfo) {
-    if (!profile?.ready || running) {
+    if ((!general && !profile?.ready) || running) {
       pick(s.vod_id); // valet eller hindret syns under knappen överst
       return;
     }
@@ -610,7 +613,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
               <div className="mt-3.5 flex flex-wrap justify-center gap-2">
                 <Chip label="Campaign:" warn={!fits}>
                   <span className={cn("px-1.5 font-medium", fits ? "text-foreground" : "text-warn")}>
-                    {profile?.streamer || campaign}
+                    {profile?.streamer || campaignLabel(campaign)}
                   </span>
                 </Chip>
                 <Chip label="Game:">
@@ -796,7 +799,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
           </Link>
         </nav>
       </section>
-      <LiveWatch profile={campaign} />
+      {!general && <LiveWatch profile={campaign} />}
 
       {loadError && (
         <div role="alert" className="mt-8 flex flex-wrap items-center gap-3 rounded-lg border border-[#4d1d1d] bg-[#1c0f10] px-3 py-2 text-sm text-[#fca5a5]">

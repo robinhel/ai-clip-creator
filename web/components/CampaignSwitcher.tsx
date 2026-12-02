@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronDown, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { runningCampaigns, setSelectedCampaign } from "@/lib/selectedCampaign";
 import { cn } from "@/lib/utils";
 import type { CampaignProfile } from "@/lib/types";
@@ -13,19 +14,6 @@ import type { CampaignProfile } from "@/lib/types";
 type Profile = CampaignProfile & { archived?: boolean };
 
 const label = (p: CampaignProfile) => p.streamer || p.name;
-
-/** Rutan när ingen kampanj är igång. Visas i växlaren och på kampanjens sidor. */
-export function NoCampaign({ className }: { className?: string }) {
-  return (
-    <p role="status" className={cn("rounded-lg border border-[#5a4416] bg-[#1b160b] px-3 py-2 text-sm text-warn", className)}>
-      No campaign is running. Turn one on in the campaign switcher, or{" "}
-      <Link href="/campaigns" className="font-medium underline underline-offset-4">
-        open Campaigns
-      </Link>
-      .
-    </p>
-  );
-}
 
 /** På och av för en kampanj, som en strömbrytare. Används i växlaren och på korten under Campaigns. */
 export function Toggle({ on, busy, onClick, name }: { on: boolean; busy: boolean; onClick: () => void; name: string }) {
@@ -48,10 +36,11 @@ export function Toggle({ on, busy, onClick, name }: { on: boolean; busy: boolean
 }
 
 /**
- * Växlaren överst i sidomenyn (beslut 17): kampanjerna som är igång syns alltid, och den valda är markerad.
+ * Växlaren överst i sidomenyn (beslut 17 och 27): General överst, alltid, och under det kampanjerna som är igång.
+ * Det valda är markerat.
  * Ett klick på rubriken visar alla kampanjer utom arkiverade, med på och av.
  */
-export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] | null; selected: string | null }) {
+export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] | null; selected: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -88,35 +77,34 @@ export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] |
         onClick={() => setOpen(!open)}
         className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium tracking-wide text-muted-foreground uppercase hover:text-foreground focus-visible:outline-2 focus-visible:outline-brand"
       >
-        <span className="flex-1 text-left">Running campaigns</span>
+        <span className="flex-1 text-left">Working in</span>
         <ChevronDown className={cn("size-3.5 transition-transform", open && "rotate-180")} aria-hidden />
       </button>
 
-      {running.length === 0 ? (
-        <NoCampaign className="mt-1 text-xs" />
-      ) : (
-        <ul className="mt-1 flex flex-wrap gap-1 md:flex-col">
-          {running.map((p) => (
-            // max-w-full: ett långt namn kortas med … i stället för att göra raden bredare än en mobil.
-            <li key={p.name} className="max-w-full">
-              <button
-                type="button"
-                aria-pressed={p.name === selected}
-                onClick={() => choose(p.name)}
-                className={cn(
-                  "flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-brand",
-                  p.name === selected
-                    ? "border-brand bg-brand/10 font-medium text-foreground"
-                    : "border-transparent text-muted-foreground hover:bg-panel hover:text-foreground"
-                )}
-              >
-                <span className={cn("size-2 shrink-0 rounded-full", p.name === selected ? "bg-brand" : "bg-good")} aria-hidden />
-                <span className="min-w-0 truncate">{label(p)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      <ul className="mt-1 flex flex-wrap gap-1 md:flex-col">
+        {[{ name: NO_CAMPAIGN, label: "General" }, ...running.map((p) => ({ name: p.name, label: label(p) }))].map((p) => (
+          // max-w-full: ett långt namn kortas med … i stället för att göra raden bredare än en mobil.
+          <li key={p.name} className="max-w-full">
+            <button
+              type="button"
+              aria-pressed={p.name === selected}
+              onClick={() => choose(p.name)}
+              className={cn(
+                "flex w-full items-center gap-2 rounded-lg border px-2.5 py-1.5 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-brand",
+                p.name === selected
+                  ? "border-brand bg-brand/10 font-medium text-foreground"
+                  : "border-transparent text-muted-foreground hover:bg-panel hover:text-foreground"
+              )}
+            >
+              <span
+                className={cn("size-2 shrink-0 rounded-full", p.name === selected ? "bg-brand" : p.name === NO_CAMPAIGN ? "bg-muted-foreground" : "bg-good")}
+                aria-hidden
+              />
+              <span className="min-w-0 truncate">{p.label}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
 
       {open && (
         <div className="mt-2 rounded-lg border border-line bg-panel p-2">

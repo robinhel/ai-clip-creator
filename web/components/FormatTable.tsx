@@ -10,8 +10,8 @@ const percent = new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maxim
 const whole = (value: number | null) => (value == null ? "–" : count.format(Math.round(value)));
 
 /** Siffrorna per viralt format för kampanjen, räknade på servern. Hämtas igen när kampanjen byts. stats är null
- * medan de hämtas eller om det inte gick; error är felet. */
-function useFormatStats(campaign: string) {
+ * medan de hämtas eller om det inte gick; error är felet. Utan kampanj: alla kampanjer (General). */
+function useFormatStats(campaign?: string) {
   const [stats, setStats] = useState<FormatStats[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -72,7 +72,7 @@ function FormatRow({ row }: { row: FormatStats }) {
 }
 
 /** Postade klipp per viralt format i Learning: hur många, visningarna, andelen som når 2 000 och engagemanget. */
-export function FormatTable({ campaign }: { campaign: string }) {
+export function FormatTable({ campaign }: { campaign?: string }) {
   const { stats, error } = useFormatStats(campaign);
   if (!stats && !error) return null;
   const head = "py-1.5 pl-4 text-right font-normal";

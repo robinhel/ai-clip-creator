@@ -1,4 +1,5 @@
-import { NoCampaign } from "@/components/CampaignSwitcher";
+import { redirect } from "next/navigation";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { CampaignOverview } from "@/components/CampaignOverview";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
@@ -17,7 +18,8 @@ export default async function Page() {
   }
 
   const id = await getSelectedCampaign();
-  if (!id) return <main className="w-full max-w-[1180px] px-6 py-9 md:px-11"><NoCampaign /></main>;
+  // General har ingen Overview, Material eller Campaign setup (beslut 24).
+  if (id === NO_CAMPAIGN) redirect("/create");
   // key: ny kampanj ger nytt tillstånd, inte förra kampanjens siffror.
   return <CampaignOverview key={id} profile={id} />;
 }

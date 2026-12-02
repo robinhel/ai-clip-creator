@@ -15,7 +15,7 @@ import { RemoveFromQueue } from "@/components/RemoveFromQueue";
 import { ScheduledList } from "@/components/ScheduledList";
 import { api } from "@/lib/api";
 import { overviewApi } from "@/lib/overviewApi";
-import { hasCampaign } from "@/lib/campaignName";
+import { hasCampaign, NO_CAMPAIGN } from "@/lib/campaignName";
 import { pollWhileVisible } from "@/lib/poll";
 import { newlyPosted } from "@/lib/posted";
 import { POSTED, rowsOf, rowStatus } from "@/lib/statistik";
@@ -24,7 +24,6 @@ import {
   type ClipSort,
   type ClipStep,
   countByStatus,
-  defaultStep,
   isStep,
   SORT_LABELS,
   SORTS,
@@ -283,7 +282,7 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   const listClips = useCallback(() => (profile ? api.campaign.profileClips(profile) : api.campaign.clips.list()), [profile]);
 
   const loadEstimates = useCallback(() => {
-    if (!profile) return;
+    if (!profile || profile === NO_CAMPAIGN) return; // General tjänar inget
     overviewApi
       .summary(profile)
       .then((s) => setEstimates(new Map(s.earnings?.per_clip.map((c) => [c.id, c.usd]))))
@@ -356,8 +355,14 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   }, [listClips, loadTiktok]);
 
   const counts = useMemo(() => countByStatus(clips ?? []), [clips]);
-  const order = stepOrder(counts);
-  const tab: Tab = tabParam === "postade" || isStep(tabParam) ? tabParam : clips ? defaultStep(counts) : "granska";
+  // General har ingen Submit: ett postat klipp står under Posted.
+  const order = stepOrder(counts).filter((step) => profile !== NO_CAMPAIGN || step !== "skicka-in");
+  const tab: Tab =
+    tabParam === "postade" || (isStep(tabParam) && order.includes(tabParam))
+      ? tabParam
+      : clips
+        ? (order.find((step) => stepCount(counts, step) > 0) ?? "granska")
+        : "granska";
   const postedCount = rowsOf(clips ?? []).filter((r) => POSTED.includes(rowStatus(r))).length;
   const deadline = submitDeadline(clips ?? [], now);
 

@@ -18,6 +18,7 @@ import { CampaignYaml } from "@/components/CampaignYaml";
 import { NewClipBox } from "@/components/NewClipBox";
 import { MissingKeys, ProblemFix, ReadyBadge, keyProblems, lengthText, ownProblems, sourceText } from "@/components/CampaignsClient";
 import { api } from "@/lib/api";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import type { CampaignProfileDetail, ConnectedAccounts, MaterialItem } from "@/lib/types";
 
 /** Kampanjens delar, var och en en egen sida i sidomenyn. id:t är de gamla flikarnas. */
@@ -43,6 +44,10 @@ export const isPart = (value?: string): value is Part => PARTS.some((p) => p.id 
 const IN_CHECKLIST = ["The overlay image is missing", "Facecam and game boxes"];
 
 const LEAVE = "You have unsaved changes. Do you want to leave them?";
+
+// shortcut: General har ingen profil att hämta, så chatten får bara de fält den läser (name, channel, formats,
+// search_default_scope, chat_problem). Byt mot en riktig profil om servern börjar svara för _ingen.
+const GENERAL_PROFILE = { name: NO_CAMPAIGN, channel: "", formats: [], chat_problem: null } as unknown as CampaignProfileDetail;
 
 /** En del av den valda kampanjen: rubriken, checklistan och delens innehåll. */
 export function CampaignDetailClient({ id, section: tab, part: partParam, chat, created, twitchWarning }: {
@@ -127,12 +132,34 @@ export function CampaignDetailClient({ id, section: tab, part: partParam, chat, 
   }
 
   function load() {
+    if (id === NO_CAMPAIGN) return; // General har ingen kampanjprofil (API:t svarar 404)
     api.campaign.profile
       .get(id)
       .then(setProfile)
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load the campaign"));
   }
   useEffect(load, [id]);
+
+  if (id === NO_CAMPAIGN) {
+    // General har bara Create clips här. Learning är GeneralLearning; de andra delarna leder till /create.
+    return (
+      <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">
+        <h1 className="text-3xl font-bold tracking-tight">Create clips</h1>
+        <p className="mt-1.5 text-muted-foreground">
+          General: make clips without a campaign. The clips use the General settings (forbidden words, overlay, caption
+          style) under{" "}
+          <Link href="/settings#general" className="underline underline-offset-4 hover:text-foreground">
+            Settings
+          </Link>
+          .
+        </p>
+        <div className="mt-7" />
+        <NewClipBox campaign={NO_CAMPAIGN} />
+        <h2 className="mt-10 mb-3 text-lg font-semibold">Chat</h2>
+        <CampaignChat profile={GENERAL_PROFILE} material={material} chatId={chat} onOpen={openChat} />
+      </main>
+    );
+  }
 
   if (!profile) {
     return (

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { CampaignDetailClient } from "@/components/CampaignDetailClient";
-import { NoCampaign } from "@/components/CampaignSwitcher";
+import { GeneralLearning } from "@/components/GeneralLearning";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
 export const metadata: Metadata = { title: "Learning · Clips" };
@@ -11,6 +12,6 @@ type Props = { searchParams: Promise<{ kampanj?: string | string[] }> };
 export default async function LearningPage({ searchParams }: Props) {
   const { kampanj } = await searchParams;
   const id = await getSelectedCampaign(typeof kampanj === "string" ? kampanj : undefined);
-  if (!id) return <main className="w-full max-w-[1180px] px-6 py-9 md:px-11"><NoCampaign /></main>;
+  if (id === NO_CAMPAIGN) return <GeneralLearning />;
   return <CampaignDetailClient key={id} id={id} section="smak" />;
 }
