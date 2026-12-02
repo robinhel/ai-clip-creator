@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { goingNumbers, mondayOf, topClips, viewsPerWeek } from "../components/learning/numbers";
+import { goingNumbers, mondayOf, topClips, valueText, viewsPerWeek, weekYes } from "../components/learning/numbers";
 import type { CampaignLearning } from "./types";
 
 type Post = CampaignLearning["views"][number];
@@ -42,6 +42,14 @@ describe("topClips", () => {
     expect(top[0].platforms).toEqual(["tiktok", "youtube_shorts"]);
   });
 
+  it("summerar inlägg med 0 visningar och visar klippet en gång", () => {
+    const top = topClips([post(1, 300, null), post(1, 0, null, { platform: "youtube_shorts" }), post(2, 200, null)]);
+    expect(top.map((c) => [c.clip_id, c.views])).toEqual([
+      [1, 300],
+      [2, 200],
+    ]);
+  });
+
   it("tar inte med klipp utan visningar", () => {
     expect(topClips([post(1, null, null), post(2, 0, null)])).toEqual([]);
   });
@@ -73,8 +81,50 @@ describe("goingNumbers", () => {
     expect(n).toEqual({ yesPct: 75, yesDiff: 25, posted: 3, views: 2400, reached: 1, withViews: 2 });
   });
 
+  it("rundar ja-andelen och tar skillnaden mellan de rundade talen, som Overview", () => {
+    const n = goingNumbers({
+      yes_rate_weeks: [
+        { week: "2026-11-16", yes: 1, no: 2, yes_pct: 100 / 3 },
+        { week: "2026-11-23", yes: 2, no: 1, yes_pct: 200 / 3 },
+      ],
+      views: [],
+    });
+    expect([n.yesPct, n.yesDiff]).toEqual([67, 34]);
+  });
+
   it("ger null när veckorna saknar svar", () => {
     const n = goingNumbers({ yes_rate_weeks: [{ week: "2026-11-23", yes: 0, no: 0, yes_pct: null }], views: [] });
     expect(n).toEqual({ yesPct: null, yesDiff: null, posted: 0, views: 0, reached: 0, withViews: 0 });
+  });
+});
+
+describe("weekYes", () => {
+  const week = (yes_pct: number | null) => ({ week: "2026-11-30", yes: 1, no: 1, yes_pct });
+
+  it("ger veckans ja-andel och ändringen mot förra veckan", () => {
+    expect(weekYes([week(66), week(72)])).toEqual({ pct: 72, diff: 6 });
+  });
+
+  it("rundar till hela procent före skillnaden", () => {
+    expect(weekYes([week(100 / 3), week(200 / 3)])).toEqual({ pct: 67, diff: 34 });
+  });
+
+  it("har ingen ändring utan förra veckans andel", () => {
+    expect(weekYes([week(null), week(72)])).toEqual({ pct: 72, diff: null });
+  });
+
+  it("ger null utan svar den här veckan", () => {
+    expect(weekYes([week(50), week(null)])).toBeNull();
+    expect(weekYes([])).toBeNull();
+  });
+});
+
+describe("valueText", () => {
+  it("skriver listor, objekt och tomma värden så att en person kan läsa dem", () => {
+    expect(valueText(["#a", "#b"])).toBe("#a, #b");
+    expect(valueText(32)).toBe("32");
+    expect(valueText("x")).toBe("x");
+    expect(valueText({ a: 1 })).toBe('{"a":1}');
+    for (const empty of [null, undefined, "", []]) expect(valueText(empty)).toBe("–");
   });
 });
