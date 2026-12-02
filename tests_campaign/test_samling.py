@@ -568,7 +568,12 @@ def test_refresh_general_fetches_tiktok_and_shorts_within_one_dollar_and_counts_
     terms = samling.general_terms(settings)
     assert json.loads(tiktok.content)["hashtags"] == terms
     assert json.loads(tiktok.content)["resultsPerPage"] == 10
-    assert json.loads(shorts.content) == {"channels": terms, "maxResultsShorts": 10}
+    assert json.loads(
+        shorts.content
+    ) == {  # Shorts-aktören söker bara på kanaler: twitch och streamerna
+        "channels": ["twitch", "skiimasktimmy"],
+        "maxResultsShorts": 10,
+    }
     assert "TikTok: 1 clips" in text and "Shorts: 1 clips" in text and TOKEN not in text
     spent = budget_from_settings(settings).summary()["by_purpose"]
     assert spent["apify general"]["calls"] == 2 and spent["apify general"]["usd"] == pytest.approx(
@@ -705,7 +710,9 @@ def test_refresh_general_runs_at_most_once_in_six_days(settings) -> None:
     assert fake.runs(apify.TIKTOK)
 
 
-@pytest.mark.parametrize("fake", [FakeApify(0.0, [], cost=0.12), FakeApify(0.0, TIKTOK, run_error=500)])
+@pytest.mark.parametrize(
+    "fake", [FakeApify(0.0, [], cost=0.12), FakeApify(0.0, TIKTOK, run_error=500)]
+)
 def test_a_fetch_without_clips_or_with_failed_actors_also_waits_six_days(settings, fake) -> None:
     samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
     assert fake.runs()  # första försöket körde

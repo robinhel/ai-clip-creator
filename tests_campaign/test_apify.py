@@ -137,3 +137,14 @@ def test_the_shorts_actor_is_run_with_its_own_paths_and_no_tiktok_options() -> N
     body = json.loads(seen[1].content)
     assert body == {"channels": ["twitch"]}
     assert posts[0]["platform"] == "youtube" and costs == [0.01]
+
+
+def test_hashtags_with_other_signs_than_ascii_letters_digits_and_underscore_are_dropped() -> None:
+    item = {
+        "webVideoUrl": "https://www.tiktok.com/@x/video/1",
+        "playCount": 1,
+        "hashtags": [{"name": "fypシ゚"}, {"name": "fypシ"}, {"name": "Twitch_Clips2"}],
+        "text": "#fypシ #fyp",
+    }
+    (post,) = apify.parse([item])
+    assert post["hashtags"] == ["twitch_clips2", "fyp"]
