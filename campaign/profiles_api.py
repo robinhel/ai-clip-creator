@@ -440,6 +440,7 @@ class NoControl(BaseModel):
 
 class NewCampaign(NoControl):
     # source twitch: kanalen blir kampanjens id. source local: bara egna videor, name blir id:t.
+    # Är id:t en raderad kampanjs blir det nästa lediga: lacy_2, lacy_3 (se _free_id).
     source: Literal["twitch", "local"] = "twitch"
     channel: str = ""
     name: str = ""
@@ -521,11 +522,15 @@ def _no_files(files: tuple[Path, ...], profile_id: str) -> None:
         raise HTTPException(409, f"The campaign {profile_id} already exists.")
 
 
-def _not_deleted(profile_id: str, settings: Settings) -> None:
-    """Intjänat för en raderad kampanj räknas på dess id, så id:t kan inte användas igen."""
-    if (settings.data_dir / "raderade" / f"{profile_id}.yaml").exists():
-        raise HTTPException(400, f"A deleted campaign had the ID {profile_id}. Its earnings are still counted "
-                                 "under that ID, so a new campaign cannot use it.")
+def _free_id(base: str, settings: Settings) -> str:
+    """Intjänat för en raderad kampanj räknas på dess id, så en ny kampanj tar nästa lediga: base_2, base_3 ..."""
+    profile_id, n = base, 1
+    while (settings.data_dir / "raderade" / f"{profile_id}.yaml").exists():
+        n += 1
+        profile_id = f"{base[:40 - len(str(n)) - 1]}_{n}"  # edit.ID: högst 40 tecken
+    files = (settings.profiles_dir / f"{profile_id}.yaml", settings.root / f"config.{profile_id}.yaml")
+    _no_files(files, profile_id)
+    return profile_id
 
 
 def _template(settings: Settings) -> Path:
@@ -544,15 +549,16 @@ def _new_id(body: NewCampaign) -> str:
     return profile_id
 
 
-def _write_new(profile_id: str, body: NewCampaign, template: Path, settings: Settings) -> None:
+def _write_new(profile_id: str, base: str, body: NewCampaign, template: Path, settings: Settings) -> None:
     """Config-filen först och sedan profilen. Går profilen inte att skriva tas config-filen bort."""
     config_name = f"config.{profile_id}.yaml"
     config_path = settings.root / config_name
     try:
         config_text = edit.new_config_text(template.read_bytes().decode("utf-8"), profile_id,
-                                           (body.clip_min_s, body.clip_max_s), local=body.source == "local")
+                                           (body.clip_min_s, body.clip_max_s), local=body.source == "local",
+                                           channel=base)
         edit.write_atomic(config_path, config_text.encode("utf-8"), check=_check_config())
-        profile_text = edit.new_profile_text(profile_id, body.model_dump(), config_name)
+        profile_text = edit.new_profile_text(profile_id, body.model_dump(), config_name, channel=base)
         edit.check_profile_text(profile_text, profile_id, settings.root)
         edit.write_atomic(settings.profiles_dir / f"{profile_id}.yaml", profile_text.encode("utf-8"))
     except ValueError:
@@ -562,18 +568,16 @@ def _write_new(profile_id: str, body: NewCampaign, template: Path, settings: Set
 
 @router.post("/profiles", status_code=201, summary="New campaign", dependencies=[Depends(verify_api_key)])
 def create_profile(body: NewCampaign, settings: Settings = Depends(get_settings)) -> dict:
-    profile_id = _new_id(body)
-    files = (settings.profiles_dir / f"{profile_id}.yaml", settings.root / f"config.{profile_id}.yaml")
-    _no_files(files, profile_id)
+    base = _new_id(body)  # kanalen, eller namnet för egna videor
+    _free_id(base, settings)
     with _bad_request():
         _check_new(body)
     template = _template(settings)
-    warning = None if body.source == "local" else _check_channel(profile_id)
+    warning = None if body.source == "local" else _check_channel(base)
     with _write_lock:
-        _no_files(files, profile_id)
-        _not_deleted(profile_id, settings)
+        profile_id = _free_id(base, settings)
         with _bad_request():
-            _write_new(profile_id, body, template, settings)
+            _write_new(profile_id, base, body, template, settings)
     return {**_detail(profile_id, settings), "warning": warning}
 
 
