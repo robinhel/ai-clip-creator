@@ -543,3 +543,35 @@ def test_cleanup_vods_removes_a_campaigns_vods_but_warns_for_top_clips(client, s
 def test_cleanup_vods_needs_a_known_campaign(client, settings) -> None:
     assert client.post("/campaign/cleanup/vods", json={"profile": "finns_inte"}).status_code == 404
     assert client.post("/campaign/cleanup/vods", json={"profile": "../x"}).status_code == 400
+
+
+def test_delete_run_from_before_run_folders_takes_the_vods_clips_only_when_alone(
+    client, settings
+) -> None:
+    run_id = _project(settings, "skiimasktimmy", OLD)
+    old_file = settings.out_dir / OLD / "clip_01_old.mp4"
+    old_file.parent.mkdir(parents=True)
+    old_file.write_bytes(b"o" * 10)
+    clip_id = _log(settings).add(
+        vod_id=OLD, profile="skiimasktimmy", file=str(old_file), title="t", caption="c"
+    )
+
+    body = client.delete(f"/campaign/runs/{run_id}").json()
+
+    assert body["clips_deleted"] == [clip_id]
+    assert body["files_deleted"] == [f"out/{OLD}/clip_01_old.mp4"]
+    assert not old_file.exists()
+
+
+def test_delete_campaign_keeps_the_original_of_a_posted_version(client, settings) -> None:
+    _campaign(settings)
+    run_id = _project(settings, "gammal", OLD)
+    original, original_files = _clip(settings, "gammal", OLD, run_id, "clip_01_orig")
+    version, _ = _clip(settings, "gammal", OLD, run_id, "clip_01_vers", version_of=original)
+    _posted(settings, version)
+
+    body = client.delete("/campaign/profiles/gammal", params={"confirm": "gammal"}).json()
+
+    assert (body["clips_deleted"], body["clips_kept"]) == ([], [original, version])
+    assert _log(settings).family(version) == [original, version]
+    assert not any(path.exists() for path in original_files)
