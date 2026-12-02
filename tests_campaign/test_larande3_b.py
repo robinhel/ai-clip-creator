@@ -612,10 +612,10 @@ def test_larande3_check_setup_shows_apify_without_the_value(settings, capsys) ->
     from campaign import cli
 
     args = SimpleNamespace(profile="skiimasktimmy")
-    settings.apify_token = "hemlig-apify-123"
+    settings.apify_token = "hemligt-varde-123"
     cli.cmd_check_setup(args, settings)
     out = capsys.readouterr().out
-    assert "APIFY_TOKEN" in out and "hemlig-apify-123" not in out
+    assert "APIFY_TOKEN" in out and "hemligt-varde-123" not in out
     settings.apify_token = ""
     cli.cmd_check_setup(args, settings)
     assert "APIFY_TOKEN" in capsys.readouterr().out
