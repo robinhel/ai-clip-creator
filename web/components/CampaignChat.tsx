@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { ArrowUp, Loader2, Play, Plus, Scissors, Search } from "lucide-react";
+import { ArrowUp, ExternalLink, Loader2, Play, Plus, Scissors, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { clock, cn, duration, usd } from "@/lib/utils";
@@ -137,6 +137,12 @@ function Hit({ hit, item, picked, playing, clipHref, onPick, onPlay }: {
             </Link>
           )}
           {hit.status === "vald" && <span className="text-warn">Being made</span>}
+          {hit.model_url && (
+            <a href={hit.model_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-brand hover:underline">
+              Model clip
+              <ExternalLink className="size-3" aria-hidden />
+            </a>
+          )}
           {item?.has_video ? (
             <button onClick={onPlay} aria-label={`Play ${hit.title}`} className="inline-flex items-center gap-1 text-brand hover:underline">
               <Play className="size-3" aria-hidden />
