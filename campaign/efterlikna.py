@@ -347,7 +347,7 @@ def run_one(settings: Settings, log: ClipLog, profile: Profile, clip: dict, *, b
     förebild redan finns, VOD:en inte är lokal, samma del av VOD:en redan är klippt eller finish hoppade över."""
     url, place = str(clip.get("url") or ""), clip.get("location") or {}
     vod_id = str(place.get("vod_id") or "")
-    if not url or not local_vod(settings, vod_id) or recreated(log, url):
+    if not _can_recreate(settings, log, url, vod_id):
         return None
     start, end = float(place["start_s"]), float(place["end_s"])
     transcript = settings.work_dir / vod_id / "transcript.json"
@@ -361,12 +361,21 @@ def run_one(settings: Settings, log: ClipLog, profile: Profile, clip: dict, *, b
     made = _make(vod_id, profile, settings, log, brain, game, [(moment, own_start, own_end)], transcript, cut, finish)
     if not made:
         return None
-    clip_id = made[0]["id"]
     if not made[0]["problems"]:
-        from . import versions  # cirkelimporten schedule -> editor -> drafts -> versions
+        _variant(settings, log, made[0]["id"])
+    return made[0]["id"]
 
-        try:
-            versions.variant(settings, log, clip_id)
-        except Exception as error:  # noqa: BLE001  klippet finns ändå
-            logger.warning("Ingen variant av klipp %s: %s", clip_id, error)
-    return clip_id
+
+def _can_recreate(settings: Settings, log: ClipLog, url: str, vod_id: str) -> bool:
+    """Förebilden har en länk, VOD:en är lokal och inget klipp har förebilden än."""
+    return bool(url) and local_vod(settings, vod_id) and not recreated(log, url)
+
+
+def _variant(settings: Settings, log: ClipLog, clip_id: int) -> None:
+    """1 variant av klippet (versions.variant). Ett fel loggas: klippet finns ändå."""
+    from . import versions  # cirkelimporten schedule -> editor -> drafts -> versions
+
+    try:
+        versions.variant(settings, log, clip_id)
+    except Exception as error:  # noqa: BLE001
+        logger.warning("Ingen variant av klipp %s: %s", clip_id, error)
