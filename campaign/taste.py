@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 import yaml
-from clipsmith.models.transcript import Transcript
+from clipsmith.models.transcript import Transcript, Word
 
 from . import locate
 from .brain import Brain
@@ -51,6 +51,7 @@ MAX_AGE_DAYS = 7  # äldre smak samlas och analyseras om före nästa körning (
 RETRY_AFTER = timedelta(hours=24)  # så länge väntar ett nytt försök efter en misslyckad analys
 WHY_MAX = 160  # tecken per varför: exemplen ligger i varje val
 HOOK_FRAME_S = 1.0  # bilden som Haiku läser rubrikens typsnitt på
+MEASURE_MAX = 20  # högst så många klipp mäts per analys: en mätning tar minuter
 HOOK_SYSTEM = (
     "You see one frame from the start of a short vertical gaming clip. Say which typeface the big "
     "headline text on it uses: sans (sans-serif) or serif. Say none when there is no headline."
@@ -205,10 +206,10 @@ def _numbers(clips: list[dict], work_dir: Path) -> dict:
 
 
 def _measure_missing(clips: list[dict], brain: Brain | None) -> list[dict]:
-    """Mät de klipp som har en CDN-video och inte är mätta. Returnerar de som mättes nu.
-    Ett klipp som inte går att hämta eller mäta loggas och hoppas över."""
+    """Mät högst MEASURE_MAX klipp som har en CDN-video och inte är mätta, i listans ordning. Returnerar de som
+    mättes nu. Ett klipp som inte går att hämta eller mäta loggas och hoppas över."""
     done = []
-    for clip in [c for c in clips if _needs_measure(c)]:
+    for clip in [c for c in clips if _needs_measure(c)][:MEASURE_MAX]:
         try:
             _measure_one(clip, brain)
         except (httpx.HTTPError, RuntimeError, ValueError, OSError) as error:
@@ -219,7 +220,10 @@ def _measure_missing(clips: list[dict], brain: Brain | None) -> list[dict]:
 
 
 def _needs_measure(clip: dict) -> bool:
-    return not clip.get("measured") and _cdn_url(clip) is not None
+    """CDN-video som inte är mätt, eller mätt före hook-stil och cold open (fälten saknas helt)."""
+    fields = (clip.get("taste") or {}).keys()
+    complete = clip.get("measured") and {"hook_style", "cold_open"} <= fields
+    return not complete and _cdn_url(clip) is not None
 
 
 def _cdn_url(clip: dict) -> str | None:
@@ -234,12 +238,29 @@ def _measure_one(clip: dict, brain: Brain | None) -> None:
     with tempfile.TemporaryDirectory(prefix="smak-cdn-") as tmp:  # videon raderas med mappen
         video = Path(tmp) / "video.mp4"
         _download(str(_cdn_url(clip)), video)
-        taste = {**measure(video), "hook_style": _hook_style(video, brain)}
-        place = locate.try_locate({**clip, "path": str(video)})
-    clip["taste"] = taste
+        taste = {**measure(video), **_hook_style(video, brain)}
+        words = locate.try_words({**clip, "path": str(video)})
+        place = locate.try_locate({**clip, "path": str(video)}, words=words)
+    clip["taste"] = {**taste, "cold_open": _cold_open(place, words)}
     clip["measured"] = True
     if place:
         clip["location"] = place
+
+
+def _cold_open(place: dict | None, words: list[dict]) -> bool | None:
+    """Visar klippet ett senare ställe i strömmen före ett tidigare? None när stället eller VOD:ens transkript
+    saknas, eller klippets ord inte går att hitta i det."""
+    from . import viral
+
+    if not place:
+        return None
+    path = load_settings().work_dir / str(place.get("vod_id")) / "transcript.json"
+    if not path.exists():
+        return None
+    vod = [w for seg in Transcript.from_json(path.read_text(encoding="utf-8")).segments for w in seg.words]
+    heard = [Word(start=w["start"], end=w["end"], word=w["word"], probability=1.0) for w in words]
+    pieces = viral.find(heard, vod)
+    return viral.cold_open(pieces) if pieces else None
 
 
 def _hook_frame(video: Path, frame: Path) -> None:
@@ -247,13 +268,13 @@ def _hook_frame(video: Path, frame: Path) -> None:
          "-vf", "scale=540:-2", "-q:v", "4", str(frame)])
 
 
-def _hook_style(video: Path, brain: Brain | None) -> str | None:
-    """Rubrikens typsnitt enligt Haiku på en bild ur videon: "sans" eller "serif". None utan Brain, utan
-    rubrik eller vid fel. Ett fel stoppar aldrig mätningen."""
+def _hook_style(video: Path, brain: Brain | None) -> dict:
+    """{"hook_style": "sans", "serif" eller None utan rubrik} enligt Haiku på en bild ur videon. {} utan Brain
+    eller vid fel, så att klippet mäts om nästa gång. Ett fel stoppar aldrig mätningen."""
     from .viral_analys import MODEL, _image
 
     if brain is None or not brain.available:
-        return None
+        return {}
     frame = video.with_name("hook.jpg")
     try:
         _hook_frame(video, frame)
@@ -267,9 +288,9 @@ def _hook_style(video: Path, brain: Brain | None) -> str | None:
         )
     except (Exception, SystemExit) as error:  # SystemExit från need() när ffmpeg saknas
         log.warning("Hook style unknown for %s: %s: %s", video.name, type(error).__name__, error)
-        return None
+        return {}
     style = answer.get("style")
-    return style if style in ("sans", "serif") else None
+    return {"hook_style": style if style in ("sans", "serif") else None}
 
 
 def _download(url: str, path: Path) -> None:
@@ -461,10 +482,15 @@ def _analyse(profile, top_n: int = 5, *, brain: Brain) -> dict:
 
 
 def _measured_top(profile, clips: list[dict], top_n: int, brain: Brain | None) -> list[dict]:
-    """De top_n största avvikarna som inte är Twitch-klipp, mätta om det går. Bara de mätta returneras."""
-
+    """De top_n största avvikarna som inte är Twitch-klipp, mätta om det går. Bara de mätta returneras.
+    Övriga Content Rewards-klipp mäts också (flest visningar först), så att lärandet får klipp att jämföra."""
     top = _top([c for c in clips if c.get("source") != "twitch"], top_n)
-    done = _measure_missing(top, brain)
+    ids = {c["id"] for c in top}
+    rest = sorted(
+        (c for c in clips if c.get("source") == "content_rewards" and c["id"] not in ids),
+        key=lambda c: -(c.get("views") or 0),
+    )
+    done = _measure_missing(top + rest, brain)
     if done:
         _save_measured(profile, done)
     return [c for c in top if c.get("taste")]
