@@ -3,6 +3,8 @@ import type {
   CampaignClipPatch,
   CampaignExamples,
   CampaignLearning,
+  ProfileChanges,
+  UndoChangeResult,
   CampaignTaste,
   CampaignProfile,
   CampaignProfileCreate,
@@ -157,6 +159,10 @@ export const api = {
           body: JSON.stringify({ url, views: views ?? null }),
         }),
       learning: (id: string) => apiFetch<CampaignLearning>(`/campaign/profiles/${id}/learning`),
+      // Inställningar som appen själv ändrade, och Ångra för en av dem.
+      changes: (id: string) => apiFetch<ProfileChanges>(`/campaign/profiles/${id}/changes`),
+      undoChange: (id: string, changeId: number) =>
+        apiFetch<UndoChangeResult>(`/campaign/profiles/${id}/changes/${changeId}/undo`, { method: "POST" }),
       analyseTaste: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/taste/analyse`, { method: "POST" }),
       // Efterlikna i ett viralt format: formaten att välja bland, och starten av bakgrundsjobbet.
       formats: (id: string) => apiFetch<FormatChoice[]>(`/campaign/profiles/${id}/formats`),

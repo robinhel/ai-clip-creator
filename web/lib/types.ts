@@ -893,6 +893,32 @@ export interface CampaignLearning {
   }[];
 }
 
+/** En inställning som appen själv ändrade i kampanjen efter ett mönster i de mätta klippen. */
+export interface ProfileChange {
+  id: number;
+  /** Nyckeln i profilen, till exempel caption.hashtags. */
+  key: string;
+  old_value: unknown;
+  new_value: unknown;
+  why: string;
+  at: string;
+  undone_at: string | null;
+  /** changed_by_you: du har ändrat värdet själv efter appen, så Ångra rör det inte. replaced: en nyare ändring av
+   * samma nyckel gäller, så Ångra visas inte. */
+  status: "active" | "undone" | "changed_by_you" | "replaced";
+}
+
+/** Appens ändringar, nyast först, och hur många klipp som är mätta av de som behövs för ett mönster. */
+export interface ProfileChanges {
+  progress: { measured: number; needed: number };
+  changes: ProfileChange[];
+}
+
+export interface UndoChangeResult {
+  status: "undone" | "changed_by_you";
+  message: string;
+}
+
 /** Ett efterlikna-jobb: de mest visade virala momenten i en VOD görs om till egna klipp i ett viralt format. */
 export interface EfterliknaJob {
   vod_id: string;

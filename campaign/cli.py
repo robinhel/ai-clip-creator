@@ -95,6 +95,9 @@ def cmd_check_setup(args, settings: Settings) -> int:
     for problem in problems:
         print(f"    {problem}")
     ok = ok and not problems
+    # Apify är frivilligt: utan nyckel hämtar lärandet inga TikTok- och Shorts-klipp, men inget annat stannar
+    print("OK  APIFY_TOKEN in .env" if settings.apify_token
+          else "MISSING APIFY_TOKEN in .env: learning fetches no TikTok or Shorts clips")
     _print_budget(_budget(settings))
     print("All good." if ok else "Fix the FAIL lines above.")
     return 0 if ok else 1
@@ -531,7 +534,8 @@ def cmd_samla(args, settings: Settings) -> int:
     if args.samla == "lagg-till":
         lines = samling.add_links(con, args.links, now)
     elif args.samla == "mat":
-        lines = samling.measure(con, samling.load_config(settings.root), settings.apify_token, now)
+        lines = samling.measure(con, samling.load_config(settings.root), settings.apify_token, now,
+                                budget=_budget(settings))
     else:
         lines = samling.lista(con, settings.data_dir / "samling" / "utvalda.txt", now, args.min)
     print("\n".join(lines))

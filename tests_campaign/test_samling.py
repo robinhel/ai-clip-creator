@@ -143,11 +143,14 @@ class FakeApify:
         start: str | None = None,
         cost: float | None = None,
         old_run: bool = False,
+        max_usd: float | None = 5.0,
+        shorts: list[dict] | None = None,
     ):
         """cost är körningens usageTotalUsd i körningsinfon; None ger fel när körningarna läses. old_run lägger
         bara en körning som startade en timme före vårt anrop i listan."""
         self.usage, self.items, self.status = usage, items or [], status
         self.run_error, self.start, self.cost, self.old_run = run_error, start, cost, old_run
+        self.max_usd, self.shorts = max_usd, shorts or []
         self.requests: list[httpx.Request] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -158,13 +161,17 @@ class FakeApify:
             if self.status != 200:
                 return httpx.Response(self.status, json={"error": {"message": "nej"}})
             data = {"current": {"monthlyUsageUsd": self.usage}}
+            if self.max_usd is not None:
+                data["limits"] = {"maxMonthlyUsageUsd": self.max_usd}
             if self.start:
                 data["monthlyUsageCycle"] = {
                     "startAt": self.start,
                     "endAt": "2026-12-20T00:00:00.000Z",
                 }
             return httpx.Response(200, json={"data": data})
-        if request.url.path == "/v2/acts/clockworks~tiktok-scraper/runs":
+        actor = request.url.path.split("/")[3] if request.url.path.startswith("/v2/acts/") else None
+        assert actor in (None, apify.TIKTOK, apify.SHORTS)
+        if request.url.path == f"/v2/acts/{actor}/runs":
             assert request.url.params["desc"] == "1" and request.url.params["limit"] == "5"
             if self.cost is None:
                 return httpx.Response(500, json={"error": {"message": "nej"}})
@@ -176,18 +183,22 @@ class FakeApify:
         if request.url.path.startswith("/v2/actor-runs/"):
             assert request.url.path == "/v2/actor-runs/var"
             return httpx.Response(200, json={"data": {"id": "var", "usageTotalUsd": self.cost}})
-        assert request.url.path == "/v2/acts/clockworks~tiktok-scraper/run-sync-get-dataset-items"
+        assert request.url.path == f"/v2/acts/{actor}/run-sync-get-dataset-items"
         if isinstance(self.run_error, Exception):
             raise self.run_error
         if self.run_error:
             return httpx.Response(self.run_error, json={"error": {"message": "nej"}})
-        return httpx.Response(201, json=self.items)
+        return httpx.Response(201, json=self.shorts if actor == apify.SHORTS else self.items)
 
     def client(self) -> httpx.Client:
         return httpx.Client(transport=httpx.MockTransport(self.handler))
 
-    def runs(self) -> list[httpx.Request]:
-        return [r for r in self.requests if r.method == "POST"]
+    def runs(self, actor: str | None = None) -> list[httpx.Request]:
+        return [
+            r
+            for r in self.requests
+            if r.method == "POST" and (actor is None or f"/{actor}/" in r.url.path)
+        ]
 
 
 CONFIG = {
@@ -225,7 +236,7 @@ def test_apify_is_not_run_when_apify_says_the_month_is_almost_used(con) -> None:
 def test_with_ten_cents_left_no_run_starts_since_the_actor_needs_fifty(con) -> None:
     fake = FakeApify(4.40, ITEMS)
     text = measure(con, fake)
-    assert not fake.runs() and "mindre än 0.50 US$ är kvar under månadens tak" in text
+    assert not fake.runs() and "less than 0.50 US$ is left under the month's cap" in text
     assert not con.execute("SELECT COUNT(*) FROM apify_runs").fetchone()[0]
 
 
@@ -249,7 +260,7 @@ def test_the_real_cost_from_apify_is_saved_instead_of_the_estimate(con) -> None:
 
 
 def test_when_the_run_info_cannot_be_read_the_cost_is_at_most_the_cap(con) -> None:
-    fake = FakeApify(1.00, many_items(134))  # 134 × 0,005 = 0,67, men taket är 0,50
+    fake = FakeApify(4.00, many_items(134))  # 134 × 0,005 = 0,67, men bara 0,50 är kvar av månaden
     text = measure(con, fake)
     assert con.execute("SELECT cost_usd, done FROM apify_runs").fetchall() == [(0.5, 1)]
     assert con.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 134
@@ -276,14 +287,14 @@ def test_apify_is_not_run_when_our_own_count_is_higher_than_apifys(con) -> None:
 def test_apify_is_not_run_when_the_limits_cannot_be_read(con) -> None:
     fake = FakeApify(None, status=500)
     text = measure(con, fake)
-    assert not fake.runs() and "Apify körs inte" in text and "förbrukning" in text
+    assert not fake.runs() and "Apify körs inte" in text and "usage" in text
 
 
-def test_a_run_is_capped_at_fifty_cents_and_its_cost_is_saved(con) -> None:
+def test_a_run_is_capped_at_one_dollar_and_its_cost_is_saved(con) -> None:
     fake = FakeApify(3.00, ITEMS)
     text = measure(con, fake)
     (run,) = fake.runs()
-    assert float(run.url.params["maxTotalChargeUsd"]) == 0.5
+    assert float(run.url.params["maxTotalChargeUsd"]) == 1.0
     body = json.loads(run.content)
     assert body["hashtags"] == ["bodycam"] and body["resultsPerPage"] == 5
     assert all(body[key] is False for key in body if key.startswith("shouldDownload"))
@@ -360,26 +371,26 @@ def test_apify_items_are_read_flat_or_nested() -> None:
 
 
 def test_two_reservations_in_a_row_never_go_over_the_cap(con) -> None:
-    _, first = samling.reserve(con, 4.00, None, NOW)
+    _, first = samling.reserve(con, 4.00, None, NOW, 4.50)
     assert first == 0.5
     with pytest.raises(apify.Stopped):  # Apify vet inte om den första än: reservationen räknas ändå
-        samling.reserve(con, 4.00, None, NOW)
+        samling.reserve(con, 4.00, None, NOW, 4.50)
     assert 4.00 + con.execute("SELECT SUM(cost_usd) FROM apify_runs").fetchone()[0] <= 4.50
 
 
 def test_a_second_reservation_is_stopped_when_less_than_fifty_cents_are_left(con) -> None:
-    assert samling.reserve(con, 3.80, None, NOW)[1] == 0.5
-    with pytest.raises(apify.Stopped, match="mindre än 0.50"):  # 0,20 kvar räcker inte för aktören
-        samling.reserve(con, 3.80, None, NOW)
-    assert con.execute("SELECT SUM(cost_usd) FROM apify_runs").fetchone()[0] == 0.5
+    assert samling.reserve(con, 3.50, None, NOW, 4.50)[1] == 1.0
+    with pytest.raises(apify.Stopped, match="less than 0.50"):  # 0 kvar räcker inte för aktören
+        samling.reserve(con, 3.50, None, NOW, 4.50)
+    assert con.execute("SELECT SUM(cost_usd) FROM apify_runs").fetchone()[0] == 1.0
 
 
 @pytest.mark.parametrize("error", [500, httpx.ReadTimeout("väntade för länge")])
 def test_an_error_or_timeout_from_the_run_leaves_the_whole_cap_saved(con, error) -> None:
     fake = FakeApify(3.00, ITEMS, run_error=error)
     text = measure(con, fake)
-    assert len(fake.runs()) == 1 and "Apify körs inte" in text and "0.50" in text
-    assert con.execute("SELECT cost_usd, done FROM apify_runs").fetchall() == [(0.5, 0)]
+    assert len(fake.runs()) == 1 and "Apify körs inte" in text and "1.00" in text
+    assert con.execute("SELECT cost_usd, done FROM apify_runs").fetchall() == [(1.0, 0)]
     assert not con.execute("SELECT COUNT(*) FROM posts").fetchone()[0]
 
 
@@ -391,7 +402,7 @@ def test_a_cost_before_apifys_cycle_start_is_not_counted(con) -> None:
     )
     fake = FakeApify(1.00, ITEMS, start="2026-11-21T00:00:00.000Z")
     measure(con, fake)
-    assert float(fake.runs()[0].url.params["maxTotalChargeUsd"]) == 0.5
+    assert float(fake.runs()[0].url.params["maxTotalChargeUsd"]) == 1.0
 
 
 def test_a_run_without_results_costs_at_least_one_cent(con) -> None:
@@ -433,3 +444,304 @@ def test_a_playlist_or_channel_link_gives_a_short_error_without_reading_it(
     samling.add_links(con, ["https://www.youtube.com/@kanal"], NOW)
     text = measure(con, FakeApify(1.00, ITEMS))
     assert "spellista eller kanal" in text and not processed
+
+
+# ---------- etapp 3: det allmänna lärandet ----------
+
+
+def test_per_query_is_ten_when_the_settings_file_does_not_say(con) -> None:
+    fake = FakeApify(1.00, ITEMS)
+    measure(con, fake, cfg={"content_rewards": [], "apify": {"hashtags": ["bodycam"]}})
+    assert json.loads(fake.runs()[0].content)["resultsPerPage"] == 10
+
+
+def test_an_old_database_gets_the_new_columns(tmp_path) -> None:
+    import sqlite3
+
+    path = tmp_path / "samling.db"
+    old = sqlite3.connect(path)
+    old.execute(
+        "CREATE TABLE posts (url TEXT PRIMARY KEY, platform TEXT, account TEXT, created TEXT, title TEXT,"
+        " source TEXT)"
+    )
+    old.execute(
+        "INSERT INTO posts VALUES ('https://tiktok.com/@x/video/1', 'tiktok', 'x', NULL, '', 'apify')"
+    )
+    old.commit()
+    old.close()
+    con = samling.connect(path)
+    samling.connect(path)  # två gånger: kolumnerna läggs bara till en gång
+    columns = {row[1] for row in con.execute("PRAGMA table_info(posts)")}
+    assert {"length_s", "hashtags"} <= columns
+    assert con.execute("SELECT COUNT(*) FROM posts").fetchone()[0] == 1
+
+
+def _profiles(settings) -> None:
+    """Timmy (streamer, spel Bodycam, stil gta), en kampanj utan streamer, en avstängd och _ingen."""
+    from .conftest import PAKET
+
+    timmy = settings.profiles_dir / "skiimasktimmy.yaml"
+    timmy.write_text(timmy.read_text() + "\nstyle: gta\n")
+    (settings.root / "config.timmy.yaml").write_text((PAKET / "config.timmy.yaml").read_text())
+    (settings.root / "config.blizz.yaml").write_text("channels: []\n")
+    (settings.profiles_dir / "blizz.yaml").write_text(
+        "name: blizz\nstreamer: Blizzard Entertainment\nclipsmith_config: config.blizz.yaml\n"
+        "preferred_games: [World of Warcraft]\n"
+    )
+    (settings.profiles_dir / "av.yaml").write_text(
+        "name: av\nstreamer: Avstangd\nclipsmith_config: config.timmy.yaml\nactive: false\n"
+    )
+    (settings.profiles_dir / "_ingen.yaml").write_text("name: _ingen\nstreamer: Twitch-kanal\n")
+    (settings.profiles_dir / "trasig.yaml").write_text("name: [\n")
+
+
+def _general(settings, clips: list[dict]) -> None:
+    path = settings.data_dir / "viral" / "_general.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(clips), encoding="utf-8")
+
+
+def test_the_search_is_built_from_the_base_list_active_streamer_profiles_and_top_hashtags(
+    settings,
+) -> None:
+    _profiles(settings)
+    _general(
+        settings,
+        [
+            {"title": "huge clutch #Bodycam #fyp #CallOfDuty", "views": 90000},
+            {"title": "#callofduty again #Twitch", "views": 50000},
+            {"title": "#ignored", "views": None},
+        ],
+    )
+    con = samling.connect(settings.data_dir / "samling.db")
+    samling.record(
+        con,
+        {
+            "url": "https://www.youtube.com/shorts/a",
+            "views": 70000,
+            "platform": "youtube",
+            "source": "apify_general",
+            "hashtags": ["warzone"],
+            "title": "",
+        },
+        NOW,
+    )
+    terms = samling.general_terms(settings)
+    assert terms[:6] == ["twitchclips", "twitch", "streamer", "skiimasktimmy", "bodycam", "gta"]
+    assert "callofduty" in terms
+    assert "warzone" not in terms  # bara Content Rewards-klippen, annars matar sökningen sig själv
+    assert "fyp" not in terms  # för allmän för att säga något
+    assert len(terms) == len(set(terms))
+    assert not {"blizzardentertainment", "worldofwarcraft", "avstangd", "twitchkanal"} & set(terms)
+
+
+def _settings(settings, token: str = TOKEN):
+    settings.apify_token = token
+    _profiles(settings)
+    return settings
+
+
+SHORTS = [
+    {
+        "url": "https://www.youtube.com/shorts/abc",
+        "viewCount": 4000,
+        "duration": "00:00:40",
+        "hashtags": ["#Twitch"],
+        "date": "2026-11-25T12:00:00.000Z",
+        "channelName": "k",
+        "title": "t",
+    }
+]
+TIKTOK = [{**ITEMS[0], "videoMeta": {"duration": 21}, "hashtags": [{"name": "Bodycam"}]}]
+
+
+def test_refresh_general_fetches_tiktok_and_shorts_within_one_dollar_and_counts_the_budget(
+    settings,
+) -> None:
+    from campaign.budget import budget_from_settings
+
+    fake = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    text = samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    (tiktok,), (shorts,) = fake.runs(apify.TIKTOK), fake.runs(apify.SHORTS)
+    charges = [float(r.url.params["maxTotalChargeUsd"]) for r in (tiktok, shorts)]
+    assert sum(charges) <= apify.RUN_CAP_USD
+    terms = samling.general_terms(settings)
+    assert json.loads(tiktok.content)["hashtags"] == terms
+    assert json.loads(tiktok.content)["resultsPerPage"] == 10
+    assert json.loads(
+        shorts.content
+    ) == {  # Shorts-aktören söker bara på kanaler: twitch och streamerna
+        "channels": ["twitch", "skiimasktimmy"],
+        "maxResultsShorts": 10,
+    }
+    assert "TikTok: 1 clips" in text and "Shorts: 1 clips" in text and TOKEN not in text
+    spent = budget_from_settings(settings).summary()["by_purpose"]
+    assert spent["apify general"]["calls"] == 2 and spent["apify general"]["usd"] == pytest.approx(
+        0.24
+    )
+
+
+def test_general_posts_give_the_contracts_fields(settings) -> None:
+    fake = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    posts = {p["platform"]: p for p in samling.general_posts(settings)}
+    assert set(posts) == {"tiktok", "youtube"}
+    short = posts["youtube"]
+    assert set(short) == {
+        "url",
+        "platform",
+        "views",
+        "views_per_day",
+        "length_s",
+        "hashtags",
+        "created",
+    }
+    assert short["url"] == "https://youtube.com/shorts/abc" and short["views"] == 4000
+    assert short["length_s"] == 40 and short["hashtags"] == ["twitch"]
+    assert short["created"] == "2026-11-25T12:00:00+00:00"
+    assert short["views_per_day"] == pytest.approx(4000 / 1.0)
+    assert posts["tiktok"]["length_s"] == 21 and posts["tiktok"]["hashtags"] == ["bodycam"]
+    assert posts["tiktok"]["views_per_day"] == pytest.approx(
+        1000 / 1.0
+    )  # yngre än ett dygn räknas som ett dygn
+
+
+def test_general_posts_without_a_database_is_empty(settings) -> None:
+    assert samling.general_posts(settings) == []
+    assert not (settings.data_dir / "samling.db").exists()
+
+
+def test_refresh_general_without_a_token_does_nothing(settings) -> None:
+    fake = FakeApify(0.0, TIKTOK)
+    text = samling.refresh_general(_settings(settings, token=""), http=fake.client(), now=NOW)
+    assert "APIFY_TOKEN" in text and not fake.requests
+
+
+def test_refresh_general_over_the_budget_does_nothing(settings) -> None:
+    from campaign.budget import budget_from_settings
+
+    budget_from_settings(settings).record_apify(10.0, "apify")
+    fake = FakeApify(0.0, TIKTOK)
+    text = samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    assert "cap is reached" in text and not fake.requests
+    con = samling.connect(settings.data_dir / "samling.db")
+    assert con.execute("SELECT COUNT(*) FROM general_tries").fetchone() == (
+        0,
+    )  # bara vår budget: räknas inte
+
+
+def test_the_run_cap_is_never_more_than_what_is_left_in_the_budget(settings) -> None:
+    from campaign.budget import budget_from_settings
+
+    budget_from_settings(settings).record_apify(9.40, "apify")  # 0,60 kvar i dygnet
+    fake = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.30)
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    charges = [float(r.url.params["maxTotalChargeUsd"]) for r in fake.runs()]
+    assert charges and all(c <= 0.60 for c in charges)
+
+
+@pytest.mark.parametrize(
+    "problem", [{"usage": 4.46}, {"status": 500}, {"run_error": httpx.ConnectError("nej")}]
+)
+def test_refresh_general_turns_stops_and_network_errors_into_a_message(settings, problem) -> None:
+    fake = FakeApify(problem.pop("usage", 0.0), TIKTOK, **problem)
+    text = samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    assert "not" in text and TOKEN not in text
+
+
+def test_a_failed_run_counts_its_whole_cap_in_the_budget(settings) -> None:
+    from campaign.budget import budget_from_settings
+
+    fake = FakeApify(0.0, TIKTOK, run_error=500)
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    charged = sum(float(r.url.params["maxTotalChargeUsd"]) for r in fake.runs())
+    assert budget_from_settings(settings).spent_month() == pytest.approx(charged)
+
+
+def test_apify_views_reads_one_tiktok_post(settings) -> None:
+    url = "https://www.tiktok.com/@x/video/1"
+    fake = FakeApify(0.0, [{**ITEMS[0], "webVideoUrl": url, "playCount": 777}], cost=0.02)
+    assert samling.apify_views(_settings(settings), url, http=fake.client(), now=NOW) == 777
+    (run,) = fake.runs(apify.TIKTOK)
+    assert json.loads(run.content)["postURLs"] == [url]
+    assert float(run.url.params["maxTotalChargeUsd"]) == apify.MIN_CHARGE_USD
+
+
+def test_apify_views_without_a_token_or_an_answer_is_an_error(settings) -> None:
+    url = "https://www.tiktok.com/@x/video/1"
+    with pytest.raises(apify.Stopped, match="APIFY_TOKEN"):
+        samling.apify_views(
+            _settings(settings, token=""), url, http=FakeApify(0.0).client(), now=NOW
+        )
+    with pytest.raises(apify.Stopped, match="no views"):
+        samling.apify_views(_settings(settings), url, http=FakeApify(0.0, []).client(), now=NOW)
+
+
+def test_learning_clips_have_their_own_source_and_stay_out_of_robins_list(settings) -> None:
+    fake = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    con = samling.connect(settings.data_dir / "samling.db")
+    assert {s for (s,) in con.execute("SELECT DISTINCT source FROM posts")} == {"apify_general"}
+    later = NOW + timedelta(hours=3)
+    fake.requests.clear()
+    samling.refresh_general(settings, http=fake.client(), now=later)  # inom veckan: ingen hämtning
+    assert samling._speeds(con, later) == ([], [])
+    post(con, "https://www.tiktok.com/@robin/video/9", "robin", 5, (10, 20))  # Robins samling
+    assert [p["url"] for p in samling.general_posts(settings)] == [
+        "https://tiktok.com/@x/video/1",
+        "https://youtube.com/shorts/abc",
+    ]
+
+
+def test_old_rows_without_hashtags_are_unknown_not_empty(settings) -> None:
+    con = samling.connect(settings.data_dir / "samling.db")
+    samling.record(
+        con,
+        {"url": "https://www.tiktok.com/@x/video/5", "views": 10, "source": "apify_general"},
+        NOW,
+    )
+    [row] = samling.general_posts(settings)
+    assert row["hashtags"] is None
+
+
+def test_refresh_general_runs_at_most_once_in_six_days(settings) -> None:
+    fake = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    fake.requests.clear()
+    text = samling.refresh_general(settings, http=fake.client(), now=NOW + timedelta(days=5))
+    assert not fake.requests and "skipped" in text and "2026-12-02" in text
+    samling.refresh_general(settings, http=fake.client(), now=NOW + timedelta(days=6, hours=1))
+    assert fake.runs(apify.TIKTOK)
+
+
+def test_a_second_refresh_while_the_first_still_runs_does_not_fetch(settings, monkeypatch) -> None:
+    settings = _settings(settings)
+    run, second = samling._run, FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    texts: list[str] = []
+    started: list[bool] = []
+
+    def run_while_another_starts(*args, **kwargs):
+        if not started:  # en annan profils tråd startar medan den första hämtningen pågår
+            started.append(True)
+            texts.append(
+                samling.refresh_general(
+                    settings, http=second.client(), now=NOW + timedelta(minutes=1)
+                )
+            )
+        return run(*args, **kwargs)
+
+    monkeypatch.setattr(samling, "_run", run_while_another_starts)
+    first = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
+    samling.refresh_general(settings, http=first.client(), now=NOW)
+    assert first.runs() and not second.requests and "skipped" in texts[0]
+
+
+@pytest.mark.parametrize(
+    "fake", [FakeApify(0.0, [], cost=0.12), FakeApify(0.0, TIKTOK, run_error=500)]
+)
+def test_a_fetch_without_clips_or_with_failed_actors_also_waits_six_days(settings, fake) -> None:
+    samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
+    assert fake.runs()  # första försöket körde
+    fake.requests.clear()
+    text = samling.refresh_general(settings, http=fake.client(), now=NOW + timedelta(days=2))
+    assert not fake.requests and "skipped" in text

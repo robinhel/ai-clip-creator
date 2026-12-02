@@ -55,7 +55,7 @@ DAY_S = 86400
 TWITCH_DAYS = 60  # VOD:er försvinner efter 7–60 dagar; äldre klipp går inte att hitta i strömmen
 MIN_VIEWS = 1000  # färre visningar än så räknas inte som avvikare (Robins val), men ingår i medianen
 # fält som en ny hämtning inte vet något om och som ska följa med från den sparade listan
-KEEP = ("measured", "taste")
+KEEP = ("measured", "taste", "measure_failed_at")
 # fält som följer med från den sparade listan när den nya hämtningen saknar värde (CR-klippens plats)
 KEEP_IF_MISSING = ("location",)
 LINK_HOSTS = ("tiktok.com", "instagram.com", "youtube.com", "youtu.be")
