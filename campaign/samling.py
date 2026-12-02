@@ -64,6 +64,7 @@ CREATE TABLE IF NOT EXISTS posts (url TEXT PRIMARY KEY, platform TEXT, account T
                                   source TEXT);
 CREATE TABLE IF NOT EXISTS measurements (url TEXT NOT NULL, at TEXT NOT NULL, views INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS apify_runs (at TEXT NOT NULL, cost_usd REAL NOT NULL, done INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS general_tries (at TEXT NOT NULL);
 """
 NEW_COLUMNS = {"length_s": "REAL", "hashtags": "TEXT"}  # etapp 3: hashtags är en JSON-lista
 
@@ -592,7 +593,7 @@ def refresh_general(
         ("TikTok", apify.TIKTOK, {"hashtags": terms, "resultsPerPage": PER_QUERY}),
         ("Shorts", apify.SHORTS, {"channels": terms, "maxResultsShorts": PER_QUERY}),
     ]
-    lines = []
+    lines, tried = [], False  # tried: något kunde kosta, inte bara stoppat av vår egen budget
     with nullcontext(http) if http is not None else httpx.Client() as client:
         for name, actor, run_input in runs:
             try:
@@ -609,17 +610,23 @@ def refresh_general(
                 )
             except (apify.Stopped, BudgetExceeded, httpx.HTTPError) as error:
                 lines.append(f"{name} not fetched: {_clean(error)}")
+                tried = tried or not isinstance(error, BudgetExceeded)
                 continue
+            tried = True
             for post in posts:
                 record(con, {**post, "source": GENERAL}, now)
             lines.append(f"{name}: {len(posts)} clips")
+    if tried:  # också 0 klipp eller fel räknas, annars hämtar nästa runda igen och kostar igen
+        con.execute("INSERT INTO general_tries (at) VALUES (?)", (_iso(now),))
     return "Apify: " + "; ".join(lines)
 
 
 def _last_general(con: sqlite3.Connection) -> datetime | None:
-    """Senaste lyckade hämtningen för lärandet: den senaste mätningen av ett av dess klipp."""
+    """Senaste hämtningen för lärandet: det senaste försöket, eller för äldre databaser den senaste mätningen av
+    ett av dess klipp."""
     (at,) = con.execute(
-        "SELECT MAX(m.at) FROM measurements m JOIN posts p ON p.url = m.url WHERE p.source = ?",
+        """SELECT MAX(at) FROM (SELECT at FROM general_tries UNION ALL
+           SELECT m.at FROM measurements m JOIN posts p ON p.url = m.url WHERE p.source = ?)""",
         (GENERAL,),
     ).fetchone()
     return _time(at) if at else None

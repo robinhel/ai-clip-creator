@@ -52,6 +52,7 @@ RETRY_AFTER = timedelta(hours=24)  # så länge väntar ett nytt försök efter 
 WHY_MAX = 160  # tecken per varför: exemplen ligger i varje val
 HOOK_FRAME_S = 1.0  # bilden som Haiku läser rubrikens typsnitt på
 MEASURE_MAX = 20  # högst så många klipp mäts per analys: en mätning tar minuter
+RETRY_DAYS = 7  # ett klipp vars mätning felade mäts inte igen förrän efter så många dygn
 HOOK_SYSTEM = (
     "You see one frame from the start of a short vertical gaming clip. Say which typeface the big "
     "headline text on it uses: sans (sans-serif) or serif. Say none when there is no headline."
@@ -207,16 +208,28 @@ def _numbers(clips: list[dict], work_dir: Path) -> dict:
 
 def _measure_missing(clips: list[dict], brain: Brain | None) -> list[dict]:
     """Mät högst MEASURE_MAX klipp som har en CDN-video och inte är mätta, i listans ordning. Returnerar de som
-    mättes nu. Ett klipp som inte går att hämta eller mäta loggas och hoppas över."""
+    mättes eller felade nu. Ett klipp som inte går att hämta eller mäta, eller som mättes utan alla fält, får
+    measure_failed_at och hoppas över i RETRY_DAYS dygn."""
+    now = datetime.now(UTC)
+    vods: dict[str, list | None] = {}  # VOD:ens ord, lästa en gång per analys
     done = []
-    for clip in [c for c in clips if _needs_measure(c)][:MEASURE_MAX]:
+    for clip in [c for c in clips if _needs_measure(c) and not _failed_recently(c, now)][:MEASURE_MAX]:
         try:
-            _measure_one(clip, brain)
+            _measure_one(clip, brain, vods)
         except (httpx.HTTPError, RuntimeError, ValueError, OSError) as error:
             log.warning("Could not measure %s (%s): skipped", clip["id"], type(error).__name__)
-            continue
+        if _needs_measure(clip):
+            clip["measure_failed_at"] = now.isoformat(timespec="seconds")
         done.append(clip)
     return done
+
+
+def _failed_recently(clip: dict, now: datetime) -> bool:
+    try:
+        failed = datetime.fromisoformat(clip["measure_failed_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    return failed > now - timedelta(days=RETRY_DAYS)
 
 
 def _needs_measure(clip: dict) -> bool:
@@ -233,7 +246,7 @@ def _cdn_url(clip: dict) -> str | None:
     return url if parts.scheme == "https" and parts.hostname == CDN_HOST else None
 
 
-def _measure_one(clip: dict, brain: Brain | None) -> None:
+def _measure_one(clip: dict, brain: Brain | None, vods: dict[str, list | None]) -> None:
     """Ladda ner CDN-videon, mät den och rubrikens typsnitt, leta stället i strömmen och radera videon."""
     with tempfile.TemporaryDirectory(prefix="smak-cdn-") as tmp:  # videon raderas med mappen
         video = Path(tmp) / "video.mp4"
@@ -241,26 +254,38 @@ def _measure_one(clip: dict, brain: Brain | None) -> None:
         taste = {**measure(video), **_hook_style(video, brain)}
         words = locate.try_words({**clip, "path": str(video)})
         place = locate.try_locate({**clip, "path": str(video)}, words=words)
-    clip["taste"] = {**taste, "cold_open": _cold_open(place, words)}
+    clip["taste"] = {**taste, "cold_open": _cold_open(place, words, vods)}
     clip["measured"] = True
     if place:
         clip["location"] = place
 
 
-def _cold_open(place: dict | None, words: list[dict]) -> bool | None:
+def _cold_open(place: dict | None, words: list[dict], vods: dict[str, list | None]) -> bool | None:
     """Visar klippet ett senare ställe i strömmen före ett tidigare? None när stället eller VOD:ens transkript
-    saknas, eller klippets ord inte går att hitta i det."""
+    saknas eller är trasigt, eller klippets ord inte går att hitta i det. vods sparar VOD:ens ord mellan klippen."""
     from . import viral
 
     if not place:
         return None
-    path = load_settings().work_dir / str(place.get("vod_id")) / "transcript.json"
-    if not path.exists():
+    vod_id = str(place.get("vod_id"))
+    if vod_id not in vods:
+        vods[vod_id] = _vod_words(load_settings().work_dir / vod_id / "transcript.json")
+    vod = vods[vod_id]
+    if vod is None:
         return None
-    vod = [w for seg in Transcript.from_json(path.read_text(encoding="utf-8")).segments for w in seg.words]
     heard = [Word(start=w["start"], end=w["end"], word=w["word"], probability=1.0) for w in words]
     pieces = viral.find(heard, vod)
     return viral.cold_open(pieces) if pieces else None
+
+
+def _vod_words(path: Path) -> list | None:
+    """Orden i VOD:ens transkript. None när filen saknas eller är trasig."""
+    try:
+        return [w for seg in Transcript.from_json(path.read_text(encoding="utf-8")).segments for w in seg.words]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        if path.exists():
+            log.warning("Broken VOD transcript %s: %s", path, type(error).__name__)
+        return None
 
 
 def _hook_frame(video: Path, frame: Path) -> None:
@@ -353,14 +378,11 @@ def _span_words(location: dict | None, work_dir: Path, limit: int = MOMENT_WORDS
     """Högst limit ord ur work/<vod>/transcript.json inom klippets tidsspann."""
     if not location:
         return ""
-    path = work_dir / str(location.get("vod_id")) / "transcript.json"
-    if not path.exists():
+    vod = _vod_words(work_dir / str(location.get("vod_id")) / "transcript.json")
+    if vod is None:
         return ""
-    transcript = Transcript.from_json(path.read_text(encoding="utf-8"))
     start, end = float(location["start_s"]), float(location["end_s"])
-    words = [
-        w.word.strip() for seg in transcript.segments for w in seg.words if start <= w.start <= end
-    ]
+    words = [w.word.strip() for w in vod if start <= w.start <= end]
     return " ".join(words[:limit])
 
 
@@ -502,8 +524,9 @@ def _save_measured(profile, done: list[dict]) -> None:
     from . import viral
 
     fields = {
-        c["id"]: {"taste": c["taste"], "measured": True}
+        c["id"]: ({"taste": c["taste"], "measured": True} if c.get("measured") else {})
         | ({"location": c["location"]} if c.get("location") else {})
+        | ({"measure_failed_at": c["measure_failed_at"]} if c.get("measure_failed_at") else {})
         for c in done
     }
     with viral.LOCK:
