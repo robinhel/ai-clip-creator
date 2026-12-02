@@ -5,10 +5,10 @@
 content_rewards:
   # - https://contentrewards.com/c/campaigns/<kampanj-id>
 
-# Apify (TikTok-sökning). Kräver APIFY_TOKEN i .env. Spärren stoppar vid 4,50 US$ i månaden
-# och en körning kostar högst 0,50 US$. Tomma listor: Apify söker inget.
+# Apify (TikTok-sökning). Kräver APIFY_TOKEN i .env. Spärren stoppar vid 90 % av Apify-kontots
+# månadsgräns (gratisnivån: 4,50 av 5 US$), och en körning kostar högst 1 US$. Tomma listor: Apify söker inget.
 apify:
   hashtags: []        # till exempel: [bodycamgame]  (utan #)
   search: []          # sökord, till exempel: ["bodycam funny"]
   profiles: []        # TikTok-konton, till exempel: [skiimasktimmy]  (utan @)
-  per_query: 20       # antal inlägg per hashtag, sökning eller konto
+  per_query: 10       # antal inlägg per hashtag, sökning eller konto

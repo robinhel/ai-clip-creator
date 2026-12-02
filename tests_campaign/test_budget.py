@@ -13,12 +13,16 @@ NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 
 @pytest.fixture
 def budget(settings) -> Budget:
-    return Budget(settings.data_dir / "budget.db", settings.prices_path, 200.0, 10.0, now=lambda: NOW)
+    return Budget(
+        settings.data_dir / "budget.db", settings.prices_path, 200.0, 10.0, now=lambda: NOW
+    )
 
 
 def test_an_apify_cost_counts_for_the_month_and_the_day(budget) -> None:
     assert budget.record_apify(0.42, "apify general") == 0.42
-    assert budget.spent_month() == pytest.approx(0.42) and budget.spent_today() == pytest.approx(0.42)
+    assert budget.spent_month() == pytest.approx(0.42) and budget.spent_today() == pytest.approx(
+        0.42
+    )
     assert budget.summary()["by_purpose"]["apify general"] == {"calls": 1, "usd": 0.42}
 
 

@@ -37,6 +37,7 @@ GROUPS = [
     ("youtube", "YouTube", [("YOUTUBE_CLIENT_ID", "Client ID"), ("YOUTUBE_CLIENT_SECRET", "Client secret")]),
     ("instagram", "Instagram", [("INSTAGRAM_APP_ID", "App ID"), ("INSTAGRAM_APP_SECRET", "App secret"),
                                 ("INSTAGRAM_LOGIN_CONFIG_ID", "Login configuration ID (optional)")]),
+    ("apify", "Apify (popular clips for learning)", [("APIFY_TOKEN", "API token")]),
 ]
 NAMES = {name: label for _, _, keys in GROUPS for name, label in keys}
 TWITCH = ("TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET")
@@ -326,8 +327,16 @@ def get_setup(settings: Settings = Depends(get_settings)) -> dict:
     claude = bool(_value("ANTHROPIC_API_KEY", settings.root))
     keys = [_row("anthropic", "The Claude key", claude,
                  "Saved." if claude else "Missing. Paste it in the Claude box further down.", "#anthropic"),
-            _transcription_row(settings)]
+            _transcription_row(settings), _apify_row(settings)]
     return {"checks": [*_tools(), *keys, *_campaigns(settings), _budget(settings), *_space(storage(settings))]}
+
+
+def _apify_row(settings: Settings) -> dict:
+    """Satt eller inte satt, aldrig värdet."""
+    if _value("APIFY_TOKEN", settings.root):
+        return _row("apify", "Apify", True, "Saved. Learning fetches popular TikTok and Shorts clips.", "#apify")
+    return _row("apify", "Apify", False, "Missing. Learning fetches no TikTok or Shorts clips. Paste the token in "
+                "the Apify box further down.", "#apify")
 
 
 def _transcription_row(settings: Settings) -> dict:

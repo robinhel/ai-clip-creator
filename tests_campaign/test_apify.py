@@ -52,14 +52,23 @@ def test_shorts_items_give_platform_youtube_length_and_hashtags() -> None:
 
 @pytest.mark.parametrize("duration", [None, "okänd", "", [1]])
 def test_missing_or_odd_fields_give_none_and_an_empty_list(duration) -> None:
-    item = {"url": "https://www.youtube.com/shorts/abc", "viewCount": 5, "duration": duration, "hashtags": "x"}
+    item = {
+        "url": "https://www.youtube.com/shorts/abc",
+        "viewCount": 5,
+        "duration": duration,
+        "hashtags": "x",
+    }
     (post,) = apify.parse([item])
     assert post["length_s"] is None and post["hashtags"] == [] and post["created"] is None
 
 
 def test_error_rows_and_rows_without_views_are_skipped() -> None:
-    items = [{"error": "not found", "url": "https://www.youtube.com/@nej"}, {"url": "https://youtube.com/shorts/a"},
-             "trasig", {"webVideoUrl": "https://www.tiktok.com/@x/video/1"}]
+    items = [
+        {"error": "not found", "url": "https://www.youtube.com/@nej"},
+        {"url": "https://youtube.com/shorts/a"},
+        "trasig",
+        {"webVideoUrl": "https://www.tiktok.com/@x/video/1"},
+    ]
     assert apify.parse(items) == []
 
 
@@ -100,16 +109,31 @@ def test_the_shorts_actor_is_run_with_its_own_paths_and_no_tiktok_options() -> N
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append(request)
         if request.url.path == "/v2/users/me/limits":
-            return httpx.Response(200, json={"data": {"limits": {"maxMonthlyUsageUsd": 5},
-                                                      "current": {"monthlyUsageUsd": 0}}})
+            return httpx.Response(
+                200,
+                json={
+                    "data": {"limits": {"maxMonthlyUsageUsd": 5}, "current": {"monthlyUsageUsd": 0}}
+                },
+            )
         if request.url.path == "/v2/acts/streamers~youtube-shorts-scraper/runs":
             return httpx.Response(500)
-        assert request.url.path == "/v2/acts/streamers~youtube-shorts-scraper/run-sync-get-dataset-items"
-        return httpx.Response(201, json=[{"url": "https://www.youtube.com/shorts/a", "viewCount": 9}])
+        assert (
+            request.url.path
+            == "/v2/acts/streamers~youtube-shorts-scraper/run-sync-get-dataset-items"
+        )
+        return httpx.Response(
+            201, json=[{"url": "https://www.youtube.com/shorts/a", "viewCount": 9}]
+        )
 
     costs = []
-    posts = apify.run(httpx.Client(transport=httpx.MockTransport(handler)), TOKEN, {"channels": ["twitch"]},
-                      lambda usage, start, cap: 0.5, costs.append, actor=apify.SHORTS)
+    posts = apify.run(
+        httpx.Client(transport=httpx.MockTransport(handler)),
+        TOKEN,
+        {"channels": ["twitch"]},
+        lambda usage, start, cap: 0.5,
+        costs.append,
+        actor=apify.SHORTS,
+    )
     body = json.loads(seen[1].content)
     assert body == {"channels": ["twitch"]}
     assert posts[0]["platform"] == "youtube" and costs == [0.01]

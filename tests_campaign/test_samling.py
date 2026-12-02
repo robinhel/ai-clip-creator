@@ -194,7 +194,11 @@ class FakeApify:
         return httpx.Client(transport=httpx.MockTransport(self.handler))
 
     def runs(self, actor: str | None = None) -> list[httpx.Request]:
-        return [r for r in self.requests if r.method == "POST" and (actor is None or f"/{actor}/" in r.url.path)]
+        return [
+            r
+            for r in self.requests
+            if r.method == "POST" and (actor is None or f"/{actor}/" in r.url.path)
+        ]
 
 
 CONFIG = {
@@ -456,9 +460,13 @@ def test_an_old_database_gets_the_new_columns(tmp_path) -> None:
 
     path = tmp_path / "samling.db"
     old = sqlite3.connect(path)
-    old.execute("CREATE TABLE posts (url TEXT PRIMARY KEY, platform TEXT, account TEXT, created TEXT, title TEXT,"
-                " source TEXT)")
-    old.execute("INSERT INTO posts VALUES ('https://tiktok.com/@x/video/1', 'tiktok', 'x', NULL, '', 'apify')")
+    old.execute(
+        "CREATE TABLE posts (url TEXT PRIMARY KEY, platform TEXT, account TEXT, created TEXT, title TEXT,"
+        " source TEXT)"
+    )
+    old.execute(
+        "INSERT INTO posts VALUES ('https://tiktok.com/@x/video/1', 'tiktok', 'x', NULL, '', 'apify')"
+    )
     old.commit()
     old.close()
     con = samling.connect(path)
@@ -478,9 +486,11 @@ def _profiles(settings) -> None:
     (settings.root / "config.blizz.yaml").write_text("channels: []\n")
     (settings.profiles_dir / "blizz.yaml").write_text(
         "name: blizz\nstreamer: Blizzard Entertainment\nclipsmith_config: config.blizz.yaml\n"
-        "preferred_games: [World of Warcraft]\n")
+        "preferred_games: [World of Warcraft]\n"
+    )
     (settings.profiles_dir / "av.yaml").write_text(
-        "name: av\nstreamer: Avstangd\nclipsmith_config: config.timmy.yaml\nactive: false\n")
+        "name: av\nstreamer: Avstangd\nclipsmith_config: config.timmy.yaml\nactive: false\n"
+    )
     (settings.profiles_dir / "_ingen.yaml").write_text("name: _ingen\nstreamer: Twitch-kanal\n")
     (settings.profiles_dir / "trasig.yaml").write_text("name: [\n")
 
@@ -491,16 +501,31 @@ def _general(settings, clips: list[dict]) -> None:
     path.write_text(json.dumps(clips), encoding="utf-8")
 
 
-def test_the_search_is_built_from_the_base_list_active_streamer_profiles_and_top_hashtags(settings) -> None:
+def test_the_search_is_built_from_the_base_list_active_streamer_profiles_and_top_hashtags(
+    settings,
+) -> None:
     _profiles(settings)
-    _general(settings, [
-        {"title": "huge clutch #Bodycam #fyp #CallOfDuty", "views": 90000},
-        {"title": "#callofduty again #Twitch", "views": 50000},
-        {"title": "#ignored", "views": None},
-    ])
+    _general(
+        settings,
+        [
+            {"title": "huge clutch #Bodycam #fyp #CallOfDuty", "views": 90000},
+            {"title": "#callofduty again #Twitch", "views": 50000},
+            {"title": "#ignored", "views": None},
+        ],
+    )
     con = samling.connect(settings.data_dir / "samling.db")
-    samling.record(con, {"url": "https://www.youtube.com/shorts/a", "views": 70000, "platform": "youtube",
-                         "source": "apify", "hashtags": ["warzone"], "title": ""}, NOW)
+    samling.record(
+        con,
+        {
+            "url": "https://www.youtube.com/shorts/a",
+            "views": 70000,
+            "platform": "youtube",
+            "source": "apify",
+            "hashtags": ["warzone"],
+            "title": "",
+        },
+        NOW,
+    )
     terms = samling.general_terms(settings)
     assert terms[:6] == ["twitchclips", "twitch", "streamer", "skiimasktimmy", "bodycam", "gta"]
     assert "callofduty" in terms and "warzone" in terms
@@ -515,12 +540,23 @@ def _settings(settings, token: str = TOKEN):
     return settings
 
 
-SHORTS = [{"url": "https://www.youtube.com/shorts/abc", "viewCount": 4000, "duration": "00:00:40",
-           "hashtags": ["#Twitch"], "date": "2026-11-25T12:00:00.000Z", "channelName": "k", "title": "t"}]
+SHORTS = [
+    {
+        "url": "https://www.youtube.com/shorts/abc",
+        "viewCount": 4000,
+        "duration": "00:00:40",
+        "hashtags": ["#Twitch"],
+        "date": "2026-11-25T12:00:00.000Z",
+        "channelName": "k",
+        "title": "t",
+    }
+]
 TIKTOK = [{**ITEMS[0], "videoMeta": {"duration": 21}, "hashtags": [{"name": "Bodycam"}]}]
 
 
-def test_refresh_general_fetches_tiktok_and_shorts_within_one_dollar_and_counts_the_budget(settings) -> None:
+def test_refresh_general_fetches_tiktok_and_shorts_within_one_dollar_and_counts_the_budget(
+    settings,
+) -> None:
     from campaign.budget import budget_from_settings
 
     fake = FakeApify(0.0, TIKTOK, shorts=SHORTS, cost=0.12)
@@ -532,9 +568,11 @@ def test_refresh_general_fetches_tiktok_and_shorts_within_one_dollar_and_counts_
     assert json.loads(tiktok.content)["hashtags"] == terms
     assert json.loads(tiktok.content)["resultsPerPage"] == 10
     assert json.loads(shorts.content) == {"channels": terms, "maxResultsShorts": 10}
-    assert "2" in text and TOKEN not in text
+    assert "TikTok: 1 clips" in text and "Shorts: 1 clips" in text and TOKEN not in text
     spent = budget_from_settings(settings).summary()["by_purpose"]
-    assert spent["apify general"]["calls"] == 2 and spent["apify general"]["usd"] == pytest.approx(0.24)
+    assert spent["apify general"]["calls"] == 2 and spent["apify general"]["usd"] == pytest.approx(
+        0.24
+    )
 
 
 def test_general_posts_give_the_contracts_fields(settings) -> None:
@@ -543,13 +581,23 @@ def test_general_posts_give_the_contracts_fields(settings) -> None:
     posts = {p["platform"]: p for p in samling.general_posts(settings)}
     assert set(posts) == {"tiktok", "youtube"}
     short = posts["youtube"]
-    assert set(short) == {"url", "platform", "views", "views_per_day", "length_s", "hashtags", "created"}
+    assert set(short) == {
+        "url",
+        "platform",
+        "views",
+        "views_per_day",
+        "length_s",
+        "hashtags",
+        "created",
+    }
     assert short["url"] == "https://youtube.com/shorts/abc" and short["views"] == 4000
     assert short["length_s"] == 40 and short["hashtags"] == ["twitch"]
     assert short["created"] == "2026-11-25T12:00:00+00:00"
     assert short["views_per_day"] == pytest.approx(4000 / 1.0)
     assert posts["tiktok"]["length_s"] == 21 and posts["tiktok"]["hashtags"] == ["bodycam"]
-    assert posts["tiktok"]["views_per_day"] == pytest.approx(1000 / 1.0)  # yngre än ett dygn räknas som ett dygn
+    assert posts["tiktok"]["views_per_day"] == pytest.approx(
+        1000 / 1.0
+    )  # yngre än ett dygn räknas som ett dygn
 
 
 def test_general_posts_without_a_database_is_empty(settings) -> None:
@@ -582,7 +630,9 @@ def test_the_run_cap_is_never_more_than_what_is_left_in_the_budget(settings) -> 
     assert charges and all(c <= 0.60 for c in charges)
 
 
-@pytest.mark.parametrize("problem", [{"usage": 4.46}, {"status": 500}, {"run_error": httpx.ConnectError("nej")}])
+@pytest.mark.parametrize(
+    "problem", [{"usage": 4.46}, {"status": 500}, {"run_error": httpx.ConnectError("nej")}]
+)
 def test_refresh_general_turns_stops_and_network_errors_into_a_message(settings, problem) -> None:
     fake = FakeApify(problem.pop("usage", 0.0), TIKTOK, **problem)
     text = samling.refresh_general(_settings(settings), http=fake.client(), now=NOW)
@@ -609,6 +659,8 @@ def test_apify_views_reads_one_tiktok_post(settings) -> None:
 def test_apify_views_without_a_token_or_an_answer_is_an_error(settings) -> None:
     url = "https://www.tiktok.com/@x/video/1"
     with pytest.raises(apify.Stopped, match="APIFY_TOKEN"):
-        samling.apify_views(_settings(settings, token=""), url, http=FakeApify(0.0).client(), now=NOW)
+        samling.apify_views(
+            _settings(settings, token=""), url, http=FakeApify(0.0).client(), now=NOW
+        )
     with pytest.raises(apify.Stopped, match="no views"):
         samling.apify_views(_settings(settings), url, http=FakeApify(0.0, []).client(), now=NOW)
