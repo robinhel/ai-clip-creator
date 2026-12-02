@@ -24,3 +24,35 @@ export function pickCampaign(profiles: CampaignChoice[], cookie: string | null |
   const running = runningCampaigns(profiles);
   return running.find((p) => p.name === cookie)?.name ?? running[0]?.name ?? null;
 }
+
+// Underdelarna i Campaign setup, som de gamla länkarna skriver dem (?tab=facecam eller ?del=facecam).
+const SETUP_PARTS = ["oversikt", "overlay", "facecam", "profil"];
+
+/**
+ * Den nya sidan för en gammal länk /campaigns/<id>?tab=...: skapa till /create, klipp till /queue,
+ * exempel och material till /material, smak till /learning, installningar till /setup. Utan flik: Overview.
+ */
+export function oldCampaignLink(query: URLSearchParams): string {
+  const tab = query.get("tab") ?? "";
+  const del = query.get("del") ?? "";
+  const keep = (names: string[], extra: Record<string, string> = {}) => {
+    const out = new URLSearchParams(extra);
+    for (const name of names) {
+      const value = query.get(name);
+      if (value) out.set(name, value);
+    }
+    const text = out.toString();
+    return text ? `?${text}` : "";
+  };
+  const setup = (part: string) =>
+    `/setup${keep(["skapad", "varning"], SETUP_PARTS.includes(part) ? { del: part } : {})}`;
+
+  if (tab === "skapa" || (!tab && query.has("chatt"))) return `/create${keep(["chatt"])}`;
+  if (tab === "klipp") return "/queue";
+  if (tab === "exempel" || tab === "material" || (!tab && del === "exempel")) return "/material";
+  if (tab === "smak") return "/learning";
+  if (tab === "installningar") return setup(del);
+  if (SETUP_PARTS.includes(tab)) return setup(tab);
+  if (SETUP_PARTS.includes(del) || query.get("skapad") === "1") return setup(del);
+  return "/";
+}

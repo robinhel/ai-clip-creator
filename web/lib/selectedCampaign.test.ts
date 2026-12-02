@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickCampaign, runningCampaigns } from "./selectedCampaign";
+import { oldCampaignLink, pickCampaign, runningCampaigns } from "./selectedCampaign";
 
 const profiles = [
   { name: "av", active: false },
@@ -29,5 +29,32 @@ describe("pickCampaign", () => {
 describe("runningCampaigns", () => {
   it("treats a missing archived as false", () => {
     expect(runningCampaigns(profiles).map((p) => p.name)).toEqual(["timmy", "lacy"]);
+  });
+});
+
+describe("oldCampaignLink", () => {
+  const link = (query: string) => oldCampaignLink(new URLSearchParams(query));
+  it("sends each old tab to its new page", () => {
+    expect(link("tab=skapa")).toBe("/create");
+    expect(link("tab=klipp")).toBe("/queue");
+    expect(link("tab=exempel")).toBe("/material");
+    expect(link("tab=material")).toBe("/material");
+    expect(link("tab=smak")).toBe("/learning");
+    expect(link("tab=installningar&del=overlay")).toBe("/setup?del=overlay");
+  });
+  it("keeps the chat in old links", () => {
+    expect(link("tab=skapa&chatt=12")).toBe("/create?chatt=12");
+    expect(link("chatt=12")).toBe("/create?chatt=12");
+  });
+  it("handles the oldest links with the part as the tab", () => {
+    expect(link("tab=facecam")).toBe("/setup?del=facecam");
+    expect(link("del=exempel")).toBe("/material");
+  });
+  it("opens the setup for a new campaign, with the warning", () => {
+    expect(link("skapad=1&varning=twitch")).toBe("/setup?skapad=1&varning=twitch");
+  });
+  it("goes to the overview without a tab", () => {
+    expect(link("")).toBe("/");
+    expect(link("tab=okand")).toBe("/");
   });
 });
