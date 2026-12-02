@@ -1,6 +1,7 @@
 """Läget General (_ingen): klipp utan riktig kampanj kan göras, godkännas och postas, med en egen profil
 under Settings. Påhittad Twitch och yt-dlp, inga riktiga anrop."""
 
+# ruff: noqa: F811  (fixturerna importeras)
 from __future__ import annotations
 
 import json
@@ -17,7 +18,7 @@ from campaign.cliplog import ClipLog
 from campaign.profile import load_profile
 from campaign.rules import NO_CAMPAIGN, check_clip
 
-from .conftest import PAKET
+from .conftest import PAKET, make_clip, needs_ffmpeg
 from .test_link import URL, ydl  # noqa: F401  (fixture)
 
 KEY = {"X-Api-Key": "nyckel"}
@@ -271,3 +272,29 @@ def test_the_chat_takes_general(client, general, monkeypatch) -> None:
     assert (seen, answer.json()["profile"]) == ([NO_CAMPAIGN], NO_CAMPAIGN)
     assert client.get("/campaign/profiles/_annan/chats", headers=KEY).status_code == 404
 
+
+
+# ---------- egna videor ----------
+
+
+def test_upload_options_take_general(client) -> None:
+    answer = client.get("/campaign/uploads/options", params={"profile": NO_CAMPAIGN}, headers=KEY)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["overlay_locked"], answer.json()["min_seconds"]) == (False, 5)
+    assert client.get("/campaign/uploads/options", params={"profile": "_annan"}, headers=KEY).status_code == 400
+
+
+@needs_ffmpeg
+def test_an_own_video_becomes_a_general_clip_that_can_be_approved(client, general, tmp_path, monkeypatch) -> None:
+    from campaign import finish
+
+    monkeypatch.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast"])
+    source = make_clip(tmp_path / "egen.mov", size="1920x1080", seconds=6)
+    with source.open("rb") as file:
+        answer = client.post("/campaign/uploads", files={"file": (source.name, file, "video/mp4")},
+                             data={"profile": NO_CAMPAIGN, "title": "Galet skott"}, headers=KEY)
+    assert answer.status_code == 201, answer.text
+    clip = answer.json()
+    assert (clip["profile"], clip["status"], clip["problems"]) == (NO_CAMPAIGN, "renderad", [])
+    answer = client.patch(f"/campaign/clips/{clip['id']}", json={"status": "godkand"}, headers=KEY)
+    assert (answer.status_code, answer.json()["status"]) == (200, "godkand")

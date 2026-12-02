@@ -34,6 +34,7 @@ from .budget import budget_from_settings
 from .cliplog import ClipLog, card_runs
 from .config import Settings
 from .profile import Profile, load_profile
+from .rules import NO_CAMPAIGN
 
 log = logging.getLogger(__name__)
 
@@ -503,7 +504,8 @@ def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, m
     sources = material(profile.name, settings, clip_log)
     by_id = {item["vod_id"]: item for item in sources}
     b = brain(settings)
-    if problem := blocker(b.available, sources, bool(cfg.channels)):
+    # General har ingen kanal i config-filen, men tar streams från alla kanaler.
+    if problem := blocker(b.available, sources, bool(cfg.channels) or profile.name == NO_CAMPAIGN):
         raise ChatError(400, problem)
 
     if confirm:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from collections.abc import Container
 
 import anthropic
 from fastapi import BackgroundTasks, Depends, HTTPException, Request
@@ -20,13 +21,15 @@ from .api import _log, _profile, _start_lock, get_settings, router
 from .budget import BudgetExceeded
 from .config import Settings
 from .pipeline import clipsmith_config
+from .rules import NO_CAMPAIGN
 
 NO_VIDEO = "The video no longer exists."
 
 
 def _campaign(profile_id: str, settings: Settings) -> str:
-    """404 också för dolda kampanjer: de börjar med _, som _ingen för liveklipp utan kampanj."""
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_]{1,39}", profile_id) or not (settings.profiles_dir / f"{profile_id}.yaml").exists():
+    """404 också för dolda kampanjer: de börjar med _. Utom General (_ingen), som har material och chatt."""
+    named = profile_id == NO_CAMPAIGN or re.fullmatch(r"[a-z0-9][a-z0-9_]{1,39}", profile_id)
+    if not named or not (settings.profiles_dir / f"{profile_id}.yaml").exists():
         raise HTTPException(404, f"The campaign {profile_id} does not exist.")
     return profile_id
 
@@ -246,15 +249,19 @@ def _cr_url(data: str | None) -> str | None:
 @router.get("/profiles/{profile_id}/winners", summary="Other campaigns' top clips, most views first")
 def winners(profile_id: str, settings: Settings = Depends(get_settings)) -> list[dict]:
     """Ur den allmänna listan, utan kampanjens egna klipp."""
-    from . import viral  # viral leder via workflow och schedule tillbaka hit
-
     _campaign(profile_id, settings)
     profile = _profile(profile_id, settings)
-    own = _own_refs(profile, settings) | {profile.content_rewards_url}
+    return top_clips(settings, _own_refs(profile, settings) | {profile.content_rewards_url})
+
+
+def top_clips(settings: Settings, skip: Container[str | None] = ()) -> list[dict]:
+    """De WINNERS klippen med flest visningar i den allmänna listan, utan kampanjerna i skip."""
+    from . import viral  # viral leder via workflow och schedule tillbaka hit
+
     try:
         clips = [c for c in viral.load_general(settings.data_dir) if isinstance(c, dict)]
     except (OSError, ValueError):
         clips = []
     found = [{key: c.get(key) for key in ("url", "video_url", "title", "views", "campaign")}
-             for c in clips if c.get("url") and c.get("campaign") not in own]
+             for c in clips if c.get("url") and c.get("campaign") not in skip]
     return sorted(found, key=lambda c: -(c["views"] or 0))[:WINNERS]

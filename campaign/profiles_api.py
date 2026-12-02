@@ -257,26 +257,32 @@ async def put_overlay(profile_id: str, request: Request, settings: Settings = De
         data += chunk
         if len(data) > OVERLAY_MAX:
             raise too_big
-    path = settings.profiles_dir / f"{profile_id}.yaml"
     try:
-        edit.check_overlay(bytes(data), profile.overlay_mode)
-        size = edit.png_size(bytes(data[:24]))
-        if profile.overlay_mode == "full" and size != (edit.PANEL_W, edit.PANEL_H):  # en banner
-            split = edit.read_config(_config_path(profile, settings)).reframe.split_ratio
-            data = bytearray(edit.banner_to_full(bytes(data), round(split * edit.PANEL_H)))
-        with _write_lock:
-            target = _overlay_target(profile, settings)
-            if target is None:  # profilen saknar overlay.file: lägg till en rad, resten av filen är orörd
-                text = edit.set_keys(path.read_bytes().decode("utf-8"), "overlay",
-                                     {"file": f"overlays/{profile_id}.png"})
-                profile = edit.check_profile_text(text, profile_id, settings.root)
-                target = _overlay_target(profile, settings)
-                assert target is not None  # overlay.file sattes nyss
-                edit.write_atomic(path, text.encode("utf-8"))
-            edit.write_atomic(target, bytes(data))
+        save_overlay(profile_id, profile, bytes(data), settings)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     return _detail(profile_id, settings)
+
+
+def save_overlay(profile_id: str, profile: Profile, data: bytes, settings: Settings) -> None:
+    """Kontrollera och spara overlay-bilden, och sätt overlay.file i profilen om den saknas. ValueError vid fel.
+    Används också av General (general_api.py)."""
+    path = settings.profiles_dir / f"{profile_id}.yaml"
+    edit.check_overlay(data, profile.overlay_mode)
+    size = edit.png_size(data[:24])
+    if profile.overlay_mode == "full" and size != (edit.PANEL_W, edit.PANEL_H):  # en banner
+        split = edit.read_config(_config_path(profile, settings)).reframe.split_ratio
+        data = edit.banner_to_full(data, round(split * edit.PANEL_H))
+    with _write_lock:
+        target = _overlay_target(profile, settings)
+        if target is None:  # profilen saknar overlay.file: lägg till en rad, resten av filen är orörd
+            text = edit.set_keys(path.read_bytes().decode("utf-8"), "overlay",
+                                 {"file": f"overlays/{profile_id}.png"})
+            profile = edit.check_profile_text(text, profile_id, settings.root)
+            target = _overlay_target(profile, settings)
+            assert target is not None  # overlay.file sattes nyss
+            edit.write_atomic(path, text.encode("utf-8"))
+        edit.write_atomic(target, data)
 
 
 @router.get("/profiles/{profile_id}/overlay", summary="Overlay-bilden")
