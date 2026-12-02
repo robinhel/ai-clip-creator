@@ -2,13 +2,13 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { BarChart3, ExternalLink, Loader2, RotateCw, Sparkles } from "lucide-react";
+import { BarChart3, ExternalLink, Loader2, RotateCw, Sparkles, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
 import { PLATFORM_LABEL } from "@/components/CampaignStatusBadge";
-import type { CampaignLearning, CampaignTaste as TasteData, EfterliknaJob, FormatChoice, Taste, TasteExample, ViralClip } from "@/lib/types";
+import type { CampaignLearning, CampaignTaste as TasteData, EfterliknaJob, FormatChoice, ProfileChange, ProfileChanges, Taste, TasteExample, ViralClip } from "@/lib/types";
 
 const num = new Intl.NumberFormat("en-US");
 const SOURCES: Record<ViralClip["source"], string> = {
@@ -113,6 +113,30 @@ function useLearning(id: string, tasteUpdated: string | null) {
   return { learning, error };
 }
 
+/** Appens ändringar. Laddas som /learning: en gång när smaken har laddats och igen när den ändras. reload efter Ångra. */
+function useChanges(id: string, tasteUpdated: string | null) {
+  const [changes, setChanges] = useState<ProfileChanges | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => setChanges(null), [id]);
+
+  useEffect(() => {
+    if (tasteUpdated === null) return;
+    let alive = true;
+    setError(null);
+    api.campaign.profile
+      .changes(id)
+      .then((d) => alive && setChanges(d))
+      .catch((err) => alive && setError(message(err)));
+    return () => {
+      alive = false;
+    };
+  }, [id, tasteUpdated, attempt]);
+
+  return { changes, error, reload: () => setAttempt((n) => n + 1) };
+}
+
 /** Felet från ett anrop, och knappen det hör till. */
 type ActError = { kind: Busy; text: string };
 
@@ -187,6 +211,7 @@ export function CampaignTaste({ id }: { id: string }) {
       <JobStatus {...tasteStatus(data, error)} />
 
       <TasteRules taste={taste} text={text} />
+      <AppChanges id={id} tasteUpdated={data.taste?.updated ?? ""} />
       <Progress id={id} learning={learning} error={learningError} />
 
       <section className="space-y-3">
@@ -518,6 +543,83 @@ function Progress({ id, learning, error }: { id: string; learning: CampaignLearn
       <RejectReasons reasons={learning.reject_reasons} />
       <Views id={id} views={learning.views} />
     </>
+  );
+}
+
+const whenText = (iso: string) =>
+  new Date(iso).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+/** Ett värde i profilen som text. Listor (hashtags) med kommatecken, inget värde som ett streck. */
+function valueText(value: unknown): string {
+  if (Array.isArray(value)) return value.length ? value.join(", ") : "–";
+  if (value == null || value === "") return "–";
+  return typeof value === "object" ? JSON.stringify(value) : String(value);
+}
+/** När ändringen gjordes, och om den är ångrad eller ändrad av dig. */
+function changeState(c: ProfileChange): string {
+  const made = `Changed ${whenText(c.at)}`;
+  if (c.status === "undone") return `${made} · undone${c.undone_at ? ` ${whenText(c.undone_at)}` : ""}`;
+  if (c.status === "changed_by_you") return `${made} · you have changed it yourself`;
+  return made;
+}
+
+/** Inställningar som appen själv ändrade, med Ångra. Utan ändringar: hur många klipp som är mätta av de som behövs. */
+function AppChanges({ id, tasteUpdated }: { id: string; tasteUpdated: string | null }) {
+  const { changes, error, reload } = useChanges(id, tasteUpdated);
+  const [undoing, setUndoing] = useState<number | null>(null);
+  const [notes, setNotes] = useState<Record<number, { text: string; bad: boolean }>>({});
+
+  useEffect(() => setNotes({}), [id]);
+
+  async function undo(c: ProfileChange) {
+    setUndoing(c.id);
+    try {
+      const res = await api.campaign.profile.undoChange(id, c.id);
+      setNotes((n) => ({ ...n, [c.id]: { text: res.message, bad: false } }));
+      reload();
+    } catch (err) {
+      setNotes((n) => ({ ...n, [c.id]: { text: message(err), bad: true } }));
+    } finally {
+      setUndoing(null);
+    }
+  }
+
+  if (error) {
+    return (
+      <p role="alert" className="text-sm text-bad">
+        The app&apos;s changes could not be loaded. {error}
+      </p>
+    );
+  }
+  if (!changes) return null;
+  const { measured, needed } = changes.progress;
+  const empty = `Collecting, ${measured} of ${needed} clips. The app changes a setting when ${needed} measured clips show the same pattern.`;
+  return (
+    <Part title="Changes the app made" empty={changes.changes.length ? null : empty}>
+      <ol className="divide-y divide-line rounded-[10px] border border-line bg-panel">
+        {changes.changes.map((c) => (
+          <li key={c.id} className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2 px-4 py-3 text-sm">
+            <div className="min-w-0 space-y-1">
+              <p>
+                <span className="font-medium">{c.key}</span>: {valueText(c.old_value)} &rarr; {valueText(c.new_value)}
+              </p>
+              {c.why && <p>Why: {c.why}</p>}
+              <p className="text-xs text-muted-foreground">{changeState(c)}</p>
+              {notes[c.id] && (
+                <p role={notes[c.id].bad ? "alert" : "status"} className={notes[c.id].bad ? "text-xs text-bad" : "text-xs"}>
+                  {notes[c.id].text}
+                </p>
+              )}
+            </div>
+            {c.status === "active" && (
+              <Button variant="outline" size="sm" onClick={() => undo(c)} disabled={undoing !== null}>
+                {undoing === c.id ? <Loader2 className="animate-spin" aria-hidden /> : <Undo2 aria-hidden />}
+                Undo
+              </Button>
+            )}
+          </li>
+        ))}
+      </ol>
+    </Part>
   );
 }
 
