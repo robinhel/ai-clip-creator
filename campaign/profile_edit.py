@@ -191,8 +191,9 @@ def _check_types(data: dict, root: Path) -> None:
 
     for key in ("name", "streamer", "campaign", "language"):
         text(data.get(key), key)
-    if data.get("active") is not None and not isinstance(data["active"], bool):
-        raise ValueError("active must be true or false.")
+    for flag in ("active", "archived"):
+        if data.get(flag) is not None and not isinstance(data[flag], bool):
+            raise ValueError(f"{flag} must be true or false.")
     sections = {key: data.get(key) or {} for key in ("caption", "on_screen_text", "overlay")}
     for key, section in sections.items():
         if not isinstance(section, dict):
@@ -505,13 +506,22 @@ def update_profile(text: str, changes: dict[str, object]) -> str:
 
 def set_active(text: str, active: bool) -> str:
     """Byt värdet på raden `active:` överst i profilen, eller lägg till raden sist. Resten av filen är orörd."""
-    value = "true" if active else "false"
-    new, count = re.subn(r"^active:[ \t]*[^#\r\n]*?(?=[ \t]*(#|\r?$))", f"active: {value}", text, count=1,
+    return _set_flag(text, "active", active, "false = the campaign is hidden in the app, except under Campaigns")
+
+
+def set_archived(text: str, archived: bool) -> str:
+    """Som set_active, för raden `archived:`."""
+    return _set_flag(text, "archived", archived, "true = the campaign is in the Archive and always off")
+
+
+def _set_flag(text: str, key: str, on: bool, comment: str) -> str:
+    value = "true" if on else "false"
+    new, count = re.subn(rf"^{key}:[ \t]*[^#\r\n]*?(?=[ \t]*(#|\r?$))", f"{key}: {value}", text, count=1,
                          flags=re.MULTILINE)
     if count:
         return new
     end = "" if not text or text.endswith("\n") else "\n"
-    return f"{text}{end}active: {value}   # false = the campaign is hidden in the app, except under Campaigns\n"
+    return f"{text}{end}{key}: {value}   # {comment}\n"
 
 
 def _replace_block(text: str, section: str, block: str) -> str:

@@ -358,10 +358,32 @@ class ActiveBody(BaseModel):
 @router.put("/profiles/{profile_id}/active", summary="Turn the campaign on or off in the app",
             dependencies=[Depends(verify_api_key)])
 def put_active(profile_id: str, body: ActiveBody, settings: Settings = Depends(get_settings)) -> dict:
+    if body.active and _load(profile_id, settings).archived:
+        raise HTTPException(400, "The campaign is archived. Restore it from the Archive first.")
+    return _set_flags(profile_id, settings, lambda text: edit.set_active(text, body.active))
+
+
+class ArchivedBody(BaseModel):
+    archived: bool
+
+
+@router.put("/profiles/{profile_id}/archived", summary="Archive the campaign, or restore it from the Archive",
+            dependencies=[Depends(verify_api_key)])
+def put_archived(profile_id: str, body: ArchivedBody, settings: Settings = Depends(get_settings)) -> dict:
+    """Arkivera stänger också av kampanjen. Tillbaka ur arkivet lämnar den avstängd."""
+
+    def change(text: str) -> str:
+        text = edit.set_archived(text, body.archived)
+        return edit.set_active(text, False) if body.archived else text
+
+    return _set_flags(profile_id, settings, change)
+
+
+def _set_flags(profile_id: str, settings: Settings, change: Callable[[str], str]) -> dict:
     path = _profile_path(profile_id, settings)
     try:
         with _write_lock:
-            text = edit.set_active(path.read_bytes().decode("utf-8"), body.active)
+            text = change(path.read_bytes().decode("utf-8"))
             edit.check_profile_text(text, profile_id, settings.root)
             edit.write_atomic(path, text.encode("utf-8"))
     except ValueError as error:
