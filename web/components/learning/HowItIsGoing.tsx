@@ -12,7 +12,7 @@ export function HowItIsGoing({ learning }: { learning: CampaignLearning }) {
   const n = goingNumbers(learning);
   const weeks = learning.yes_rate_weeks;
   const tiles: [string, string, string?][] = [
-    [pctText(n.yesPct), "Yes this week", n.yesDiff == null ? undefined : `${n.yesDiff >= 0 ? "+" : ""}${n.yesDiff} pts`],
+    [pctText(n.yesPct), "Yes this week", !n.yesDiff ? undefined : `${n.yesDiff >= 0 ? "+" : ""}${n.yesDiff} pts`],
     [num.format(n.posted), "Clips posted"],
     [num.format(n.views), "Views, all posts"],
     [`${n.reached} of ${n.withViews}`, `Reached ${num.format(GOAL_VIEWS)} views`],

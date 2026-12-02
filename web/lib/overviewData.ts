@@ -21,7 +21,9 @@ const PURPOSE_LABEL: Record<string, string> = {
   variant_cut: "Cut for another version",
   version_hook: "Hook for another version",
   viralpoang: "Viral score",
-  apify: "Fetching views (Apify)",
+  "viral-analys": "Why a viral clip works",
+  "hook-stil": "Hook font style",
+  apify: "Apify, other",
   "apify general": "Finding viral clips (Apify)",
   "apify views": "Fetching views (Apify)",
 };
