@@ -27,10 +27,26 @@ URL = "https://www.tiktok.com/@a/video/1"
 
 def top(url: str = URL, views: int = 20000, vod: str | None = VOD, start: float = 300.0) -> dict:
     """Ett toppklipp i listans form med plats i VOD:en."""
-    location = {"vod_id": vod, "start_s": start, "end_s": start + 20, "method": "transcript",
-                "confidence": 0.9} if vod else None
-    return {"id": url, "url": url, "video_url": url, "title": "Insane clutch", "source": "content_rewards",
-            "views": views, "location": location}
+    location = (
+        {
+            "vod_id": vod,
+            "start_s": start,
+            "end_s": start + 20,
+            "method": "transcript",
+            "confidence": 0.9,
+        }
+        if vod
+        else None
+    )
+    return {
+        "id": url,
+        "url": url,
+        "video_url": url,
+        "title": "Insane clutch",
+        "source": "content_rewards",
+        "views": views,
+        "location": location,
+    }
 
 
 @pytest.fixture
@@ -39,9 +55,19 @@ def vod(settings, monkeypatch):
     folder = settings.work_dir / VOD
     folder.mkdir(parents=True)
     (folder / f"{VOD}.mp4").write_bytes(b"")
-    words = [{"start": float(t), "end": t + 0.5, "word": f" ord{t}", "probability": 1.0} for t in range(1000)]
-    (folder / "transcript.json").write_text(json.dumps(
-        {"video_id": VOD, "language": "en", "segments": [{"start": 0.0, "end": 1000.0, "text": "x", "words": words}]}))
+    words = [
+        {"start": float(t), "end": t + 0.5, "word": f" ord{t}", "probability": 1.0}
+        for t in range(1000)
+    ]
+    (folder / "transcript.json").write_text(
+        json.dumps(
+            {
+                "video_id": VOD,
+                "language": "en",
+                "segments": [{"start": 0.0, "end": 1000.0, "text": "x", "words": words}],
+            }
+        )
+    )
     monkeypatch.setattr(efterlikna, "probe", lambda path: {"duration": 1000.0})
     return folder
 
@@ -67,10 +93,19 @@ def fake_steps(settings, log: ClipLog, problems: list | None = None):
         clip_dir = settings.out_dir / VOD / subdir
         results = []
         for n, pick in enumerate(load_picks(clip_dir / "picks.json"), 1):
-            clip_id = log.add(vod_id=VOD, profile="skiimasktimmy", file=str(clip_dir / f"clip_{n:02d}_x.mp4"),
-                              title=pick["title"], caption="", start_s=pick["start"], end_s=pick["end"],
-                              status="underkand" if problems else "renderad")
-            results.append({"id": clip_id, "file": f"clip_{n:02d}_x.mp4", "problems": problems or []})
+            clip_id = log.add(
+                vod_id=VOD,
+                profile="skiimasktimmy",
+                file=str(clip_dir / f"clip_{n:02d}_x.mp4"),
+                title=pick["title"],
+                caption="",
+                start_s=pick["start"],
+                end_s=pick["end"],
+                status="underkand" if problems else "renderad",
+            )
+            results.append(
+                {"id": clip_id, "file": f"clip_{n:02d}_x.mp4", "problems": problems or []}
+            )
         return results
 
     return cut, finish
@@ -86,7 +121,9 @@ def run_one(settings, log, clip, problems=None):
 # ---------- efterlikna.run_one ----------
 
 
-def test_a_top_clip_with_a_local_vod_becomes_a_clip_with_the_model_in_the_note_and_a_variant(settings, vod, variants):
+def test_a_top_clip_with_a_local_vod_becomes_a_clip_with_the_model_in_the_note_and_a_variant(
+    settings, vod, variants
+):
     log = ClipLog(settings.data_dir / "klipp.db")
     clip_id = run_one(settings, log, top())
     clip = log.get(clip_id)
@@ -105,7 +142,15 @@ def test_the_same_url_gives_no_second_clip(settings, vod, variants):
 
 def test_the_same_part_of_the_vod_gives_no_clip(settings, vod, variants):
     log = ClipLog(settings.data_dir / "klipp.db")
-    log.add(vod_id=VOD, profile="skiimasktimmy", file="", title="x", caption="", start_s=295.0, end_s=325.0)
+    log.add(
+        vod_id=VOD,
+        profile="skiimasktimmy",
+        file="",
+        title="x",
+        caption="",
+        start_s=295.0,
+        end_s=325.0,
+    )
     assert run_one(settings, log, top()) is None
 
 
@@ -195,10 +240,13 @@ def test_daily_skips_top_clips_already_recreated_and_other_sources(settings, cam
 
 
 def test_daily_takes_views_from_the_scout_when_they_are_there(settings, campaign, made):
+    ClipLog(settings.data_dir / "klipp.db")
     with sqlite3.connect(settings.data_dir / "klipp.db") as db:
         db.execute("CREATE TABLE IF NOT EXISTS scout_campaigns (ref TEXT PRIMARY KEY, data TEXT)")
-        db.execute("INSERT INTO scout_campaigns (ref, data) VALUES (?, ?)", ("a/b", json.dumps(
-            {"cr_url": CR, "top_clips": [{"post_url": "u1", "views": 15000}]})))
+        db.execute(
+            "INSERT INTO scout_campaigns (ref, data) VALUES (?, ?)",
+            ("a/b", json.dumps({"cr_url": CR, "top_clips": [{"post_url": "u1", "views": 15000}]})),
+        )
     viral.save(campaign, [top("u1", 5000)])
     aterskapa.daily(settings, now=NOW)
     assert [(c["url"], c["views"]) for c in made] == [("u1", 15000)]
@@ -262,9 +310,23 @@ def test_clip_file_stops_a_sibling_variant_on_the_same_single_account(settings):
     path = settings.out_dir / "x" / "klipp.mp4"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"mp4")
-    first = log.add(vod_id="v", profile="skiimasktimmy", file=str(path), title="a", caption="c", status="godkand")
-    second = log.add(vod_id="v", profile="skiimasktimmy", file=str(path), title="b", caption="c", status="godkand",
-                     version_of=first)
+    first = log.add(
+        vod_id="v",
+        profile="skiimasktimmy",
+        file=str(path),
+        title="a",
+        caption="c",
+        status="godkand",
+    )
+    second = log.add(
+        vod_id="v",
+        profile="skiimasktimmy",
+        file=str(path),
+        title="b",
+        caption="c",
+        status="godkand",
+        version_of=first,
+    )
     assert schedule.clip_file(settings, log.get(second), "youtube") == path.resolve()
     log.add_post(first, "youtube_shorts", "https://www.youtube.com/shorts/v1")
     with pytest.raises(schedule.ScheduleError):
@@ -277,9 +339,18 @@ def test_clip_file_stops_a_sibling_variant_on_the_same_single_account(settings):
 
 def test_recreated_clips_are_counted_on_their_own():
     def clip(status, note):
-        return {"status": status, "note": note, "created": "2026-12-01T10:00:00+00:00", "reject_reason": None}
+        return {
+            "status": status,
+            "note": note,
+            "created": "2026-12-01T10:00:00+00:00",
+            "reject_reason": None,
+        }
 
-    clips = [clip("godkand", "Förebild: u1 (1 visningar)"), clip("nekad", "Förebild: u2 (1 visningar)"),
-             clip("renderad", "Förebild: u3 (1 visningar)"), clip("godkand", None)]
+    clips = [
+        clip("godkand", "Förebild: u1 (1 visningar)"),
+        clip("nekad", "Förebild: u2 (1 visningar)"),
+        clip("renderad", "Förebild: u3 (1 visningar)"),
+        clip("godkand", None),
+    ]
     assert metrics.recreated(clips) == {"made": 3, "yes": 1, "rejected": 1}
     assert [c["note"] for c in metrics.own(clips)] == [None]

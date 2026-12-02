@@ -45,6 +45,10 @@ class ViralLink(BaseModel):
     views: int | None = Field(default=None, ge=0)
 
 
+class Recreate(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
+
+
 class Efterlikna(BaseModel):
     vod_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,80}$")  # mappens namn i work/: ett Twitch-id eller en egen fil
     format: str = Field(min_length=1, max_length=80)  # namnet på en mall i format/
@@ -58,23 +62,30 @@ def _load(profile_id: str, settings: Settings) -> Profile:
     return load(profile_id, settings)
 
 
-def _data(profile: Profile) -> dict:
-    from . import taste, viral
+def _data(profile: Profile, settings: Settings) -> dict:
+    """Smaken och klippen. Ett klipp som redan är återskapat (ett klipp har det som förebild) får
+    "recreated": true; de andra saknar fältet."""
+    from . import efterlikna, taste, viral
+    from .cliplog import ClipLog
 
-    return {"taste": taste.load_taste(profile), "clips": viral.load(profile)}
+    clips = viral.load(profile)
+    if clips:
+        log = ClipLog(settings.data_dir / "klipp.db")
+        clips = [{**c, "recreated": True} if efterlikna.recreated(log, c.get("url") or "") else c for c in clips]
+    return {"taste": taste.load_taste(profile), "clips": clips}
 
 
 def _state(profile: Profile, settings: Settings) -> dict:
     """Smaken, klippen, texten Claude får och läget för kampanjens bakgrundsjobb."""
     from . import taste
 
-    return {**_data(profile), "text": taste.taste_text(profile, settings.data_dir),
+    return {**_data(profile, settings), "text": taste.taste_text(profile, settings.data_dir),
             **JOBS.get(profile.name, IDLE), "efterlikna": EFTERLIKNA.get(profile.name)}
 
 
-def _start(profile: Profile, tasks: BackgroundTasks, work: Callable[[], object]) -> dict:
+def _start(profile: Profile, settings: Settings, tasks: BackgroundTasks, work: Callable[[], object]) -> dict:
     """Starta work som bakgrundsjobb. 409 när kampanjen redan har ett jobb igång."""
-    state = _data(profile)  # före låset: kastar den här står jobbet inte kvar som running
+    state = _data(profile, settings)  # före låset: kastar den här står jobbet inte kvar som running
     with _jobs_lock:
         if JOBS.get(profile.name, IDLE)["running"]:
             raise HTTPException(409, "A job is already running for this campaign. Wait until it is done.")
@@ -126,9 +137,10 @@ def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) ->
     clips = [clip for clip in log.list() if clip["profile"] == profile.name]
     return {  # reglerna står redan i GET /taste
         "examples": (smak or {}).get("examples") or [],  # smakfiler från före etapp 1 saknar exempel
-        "yes_rate_weeks": metrics.yes_rate_weeks(clips),
+        "yes_rate_weeks": metrics.yes_rate_weeks(metrics.own(clips)),  # återskapade räknas för sig
         "reject_reasons": metrics.reject_reasons(clips),
         "views": metrics.campaign_views(clips, log.posts()),
+        "recreated": metrics.recreated(clips),
     }
 
 
@@ -153,7 +165,29 @@ def add_viral_link(profile_id: str, body: ViralLink, tasks: BackgroundTasks,
     url = body.url.strip()
     with _errors():
         viral.check_link(url)
-    return _start(profile, tasks, lambda: viral.add_link(profile, url, views=body.views))
+    return _start(profile, settings, tasks, lambda: viral.add_link(profile, url, views=body.views))
+
+
+@router.post("/profiles/{profile_id}/viral/recreate", status_code=202,
+             summary="Make our own clip of a top clip from our own VOD, plus one variant",
+             dependencies=[Depends(verify_api_key)])
+def recreate_viral(profile_id: str, body: Recreate, tasks: BackgroundTasks,
+                   settings: Settings = Depends(get_settings)) -> dict:
+    from . import efterlikna, viral
+    from .cliplog import ClipLog
+
+    profile = _load(profile_id, settings)
+    url = body.url.strip()
+    clip = next((c for c in viral.load(profile) if c.get("url") == url), None)
+    if clip is None:
+        raise HTTPException(404, "The clip is not in the campaign's list of viral clips.")
+    if not efterlikna.local_vod(settings, (clip.get("location") or {}).get("vod_id")):
+        raise HTTPException(409, "The clip has no place in a downloaded and transcribed VOD. Download and "
+                                 "transcribe the VOD first.")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = Brain(settings, budget_from_settings(settings))  # utan nyckel blir en replik ur transkriptet titeln
+    _start(profile, settings, tasks, lambda: efterlikna.run_one(settings, log, profile, clip, brain=brain))
+    return {"started": True}
 
 
 @router.post("/profiles/{profile_id}/taste/analyse", status_code=202,
@@ -165,7 +199,7 @@ def analyse_taste(profile_id: str, tasks: BackgroundTasks, settings: Settings = 
     brain = Brain(settings, budget_from_settings(settings))
     if not brain.available:
         raise HTTPException(400, "The Claude key is missing. Add it under Settings, then analyse again.")
-    return _start(profile, tasks, lambda: taste.analyse(profile, brain=brain))
+    return _start(profile, settings, tasks, lambda: taste.analyse(profile, brain=brain))
 
 
 # ---------- efterlikna i ett format ----------
@@ -247,6 +281,6 @@ def start_efterlikna(profile_id: str, body: Efterlikna, tasks: BackgroundTasks,
               "uncut": 0, "error": None}
     run = partial(efterlikna.run, body.vod_id, profile, settings, log=clips, brain=brain, game=game, max_n=body.max,
                   cut=cut, finish=finish)
-    started = _start(profile, tasks, partial(_efterlikna, status, job, run))
+    started = _start(profile, settings, tasks, partial(_efterlikna, status, job, run))
     EFTERLIKNA[profile.name] = status  # efter _start: ett nekat jobb (409) skriver inte över det som körs
     return {**started, "efterlikna": dict(status)}
