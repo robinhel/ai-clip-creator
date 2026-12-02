@@ -75,6 +75,10 @@ describe("weekYes", () => {
     expect(weekYes([week(66), week(72)])).toEqual({ pct: 72, diff: 6 });
   });
 
+  it("rounds to whole percent", () => {
+    expect(weekYes([week(100 / 3), week(200 / 3)])).toEqual({ pct: 67, diff: 34 });
+  });
+
   it("has no change without last week's share", () => {
     expect(weekYes([week(null), week(72)])).toEqual({ pct: 72, diff: null });
   });

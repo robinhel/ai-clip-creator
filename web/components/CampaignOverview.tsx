@@ -5,13 +5,14 @@ import Link from "next/link";
 import { RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { AppLearned, TopClips } from "@/components/overview/OverviewLearning";
 import { AnalyticsFormLink, itemName, STEP_TEXT, type CampaignInfo } from "@/components/PostedList";
 import { api } from "@/lib/api";
 import { overviewApi, type CampaignOverviewSummary } from "@/lib/overviewApi";
 import { POSTED, rowsOf, rowStatus, todoItems, type Step, type TodoItem } from "@/lib/statistik";
 import { countByStatus, stepCount } from "@/lib/steps";
 import { cn } from "@/lib/utils";
-import type { CampaignClip, CampaignProfileDetail } from "@/lib/types";
+import type { CampaignClip, CampaignLearning, CampaignProfileDetail, ProfileChanges } from "@/lib/types";
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const count = new Intl.NumberFormat("en-US");
@@ -203,6 +204,9 @@ interface Data {
   detail: CampaignProfileDetail | null;
   /** Antal källor i Material. null: gick inte att läsa. */
   material: number | null;
+  /** null: gick inte att läsa. */
+  learning: CampaignLearning | null;
+  changes: ProfileChanges | null;
 }
 
 /** Allt Overview visar för kampanjen. Bara klippen måste gå att läsa; resten är extra. */
@@ -214,13 +218,15 @@ function useOverview(profile: string) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [clips, summary, detail, material] = await Promise.all([
+      const [clips, summary, detail, material, learning, changes] = await Promise.all([
         api.campaign.profileClips(profile),
         overviewApi.summary(profile).catch(() => null),
         api.campaign.profile.get(profile).catch(() => null),
         api.campaign.material(profile).then((m) => m.length).catch(() => null),
+        api.campaign.profile.learning(profile).catch(() => null),
+        api.campaign.profile.changes(profile).catch(() => null),
       ]);
-      setData({ clips, summary, detail, material });
+      setData({ clips, summary, detail, material, learning, changes });
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the overview");
@@ -255,7 +261,7 @@ function Header({ profile, detail, loading, onRefresh }: { profile: string; deta
   );
 }
 
-/** Overview för den valda kampanjen: flödet, intjänat, visningar per vecka och Att göra. */
+/** Overview för den valda kampanjen: flödet, visningar per vecka, toppklipp, Att göra, vad appen lärt sig och intjänat. */
 export function CampaignOverview({ profile }: { profile: string }) {
   const { data, error, loading, load } = useOverview(profile);
   const [now] = useState(() => Date.now());
@@ -293,9 +299,15 @@ export function CampaignOverview({ profile }: { profile: string }) {
       {data && (
         <>
           <Flow steps={steps} />
-          <div className="grid gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-            <WeekChart weeks={data.summary?.views_by_week ?? []} />
-            <TodoCard items={items} toReview={toReview} info={info} now={now} />
+          <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <div className="min-w-0 space-y-4">
+              <WeekChart weeks={data.summary?.views_by_week ?? []} />
+              <TopClips learning={data.learning} />
+            </div>
+            <div className="min-w-0 space-y-4">
+              <TodoCard items={items} toReview={toReview} info={info} now={now} />
+              <AppLearned changes={data.changes} learning={data.learning} />
+            </div>
           </div>
           {data.summary?.earnings && <EarningsCards earnings={data.summary.earnings} />}
         </>
