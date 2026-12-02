@@ -45,6 +45,7 @@ dev = [
     "pytest>=9.0.3",
     "pytest-asyncio>=0.23",
     "pytest-xdist>=3.6",
+    "pytest-split>=0.10",
     "ruff>=0.5",
     "mypy>=1.10",
     "types-PyYAML>=6.0",
