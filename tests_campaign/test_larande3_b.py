@@ -1,0 +1,474 @@
+"""Appen ändrar sig själv (etapp 3, del B): mönster i virala klipp ändrar kampanjens egna val, varje ändring
+loggas i profile_changes, en notis per runda och Ångra per nyckel. Påhittad samling och notis, allt i tmp."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import threading
+
+import pytest
+import yaml
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from campaign import api, larande, pipeline, profiles_api, samling, scout, taste
+from campaign import profile_edit as edit
+from campaign.profile import load_profile
+from campaign.profile_changes import ProfileChanges
+
+from .conftest import PAKET
+
+START_REFRESH = pipeline.start_taste_refresh  # conftest stänger av den i alla tester
+
+
+@pytest.fixture
+def setup(settings, monkeypatch):
+    """Timmys profil och config i tmp, påhittad samling och notis. Svarar med listan av notiser."""
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    settings.general = []  # Apify-klippen som general_posts svarar med
+    monkeypatch.setattr(samling, "refresh_general", lambda s: "3 new clips", raising=False)
+    monkeypatch.setattr(samling, "general_posts", lambda s: settings.general, raising=False)
+    notes: list[tuple[str, str | None]] = []
+    monkeypatch.setattr(scout, "notify_mac", lambda message, url=None: notes.append((message, url)))
+    return notes
+
+
+def _profile(settings, name="skiimasktimmy"):
+    return load_profile(name, settings.profiles_dir)
+
+
+def _post(views_per_day: float, length_s: float, hashtags: list[str] | None = None) -> dict:
+    return {
+        "url": f"https://www.tiktok.com/@a/video/{views_per_day:.0f}{length_s:.0f}",
+        "platform": "tiktok",
+        "views": int(views_per_day * 10),
+        "views_per_day": views_per_day,
+        "length_s": length_s,
+        "hashtags": hashtags or [],
+        "created": "2026-11-20T00:00:00+00:00",
+    }
+
+
+def _posts(top_length=40.0, low_length=20.0, top_tags=None, low_tags=None, n=10) -> list[dict]:
+    """n toppklipp, n i mitten och n låga."""
+    return (
+        [_post(10_000 + i, top_length, top_tags) for i in range(n)]
+        + [_post(1_000 + i, 30.0) for i in range(n)]
+        + [_post(10 + i, low_length, low_tags) for i in range(n)]
+    )
+
+
+def _cr(views_per_day: float, **taste_fields) -> dict:
+    return {
+        "id": f"cr{views_per_day}",
+        "url": f"https://www.tiktok.com/@b/video/{views_per_day:.0f}",
+        "source": "content_rewards",
+        "title": "",
+        "views": int(views_per_day * 5),
+        "views_per_day": views_per_day,
+        "measured": True,
+        "taste": taste_fields,
+    }
+
+
+def _save_cr(settings, clips: list[dict], name="skiimasktimmy") -> None:
+    path = settings.data_dir / "viral" / f"{name}.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(clips), encoding="utf-8")
+
+
+def _yaml(settings, name="skiimasktimmy") -> dict:
+    return yaml.safe_load((settings.profiles_dir / f"{name}.yaml").read_text(encoding="utf-8"))
+
+
+def _config_clip(settings) -> tuple[int, int]:
+    clip = yaml.safe_load((settings.root / "config.timmy.yaml").read_text(encoding="utf-8"))["clip"]
+    return clip["min_seconds"], clip["max_seconds"]
+
+
+def _changes(settings, name="skiimasktimmy") -> list[dict]:
+    return ProfileChanges(settings.data_dir / "klipp.db").list(name)
+
+
+# ---------- 1. Tabellen ----------
+
+
+def test_larande3_the_table_keeps_values_as_json_newest_first(settings) -> None:
+    log = ProfileChanges(settings.data_dir / "klipp.db")
+    first = log.add("skiimasktimmy", "caption.hashtags", ["#a"], ["#a", "#b"], "why 1")
+    second = log.add("skiimasktimmy", "edit.cold_open", True, False, "why 2")
+    log.add("annan", "edit.cold_open", True, False, "other campaign")
+
+    rows = ProfileChanges(settings.data_dir / "klipp.db").list(
+        "skiimasktimmy"
+    )  # tabellen finns kvar
+
+    assert [r["id"] for r in rows] == [second, first]
+    assert rows[1]["old_value"] == ["#a"] and rows[1]["new_value"] == ["#a", "#b"]
+    assert (
+        rows[0]["new_value"] is False
+        and rows[0]["status"] == "active"
+        and rows[0]["undone_at"] is None
+    )
+    assert set(rows[0]) == {
+        "id",
+        "key",
+        "old_value",
+        "new_value",
+        "why",
+        "at",
+        "undone_at",
+        "status",
+    }
+    assert log.get("annan", first) is None  # en annan kampanjs ändring syns inte
+
+
+# ---------- 2 och 4. Sparvägen ----------
+
+
+def test_larande3_only_the_listed_keys_may_change(settings, setup) -> None:
+    for key in (
+        "clip.min_seconds_in_profile",
+        "payment.cpm_usd",
+        "caption.must_include",
+        "on_screen_text.text",
+    ):
+        with pytest.raises(ValueError):
+            profiles_api.save_change("skiimasktimmy", key, 1, "why", settings)
+    assert _changes(settings) == []
+
+
+def test_larande3_a_saved_change_keeps_comments_writes_a_backup_and_is_logged(
+    settings, setup
+) -> None:
+    before = (settings.profiles_dir / "skiimasktimmy.yaml").read_text(encoding="utf-8")
+
+    change_id = profiles_api.save_change(
+        "skiimasktimmy", "edit.cold_open", False, "Top clips skip it.", settings
+    )
+
+    after = (settings.profiles_dir / "skiimasktimmy.yaml").read_text(encoding="utf-8")
+    assert _yaml(settings)["edit"]["cold_open"] is False
+    assert "# kampanjens krav" in after  # kommentarerna finns kvar
+    assert (settings.profiles_dir / ".skiimasktimmy.yaml.bak").read_text(encoding="utf-8") == before
+    [row] = _changes(settings)
+    assert (row["id"], row["key"], row["old_value"], row["new_value"]) == (
+        change_id,
+        "edit.cold_open",
+        True,
+        False,
+    )
+    # samma värde igen: ingen ändring och ingen rad
+    assert (
+        profiles_api.save_change("skiimasktimmy", "edit.cold_open", False, "again", settings)
+        is None
+    )
+    assert len(_changes(settings)) == 1
+
+
+def test_larande3_a_change_that_breaks_the_profile_is_not_saved(settings, setup) -> None:
+    before = (settings.profiles_dir / "skiimasktimmy.yaml").read_text(encoding="utf-8")
+    with pytest.raises(ValueError):
+        profiles_api.save_change(
+            "skiimasktimmy", "on_screen_text.hook_style", "comic", "why", settings
+        )
+    with pytest.raises(ValueError):  # utanför kampanjens 7–60 s
+        profiles_api.save_change("skiimasktimmy", "clip.max_seconds", 90, "why", settings)
+    assert (settings.profiles_dir / "skiimasktimmy.yaml").read_text(encoding="utf-8") == before
+    assert _config_clip(settings) == (15, 45)
+    assert _changes(settings) == []
+
+
+# ---------- 5. Rundan ----------
+
+
+def test_larande3_length_follows_the_top_clips_within_the_campaign(settings, setup) -> None:
+    settings.general = _posts(top_length=40.0, low_length=20.0)
+
+    changes = larande.run_round(_profile(settings), settings)
+
+    assert _config_clip(settings) == (30, 50)
+    assert {c["key"]: c["new_value"] for c in changes} == {
+        "clip.min_seconds": 30,
+        "clip.max_seconds": 50,
+    }
+    assert all("40" in c["why"] for c in changes)
+    # samma mönster nästa runda: värdet är redan det nya, inget ändras eller loggas
+    assert larande.run_round(_profile(settings), settings) == []
+    assert len(_changes(settings)) == 2
+
+
+def test_larande3_length_is_clamped_to_the_campaign_limits(settings, setup) -> None:
+    settings.general = _posts(top_length=58.0, low_length=20.0)
+    larande.run_round(_profile(settings), settings)
+    assert _config_clip(settings) == (48, 60)  # 58 + 10 är över kampanjens 60 s
+
+
+def test_larande3_nothing_changes_under_30_clips_or_without_a_clear_pattern(
+    settings, setup
+) -> None:
+    settings.general = _posts(n=9)  # 27 klipp
+    assert larande.run_round(_profile(settings), settings) == []
+    settings.general = _posts(top_length=32.0, low_length=28.0)  # 4 s skillnad
+    assert larande.run_round(_profile(settings), settings) == []
+    assert _config_clip(settings) == (15, 45)
+    assert setup == []  # ingen notis
+
+
+def test_larande3_cold_open_and_hook_style_follow_the_content_rewards_clips(
+    settings, setup
+) -> None:
+    _save_cr(
+        settings,
+        [_cr(10_000 + i, cold_open=False, hook_style="serif") for i in range(10)]
+        + [_cr(1_000 + i, cold_open=True, hook_style="sans") for i in range(10)]
+        + [_cr(10 + i, cold_open=True, hook_style="sans") for i in range(10)],
+    )
+
+    changes = larande.run_round(_profile(settings), settings)
+
+    data = _yaml(settings)
+    assert data["edit"]["cold_open"] is False
+    assert data["on_screen_text"]["hook_style"] == "serif"
+    assert {c["key"] for c in changes} == {"edit.cold_open", "on_screen_text.hook_style"}
+
+
+def test_larande3_unknown_cold_open_and_hook_style_do_not_count(settings, setup) -> None:
+    _save_cr(
+        settings,
+        [_cr(10_000 + i, hook_style=None) for i in range(15)]
+        + [_cr(10 + i, cold_open=False, hook_style="serif") for i in range(15)],
+    )
+    assert larande.run_round(_profile(settings), settings) == []
+
+
+def test_larande3_hashtags_skip_must_include_and_known_tags_and_stay_under_the_cap(
+    settings, setup
+) -> None:
+    path = settings.profiles_dir / "skiimasktimmy.yaml"
+    text = edit.update_profile(
+        path.read_text(encoding="utf-8"),
+        {
+            "caption.must_include": ["twitch.tv/skiimasktimmy", "#clutch"],
+            "caption.max_extra_hashtags": 6,
+        },
+    )
+    path.write_text(text, encoding="utf-8")
+    # topp: fps (finns redan), clutch (must_include), bodycam, extraction, loot; låg: loot lika ofta
+    tags = ["fps", "Clutch", "bodycam", "extraction", "loot"]
+    settings.general = _posts(top_tags=tags, low_tags=["loot"], low_length=38.0)
+
+    changes = larande.run_round(_profile(settings), settings)
+
+    # 4 egna taggar + spelets tagg = 5 av 6, så det finns plats för en till
+    hashtags = _yaml(settings)["caption"]["hashtags"]
+    assert hashtags == ["#skiimasktimmy", "#twitchclips", "#fps", "#gaming", "#bodycam"]
+    assert [c["key"] for c in changes] == ["caption.hashtags"]
+
+
+def test_larande3_up_to_three_hashtags_from_titles_and_apify(settings, setup) -> None:
+    settings.general = _posts(top_tags=["bodycam", "extraction"], low_length=38.0)
+    # 35 klipp: toppen är 5 Content Rewards-klipp med #loot i titeln och 6 Apify-klipp
+    _save_cr(settings, [{**_cr(20_000 + i), "title": "insane #loot run"} for i in range(5)])
+    larande.run_round(_profile(settings), settings)
+    hashtags = _yaml(settings)["caption"]["hashtags"]
+    assert hashtags[4:] == ["#bodycam", "#extraction", "#loot"]
+
+
+def test_larande3_an_apify_error_does_not_stop_the_round(
+    settings, setup, monkeypatch, caplog
+) -> None:
+    def boom(s):
+        raise RuntimeError("Apify is down")
+
+    monkeypatch.setattr(samling, "refresh_general", boom, raising=False)
+    settings.general = _posts()
+    assert larande.run_round(_profile(settings), settings)
+    assert "Apify is down" in caplog.text
+
+
+# ---------- 6. Notisen ----------
+
+
+def test_larande3_one_notice_per_round_with_changes(settings, setup) -> None:
+    settings.general = _posts()
+    larande.run_round(_profile(settings), settings)
+    [(message, url)] = setup
+    assert "2" in message
+    assert url == "http://localhost:3000/campaigns/skiimasktimmy?tab=smak"
+    larande.run_round(_profile(settings), settings)  # inget nytt
+    assert len(setup) == 1
+
+
+# ---------- 7. Ångra ----------
+
+
+def test_larande3_undo_puts_back_only_that_key(settings, setup) -> None:
+    _save_cr(
+        settings,
+        [_cr(10_000 + i, cold_open=False) for i in range(15)]
+        + [_cr(10 + i, cold_open=True) for i in range(15)],
+    )
+    settings.general = _posts()
+    larande.run_round(_profile(settings), settings)
+    cold = next(c for c in _changes(settings) if c["key"] == "edit.cold_open")
+
+    answer = profiles_api.undo_change("skiimasktimmy", cold["id"], settings)
+
+    assert answer["status"] == "undone"
+    assert _yaml(settings)["edit"]["cold_open"] is True
+    assert _config_clip(settings) == (30, 50)  # längden står kvar
+    rows = {c["key"]: c for c in _changes(settings)}
+    assert rows["edit.cold_open"]["status"] == "undone" and rows["edit.cold_open"]["undone_at"]
+    assert rows["clip.min_seconds"]["status"] == "active"
+    # inget lås: nästa runda får ändra igen
+    assert [c["key"] for c in larande.run_round(_profile(settings), settings)] == ["edit.cold_open"]
+
+
+def test_larande3_undo_touches_nothing_when_robin_changed_the_value(settings, setup) -> None:
+    change_id = profiles_api.save_change(
+        "skiimasktimmy", "on_screen_text.hook_style", "serif", "why", settings
+    )
+    path = settings.profiles_dir / "skiimasktimmy.yaml"
+    robin = edit.update_profile(
+        path.read_text(encoding="utf-8"),
+        {"on_screen_text.hook_style": "sans", "campaign": "Robin's own"},
+    )
+    path.write_text(robin, encoding="utf-8")
+
+    answer = profiles_api.undo_change("skiimasktimmy", change_id, settings)
+
+    assert answer["status"] == "changed_by_you"
+    assert path.read_text(encoding="utf-8") == robin
+    assert _changes(settings)[0]["status"] == "changed_by_you"
+
+
+# ---------- Routes ----------
+
+
+@pytest.fixture
+def client(settings, setup, monkeypatch) -> TestClient:
+    monkeypatch.delenv("CLIPSMITH_API_KEY", raising=False)
+    app = FastAPI()
+    app.include_router(profiles_api.router)
+    app.dependency_overrides[api.get_settings] = lambda: settings
+    return TestClient(app)
+
+
+def test_larande3_the_routes_list_and_undo_changes(settings, client) -> None:
+    _save_cr(
+        settings,
+        [_cr(100 + i, length_s=30.0) for i in range(5)]
+        + [{**_cr(9), "taste": None}, {**_cr(8, length_s=20.0), "views_per_day": None}],
+    )
+    settings.general = _posts(n=4) + [
+        {**_post(5, 0), "length_s": None, "hashtags": None}
+    ]  # 12 + 0 mätta
+
+    empty = client.get("/campaign/profiles/skiimasktimmy/changes").json()
+    assert empty == {"progress": {"measured": 17, "needed": 30}, "changes": []}
+
+    change_id = profiles_api.save_change("skiimasktimmy", "edit.cold_open", False, "why", settings)
+    listed = client.get("/campaign/profiles/skiimasktimmy/changes").json()["changes"]
+    assert [c["id"] for c in listed] == [change_id]
+
+    answer = client.post(f"/campaign/profiles/skiimasktimmy/changes/{change_id}/undo")
+    assert answer.status_code == 200 and answer.json()["status"] == "undone"
+    assert client.post("/campaign/profiles/skiimasktimmy/changes/999/undo").status_code == 404
+
+
+def test_larande3_undo_needs_the_api_key(settings, client, monkeypatch) -> None:
+    monkeypatch.setenv("CLIPSMITH_API_KEY", "hemlig")
+    assert client.post("/campaign/profiles/skiimasktimmy/changes/1/undo").status_code == 401
+
+
+def test_larande3_undo_that_breaks_the_lengths_answers_400(settings, client) -> None:
+    profiles_api.save_change("skiimasktimmy", "clip.max_seconds", 20, "why", settings)
+    profiles_api.save_change("skiimasktimmy", "clip.min_seconds", 7, "why", settings)
+    profiles_api.save_change("skiimasktimmy", "clip.max_seconds", 10, "why", settings)
+    first_min = next(c for c in _changes(settings) if c["key"] == "clip.min_seconds")
+    # tillbaka till 15 s går inte när max är 10 s
+    answer = client.post(f"/campaign/profiles/skiimasktimmy/changes/{first_min['id']}/undo")
+    assert answer.status_code == 400 and answer.json()["detail"]
+
+
+# ---------- 9. Pipeline ----------
+
+
+@pytest.fixture
+def round_calls(monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(larande, "run_round", lambda profile, s: calls.append(profile.name) or [])
+    return calls
+
+
+def test_larande3_the_round_runs_after_a_successful_taste_refresh(
+    settings, monkeypatch, round_calls
+) -> None:
+    monkeypatch.setattr(taste, "refresh", lambda profile, brain: {})
+    thread = START_REFRESH(_profile(settings), settings)
+    thread.join(5)
+    assert round_calls == ["skiimasktimmy"]
+
+
+def test_larande3_no_round_when_the_taste_refresh_fails(settings, monkeypatch, round_calls) -> None:
+    def boom(profile, brain):
+        raise RuntimeError("Content Rewards is down")
+
+    monkeypatch.setattr(taste, "refresh", boom)
+    START_REFRESH(_profile(settings), settings).join(5)
+    assert round_calls == []
+
+
+def test_larande3_an_error_in_the_round_is_logged_and_never_raised(
+    settings, monkeypatch, caplog
+) -> None:
+    def boom(profile, s):
+        raise RuntimeError("the round broke")
+
+    monkeypatch.setattr(taste, "refresh", lambda profile, brain: {})
+    monkeypatch.setattr(larande, "run_round", boom)
+    START_REFRESH(_profile(settings), settings).join(5)
+    assert "the round broke" in caplog.text
+    assert taste.claim("skiimasktimmy")  # låset släpptes
+    taste.release("skiimasktimmy")
+
+
+# ---------- 10. Klart när ----------
+
+
+def test_larande3_done_when_a_trial_round_gives_a_change_a_notice_and_an_undo(
+    settings, setup
+) -> None:
+    _save_cr(
+        settings,
+        [_cr(10_000 + i, hook_style="serif") for i in range(15)]
+        + [_cr(10 + i, hook_style="sans") for i in range(15)],
+    )
+    settings.general = _posts()
+
+    changes = larande.run_round(_profile(settings), settings)
+
+    assert {c["key"] for c in changes} == {
+        "clip.min_seconds",
+        "clip.max_seconds",
+        "on_screen_text.hook_style",
+    }
+    assert len(setup) == 1
+    hook = next(c for c in changes if c["key"] == "on_screen_text.hook_style")
+    assert profiles_api.undo_change("skiimasktimmy", hook["id"], settings)["status"] == "undone"
+    assert _profile(settings).hook_style == "sans"
+    assert _config_clip(settings) == (30, 50)
+
+
+def test_larande3_rounds_do_not_overlap_the_write_lock(settings, setup) -> None:
+    """Sparvägen tar samma lås som formulären."""
+    settings.general = _posts()
+    with profiles_api._write_lock:
+        thread = threading.Thread(target=larande.run_round, args=(_profile(settings), settings))
+        thread.start()
+        thread.join(0.3)
+        assert thread.is_alive()  # väntar på låset
+    thread.join(5)
+    assert _config_clip(settings) == (30, 50)
