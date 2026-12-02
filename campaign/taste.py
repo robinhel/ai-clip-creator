@@ -368,7 +368,7 @@ def _moments(clips: list[dict], top_n: int, work_dir: Path) -> list[dict]:
 
 def _moment(clip: dict, work_dir: Path) -> dict:
     moment = {"title": clip.get("title"), **_origin(clip), "views_per_day": clip.get("views_per_day")}
-    words = _span_words(clip.get("location"), work_dir)
+    words = _span_words_or_empty(clip.get("location"), work_dir)
     if words:
         moment["words"] = words
     return moment
@@ -378,12 +378,24 @@ def _span_words(location: dict | None, work_dir: Path, limit: int = MOMENT_WORDS
     """Högst limit ord ur work/<vod>/transcript.json inom klippets tidsspann."""
     if not location:
         return ""
-    vod = _vod_words(work_dir / str(location.get("vod_id")) / "transcript.json")
-    if vod is None:
+    path = work_dir / str(location.get("vod_id")) / "transcript.json"
+    if not path.exists():
         return ""
+    transcript = Transcript.from_json(path.read_text(encoding="utf-8"))
     start, end = float(location["start_s"]), float(location["end_s"])
-    words = [w.word.strip() for w in vod if start <= w.start <= end]
+    words = [
+        w.word.strip() for seg in transcript.segments for w in seg.words if start <= w.start <= end
+    ]
     return " ".join(words[:limit])
+
+
+def _span_words_or_empty(location: dict | None, work_dir: Path, limit: int = MOMENT_WORDS) -> str:
+    """_span_words, men ett trasigt transkript ger "" så att analysen fortsätter. prompts vill ha felet."""
+    try:
+        return _span_words(location, work_dir, limit)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        log.warning("Broken VOD transcript for %s: %s", (location or {}).get("vod_id"), type(error).__name__)
+        return ""
 
 
 def _origin(clip: dict) -> dict:
@@ -426,7 +438,7 @@ def _example(clip: dict, work_dir: Path) -> dict:
         "id": clip["id"],
         **_origin(clip),
         "views": clip.get("views"),
-        "transcript": _span_words(location, work_dir, EXAMPLE_WORDS),
+        "transcript": _span_words_or_empty(location, work_dir, EXAMPLE_WORDS),
         "length_s": measured.get("length_s") or clip.get("duration") or span,
         "hook_text": measured.get("hook_text"),
         "first_cut_s": measured.get("first_cut_s"),
