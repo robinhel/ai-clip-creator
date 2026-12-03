@@ -394,3 +394,40 @@ def test_twitch_clip_with_one_view_ranks_below_a_clip_command():
     candidates = build_candidates(chat, clips, cfg)
     assert candidates[0].sources == ["clip_command"]
     assert candidates[1].sources == ["existing_clip"]
+
+
+# ── chat lag ─────────────────────────────────────────────────────────────────
+
+
+def _burst_chat(center: float) -> list:
+    return [_msg(float(i * 10)) for i in range(50)] + [_msg(center + i * 0.3) for i in range(40)]
+
+
+def test_chat_lag_moves_the_peak_back():
+    msgs = _burst_chat(300.0)
+    plain = compute_density_scores(msgs, window_s=15, peak_multiplier=4.0)
+    lagged = compute_density_scores(msgs, window_s=15, peak_multiplier=4.0, lag_s=6.0)
+    assert [(t - 6.0, s) for t, s in plain] == lagged
+
+
+def test_chat_lag_never_goes_below_zero():
+    msgs = _burst_chat(0.0)
+    lagged = compute_density_scores(msgs, window_s=15, peak_multiplier=4.0, lag_s=100.0)
+    assert lagged and all(t == 0.0 for t, _ in lagged)
+
+
+def test_chat_lag_zero_changes_nothing():
+    msgs = _burst_chat(300.0)
+    assert compute_density_scores(msgs, window_s=15, peak_multiplier=4.0, lag_s=0.0) == (
+        compute_density_scores(msgs, window_s=15, peak_multiplier=4.0)
+    )
+    chat = _chat(msgs)
+    assert build_candidates(chat, [], _cfg(chat_lag_s=0.0)) == build_candidates(chat, [], _cfg())
+
+
+def test_builder_uses_chat_lag_from_config():
+    chat = _chat(_burst_chat(300.0))
+    times = lambda cfg: sorted(  # noqa: E731
+        c.t_center for c in build_candidates(chat, [], cfg) if "chat_density" in c.sources
+    )
+    assert times(_cfg(chat_lag_s=5.0)) == [t - 5.0 for t in times(_cfg())]

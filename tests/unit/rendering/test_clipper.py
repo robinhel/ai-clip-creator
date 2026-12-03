@@ -227,3 +227,38 @@ def test_ffmpeg_cmd_libx264_uses_at_most_4_threads(tmp_path: Path) -> None:
     for reframe in (ReframeConfig(mode="center"), _stacked_cfg()):
         cmd = _build_ffmpeg_cmd(mp4, 10.0, 40.0, None, reframe, out)
         assert cmd[cmd.index("libx264") + 1 : cmd.index("libx264") + 3] == ["-threads", "4"]
+
+
+TODAY_VIDEO_ARGS = ["-c:v", "libx264", "-threads", "4", "-preset", "fast", "-crf", "23"]
+
+
+def _video_part(cmd: list[str]) -> list[str]:
+    start = cmd.index("-c:v")
+    return cmd[start : cmd.index("-c:a")]
+
+
+def test_video_args_none_gives_todays_encoder(tmp_path: Path) -> None:
+    for reframe in (ReframeConfig(mode="center"), _stacked_cfg()):
+        cmd = _build_ffmpeg_cmd(tmp_path / "v.mp4", 10.0, 40.0, None, reframe, tmp_path / "c.mp4")
+        assert _video_part(cmd) == TODAY_VIDEO_ARGS
+        assert cmd[cmd.index("-c:a") : cmd.index("-c:a") + 4] == ["-c:a", "aac", "-b:a", "128k"]
+
+
+def test_video_args_replace_only_the_video_encoder(tmp_path: Path) -> None:
+    args = ["-c:v", "h264_videotoolbox", "-b:v", "20M"]
+    for mode in ("center", "stacked"):
+        today = _build_ffmpeg_cmd(
+            tmp_path / "v.mp4", 10.0, 40.0, None, ReframeConfig(mode=mode), tmp_path / "c.mp4"
+        )
+        cmd = _build_ffmpeg_cmd(
+            tmp_path / "v.mp4",
+            10.0,
+            40.0,
+            None,
+            ReframeConfig(mode=mode, video_args=args),
+            tmp_path / "c.mp4",
+        )
+        assert _video_part(cmd) == args
+        assert "libx264" not in cmd
+        start = today.index("-c:v")
+        assert cmd == today[:start] + args + today[start + len(TODAY_VIDEO_ARGS) :]
