@@ -4,6 +4,7 @@ import { Info, Lock } from "lucide-react";
 import { POSITIONS } from "@/components/VersionDialog";
 import { FILTERS, FRAMINGS, SPEEDS, type Choices } from "@/lib/uploads";
 import type { DraftOptions } from "@/lib/uploadsApi";
+import { hasCampaign } from "@/lib/campaignName";
 import type { CampaignProfile, StickerPosition } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { field, label } from "./ui";
@@ -41,7 +42,8 @@ export function ProfileField({
           </option>
         ))}
       </select>
-      {source && (
+      {/* General har ingen regel för material. */}
+      {source && hasCampaign(profile) && (
         <p className="mt-1.5 flex items-start gap-1.5 rounded-lg border border-[#5a4416] bg-[#1b160b] px-2.5 py-2 text-xs text-warn">
           <Info className="mt-px size-3.5 shrink-0" aria-hidden />
           <span>The campaign's rule for material: {source}</span>

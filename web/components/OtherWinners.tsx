@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { ExternalLink, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { NO_CAMPAIGN } from "@/lib/campaignName";
+import { hasCampaign } from "@/lib/campaignName";
 import { generalApi } from "@/lib/generalApi";
 import type { OtherWinner } from "@/lib/types";
 import { Section } from "@/components/learning/shared";
@@ -19,14 +19,14 @@ const byViews = (list: OtherWinner[]) => [...list].sort((a, b) => (b.views ?? -1
 /** Andra kampanjers toppklipp i Learning. Find like this söker efter samma sorts ögonblick i kampanjens VOD
  * och öppnar chatten med sökningen. I General: de allmänna toppklippen, flest visningar först, och chatten i General. */
 export function OtherWinners({ profileId }: { profileId: string }) {
-  const general = profileId === NO_CAMPAIGN;
+  const general = !hasCampaign(profileId);
   const router = useRouter();
   const [winners, setWinners] = useState<OtherWinner[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    (profileId === NO_CAMPAIGN ? generalApi.winners().then(byViews) : api.campaign.profile.winners(profileId))
+    (general ? generalApi.winners().then(byViews) : api.campaign.profile.winners(profileId))
       .then(setWinners)
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load other winners."));
   }, [profileId]);

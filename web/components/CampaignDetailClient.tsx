@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, ExternalLink } from "lucide-react";
-import { CampaignChat } from "@/components/CampaignChat";
+import { CampaignChat, type ChatProfile } from "@/components/CampaignChat";
 import { CampaignChecklist } from "@/components/CampaignChecklist";
 import { checklist } from "@/lib/checklist";
 import { CampaignExampleClips } from "@/components/CampaignExampleClips";
@@ -47,7 +47,7 @@ const LEAVE = "You have unsaved changes. Do you want to leave them?";
 
 // shortcut: General har ingen profil att hämta, så chatten får bara de fält den läser (name, channel, formats,
 // search_default_scope, chat_problem). Byt mot en riktig profil om servern börjar svara för _ingen.
-const GENERAL_PROFILE = { name: NO_CAMPAIGN, channel: "", formats: [], chat_problem: null } as unknown as CampaignProfileDetail;
+const GENERAL_PROFILE: ChatProfile = { name: NO_CAMPAIGN, channel: "", formats: [], chat_problem: null };
 
 /** En del av den valda kampanjen: rubriken, checklistan och delens innehåll. */
 export function CampaignDetailClient({ id, section: tab, part: partParam, chat, created, twitchWarning }: {

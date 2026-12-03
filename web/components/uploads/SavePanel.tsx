@@ -28,7 +28,6 @@ interface Props {
   profiles: CampaignProfile[];
   profile: string;
   onProfile: (name: string) => void;
-  profilesLoaded: boolean;
   source: string | null | undefined;
   busy: boolean;
   waiting: number;

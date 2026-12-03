@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CampaignStatusBadge, PLATFORM_LABEL, STATUS_LABEL, STATUS_ORDER } from "@/components/CampaignStatusBadge";
 import { api } from "@/lib/api";
-import { campaignLabel } from "@/lib/campaignName";
+import { campaignLabel, hasCampaign } from "@/lib/campaignName";
 import {
   buildPatch,
   changed,
@@ -435,7 +435,8 @@ function RowActions({ row, step, dirty, busy, belowMin, info, onSave, onRemove }
           Save
         </Button>
       )}
-      {(NEXT_STEPS[rowStatus(row)] ?? []).map((next) => (
+      {/* General har ingen Content Rewards: inga steg att skicka in, bara fälten för visningar. */}
+      {(hasCampaign(row.clip.profile) ? (NEXT_STEPS[rowStatus(row)] ?? []) : []).map((next) => (
         <StepButton
           key={next}
           next={next}

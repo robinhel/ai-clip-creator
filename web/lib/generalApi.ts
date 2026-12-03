@@ -28,6 +28,9 @@ async function generalFetch<T>(path: string, init: RequestInit = {}): Promise<T>
     throw new Error("The app server is not running. Start it and press Try again.");
   }
   if (typeof detail === "string") throw new Error(detail);
+  // 422 från FastAPI: en lista med fel, det första räcker.
+  const first = Array.isArray(detail) ? (detail[0] as { msg?: unknown } | undefined)?.msg : undefined;
+  if (typeof first === "string") throw new Error(first);
   throw new Error(`The server answered with error ${res.status}. Try again.`);
 }
 

@@ -129,7 +129,7 @@ function Videos({ list, current, profile, burnsTitle, onSelect, onFiles }: Video
 }
 
 export function UploadsClient() {
-  const { profiles, profile, setProfile, clips, setClips, loadError, profilesLoaded, load, loadClips } = useUploadData();
+  const { profiles, profile, setProfile, clips, setClips, loadError, load, loadClips } = useUploadData();
   const { opts, error: optsError, retry: retryOpts, addMusic } = useUploadOptions(profile);
   const list = useItems();
   const { items, setMusicFiles } = list;
@@ -178,7 +178,6 @@ export function UploadsClient() {
           profiles={profiles}
           profile={profile}
           onProfile={setProfile}
-          profilesLoaded={profilesLoaded}
           source={opts?.source_allowed}
           busy={busy}
           waiting={items.filter(isWaiting).length}

@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronDown, Loader2 } from "lucide-react";
 import { api } from "@/lib/api";
-import { NO_CAMPAIGN } from "@/lib/campaignName";
+import { campaignLabel, NO_CAMPAIGN } from "@/lib/campaignName";
 import { runningCampaigns, setSelectedCampaign } from "@/lib/selectedCampaign";
 import { cn } from "@/lib/utils";
 import type { CampaignProfile } from "@/lib/types";
@@ -82,7 +82,7 @@ export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] |
       </button>
 
       <ul className="mt-1 flex flex-wrap gap-1 md:flex-col">
-        {[{ name: NO_CAMPAIGN, label: "General" }, ...running.map((p) => ({ name: p.name, label: label(p) }))].map((p) => (
+        {[{ name: NO_CAMPAIGN, label: campaignLabel(NO_CAMPAIGN) }, ...running.map((p) => ({ name: p.name, label: label(p) }))].map((p) => (
           // max-w-full: ett långt namn kortas med … i stället för att göra raden bredare än en mobil.
           <li key={p.name} className="max-w-full">
             <button

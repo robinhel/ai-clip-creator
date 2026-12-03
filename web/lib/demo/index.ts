@@ -48,7 +48,7 @@ interface Store {
 const GENERAL: GeneralSettings = {
   forbidden_words: ["gambling", "casino"],
   overlay: { required: false, file: null },
-  caption: { template: "{hook} {game}\n\nClip from {channel} on Twitch", hashtags: ["#gaming", "#fyp"] },
+  caption: { template: "{title}", hashtags: ["#gaming", "#fyp"] },
 };
 
 const TRANSCRIPTION: TranscriptionSetting = {

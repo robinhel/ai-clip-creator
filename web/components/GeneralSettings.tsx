@@ -55,7 +55,8 @@ export function GeneralSettings() {
       () =>
         generalApi.save({
           forbidden_words: splitList(words),
-          overlay: { required: overlay, file: saved?.overlay.file ?? null },
+          // Backend: av sparar null, på kräver General-bilden (finns den inte svarar backend 400).
+          overlay: { required: overlay, file: overlay ? "overlays/_ingen.png" : null },
           caption: { template, hashtags: splitList(hashtags, true) },
         }),
       "Could not save the General settings"
@@ -73,7 +74,7 @@ export function GeneralSettings() {
           <label className="grid gap-1 text-sm">
             <span className="font-medium">Forbidden words</span>
             <span className="text-xs text-muted-foreground">
-              Clips with these words in the transcript or caption are stopped. Separate them with commas.
+              Clips with these words in the caption are stopped. Separate them with commas.
             </span>
             <input value={words} onChange={(e) => setWords(e.target.value)} placeholder="gambling, casino, promo code" className={field} />
           </label>
@@ -84,7 +85,7 @@ export function GeneralSettings() {
                 <span id="general-overlay" className="font-medium">
                   Overlay
                 </span>
-                <p className="text-xs text-muted-foreground">The image over the clip. {saved.overlay.file ? `File: ${saved.overlay.file}` : "No file yet."}</p>
+                <p className="text-xs text-muted-foreground">The image over the clip. {saved.overlay.file ? `File: ${saved.overlay.file}` : "No image yet. Upload a 1080x1920 image."}</p>
               </div>
               <button
                 type="button"

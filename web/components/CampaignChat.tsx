@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowUp, ExternalLink, Loader2, Play, Plus, Scissors, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { hasCampaign } from "@/lib/campaignName";
 import { clock, cn, duration, usd } from "@/lib/utils";
 import type { CampaignChat as Chat, CampaignProfileDetail, ChatHit, ChatMessage, ChatSummary, MaterialItem } from "@/lib/types";
 
@@ -19,7 +20,10 @@ export function chatIdeas(formats: { name: string }[]): string[] {
 }
 
 /** Var chattens hinder rättas. Texten kommer från servern (campaign/chat.py, blocker). */
-function blockerFix(problem: string, profile: CampaignProfileDetail): { href: string; label: string } | null {
+/** Det chatten läser av kampanjen. General har inte mer än så. */
+export type ChatProfile = Pick<CampaignProfileDetail, "name" | "channel" | "formats" | "chat_problem" | "search_default_scope">;
+
+function blockerFix(problem: string, profile: ChatProfile): { href: string; label: string } | null {
   if (problem.startsWith("Claude key")) return { href: "/settings#anthropic", label: "Open Settings" };
   if (problem.startsWith("No material")) {
     return profile.channel
@@ -161,7 +165,7 @@ function Hit({ hit, item, picked, playing, clipHref, onPick, onPlay }: {
 
 /** Fliken Skapa klipp: en chatt med Claude som letar i kampanjens transkript, och träffarna som kan bli klipp. */
 export function CampaignChat({ profile, material, chatId, onOpen }: {
-  profile: CampaignProfileDetail;
+  profile: ChatProfile;
   material: MaterialItem[] | null;
   chatId?: number;
   onOpen: (chatId?: number) => void;
@@ -420,7 +424,7 @@ export function CampaignChat({ profile, material, chatId, onOpen }: {
                   hit={hit}
                   item={byVod.get(hit.vod_id)}
                   picked={picked.includes(hit.id)}
-                  clipHref={`/campaigns/${profile.name}?tab=klipp`}
+                  clipHref={hasCampaign(profile.name) ? `/campaigns/${profile.name}?tab=klipp` : "/queue"}
                   playing={active?.id === hit.id}
                   onPick={(on) => setPicked((prev) => (on ? [...prev, hit.id] : prev.filter((x) => x !== hit.id)))}
                   onPlay={() => setPlaying(hit.id)}
