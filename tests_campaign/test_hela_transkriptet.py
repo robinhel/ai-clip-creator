@@ -75,7 +75,8 @@ def test_the_prompt_keeps_the_headline_rules_and_says_the_times_are_vod_seconds(
     system = full.system_prompt("")
     assert HEADLINE_RULES in system
     assert "relative to the candidate center" not in system
-    assert "one candidate" not in system.lower()
+    assert "one candidate" not in system.lower() and "include is false" not in system
+    assert '{"clips": [<clip>, ...]}' in system and "Leave out dead air" in system
     own = full.system_prompt("You select moments from Blizzard video.")
     assert own.startswith("You select moments from Blizzard video.") and HEADLINE_RULES in own
 
@@ -85,6 +86,7 @@ def test_the_prompt_keeps_the_headline_rules_and_says_the_times_are_vod_seconds(
     _clip(130, 120),  # slutet före början
     _clip(-5, 20),  # före början
     _clip("x", 20),  # inget tal
+    _clip(100, 130, include=False),  # Claudes nej
 ])
 def test_invalid_clips_are_dropped(bad) -> None:
     picks, _ = _select([bad, _clip(200, 230)], video_end_s=600.0)
@@ -135,7 +137,7 @@ def test_klipp_selection_is_candidates_by_default_and_full_when_set(monkeypatch,
 # ---------- i körningen ----------
 
 
-def test_the_run_uses_the_whole_transcript_when_klipp_selection_is_full(settings, vod, monkeypatch) -> None:
+def test_the_run_uses_the_whole_transcript_when_klipp_selection_is_full(settings, vod, monkeypatch) -> None:  # noqa: F811
     settings.selection = "full"
     vod.picker = FakePicker([])
     seen = {}
@@ -152,7 +154,7 @@ def test_the_run_uses_the_whole_transcript_when_klipp_selection_is_full(settings
     assert vod.finish is not None
 
 
-def test_a_too_long_transcript_falls_back_to_one_call_per_candidate(settings, vod, monkeypatch) -> None:
+def test_a_too_long_transcript_falls_back_to_one_call_per_candidate(settings, vod, monkeypatch) -> None:  # noqa: F811
     settings.selection = "full"
     vod.picker = FakePicker([_yes("clutch"), _yes(start=400)])
     monkeypatch.setattr(full, "select_full", lambda *a, **k: None)

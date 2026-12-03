@@ -351,14 +351,28 @@ def make_clips(
         video_end_s = probe(mp4)["duration"] if own else float(meta.get("duration_s") or 0)
         # kampanjens fönster före mitten (clip.window_before_s) under valet, sedan selector.py:s eget igen
         # Värdet gäller hela processen: clipsmiths egen POST /runs ska inte köras samtidigt (den har inte _start_lock).
-        window_pre_s, selector.WINDOW_PRE_S = selector.WINDOW_PRE_S, profile.window_before_s
-        try:
-            picks = select_clips(candidates, transcript,
-                                 SimpleNamespace(pick=ask, rank=rank if getattr(picker, "rank", None) else None),
-                                 context, cfg.clip, max_candidates=profile.max_candidates,
-                                 video_end_s=video_end_s)
-        finally:
-            selector.WINDOW_PRE_S = window_pre_s
+        whole = None
+        if settings.selection == "full" and not fast and cfg.llm.provider == "anthropic":
+            from . import hela_transkriptet  # här: chat importerar pipeline, och hela_transkriptet importerar chat
+
+            stop()
+            asked = len(candidates)
+            whole = hela_transkriptet.select_full(
+                transcript, candidates, Brain(settings, budget_from_settings(settings)), context, cfg.clip,
+                model=cfg.llm.model_anthropic, instructions=cfg.llm.instructions, max_clips=profile.max_candidates,
+                video_end_s=video_end_s)
+        if whole is not None:
+            picks = whole
+        else:  # dagens val, ett anrop per kandidat; också när transkriptet är för långt för ett anrop
+            asked = 0
+            window_pre_s, selector.WINDOW_PRE_S = selector.WINDOW_PRE_S, profile.window_before_s
+            try:
+                picks = select_clips(candidates, transcript,
+                                     SimpleNamespace(pick=ask, rank=rank if getattr(picker, "rank", None) else None),
+                                     context, cfg.clip, max_candidates=profile.max_candidates,
+                                     video_end_s=video_end_s)
+            finally:
+                selector.WINDOW_PRE_S = window_pre_s
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format

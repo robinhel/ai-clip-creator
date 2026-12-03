@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ENGINES = ("berget", "local")
+# Hur Claude väljer klipp: candidates = ett anrop per kandidat (förval), full = ett anrop med hela transkriptet.
+SELECTIONS = ("candidates", "full")
 # faster-whisper-modellerna som går att välja, med ungefärlig storlek i GB (Hugging Face, Systran/faster-whisper-*).
 LOCAL_MODELS = {"small": 0.5, "medium": 1.5, "large-v3": 3.0}
 # Samma text överallt där Berget är valt men nyckeln saknas. Webben känner igen början "Berget key".
@@ -30,6 +32,7 @@ class Settings:
     budget_month_usd: float = 200.0
     budget_day_usd: float = 10.0
     encoder: str = "libx264"  # libx264 | h264_nvenc | h264_videotoolbox
+    selection: str = "candidates"  # candidates | full (campaign/hela_transkriptet.py)
     berget_api_key: str = ""
     transcribe_model: str = "Systran/faster-whisper-large-v3"  # KB-Whisper översätter engelska till svenska
     transcribe_engine: str = ""  # berget | local; tomt: berget om nyckeln finns, annars local
@@ -106,6 +109,7 @@ def load_settings(root: str | Path | None = None) -> Settings:
         budget_month_usd=_float("BUDGET_USD_PER_MONTH", 200.0),
         budget_day_usd=_float("BUDGET_USD_PER_DAY", 10.0),
         encoder=os.environ.get("KLIPP_ENCODER", "libx264").strip() or "libx264",
+        selection=_choice("KLIPP_SELECTION", SELECTIONS, "candidates"),
         berget_api_key=os.environ.get("BERGET_API_KEY", "").strip(),
         transcribe_model=os.environ.get("KLIPP_TRANSCRIBE_MODEL", "").strip() or "Systran/faster-whisper-large-v3",
         transcribe_engine=_choice("TRANSCRIBE_ENGINE", ENGINES, ""),
