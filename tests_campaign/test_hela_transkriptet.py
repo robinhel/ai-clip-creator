@@ -8,6 +8,7 @@ import pytest
 
 from campaign import hela_transkriptet as full
 from campaign.config import load_settings
+from clipsmith.config.models import AppConfig, LLMConfig
 from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.models.transcript import Segment, Transcript, Word
@@ -16,7 +17,7 @@ from clipsmith.settings import ClipConfig
 
 from .test_natt_korning import FakePicker, _make, _yes, vod  # noqa: F401  (fixture)
 
-CONFIG = ClipConfig(min_seconds=15, max_seconds=45)
+CONFIG = AppConfig(clip=ClipConfig(min_seconds=15, max_seconds=45), llm=LLMConfig(model_anthropic="claude-sonnet-5-5"))
 
 
 def _transcript(end: int = 600) -> Transcript:
@@ -47,7 +48,7 @@ class FakeBrain:
 def _select(clips: list[dict], candidates=None, transcript=None, **kwargs):
     brain = FakeBrain(clips)
     picks = full.select_full(transcript or _transcript(), candidates or [], brain, "Stream context:\nChannel: timmy\n",
-                             CONFIG, model="claude-sonnet-5-5", **kwargs)
+                             CONFIG, **kwargs)
     return picks, brain
 
 
@@ -143,13 +144,13 @@ def test_the_run_uses_the_whole_transcript_when_klipp_selection_is_full(settings
     seen = {}
 
     def select_full(transcript, candidates, brain, context, config, **kwargs):
-        seen.update(candidates=candidates, context=context, kwargs=kwargs)
+        seen.update(candidates=candidates, context=context, config=config)
         return [PickResult(candidate=candidates[0], pick=_yes("clutch"))]
 
     monkeypatch.setattr(full, "select_full", select_full)
     _make(settings, vod)
     assert len(seen["candidates"]) == 2 and "VOD title" in seen["context"]
-    assert seen["kwargs"]["model"] == "claude-sonnet-5-5"
+    assert seen["config"].llm.model_anthropic == "claude-sonnet-5-5" and seen["config"].clip.max_seconds == 45
     assert vod.picker.contexts == []  # inget anrop per kandidat
     assert vod.finish is not None
 

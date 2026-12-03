@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import math
 
+from clipsmith.config.models import AppConfig
 from clipsmith.llm.base import ClipPick
 from clipsmith.llm.prompts import _HEADLINE_BLOCK, _SCORED_HEAD, _STREAM_INTRO, _TRANSCRIPT_RULE
 from clipsmith.models.candidates import CandidateMoment
@@ -71,24 +72,40 @@ def _candidate_lines(candidates: list[CandidateMoment]) -> str:
     return "\n".join(f"- t={c.t_center:.1f}s score {c.score:.1f}: {', '.join(c.sources)}" for c in ranked)
 
 
+def _valid(start: float, end: float, video_end_s: float) -> bool:
+    """Tal, inte före början, slutet efter början och början före VOD:ens slut (0 = okänt slut)."""
+    inside = video_end_s <= 0 or start < video_end_s
+    return math.isfinite(start) and math.isfinite(end) and 0 <= start < end and inside
+
+
 def _pick(item: object, words: list[dict], config: ClipConfig, video_end_s: float) -> ClipPick | None:
-    """Ett klipp ur svaret, eller None när det är ogiltigt: inga tal, före början, efter VOD:ens slut eller
-    slutet före början. Tiderna tas ur citaten när de hittas, och längden hålls inom min och max."""
+    """Ett klipp ur svaret, eller None när det är ogiltigt. Tiderna tas ur citaten när de hittas, och längden
+    hålls inom min och max."""
     if not isinstance(item, dict) or item.get("include") is False:  # Claude kan lista ett nej
         return None
     try:
         pick = ClipPick.from_dict({**item, "include": True, "score": None})  # score: delbetygen summerade
     except (TypeError, ValueError):
         return None
-    start, end = pick.start_offset_s, pick.end_offset_s
-    if not (math.isfinite(start) and math.isfinite(end)) or start < 0 or end <= start:
+    if not _valid(pick.start_offset_s, pick.end_offset_s, video_end_s):
         return None
-    if video_end_s > 0 and start >= video_end_s:
-        return None
-    times = place(words, pick.start_quote, pick.end_quote, start, end)
+    times = place(words, pick.start_quote, pick.end_quote, pick.start_offset_s, pick.end_offset_s)
     if times is not None:
         pick.start_offset_s, pick.end_offset_s = times
     return _clamp_duration(pick, config)
+
+
+def _apart(pick: ClipPick, other: ClipPick) -> bool:
+    return pick.end_offset_s <= other.start_offset_s or pick.start_offset_s >= other.end_offset_s
+
+
+def _best(picks: list[ClipPick], max_clips: int) -> list[ClipPick]:
+    """De högst max_clips bästa klippen som inte överlappar ett bättre, i tidsordning."""
+    kept: list[ClipPick] = []
+    for pick in sorted(picks, key=lambda p: p.score, reverse=True):
+        if len(kept) < max_clips and all(_apart(pick, k) for k in kept):
+            kept.append(pick)
+    return sorted(kept, key=lambda p: p.start_offset_s)
 
 
 def _candidate(pick: ClipPick, candidates: list[CandidateMoment]) -> CandidateMoment:
@@ -101,20 +118,8 @@ def _candidate(pick: ClipPick, candidates: list[CandidateMoment]) -> CandidateMo
     return CandidateMoment(t_center=round(middle, 3), score=0.0, sources=["full_transcript"], reasons=[])
 
 
-def select_full(
-    transcript: Transcript,
-    candidates: list[CandidateMoment],
-    brain: Brain,
-    stream_context: str,
-    config: ClipConfig,
-    *,
-    model: str,
-    instructions: str = "",
-    max_clips: int = 20,
-    video_end_s: float = 0.0,
-) -> list[PickResult] | None:
-    """Ett anrop till Claude med hela transkriptet. None när transkriptet saknas eller är för långt: då ska
-    anroparen välja per kandidat (select_clips). Fel från Claude och budgetspärren kastas vidare."""
+def _content(transcript: Transcript, candidates: list[CandidateMoment], stream_context: str) -> str | None:
+    """Användarmeddelandet, eller None när transkriptet saknas eller är för långt för ett anrop."""
     lines = transcript_lines(transcript)
     if not lines:
         log.info("Inget transkript: valet görs per kandidat (candidates)")
@@ -126,16 +131,31 @@ def select_full(
         log.warning("Transkriptet är för långt för ett anrop (cirka %d tokens, högst %d): valet görs per "
                     "kandidat (candidates)", tokens, MAX_TRANSCRIPT_TOKENS)
         return None
-    answer = brain.ask(purpose="valja", model=model, system=system_prompt(instructions, max_clips),
-                       content=content, schema=SCHEMA, max_tokens=MAX_TOKENS, force_tool=False)
+    return content
+
+
+def select_full(
+    transcript: Transcript,
+    candidates: list[CandidateMoment],
+    brain: Brain,
+    stream_context: str,
+    config: AppConfig,
+    *,
+    max_clips: int = 20,
+    video_end_s: float = 0.0,
+) -> list[PickResult] | None:
+    """Ett anrop till Claude med hela transkriptet, med kampanjens clipsmith-config (clip: längderna,
+    llm: modellen och instruktionerna). None när transkriptet saknas eller är för långt: då ska anroparen
+    välja per kandidat (select_clips). Fel från Claude och budgetspärren kastas vidare."""
+    content = _content(transcript, candidates, stream_context)
+    if content is None:
+        return None
+    answer = brain.ask(purpose="valja", model=config.llm.model_anthropic,
+                       system=system_prompt(config.llm.instructions, max_clips), content=content, schema=SCHEMA,
+                       max_tokens=MAX_TOKENS, force_tool=False)
+    clips = answer.get("clips") or []
     words = _words(transcript)
-    picks = [p for item in answer.get("clips") or [] if (p := _pick(item, words, config, video_end_s))]
-    kept: list[ClipPick] = []
-    for pick in sorted(picks, key=lambda p: p.score, reverse=True):
-        if len(kept) < max_clips and all(pick.end_offset_s <= k.start_offset_s or pick.start_offset_s >= k.end_offset_s
-                                         for k in kept):
-            kept.append(pick)
-    kept.sort(key=lambda p: p.start_offset_s)
-    results = [PickResult(candidate=_candidate(p, candidates), pick=p) for p in kept]
-    log.info("Hela transkriptet: Claude gav %d klipp, %d används", len(answer.get("clips") or []), len(results))
-    return _inside_video(results, video_end_s, config)
+    picks = [p for item in clips if (p := _pick(item, words, config.clip, video_end_s))]
+    results = [PickResult(candidate=_candidate(p, candidates), pick=p) for p in _best(picks, max_clips)]
+    log.info("Hela transkriptet: Claude gav %d klipp, %d används", len(clips), len(results))
+    return _inside_video(results, video_end_s, config.clip)
