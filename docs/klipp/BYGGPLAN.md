@@ -52,7 +52,7 @@ Kampanjklara Twitch-klipp som når 2 000 visningar, med några minuters eget arb
 ## Fas 2 – Kampanjklara klipp i ett pass (3–4 kvällar)
 
 - [ ] OMBYGGNAD.md uppgift 5: format och höjdpunkt i valet
-- [ ] OMBYGGNAD.md uppgift 6: overlay och text i clipsmiths rendering
+- [x] OMBYGGNAD.md uppgift 6: mellanfilen kodas nästan förlustfritt med kodaren i `KLIPP_ENCODER`, och slutklippet kodas i finish som förut
 - [ ] OMBYGGNAD.md uppgift 7: undertexter i säker zon, mätt mot skärmbilder
 - [ ] OMBYGGNAD.md uppgift 8: MCP-server för Claude Code
 - [ ] Testa bildgranskningen på tio klipp och jämför med ditt eget omdöme
@@ -61,8 +61,8 @@ Kampanjklara Twitch-klipp som når 2 000 visningar, med några minuters eget arb
 ## Fas 3 – Bättre ögonblick (3–4 kvällar)
 
 - [ ] OMBYGGNAD.md uppgift 9: höjdpunkten först
-- [ ] OMBYGGNAD.md uppgift 10: flytta chattoppar bakåt, testa mot facit
-- [ ] OMBYGGNAD.md uppgift 11: Claude läser hela transkriptet
+- [x] OMBYGGNAD.md uppgift 10: inställningen `chat_lag_s` finns, förval 0 efter mätning mot facit
+- [x] OMBYGGNAD.md uppgift 11: läget `KLIPP_SELECTION=full` finns, förval är dagens läge efter mätning (8 mot 3 träffar)
 - [ ] Jämför Sonnet 5.5 och Opus 5.5 mot facit och välj standardmodell
 - [ ] Mät mot facit igen; målet är minst 7 av 10
 
