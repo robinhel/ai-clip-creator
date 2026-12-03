@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from campaign import api, profiles_api, schedule
-from campaign.caption import check_caption
+from campaign.caption import build_caption, check_caption
 from campaign.cliplog import ClipLog
 from campaign.profile import load_profile
 from campaign.rules import NO_CAMPAIGN, check_clip
@@ -207,7 +207,9 @@ def test_an_overlay_is_uploaded_for_general_and_can_be_turned_on(client, general
     answer = client.post("/campaign/general/overlay", files={"file": ("o.png", _png(1080, 1920), "image/png")},
                          headers=KEY)
     assert answer.status_code == 200, answer.text
-    assert answer.json()["overlay"] == {"required": False, "file": "overlays/_ingen.png"}
+    # bara bilden: profilen är orörd, så overlay av förblir av tills Robin slår på den
+    assert answer.json()["overlay"] == {"required": False, "file": None}
+    assert load_profile(NO_CAMPAIGN, general.profiles_dir).overlay_file is None
     assert (general.root / "overlays" / "_ingen.png").read_bytes() == _png(1080, 1920)
     body = {**answer.json(), "overlay": {"required": True, "file": "overlays/_ingen.png"}}
     on = client.put("/campaign/general/settings", json=body, headers=KEY)
@@ -298,3 +300,166 @@ def test_an_own_video_becomes_a_general_clip_that_can_be_approved(client, genera
     assert (clip["profile"], clip["status"], clip["problems"]) == (NO_CAMPAIGN, "renderad", [])
     answer = client.patch(f"/campaign/clips/{clip['id']}", json={"status": "godkand"}, headers=KEY)
     assert (answer.status_code, answer.json()["status"]) == (200, "godkand")
+
+
+# ---------- fixrunda 1 ----------
+
+SETTINGS = {"forbidden_words": [], "overlay": {"required": False, "file": None},
+            "caption": {"template": "{title}", "hashtags": []}}
+OLD_NO_CAMPAIGN = ["The clip has no campaign. Choose a campaign first.",
+                   "Klippet har ingen kampanj. Välj kampanj först."]
+
+
+def _put(client, **change):
+    return client.put("/campaign/general/settings", json={**SETTINGS, **change}, headers=KEY)
+
+
+def test_overlay_off_saves_no_file_even_when_the_web_sends_one_and_keeps_the_image(client, general) -> None:
+    image = general.root / "overlays" / "_ingen.png"
+    image.parent.mkdir(parents=True, exist_ok=True)
+    image.write_bytes(_png(1080, 1920))
+    assert _put(client, overlay={"required": True, "file": "overlays/_ingen.png"}).status_code == 200
+    off = _put(client, overlay={"required": False, "file": "overlays/_ingen.png"})  # som webben skickade förut
+    assert (off.status_code, off.json()["overlay"]) == (200, {"required": False, "file": None})
+    assert client.get("/campaign/general/settings", headers=KEY).json()["overlay"] == {"required": False, "file": None}
+    assert load_profile(NO_CAMPAIGN, general.profiles_dir).overlay_file is None  # finish lägger inte på bilden
+    assert image.read_bytes() == _png(1080, 1920)  # bilden finns kvar
+    on = _put(client, overlay={"required": True, "file": "overlays/_ingen.png"})  # på igen utan ny uppladdning
+    assert (on.status_code, on.json()["overlay"]) == (200, {"required": True, "file": "overlays/_ingen.png"})
+
+
+def test_overlay_on_without_the_image_asks_for_an_upload(client) -> None:
+    answer = _put(client, overlay={"required": True, "file": "overlays/_ingen.png"})
+    assert (answer.status_code, answer.json()["detail"]) == (400, "Upload an image first.")
+
+
+@pytest.mark.parametrize("required", [True, False])
+def test_overlay_file_of_another_campaign_is_refused(client, general, required) -> None:
+    other = general.root / "overlays" / "skiimasktimmy.png"
+    other.parent.mkdir(parents=True, exist_ok=True)
+    other.write_bytes(_png(1080, 1920))
+    before = (general.profiles_dir / "_ingen.yaml").read_text()
+    answer = _put(client, overlay={"required": required, "file": "overlays/skiimasktimmy.png"})
+    assert answer.status_code == 400, answer.text
+    assert (general.profiles_dir / "_ingen.yaml").read_text() == before
+    assert other.read_bytes() == _png(1080, 1920)
+
+
+@pytest.mark.parametrize("size", [(2160, 540), (1920, 1080), (720, 1280)])
+def test_general_overlay_must_be_1080x1920(client, general, size) -> None:
+    answer = client.post("/campaign/general/overlay", files={"file": ("o.png", _png(*size), "image/png")},
+                         headers=KEY)
+    assert (answer.status_code, answer.json()["detail"]) == (400, "Upload a 1080x1920 image.")
+    assert not (general.root / "overlays" / "_ingen.png").exists()
+
+
+def test_general_overlay_over_the_size_limit_is_refused(client, general, monkeypatch) -> None:
+    from campaign import general_api
+
+    monkeypatch.setattr(general_api, "OVERLAY_MAX", 100)
+    answer = client.post("/campaign/general/overlay",
+                         files={"file": ("o.png", _png(1080, 1920) + b"\x00" * 200, "image/png")}, headers=KEY)
+    assert answer.status_code == 400
+    assert not (general.root / "overlays" / "_ingen.png").exists()
+
+
+def test_put_without_the_profile_file_is_404(client, general) -> None:
+    (general.profiles_dir / "_ingen.yaml").unlink()
+    assert _put(client).status_code == 404
+
+
+def test_put_writes_the_backup_before_the_profile(client, general, monkeypatch) -> None:
+    from campaign import profile_edit
+
+    written: list[str] = []
+    real = profile_edit.write_atomic
+    monkeypatch.setattr(profile_edit, "write_atomic", lambda path, data, check=None: (
+        written.append(path.name), real(path, data, check))[1])
+    assert _put(client, forbidden_words=["casino"]).status_code == 200
+    assert written == ["._ingen.yaml.bak", "_ingen.yaml"]
+
+
+@pytest.mark.parametrize("old", OLD_NO_CAMPAIGN)
+def test_the_old_no_campaign_problem_does_not_stop_approval_and_is_not_shown(client, general, old) -> None:
+    log, clip_id = _clip(general, status="underkand")
+    log.update(clip_id, problems=[old])
+    [shown] = client.get("/campaign/clips", params={"profile": NO_CAMPAIGN}, headers=KEY).json()
+    assert (shown["problems"], shown["status"]) == ([], "renderad")
+    answer = client.patch(f"/campaign/clips/{clip_id}", json={"status": "godkand"}, headers=KEY)
+    assert (answer.status_code, answer.json()["status"], answer.json()["problems"]) == (200, "godkand", [])
+    assert log.get(clip_id)["problems"] == []  # schemat och postningen ser inga gamla texter
+
+
+def test_the_old_no_campaign_problem_does_not_hide_other_problems(client, general) -> None:
+    log, clip_id = _clip(general, status="underkand")
+    log.update(clip_id, problems=[OLD_NO_CAMPAIGN[0], "The clip has no sound. The stream's sound must be heard."])
+    [shown] = client.get("/campaign/clips", params={"profile": NO_CAMPAIGN}, headers=KEY).json()
+    assert (shown["status"], shown["problems"]) == (
+        "underkand", ["The clip has no sound. The stream's sound must be heard."])
+    assert client.patch(f"/campaign/clips/{clip_id}", json={"status": "godkand"}, headers=KEY).status_code == 400
+
+
+@pytest.mark.parametrize("profile", [NO_CAMPAIGN, "skiimasktimmy"])
+def test_a_forbidden_word_added_later_stops_approval(client, general, profile) -> None:
+    log, clip_id = _clip(general)
+    path = general.profiles_dir / f"{profile}.yaml"
+    path.write_text(path.read_text() + "forbidden_words: [gamble]\n")
+    caption = build_caption("Time to gamble", load_profile(profile, general.profiles_dir))  # annars grön
+    with log._db() as db:
+        db.execute("UPDATE clips SET profile = ?, caption = ? WHERE id = ?", (profile, caption, clip_id))
+    assert check_caption(caption, load_profile(profile, general.profiles_dir)) == [
+        "Caption has a forbidden word: gamble. Remove it."]
+    answer = client.patch(f"/campaign/clips/{clip_id}", json={"status": "godkand"}, headers=KEY)
+    assert (answer.status_code, answer.json()["detail"]) == (400, "The clip has problems. Fix them before you approve.")
+    clip = log.get(clip_id)
+    assert (clip["status"], clip["problems"]) == ("underkand", ["Caption has a forbidden word: gamble. Remove it."])
+
+
+@pytest.mark.parametrize("text", ["Use promo code now", "Use promo   code now", "Use promo\ncode now"])
+def test_a_forbidden_phrase_matches_any_whitespace(general, text) -> None:
+    path = general.profiles_dir / "_ingen.yaml"
+    path.write_text(path.read_text() + "forbidden_words: [promo code, c++]\n")
+    profile = load_profile(NO_CAMPAIGN, general.profiles_dir)
+    assert len(check_caption(text, profile)) == 1
+    assert check_caption("I love c++ a lot", profile) == ["Caption has a forbidden word: c++. Remove it."]
+    assert check_caption("promotional code", profile) == []
+
+
+def test_is_general() -> None:
+    from campaign.rules import is_general
+
+    assert [is_general(name) for name in (NO_CAMPAIGN, "_annan", "skiimasktimmy", "")] == [
+        True, False, False, False]
+
+
+def test_a_chat_run_in_general_gets_the_videos_channel(general) -> None:
+    from campaign import chat_api
+
+    log = ClipLog(general.data_dir / "klipp.db")
+    log.add_run(1, "123456", NO_CAMPAIGN, None, channel_name="IShowSpeed")
+    log.add_run(2, "777777", NO_CAMPAIGN, None, channel_name="Twitch-kanal")  # en gammal chattkörning
+    general_profile = load_profile(NO_CAMPAIGN, general.profiles_dir)
+    assert chat_api._channel_name(general_profile, "123456", log) == "IShowSpeed"
+    assert chat_api._channel_name(general_profile, "777777", log) == "General"
+    assert chat_api._channel_name(general_profile, "999999", log) == "General"
+    timmy = load_profile("skiimasktimmy", general.profiles_dir)
+    assert chat_api._channel_name(timmy, "123456", log) == timmy.streamer
+
+
+def test_a_general_vod_run_uses_the_login_not_the_display_name(general, monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from campaign import pipeline
+
+    profile = load_profile(NO_CAMPAIGN, general.profiles_dir)
+    cfg = SimpleNamespace(channels=[])
+    meta = {"channel_name": "IShowSpeed"}
+    monkeypatch.setattr(pipeline, "vod_facts", lambda vod_id: {"channel": "ishowspeed"})
+    assert pipeline._channel(cfg, profile, meta, "123456") == "ishowspeed"
+    assert pipeline._channel(cfg, profile, meta, "555_live_1") == "IShowSpeed"  # ingen VOD: namnet i körningen
+
+    def down(vod_id):
+        raise OSError("no network")
+
+    monkeypatch.setattr(pipeline, "vod_facts", down)
+    assert pipeline._channel(cfg, profile, meta, "123456") == "IShowSpeed"

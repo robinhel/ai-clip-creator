@@ -185,3 +185,30 @@ def test_general_has_material_and_a_chat(client) -> None:
     for path in ("/material", "/chats"):
         assert client.get(f"/campaign/profiles/{NO_CAMPAIGN}{path}", headers=KEY).status_code == 200
     assert client.get("/campaign/profiles/_finns_inte/chats", headers=KEY).status_code == 404
+
+
+# ---------- fixrunda 1: mark godkand kollar problemen ----------
+
+
+def test_mark_approved_on_the_command_line_refuses_a_clip_with_problems(hidden, cli_main, capsys) -> None:
+    log, clip_id = _hidden_clip(hidden, "underkand")
+    log.update(clip_id, problems=["The clip has no sound. The stream's sound must be heard."])
+    assert cli_main(["mark", str(clip_id), "godkand"]) == 1
+    assert log.get(clip_id)["status"] == "underkand"
+    assert "no sound" in capsys.readouterr().out
+
+
+def test_mark_approved_checks_forbidden_words_added_later(hidden, cli_main) -> None:
+    log, clip_id = _hidden_clip(hidden, "renderad")
+    path = hidden.profiles_dir / "_ingen.yaml"
+    path.write_text(path.read_text() + "forbidden_words: [c]\n")  # klippets caption är "c"
+    assert cli_main(["mark", str(clip_id), "godkand"]) == 1
+    clip = log.get(clip_id)
+    assert (clip["status"], clip["problems"]) == ("renderad", ["Caption has a forbidden word: c. Remove it."])
+
+
+def test_mark_approved_ignores_the_old_no_campaign_problem(hidden, cli_main) -> None:
+    log, clip_id = _hidden_clip(hidden, "underkand")
+    log.update(clip_id, problems=["Klippet har ingen kampanj. Välj kampanj först."])
+    assert cli_main(["mark", str(clip_id), "godkand"]) == 0
+    assert (log.get(clip_id)["status"], log.get(clip_id)["problems"]) == ("godkand", [])
