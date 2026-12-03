@@ -36,6 +36,7 @@ from .budget import budget_from_settings
 from .cliplog import ClipLog
 from .config import BERGET_MISSING, Settings
 from .download import download_vod
+from .finish import mellanfil_args
 from .link import download_link
 from .local_whisper import loading_message, transcribe_local
 from .media import probe
@@ -135,19 +136,33 @@ def finish(vod_id: str, profile: Profile, settings: Settings, game: str | None,
                       stop=stop)
 
 
-def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_dir: Path, cfg) -> list[Path]:
+def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_dir: Path, cfg,
+              encoder: str = "libx264") -> list[Path]:
     """Skär klippen. Undertexten bränns in i finish, så att Robin kan rätta orden i redigeraren (ordfilen per
     klipp). Utan omformatering (mode none) skär clipsmith utan undertext med -c copy, och då glider orden:
-    där bränner clipsmith in undertexten som förut."""
+    där bränner clipsmith in undertexten som förut. Råklippet är en mellanfil: nästan förlustfritt med encoder."""
     words_file = cfg.caption.enabled and cfg.reframe.mode != "none"
-    cut_cfg = cfg.model_copy(update={"caption": cfg.caption.model_copy(update={"enabled": False})}) \
-        if words_file else cfg
+    update = {"reframe": cfg.reframe.model_copy(update={"video_args": mellanfil_args(encoder)})}
+    if words_file:
+        update["caption"] = cfg.caption.model_copy(update={"enabled": False})
+    cut_cfg = cfg.model_copy(update=update)
     paths = cut_all_clips(mp4, transcript, picks, run_dir, cut_cfg)  # väljer webbkamera per klipp
     if words_file:
         for path, result in zip(paths, picks, strict=True):
             words = pick_words(transcript, result.pick.start_offset_s, result.pick.end_offset_s)
             save_words(path, words, cfg.caption, cfg.reframe, path, hook=hook_span(result.pick))
     return paths
+
+
+def _whole_transcript(settings: Settings, cfg, profile: Profile, transcript: Transcript, candidates: list,
+                      context: str, video_end_s: float) -> list[PickResult] | None:
+    """Valet med hela transkriptet när KLIPP_SELECTION=full och Claude väljer, annars None."""
+    if (settings.selection, cfg.clip.select, cfg.llm.provider) != ("full", "llm", "anthropic"):
+        return None  # dagens val, snabbläget utan Claude eller en annan modell än Claude
+    from . import hela_transkriptet  # här: chat importerar pipeline, och hela_transkriptet importerar chat
+
+    return hela_transkriptet.select_full(transcript, candidates, Brain(settings, budget_from_settings(settings)),
+                                         context, cfg, max_clips=profile.max_candidates, video_end_s=video_end_s)
 
 
 def _twitch_ids(vod_id: str, channel: str, secrets) -> tuple[str, str]:
@@ -345,22 +360,28 @@ def make_clips(
         ) + examples_block(profile, settings)  # sist i det cachade blocket; smaken läses nu, ny om analysen hann klart
         # Filens längd: Claudes slut efter filens slut gav ett för kort klipp. Egen fil: exakt från ffprobe.
         video_end_s = probe(mp4)["duration"] if own else float(meta.get("duration_s") or 0)
-        # kampanjens fönster före mitten (clip.window_before_s) under valet, sedan selector.py:s eget igen
-        # Värdet gäller hela processen: clipsmiths egen POST /runs ska inte köras samtidigt (den har inte _start_lock).
-        window_pre_s, selector.WINDOW_PRE_S = selector.WINDOW_PRE_S, profile.window_before_s
-        try:
-            picks = select_clips(candidates, transcript,
-                                 SimpleNamespace(pick=ask, rank=rank if getattr(picker, "rank", None) else None),
-                                 context, cfg.clip, max_candidates=profile.max_candidates,
-                                 video_end_s=video_end_s)
-        finally:
-            selector.WINDOW_PRE_S = window_pre_s
+        stop()  # inget anrop till Claude efter Avbryt
+        whole = _whole_transcript(settings, cfg, profile, transcript, candidates, context, video_end_s)
+        if whole is not None:
+            picks, asked = whole, len(candidates)
+        else:  # dagens val, ett anrop per kandidat; också när transkriptet är för långt för ett anrop
+            # kampanjens fönster före mitten (clip.window_before_s) under valet, sedan selector.py:s eget igen
+            # Värdet gäller hela processen: clipsmiths egen POST /runs ska inte köras samtidigt (den har inte
+            # _start_lock).
+            window_pre_s, selector.WINDOW_PRE_S = selector.WINDOW_PRE_S, profile.window_before_s
+            try:
+                picks = select_clips(candidates, transcript,
+                                     SimpleNamespace(pick=ask, rank=rank if getattr(picker, "rank", None) else None),
+                                     context, cfg.clip, max_candidates=profile.max_candidates,
+                                     video_end_s=video_end_s)
+            finally:
+                selector.WINDOW_PRE_S = window_pre_s
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format
         if picks:
             report("clip", 85.0, "")
-            cut_picks(mp4, transcript, picks, run_dir, cfg)
+            cut_picks(mp4, transcript, picks, run_dir, cfg, settings.encoder)
     legacy = settings.out_dir / vod_id / "picks.json"
     if not legacy.exists() and (mp4.parent / "picks.json").exists() and any(legacy.parent.glob("clip_*.mp4")):
         shutil.copy(mp4.parent / "picks.json", legacy)  # gamla klipp i out/<vod>/ behåller sina val

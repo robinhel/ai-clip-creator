@@ -216,7 +216,7 @@ def _default_cut(vod_id: str, profile: Profile, settings: Settings) -> Cut:
         if not mp4.exists():
             raise SystemExit(f"VOD:en saknas: {mp4}. Hämta den först.")
         transcript = Transcript.from_json((mp4.parent / "transcript.json").read_text(encoding="utf-8"))
-        cut_picks(mp4, transcript, picks, clip_dir, clipsmith_config(profile, settings))
+        cut_picks(mp4, transcript, picks, clip_dir, clipsmith_config(profile, settings), settings.encoder)
     return cut
 
 

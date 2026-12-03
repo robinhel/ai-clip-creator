@@ -600,7 +600,8 @@ def test_clips_are_cut_without_subtitles_and_each_gets_a_word_file(settings, vod
     vod.picker = FakePicker([_yes("clutch"), _yes("funny", start=400)])
     _make(settings, vod, run_id=7)
     assert vod.cut_cfg.caption.enabled is False  # undertexten bränns in i finish i stället
-    assert vod.cut_cfg.reframe == pipeline.clipsmith_config(load_profile("skiimasktimmy", settings.profiles_dir),
+    # bildläget som i kampanjens config; kodarraderna är mellanfilens (punkt 6)
+    assert vod.cut_cfg.reframe.model_copy(update={"video_args": None}) == pipeline.clipsmith_config(load_profile("skiimasktimmy", settings.profiles_dir),
                                                             settings).reframe
     for raw in (vod.cut / "clip_01_x.mp4", vod.cut / "clip_02_x.mp4"):
         data = subtitles.load_words(raw, raw)

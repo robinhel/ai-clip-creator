@@ -609,7 +609,8 @@ def _clip_vod(db, run_id: int, vod_id: str, hits: list[dict], game: str | None, 
     try:
         cut = [replace(p, pick=replace(p.pick, start_offset_s=p.pick.start_offset_s - offset,
                                        end_offset_s=p.pick.end_offset_s - offset)) for p in picks]
-        pipeline.cut_picks(part or mp4, _shift(transcript, offset) if offset else transcript, cut, run_dir, cfg)
+        pipeline.cut_picks(part or mp4, _shift(transcript, offset) if offset else transcript, cut, run_dir, cfg,
+                           settings.encoder)
         for pick, done in zip(picks, cut, strict=True):
             pick.webcam_rect = done.webcam_rect
     finally:

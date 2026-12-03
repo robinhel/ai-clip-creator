@@ -392,7 +392,7 @@ def test_a_chat_run_for_an_own_file_lands_in_the_campaigns_project(client, chata
     for run_id in range(1, 5):  # körningarna i fixturen finns också i clipsmiths databas, som i appen
         assert _run("done", "vodA") == run_id
     seen = {}
-    monkeypatch.setattr(pipeline, "cut_picks", lambda mp4, transcript, picks, run_dir, cfg: seen.update(dir=run_dir))
+    monkeypatch.setattr(pipeline, "cut_picks", lambda mp4, transcript, picks, run_dir, cfg, encoder: seen.update(dir=run_dir))
     monkeypatch.setattr(pipeline, "finish", lambda *a, **k: [])
     answer = client.post("/campaign/chats/1/clips", json={"hit_ids": [hit["id"]]})
     assert answer.status_code == 202, answer.text

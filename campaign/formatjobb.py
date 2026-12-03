@@ -224,7 +224,7 @@ def _cut_raw(vod: Path, span: Piece, raw: Path, encoder: str) -> None:
     en nyckelbild, och då glider orden). Bilden ändras inte."""
     start, end = span
     run([need("ffmpeg"), "-y", "-v", "error", "-ss", f"{start:.3f}", "-i", str(vod), "-t", f"{end - start:.3f}",
-         *finish.ENCODER_ARGS.get(encoder, finish.ENCODER_ARGS["libx264"]), "-c:a", "aac", "-b:a", "160k",
+         *finish.mellanfil_args(encoder), "-c:a", "aac", "-b:a", "160k",
          "-movflags", "+faststart", str(raw)])
 
 

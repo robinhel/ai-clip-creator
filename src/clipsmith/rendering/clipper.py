@@ -124,14 +124,7 @@ def _build_ffmpeg_cmd(
         cmd += [
             "-vf",
             vf,
-            "-c:v",
-            "libx264",
-            "-threads",  # högst 4 kärnor, datorn ska gå att använda
-            "4",
-            "-preset",
-            "fast",
-            "-crf",
-            "23",
+            *_video_encode_args(reframe),
             "-c:a",
             "aac",
             "-b:a",
@@ -205,6 +198,13 @@ def _stacked_filter_complex(reframe: ReframeConfig, ass_path: Path | None) -> st
     return ";".join([top, bot, stack])
 
 
+def _video_encode_args(reframe: ReframeConfig) -> list[str]:
+    """The video encoder's arguments: reframe.video_args, or libx264 crf 23 as clipsmith has it."""
+    if reframe.video_args is not None:
+        return list(reframe.video_args)
+    return ["-c:v", "libx264", "-threads", "4", "-preset", "fast", "-crf", "23"]  # högst 4 kärnor
+
+
 def _stacked_encode_args(reframe: ReframeConfig, ass_path: Path | None) -> list[str]:
     fc = _stacked_filter_complex(reframe, ass_path)
     return [
@@ -214,14 +214,7 @@ def _stacked_encode_args(reframe: ReframeConfig, ass_path: Path | None) -> list[
         "[out]",
         "-map",
         "0:a",
-        "-c:v",
-        "libx264",
-        "-threads",  # högst 4 kärnor, datorn ska gå att använda
-        "4",
-        "-preset",
-        "fast",
-        "-crf",
-        "23",
+        *_video_encode_args(reframe),
         "-c:a",
         "aac",
         "-b:a",

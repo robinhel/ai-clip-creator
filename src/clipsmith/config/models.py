@@ -40,6 +40,8 @@ class CandidatesConfig(BaseModel):
     density_author_cap: float | None = None
     # The rise over the previous chat window counts this much extra: a sudden jump beats a slow rise.
     density_surge_gain: float = 0.0
+    # Chat reacts some seconds after the moment: a chat peak moves back this much (never below 0).
+    chat_lag_s: float = 0.0
     scene_enabled: bool = False  # picture cuts as candidates, for video without speech (trailers)
     scene_threshold: float = 0.3  # ffmpeg scene score 0-1
     scene_boost: float = 30.0
@@ -118,6 +120,8 @@ class ReframeConfig(BaseModel):
     webcam_rects: list[list[int]] | None = None
     gameplay_rect: list[int] | None = None
     split_ratio: float = Field(default=0.4, ge=0.01, le=0.99)
+    # The video encoder's ffmpeg arguments for the cut clip. None: libx264 fast crf 23.
+    video_args: list[str] | None = None
 
 
 class CloudConfig(BaseModel):
