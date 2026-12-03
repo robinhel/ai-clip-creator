@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { DeleteRun } from "@/components/DeleteRun";
 import { DeleteVod } from "@/components/DeleteVod";
 import { api } from "@/lib/api";
 import { campaignLabel } from "@/lib/campaignName";
@@ -121,7 +122,14 @@ export function ProjectCard({ run }: { run: CampaignRunInfo }) {
       tag={statusTag(run)}
       tagTone={failedByError(run) ? "bg-bad font-semibold text-white" : "bg-black/70"}
       title={run.title || run.vod_id}
-      footer={canFreeSpace(run) ? <DeleteVod run={run} small /> : null}
+      footer={
+        isActive(run) ? null : (
+          <div className="flex flex-wrap gap-2">
+            {canFreeSpace(run) && <DeleteVod run={run} small />}
+            <DeleteRun runId={run.run_id} />
+          </div>
+        )
+      }
       meta={
         <>
           {metaLine(run)}

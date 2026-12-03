@@ -2,10 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, KeyRound, Plus } from "lucide-react";
+import { ArchiveButton, CampaignArchive, ErrorLine, type ArchiveProfile } from "@/components/CampaignArchive";
+import { Toggle } from "@/components/CampaignSwitcher";
 import { ScoutClient } from "@/components/ScoutClient";
 import { buttonVariants } from "@/components/ui/button";
 import { api } from "@/lib/api";
+import { cleanupApi, errorText } from "@/lib/cleanupApi";
 import { cn } from "@/lib/utils";
 import type { CampaignProfile } from "@/lib/types";
 
@@ -90,38 +94,18 @@ export function lengthText(p: CampaignProfile): string {
 export const sourceText = (p: CampaignProfile) =>
   p.source === "local" || (!p.channel && p.source !== "twitch") ? "Uploads" : `twitch.tv/${p.channel}`;
 
-/** Av eller på. Avstängda kampanjer döljs i appen utom här. */
-function ActiveSwitch({ profile: p, busy, onChange }: { profile: CampaignProfile; busy: boolean; onChange: () => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={p.active}
-      aria-label={`Show ${p.streamer} in the app`}
-      disabled={busy}
-      onClick={onChange}
-      className="relative z-10 inline-flex items-center gap-2 rounded-full text-xs text-muted-foreground focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-60"
-    >
-      <span
-        className={cn(
-          "flex h-5 w-9 items-center rounded-full border p-0.5 transition-colors",
-          p.active ? "border-brand bg-brand" : "border-line bg-[#1c1c22]"
-        )}
-      >
-        <span className={cn("size-3.5 rounded-full bg-white transition-transform", p.active && "translate-x-4")} />
-      </span>
-      {p.active ? "On" : "Off"}
-    </button>
-  );
-}
-
 const TABS = [
   { id: "mina", label: "My campaigns", href: "/campaigns" },
   { id: "nya", label: "New campaigns", href: "/campaigns?flik=nya" },
+  { id: "arkiv", label: "Archive", href: "/campaigns?flik=arkiv" },
 ] as const;
 
-export function CampaignsClient({ tab = "mina" }: { tab?: "mina" | "nya" }) {
-  const [profiles, setProfiles] = useState<CampaignProfile[] | null>(null);
+export type CampaignsTab = (typeof TABS)[number]["id"];
+
+export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
+  // refresh: växlaren och menyn läser kampanjerna på servern (layout.tsx) och ska visa ändringen direkt.
+  const router = useRouter();
+  const [profiles, setProfiles] = useState<ArchiveProfile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -131,12 +115,39 @@ export function CampaignsClient({ tab = "mina" }: { tab?: "mina" | "nya" }) {
     try {
       const saved = await api.campaign.profile.setActive(p.name, !p.active);
       setProfiles((list) => list?.map((q) => (q.name === p.name ? { ...q, active: saved.active } : q)) ?? null);
+      router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not change the campaign");
     } finally {
       setBusy(null);
     }
   }
+
+  // Arkivet stänger av kampanjen. Tillbaka ur arkivet lämnar den avstängd.
+  const markArchived = (name: string, archived: boolean) =>
+    setProfiles((list) => list?.map((q) => (q.name === name ? { ...q, archived, active: false } : q)) ?? null);
+
+  async function archive(p: ArchiveProfile) {
+    setBusy(p.name);
+    setError(null);
+    try {
+      await cleanupApi.setArchived(p.name, true);
+      markArchived(p.name, true);
+      router.refresh();
+    } catch (err) {
+      setError(errorText(err, "Could not archive the campaign"));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function restore(p: ArchiveProfile) {
+    await cleanupApi.setArchived(p.name, false);
+    markArchived(p.name, false);
+    router.refresh();
+  }
+
+  const mine = profiles?.filter((p) => !p.archived) ?? null;
 
   useEffect(() => {
     api.campaign
@@ -173,21 +184,35 @@ export function CampaignsClient({ tab = "mina" }: { tab?: "mina" | "nya" }) {
       </nav>
 
       {tab === "nya" ? (
-        <ScoutClient campaigns={profiles} />
+        <ScoutClient campaigns={mine} />
+      ) : tab === "arkiv" ? (
+        <>
+          <ErrorLine text={error} />
+          {profiles === null && !error && <p className="mt-6 text-sm text-muted-foreground">Loading the campaigns…</p>}
+          {profiles && (
+            <CampaignArchive
+              profiles={profiles.filter((p) => p.archived)}
+              onRestore={restore}
+              onDeleted={(name) => {
+                setProfiles((list) => list?.filter((q) => q.name !== name) ?? null);
+                router.refresh();
+              }}
+            />
+          )}
+        </>
       ) : (
         <>
           <p className="max-w-[760px] text-muted-foreground">
             A campaign clips streams from a Twitch channel or uploads. A stream can only become clips for campaigns with
-            the same channel. Turn off a campaign to hide it on Home, Projects, Clips and Stats. Nothing is deleted.
+            the same channel. A campaign that is off can still be opened and set up. Archive an old campaign to put it
+            away. Delete it from the Archive.
           </p>
           <MissingKeys problems={keys} className="mt-4 max-w-[760px]" />
-          {error && (
-            <p role="alert" className="mt-4 rounded-lg border border-[#4d1d1d] bg-[#1c0f10] px-3 py-2 text-sm text-[#fca5a5]">
-              {error}
-            </p>
-          )}
+          <div className="mt-4 max-w-[760px]">
+            <ErrorLine text={error} />
+          </div>
           {profiles === null && !error && <p className="mt-6 text-sm text-muted-foreground">Loading the campaigns…</p>}
-          {profiles?.length === 0 && (
+          {mine?.length === 0 && (
             <p className="mt-6 rounded-2xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted-foreground">
               No campaigns yet.{" "}
               <Link href="/campaigns/new" className="text-brand underline-offset-4 hover:underline">
@@ -201,8 +226,14 @@ export function CampaignsClient({ tab = "mina" }: { tab?: "mina" | "nya" }) {
             </p>
           )}
           <div className="mt-6 grid gap-4 lg:grid-cols-2">
-            {profiles?.map((p) => (
-              <CampaignCard key={p.name} profile={p} busy={busy === p.name} onToggle={() => toggle(p)} />
+            {mine?.map((p) => (
+              <CampaignCard
+                key={p.name}
+                profile={p}
+                busy={busy === p.name}
+                onToggle={() => toggle(p)}
+                onArchive={() => archive(p)}
+              />
             ))}
           </div>
         </>
@@ -211,7 +242,12 @@ export function CampaignsClient({ tab = "mina" }: { tab?: "mina" | "nya" }) {
   );
 }
 
-function CampaignCard({ profile: p, busy, onToggle }: { profile: CampaignProfile; busy: boolean; onToggle: () => void }) {
+function CampaignCard({ profile: p, busy, onToggle, onArchive }: {
+  profile: CampaignProfile;
+  busy: boolean;
+  onToggle: () => void;
+  onArchive: () => void;
+}) {
   const problems = ownProblems(p);
   return (
     // Hela kortet är en länk via h2-länkens ::after. Knappen ligger ovanpå, inte i länken.
@@ -225,7 +261,8 @@ function CampaignCard({ profile: p, busy, onToggle }: { profile: CampaignProfile
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className={cn("min-w-0", !p.active && "opacity-60")}>
           <h2 className="text-lg font-semibold">
-            <Link href={`/campaigns/${p.name}`} className="outline-none after:absolute after:inset-0 after:rounded-2xl">
+            {/* En avstängd kampanj öppnas utan att väljas: växlaren visar bara de som är igång. */}
+            <Link href={p.active ? `/campaigns/${p.name}` : `/setup?kampanj=${encodeURIComponent(p.name)}`} className="outline-none after:absolute after:inset-0 after:rounded-2xl">
               {p.streamer || p.name}
             </Link>
           </h2>
@@ -233,11 +270,16 @@ function CampaignCard({ profile: p, busy, onToggle }: { profile: CampaignProfile
         </div>
         <div className="flex items-center gap-3">
           {p.active && <ReadyBadge profile={p} />}
-          <ActiveSwitch profile={p} busy={busy} onChange={onToggle} />
+          {/* Av eller på. Avstängda kampanjer döljs i appen utom här. */}
+          <span className="relative z-10 inline-flex items-center gap-2 text-xs text-muted-foreground">
+            <Toggle on={p.active} busy={busy} onClick={onToggle} name={p.streamer || p.name} />
+            {p.active ? "On" : "Off"}
+          </span>
+          <ArchiveButton busy={busy} onClick={onArchive} />
         </div>
       </div>
       {!p.active ? (
-        <p className="mt-3 text-sm text-muted-foreground">Turned off. The campaign is hidden on Home, Projects, Clips and Stats.</p>
+        <p className="mt-3 text-sm text-muted-foreground">Turned off. Open it to set it up without turning it on.</p>
       ) : (
         <>
           <dl className="mt-4 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-sm">

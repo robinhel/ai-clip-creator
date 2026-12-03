@@ -257,26 +257,32 @@ async def put_overlay(profile_id: str, request: Request, settings: Settings = De
         data += chunk
         if len(data) > OVERLAY_MAX:
             raise too_big
-    path = settings.profiles_dir / f"{profile_id}.yaml"
     try:
-        edit.check_overlay(bytes(data), profile.overlay_mode)
-        size = edit.png_size(bytes(data[:24]))
-        if profile.overlay_mode == "full" and size != (edit.PANEL_W, edit.PANEL_H):  # en banner
-            split = edit.read_config(_config_path(profile, settings)).reframe.split_ratio
-            data = bytearray(edit.banner_to_full(bytes(data), round(split * edit.PANEL_H)))
-        with _write_lock:
-            target = _overlay_target(profile, settings)
-            if target is None:  # profilen saknar overlay.file: lägg till en rad, resten av filen är orörd
-                text = edit.set_keys(path.read_bytes().decode("utf-8"), "overlay",
-                                     {"file": f"overlays/{profile_id}.png"})
-                profile = edit.check_profile_text(text, profile_id, settings.root)
-                target = _overlay_target(profile, settings)
-                assert target is not None  # overlay.file sattes nyss
-                edit.write_atomic(path, text.encode("utf-8"))
-            edit.write_atomic(target, bytes(data))
+        save_overlay(profile_id, profile, bytes(data), settings)
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     return _detail(profile_id, settings)
+
+
+def save_overlay(profile_id: str, profile: Profile, data: bytes, settings: Settings) -> None:
+    """Kontrollera och spara overlay-bilden, och sätt overlay.file i profilen om den saknas. ValueError vid fel.
+    Används också av General (general_api.py)."""
+    path = settings.profiles_dir / f"{profile_id}.yaml"
+    edit.check_overlay(data, profile.overlay_mode)
+    size = edit.png_size(data[:24])
+    if profile.overlay_mode == "full" and size != (edit.PANEL_W, edit.PANEL_H):  # en banner
+        split = edit.read_config(_config_path(profile, settings)).reframe.split_ratio
+        data = edit.banner_to_full(data, round(split * edit.PANEL_H))
+    with _write_lock:
+        target = _overlay_target(profile, settings)
+        if target is None:  # profilen saknar overlay.file: lägg till en rad, resten av filen är orörd
+            text = edit.set_keys(path.read_bytes().decode("utf-8"), "overlay",
+                                 {"file": f"overlays/{profile_id}.png"})
+            profile = edit.check_profile_text(text, profile_id, settings.root)
+            target = _overlay_target(profile, settings)
+            assert target is not None  # overlay.file sattes nyss
+            edit.write_atomic(path, text.encode("utf-8"))
+        edit.write_atomic(target, data)
 
 
 @router.get("/profiles/{profile_id}/overlay", summary="Overlay-bilden")
@@ -358,10 +364,32 @@ class ActiveBody(BaseModel):
 @router.put("/profiles/{profile_id}/active", summary="Turn the campaign on or off in the app",
             dependencies=[Depends(verify_api_key)])
 def put_active(profile_id: str, body: ActiveBody, settings: Settings = Depends(get_settings)) -> dict:
+    if body.active and _load(profile_id, settings).archived:
+        raise HTTPException(400, "The campaign is archived. Restore it from the Archive first.")
+    return _set_flags(profile_id, settings, lambda text: edit.set_active(text, body.active))
+
+
+class ArchivedBody(BaseModel):
+    archived: bool
+
+
+@router.put("/profiles/{profile_id}/archived", summary="Archive the campaign, or restore it from the Archive",
+            dependencies=[Depends(verify_api_key)])
+def put_archived(profile_id: str, body: ArchivedBody, settings: Settings = Depends(get_settings)) -> dict:
+    """Arkivera stänger också av kampanjen. Tillbaka ur arkivet lämnar den avstängd."""
+
+    def change(text: str) -> str:
+        text = edit.set_archived(text, body.archived)
+        return edit.set_active(text, False) if body.archived else text
+
+    return _set_flags(profile_id, settings, change)
+
+
+def _set_flags(profile_id: str, settings: Settings, change: Callable[[str], str]) -> dict:
     path = _profile_path(profile_id, settings)
     try:
         with _write_lock:
-            text = edit.set_active(path.read_bytes().decode("utf-8"), body.active)
+            text = change(path.read_bytes().decode("utf-8"))
             edit.check_profile_text(text, profile_id, settings.root)
             edit.write_atomic(path, text.encode("utf-8"))
     except ValueError as error:
@@ -418,6 +446,7 @@ class NoControl(BaseModel):
 
 class NewCampaign(NoControl):
     # source twitch: kanalen blir kampanjens id. source local: bara egna videor, name blir id:t.
+    # Är id:t en raderad kampanjs blir det nästa lediga: lacy_2, lacy_3 (se _free_id).
     source: Literal["twitch", "local"] = "twitch"
     channel: str = ""
     name: str = ""
@@ -499,6 +528,17 @@ def _no_files(files: tuple[Path, ...], profile_id: str) -> None:
         raise HTTPException(409, f"The campaign {profile_id} already exists.")
 
 
+def _free_id(base: str, settings: Settings) -> str:
+    """Intjänat för en raderad kampanj räknas på dess id, så en ny kampanj tar nästa lediga: base_2, base_3 ..."""
+    profile_id, n = base, 1
+    while (settings.data_dir / "raderade" / f"{profile_id}.yaml").exists():
+        n += 1
+        profile_id = f"{base[:40 - len(str(n)) - 1]}_{n}"  # edit.ID: högst 40 tecken
+    files = (settings.profiles_dir / f"{profile_id}.yaml", settings.root / f"config.{profile_id}.yaml")
+    _no_files(files, profile_id)
+    return profile_id
+
+
 def _template(settings: Settings) -> Path:
     template = settings.root / TEMPLATE_CONFIG
     if not template.is_file():
@@ -515,15 +555,16 @@ def _new_id(body: NewCampaign) -> str:
     return profile_id
 
 
-def _write_new(profile_id: str, body: NewCampaign, template: Path, settings: Settings) -> None:
+def _write_new(profile_id: str, base: str, body: NewCampaign, template: Path, settings: Settings) -> None:
     """Config-filen först och sedan profilen. Går profilen inte att skriva tas config-filen bort."""
     config_name = f"config.{profile_id}.yaml"
     config_path = settings.root / config_name
     try:
         config_text = edit.new_config_text(template.read_bytes().decode("utf-8"), profile_id,
-                                           (body.clip_min_s, body.clip_max_s), local=body.source == "local")
+                                           (body.clip_min_s, body.clip_max_s), local=body.source == "local",
+                                           channel=base)
         edit.write_atomic(config_path, config_text.encode("utf-8"), check=_check_config())
-        profile_text = edit.new_profile_text(profile_id, body.model_dump(), config_name)
+        profile_text = edit.new_profile_text(profile_id, body.model_dump(), config_name, channel=base)
         edit.check_profile_text(profile_text, profile_id, settings.root)
         edit.write_atomic(settings.profiles_dir / f"{profile_id}.yaml", profile_text.encode("utf-8"))
     except ValueError:
@@ -533,17 +574,16 @@ def _write_new(profile_id: str, body: NewCampaign, template: Path, settings: Set
 
 @router.post("/profiles", status_code=201, summary="New campaign", dependencies=[Depends(verify_api_key)])
 def create_profile(body: NewCampaign, settings: Settings = Depends(get_settings)) -> dict:
-    profile_id = _new_id(body)
-    files = (settings.profiles_dir / f"{profile_id}.yaml", settings.root / f"config.{profile_id}.yaml")
-    _no_files(files, profile_id)
+    base = _new_id(body)  # kanalen, eller namnet för egna videor
+    _free_id(base, settings)
     with _bad_request():
         _check_new(body)
     template = _template(settings)
-    warning = None if body.source == "local" else _check_channel(profile_id)
+    warning = None if body.source == "local" else _check_channel(base)
     with _write_lock:
-        _no_files(files, profile_id)
+        profile_id = _free_id(base, settings)
         with _bad_request():
-            _write_new(profile_id, body, template, settings)
+            _write_new(profile_id, base, body, template, settings)
     return {**_detail(profile_id, settings), "warning": warning}
 
 

@@ -592,7 +592,7 @@ class ClipLog:
                 elif post["status"] == "inskickad" and post["views"] >= min_views:
                     items.append(
                         f"{where}: has {post['views']} views. Send the screen recording of "
-                        "the post's analytics in the analytics form, and fill in More metrics in Stats."
+                        "the post's analytics in the analytics form, and fill in More metrics on the post in Clips, tab Posted."
                     )
         return items
 

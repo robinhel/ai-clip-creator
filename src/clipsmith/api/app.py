@@ -138,6 +138,7 @@ app.include_router(analytics.router)
 
 # Robins kampanjlager (campaign/): kampanjval, kö och klipplogg i webbappen.
 from campaign.api import router as campaign_router
+from campaign.cleanup_api import router as cleanup_router
 from campaign.editor_api import router as editor_router
 from campaign.instagram_api import router as instagram_router
 from campaign.keys import LOCAL_HOSTS, host_name
@@ -161,6 +162,7 @@ app.include_router(keys_router)
 app.include_router(schedule_router)
 app.include_router(live_router)
 app.include_router(timeline_router)
+app.include_router(cleanup_router)
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

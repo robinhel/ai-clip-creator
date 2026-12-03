@@ -191,8 +191,9 @@ def _check_types(data: dict, root: Path) -> None:
 
     for key in ("name", "streamer", "campaign", "language"):
         text(data.get(key), key)
-    if data.get("active") is not None and not isinstance(data["active"], bool):
-        raise ValueError("active must be true or false.")
+    for flag in ("active", "archived"):
+        if data.get(flag) is not None and not isinstance(data[flag], bool):
+            raise ValueError(f"{flag} must be true or false.")
     sections = {key: data.get(key) or {} for key in ("caption", "on_screen_text", "overlay")}
     for key, section in sections.items():
         if not isinstance(section, dict):
@@ -505,13 +506,22 @@ def update_profile(text: str, changes: dict[str, object]) -> str:
 
 def set_active(text: str, active: bool) -> str:
     """Byt värdet på raden `active:` överst i profilen, eller lägg till raden sist. Resten av filen är orörd."""
-    value = "true" if active else "false"
-    new, count = re.subn(r"^active:[ \t]*[^#\r\n]*?(?=[ \t]*(#|\r?$))", f"active: {value}", text, count=1,
+    return _set_flag(text, "active", active, "false = the campaign is hidden in the app, except under Campaigns")
+
+
+def set_archived(text: str, archived: bool) -> str:
+    """Som set_active, för raden `archived:`."""
+    return _set_flag(text, "archived", archived, "true = the campaign is in the Archive and always off")
+
+
+def _set_flag(text: str, key: str, on: bool, comment: str) -> str:
+    value = "true" if on else "false"
+    new, count = re.subn(rf"^{key}:[ \t]*[^#\r\n]*?(?=[ \t]*(#|\r?$))", f"{key}: {value}", text, count=1,
                          flags=re.MULTILINE)
     if count:
         return new
     end = "" if not text or text.endswith("\n") else "\n"
-    return f"{text}{end}active: {value}   # false = the campaign is hidden in the app, except under Campaigns\n"
+    return f"{text}{end}{key}: {value}   # {comment}\n"
 
 
 def _replace_block(text: str, section: str, block: str) -> str:
@@ -594,11 +604,11 @@ def _given(body: dict, key: str, default: object) -> object:
     return default if body.get(key) is None else body[key]
 
 
-def _new_caption(body: dict, profile_id: str, link: str | None) -> dict:
+def _new_caption(body: dict, channel: str, link: str | None) -> dict:
     """Captionen. Utan Twitch-länk (egna videor) blir standardvärdena tomma."""
     return {
         "must_include": _given(body, "must_include", [link] if link else []),
-        "hashtags": _given(body, "hashtags", [f"#{profile_id}", "#twitchclips"] if link else []),
+        "hashtags": _given(body, "hashtags", [f"#{channel}", "#twitchclips"] if link else []),
         "game_hashtag": True,
         "template": body.get("caption_template") or (f"{{title}} 👉 {link}" if link else "{title}"),
     }
@@ -625,10 +635,12 @@ def _new_header(streamer: object, local: bool) -> str:
             + "# Change it under Set up in the app or here. Check the rules against the campaign page.\n\n")
 
 
-def new_profile_text(profile_id: str, body: dict, config_name: str) -> str:
-    """Profilen som YAML. Bara kanal (eller id för egna videor) och streamer krävs; resten får standardvärden."""
+def new_profile_text(profile_id: str, body: dict, config_name: str, channel: str | None = None) -> str:
+    """Profilen som YAML. Bara kanal (eller id för egna videor) och streamer krävs; resten får standardvärden.
+    channel: kanalen när id:t inte är kanalen (lacy_2 när lacy är raderad)."""
     local = body.get("source") == "local"
-    link = None if local else f"twitch.tv/{profile_id}"
+    channel = channel or profile_id
+    link = None if local else f"twitch.tv/{channel}"
     text = _given(body, "on_screen_text", link or "")
     payment = {k: body[k] for k in ("cpm_usd", "min_views", "max_payout_per_clip_usd") if body.get(k) is not None}
     data = {
@@ -645,7 +657,7 @@ def new_profile_text(profile_id: str, body: dict, config_name: str) -> str:
                     "mode": body["overlay_mode"]},
         "facecam": {"required": body["facecam_required"]},
         "safe_zone": {"top": 0.125, "bottom": 0.20},
-        "caption": _new_caption(body, profile_id, link),
+        "caption": _new_caption(body, channel, link),
         "audio": {"lufs": -14},
         "payment": payment,
         **_new_extras(body),
@@ -659,7 +671,8 @@ NEW_REFRAME_LOCAL = (
 )
 
 
-def new_config_text(template: str, profile_id: str, clip: tuple[int, int], local: bool = False) -> str:
+def new_config_text(template: str, profile_id: str, clip: tuple[int, int], local: bool = False,
+                    channel: str | None = None) -> str:
     """En kopia av mallen med kanalen utbytt och utan uppmätta rutor. Övriga kommentarer finns kvar.
     local: bara egna videor, så ingen kanal och ingen kamera."""
     lines = template.splitlines(keepends=True)
@@ -671,6 +684,6 @@ def new_config_text(template: str, profile_id: str, clip: tuple[int, int], local
             f"# as a copy of config.timmy.yaml.\n"
             f"# Use it like this:  {run} --config config.{profile_id}.yaml\n"
             + "".join(lines[start:]))
-    text = _replace_block(text, "channels", "channels: []\n" if local else f"channels:\n  - {profile_id}\n")
+    text = _replace_block(text, "channels", "channels: []\n" if local else f"channels:\n  - {channel or profile_id}\n")
     text = _replace_block(text, "reframe", NEW_REFRAME_LOCAL if local else NEW_REFRAME)
     return set_keys(text, "clip", {"min_seconds": str(clip[0]), "max_seconds": str(clip[1])})

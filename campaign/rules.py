@@ -3,18 +3,37 @@
 from __future__ import annotations
 
 from . import audio
-from .caption import check_caption
+from .caption import check_caption, forbidden_problems
 from .profile import Profile
 
 # Varningen gäller bara tills formatet är valt. Webben visar den inte för ett klipp som har ett format.
 NO_FORMAT = "The clip has no format yet. Choose one when you approve."
 # Samma varning i klipp från före översättningen. Den finns kvar i klipp.db och döljs på samma sätt.
 OLD_NO_FORMAT = "Klippet har inget format ännu. Välj ett när du godkänner."
-# Den dolda kampanjen för liveklipp utan kampanj (profiles/_ingen.yaml).
+# Läget General (profiles/_ingen.yaml): klipp utan riktig kampanj. Klippen följer samma regler som andra klipp.
 NO_CAMPAIGN = "_ingen"
-NO_CAMPAIGN_PROBLEM = "The clip has no campaign. Choose a campaign first."
+# Den gamla spärren för _ingen, på engelska och svenska. Texterna finns kvar i klipp.db men stoppar inget längre.
+OLD_NO_CAMPAIGN = frozenset({"The clip has no campaign. Choose a campaign first.",
+                             "Klippet har ingen kampanj. Välj kampanj först."})
 # Början på för kort-felet. drafts.with_advice lägger till ett råd efter det.
 TOO_SHORT = "The campaign requires at least"
+
+
+def is_general(name: str) -> bool:
+    """Läget General: det enda dolda namnet (börjar med _) som tar körningar, chatt och egna videor."""
+    return name == NO_CAMPAIGN
+
+
+def current_problems(problems: list[str] | None) -> list[str]:
+    """Klippets sparade problem utan de gamla texterna om saknad kampanj."""
+    return [problem for problem in problems or [] if problem not in OLD_NO_CAMPAIGN]
+
+
+def approval_problems(problems: list[str] | None, caption: str | None, profile: Profile) -> list[str]:
+    """Problemen vid ett ja: de sparade, och captionen mot kampanjens förbjudna ord som de är nu, till exempel
+    ett ord som lades till efter att klippet gjordes."""
+    kept = current_problems(problems)
+    return kept + [problem for problem in forbidden_problems(caption or "", profile) if problem not in kept]
 
 
 def check_source(info: dict) -> list[str]:
@@ -25,11 +44,6 @@ def check_source(info: dict) -> list[str]:
             "Set reframe.mode: stacked (or center) in the config."
         ]
     return []
-
-
-def check_campaign(profile: Profile) -> list[str]:
-    """Ett klipp utan kampanj kan bara nekas: det har alltid ett problem tills en kampanj är vald."""
-    return [NO_CAMPAIGN_PROBLEM] if profile.name == NO_CAMPAIGN else []
 
 
 def _sound(info: dict, manifest: dict) -> list[str]:
@@ -63,7 +77,6 @@ def check_clip(
     """
     problems: list[str] = list(check_source(info))
     warnings: list[str] = []
-    problems += check_campaign(profile)
 
     length = f"{info['duration']:.1f}"
     if info["duration"] < profile.min_seconds:

@@ -3,7 +3,10 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { CheckCircle2, ExternalLink, Eye, EyeOff, Loader2, RefreshCw, XCircle } from "lucide-react";
+import { CleanupClient } from "@/components/CleanupClient";
+import { CostByPurpose } from "@/components/CostByPurpose";
 import { Button } from "@/components/ui/button";
+import { GeneralSettings } from "@/components/GeneralSettings";
 import { ScoutCountryCard } from "@/components/ScoutCountryCard";
 import { InstagramCard } from "@/components/InstagramCard";
 import { TikTokCard } from "@/components/TikTokCard";
@@ -586,7 +589,10 @@ export function SettingsClient({ tiktokResult, tiktokReason }: { tiktokResult?: 
         refresh={savedKeys(groups, "berget")} // läs om när Berget-nyckeln sparas
       />
       <SubmitHelperCard />
+      <GeneralSettings />
+      <CostByPurpose />
       <ScoutCountryCard />
+      <CleanupClient />
       {error && (
         <p role="alert" className="mt-6 rounded-lg border border-[#4d1d1d] bg-[#1c0f10] px-3 py-2 text-sm text-[#fca5a5]">
           {error}

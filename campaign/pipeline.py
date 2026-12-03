@@ -42,7 +42,7 @@ from .media import probe
 from .memory import selection_memory
 from .profile import Profile, load_profile
 from .prompts import examples_block
-from .rules import NO_CAMPAIGN
+from .rules import is_general
 from .smak import load_taste
 from .subtitles import pick_words, save_words
 from .timemap import hook_span
@@ -124,8 +124,8 @@ def signals_mode(profile: Profile, settings: Settings) -> bool:
 def finish(vod_id: str, profile: Profile, settings: Settings, game: str | None,
            run_id: int | None = None, stop: Callable[[], None] = lambda: None) -> list[dict]:
     """I snabbläget ingen bildgranskning och ingen Claude-budget, också när klippen görs klara igen. Inte heller
-    utan kampanj (_ingen): den har inga bildregler att granska mot."""
-    review = profile.name != NO_CAMPAIGN and not signals_mode(profile, settings)
+    i General (_ingen): den har inga bildregler att granska mot."""
+    review = not is_general(profile.name) and not signals_mode(profile, settings)
     log = ClipLog(settings.data_dir / "klipp.db")
     brain = Brain(settings, budget_from_settings(settings)) if review else None
     subdir = f"run_{run_id}"
@@ -166,10 +166,18 @@ def _twitch_ids(vod_id: str, channel: str, secrets) -> tuple[str, str]:
     return user_id, created_at
 
 
-def _channel(cfg, profile: Profile, meta: dict) -> str:
-    """Kanalen som körningen gäller. Liveklipp utan kampanj: kanalen som bevakas, sparad i körningen."""
-    if profile.name == NO_CAMPAIGN and meta.get("channel_name"):
-        return meta["channel_name"]
+def _channel(cfg, profile: Profile, meta: dict, vod_id: str = "") -> str:
+    """Kanalen som körningen gäller. General: videons kanal. En VOD ger kanalens login från Twitch (vod_facts,
+    oftast redan i cachen sedan körningen startade). Annars, eller när Twitch inte svarar: namnet i körningen."""
+    if is_general(profile.name):
+        login = ""
+        if vod_id.isdigit():
+            try:
+                login = vod_facts(vod_id).get("channel") or ""
+            except Exception as error:  # nätverk: namnet i körningen duger
+                log.warning("Twitch svarade inte (%s): kanalens namn används för %s", type(error).__name__, vod_id)
+        if login or meta.get("channel_name"):
+            return login or meta["channel_name"]
     return cfg.channels[0] if cfg.channels else profile.streamer.lower()
 
 
@@ -226,7 +234,7 @@ def make_clips(
                                            "max_seconds": max_s or cfg.clip.max_seconds})
         cfg = cfg.model_copy(update={"clip": clip})
     meta = (ClipLog(settings.data_dir / "klipp.db").run(run_id) if run_id is not None else None) or {}
-    channel = _channel(cfg, profile, meta)
+    channel = _channel(cfg, profile, meta, vod_id)
     title = meta.get("title") or vod_id  # VOD-fakta sparades när körningen startade
     duration = _duration(meta["duration_s"]) if meta.get("duration_s") else ""
 
@@ -395,7 +403,7 @@ def start_taste_refresh(profile: Profile, settings: Settings) -> threading.Threa
     görs inget, och efter ett misslyckat försök väntar nästa 24 timmar."""
     from . import taste
 
-    if profile.name == NO_CAMPAIGN or signals_mode(profile, settings) or \
+    if is_general(profile.name) or signals_mode(profile, settings) or \
             not taste.due(profile, settings.data_dir):
         return None
     brain = Brain(settings, budget_from_settings(settings))

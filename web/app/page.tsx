@@ -1,8 +1,11 @@
-import { HomeClient } from "@/components/HomeClient";
+import { redirect } from "next/navigation";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
+import { CampaignOverview } from "@/components/CampaignOverview";
+import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
 export const dynamic = "force-dynamic";
 
-export default function Page() {
+export default async function Page() {
   if (process.env.MAINTENANCE_MODE === "true") {
     return (
       <main className="flex min-h-screen items-center justify-center">
@@ -14,5 +17,9 @@ export default function Page() {
     );
   }
 
-  return <HomeClient />;
+  const id = await getSelectedCampaign();
+  // General har ingen Overview, Material eller Campaign setup (beslut 24).
+  if (id === NO_CAMPAIGN) redirect("/create");
+  // key: ny kampanj ger nytt tillstånd, inte förra kampanjens siffror.
+  return <CampaignOverview key={id} profile={id} />;
 }

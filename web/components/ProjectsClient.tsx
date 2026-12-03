@@ -199,7 +199,7 @@ export function ProjectsClient() {
   return (
     <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">
       <Link href="/" className="text-sm text-muted-foreground hover:text-foreground">
-        ← Home
+        ← Overview
       </Link>
       <h1 className="mt-2 text-3xl font-bold tracking-tight">Projects</h1>
       <p className="mt-1.5 mb-6 text-muted-foreground">

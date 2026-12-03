@@ -29,13 +29,21 @@ from .config import Settings
 from .media import probe
 from .drafts import FRAMINGS, UPLOAD, VIDEO_TYPES, Choices, FrameChoices, Plan
 from .profile import Profile
+from .rules import NO_CAMPAIGN, is_general
 
 KEY = [Depends(verify_api_key)]
 
 
+def _known(profile: str, settings: Settings) -> bool:
+    """En kampanj i listan, eller General (_ingen). Bara ett namn, ingen sökväg."""
+    if is_general(profile):
+        return (settings.profiles_dir / f"{NO_CAMPAIGN}.yaml").is_file()
+    return profile in _profile_names(settings)
+
+
 @router.get("/uploads/options", summary="The choices for uploads in a campaign")
 def upload_options(profile: str, settings: Settings = Depends(get_settings)) -> dict:
-    if profile not in _profile_names(settings):
+    if not _known(profile, settings):
         raise HTTPException(400, f"The campaign {profile} does not exist.")
     campaign = _profile(profile, settings)
     return {"fonts": [{"name": name, "label": name} for name in versions.fonts()],
@@ -53,7 +61,7 @@ def upload_options(profile: str, settings: Settings = Depends(get_settings)) -> 
              dependencies=KEY)
 def add_music(profile: Annotated[str, Form()], file: UploadFile = File(...),
               settings: Settings = Depends(get_settings)) -> dict:
-    if profile not in _profile_names(settings):  # bara ett namn, ingen sökväg
+    if not _known(profile, settings):  # bara ett namn, ingen sökväg
         raise HTTPException(400, f"The campaign {profile} does not exist.")
     with _as_http():
         return audio.add_music(settings.root, profile, file.file, file.filename or "")
@@ -67,7 +75,7 @@ def _video_name(file: UploadFile) -> Path:
 
 
 def _campaign(choices: Choices, settings: Settings) -> Profile:
-    if choices.profile not in _profile_names(settings):  # bara ett namn, ingen sökväg
+    if not _known(choices.profile, settings):  # bara ett namn, ingen sökväg
         raise HTTPException(400, f"The campaign {choices.profile} does not exist.")
     return _profile(choices.profile, settings)
 

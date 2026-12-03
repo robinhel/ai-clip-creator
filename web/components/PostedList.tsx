@@ -1,15 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { ChevronDown, ExternalLink, RefreshCw } from "lucide-react";
+import { ChevronDown, ExternalLink } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { NativeSelect } from "@/components/ui/native-select";
-import { Progress } from "@/components/ui/progress";
 import { CampaignStatusBadge, PLATFORM_LABEL, STATUS_LABEL, STATUS_ORDER } from "@/components/CampaignStatusBadge";
-import { FormatTable } from "@/components/FormatTable";
 import { api } from "@/lib/api";
 import { campaignLabel, hasCampaign } from "@/lib/campaignName";
 import {
@@ -23,6 +19,7 @@ import {
   METRICS,
   minViewsOf,
   parseCount,
+  parseFilter,
   POSTED,
   rowId,
   rowStatus,
@@ -30,7 +27,6 @@ import {
   sortRows,
   STATS,
   stepFor,
-  todoItems,
   undoStatus,
   watchPctOfLength,
   type Draft,
@@ -41,7 +37,9 @@ import {
   type TodoItem,
 } from "@/lib/statistik";
 import { cn, serverTime, SUMMARY_CHANGED } from "@/lib/utils";
-import type { CampaignClip, CampaignRunInfo, CampaignStatus, CampaignSummary, ClipPostPatch, FormatStats } from "@/lib/types";
+import type { CampaignClip, CampaignStatus, ClipPostPatch } from "@/lib/types";
+
+// Fliken Posted i Clips: postade inlägg med visningar, Paid och stegen. Flyttad hit från sidan Stats.
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const count = new Intl.NumberFormat("en-US");
@@ -54,7 +52,7 @@ const DAY_MS = 86_400_000;
 const UPLOAD = "upload";
 
 /** Knapparna för stegen. Steget efter Inskickad heter Analytics inskickad i hela appen. */
-const STEP_LABEL = { inskickad: "Submitted", analytics_inskickad: "Analytics submitted", betald: "Paid" } as const;
+export const STEP_LABEL = { inskickad: "Submitted", analytics_inskickad: "Analytics submitted", betald: "Paid" } as const;
 type NextStep = keyof typeof STEP_LABEL;
 
 const NEXT_STEPS: Partial<Record<CampaignStatus, NextStep[]>> = {
@@ -63,128 +61,16 @@ const NEXT_STEPS: Partial<Record<CampaignStatus, NextStep[]>> = {
   analytics_inskickad: ["betald"],
 };
 
-// Kostnaden i budgeten per syfte, med svenska ord. Okända syften visas som de heter.
-const PURPOSE_LABEL: Record<string, string> = {
-  valja: "Claude chooses clips",
-  kalibrera: "Claude compares the grades",
-  granska: "Image review",
-  variant: "Text for another account",
-  chatt: "Chat",
-  chattsökning: "Search in chat",
-  transkribering: "Transcription",
-};
-
 /** Kampanjens namn och länken till analytics-formuläret, ur kampanjens data. */
-interface CampaignInfo {
+export interface CampaignInfo {
   streamer: string;
   analyticsForm: string | null;
 }
-type Campaigns = Record<string, CampaignInfo>;
 
 const link = "underline underline-offset-4 hover:text-foreground";
 
-function BudgetCard({ title, spent, cap }: { title: string; spent: number; cap: number }) {
-  const pct = cap > 0 ? Math.min((spent / cap) * 100, 100) : 0;
-  return (
-    <Card>
-      <CardHeader>
-        <CardDescription>{title}</CardDescription>
-        <CardTitle className="text-2xl tabular-nums">{usd.format(spent)}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-1.5">
-        <Progress value={pct} className={cn(pct >= 90 && "[&_[data-slot=progress-indicator]]:bg-destructive")} />
-        <p className="text-xs text-muted-foreground">of {usd.format(cap)}</p>
-      </CardContent>
-    </Card>
-  );
-}
-
-function BudgetSection({ budget }: { budget: CampaignSummary["budget"] }) {
-  const purposes = Object.entries(budget.by_purpose ?? {});
-  return (
-    <section aria-label="Budget" className="grid gap-4 sm:grid-cols-2">
-      <BudgetCard title="Budget this month" spent={budget.month_usd} cap={budget.month_cap_usd} />
-      <BudgetCard title="Budget today" spent={budget.today_usd} cap={budget.day_cap_usd} />
-      {purposes.length > 0 && (
-        <p className="text-xs text-muted-foreground sm:col-span-2">
-          Cost this month:{" "}
-          {purposes
-            .map(([purpose, cost]) => `${PURPOSE_LABEL[purpose] ?? purpose} ${usd.format(cost.usd)} (${cost.calls} calls)`)
-            .join(" · ")}
-        </p>
-      )}
-    </section>
-  );
-}
-
-type Earnings = NonNullable<CampaignSummary["earnings"]>;
-const monthName = new Intl.DateTimeFormat("en-US", { month: "short", year: "2-digit" });
-
-/** Staplar per månad i SVG, med beloppet ovanför varje stapel. */
-function MonthChart({ months }: { months: Earnings["by_month"] }) {
-  const shown = months.slice(-12);
-  const top = Math.max(...shown.map((m) => m.usd), 0);
-  const H = 120;
-  const bar = 34;
-  const gap = 18;
-  const width = shown.length * (bar + gap);
-  return (
-    <svg role="img" aria-label="Estimated earnings per month" viewBox={`0 0 ${width} ${H + 40}`} className="h-44 max-w-full" style={{ width }}>
-      {shown.map((m, i) => {
-        const h = top > 0 ? Math.max(2, (m.usd / top) * H) : 2;
-        const x = i * (bar + gap) + gap / 2;
-        const [y, mo] = m.month.split("-").map(Number);
-        return (
-          <g key={m.month} data-month={m.month}>
-            <rect x={x} y={18 + H - h} width={bar} height={h} rx={5} className={m.usd > 0 ? "fill-brand" : "fill-line"} />
-            <text x={x + bar / 2} y={12 + H - h} textAnchor="middle" className="fill-foreground text-[10px] tabular-nums">
-              {usd.format(m.usd)}
-            </text>
-            <text x={x + bar / 2} y={H + 34} textAnchor="middle" className="fill-muted-foreground text-[10px]">
-              {monthName.format(new Date(y, mo - 1, 1))}
-            </text>
-          </g>
-        );
-      })}
-    </svg>
-  );
-}
-
-function EarningsCards({ earnings }: { earnings: Earnings }) {
-  // Per klipp är beloppet 0 under kampanjens minsta visningar.
-  const over = earnings.per_clip.filter((c) => c.usd > 0).length;
-  const cards: [string, string, string][] = [
-    ["Estimated earnings", usd.format(earnings.estimated_usd), "Views times the campaign's rate, with the cap per clip."],
-    ["Paid out", usd.format(earnings.paid_usd), "Posts with status Paid: the amount in Paid, or the estimate when the amount is missing."],
-    ["Clips above minimum views", `${over} of ${earnings.per_clip.length}`, "Only these clips earn money."],
-  ];
-  return (
-    <section aria-label="Earnings" className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)]">
-      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1">
-        {cards.map(([label, value, hint]) => (
-          <div key={label} className="rounded-2xl border border-line bg-panel px-4 py-3">
-            <p className="text-[13px] text-muted-foreground">{label}</p>
-            <p data-earning={label} className="text-2xl font-bold tabular-nums">{value}</p>
-            <p className="text-xs text-muted-foreground">{hint}</p>
-          </div>
-        ))}
-      </div>
-      <div className="rounded-2xl border border-line bg-panel p-4">
-        <p className="mb-2 text-[13px] text-muted-foreground">Estimated earnings per month</p>
-        {earnings.by_month.length === 0 ? (
-          <p className="py-10 text-center text-sm text-muted-foreground">No clips with views yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <MonthChart months={earnings.by_month} />
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
 /** Knappen som öppnar kampanjens analytics-formulär, eller var länken läggs in när den saknas. */
-function AnalyticsFormLink({ profile, info }: { profile: string; info?: CampaignInfo }) {
+export function AnalyticsFormLink({ profile, info }: { profile: string; info?: CampaignInfo }) {
   if (info?.analyticsForm) {
     return (
       <a href={info.analyticsForm} target="_blank" rel="noreferrer" className={buttonVariants({ size: "sm", variant: "outline" })}>
@@ -208,7 +94,7 @@ const days = (from: string, now: number) => Math.max(1, Math.floor((now - server
 const viewsOf = (item: TodoItem) => count.format((item.post ?? item.clip).views ?? 0);
 
 /** Vad Robin ska göra i steget, i ord. Steget posta görs i Att posta och har en egen punkt. */
-const STEP_TEXT: Record<Exclude<Step, "posta">, (item: TodoItem, now: number) => string> = {
+export const STEP_TEXT: Record<Exclude<Step, "posta">, (item: TodoItem, now: number) => string> = {
   inskickad: () => `Submit the link in Content Rewards. Then press ${STEP_LABEL.inskickad}.`,
   visningar: () => "Fill in views, likes and comments.",
   analytics_inskickad: (item) =>
@@ -219,61 +105,7 @@ const STEP_TEXT: Record<Exclude<Step, "posta">, (item: TodoItem, now: number) =>
 };
 
 /** Klippets titel och var inlägget ligger, så att två inlägg för samma klipp går att skilja åt. */
-const itemName = ({ clip, post }: Row) => `${clip.title || "Untitled"}${post ? ` on ${PLATFORM_LABEL[post.platform]}` : ""}`;
-
-function TodoItemRow({ item, info, now, onGo }: { item: TodoItem; info?: CampaignInfo; now: number; onGo: (item: TodoItem) => void }) {
-  return (
-    <li className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5">
-      <a
-        href={`#${item.rowId}`}
-        data-todo={item.step}
-        onClick={(e) => {
-          e.preventDefault();
-          onGo(item);
-        }}
-        className="min-w-0 flex-1 basis-72 rounded-md underline-offset-4 hover:underline"
-      >
-        <span className="font-medium">{itemName(item)}</span>
-        <span className="block text-muted-foreground">{STEP_TEXT[item.step as Exclude<Step, "posta">](item, now)}</span>
-      </a>
-      {item.step === "analytics_inskickad" && <AnalyticsFormLink profile={item.clip.profile} info={info} />}
-    </li>
-  );
-}
-
-function TodoCard({ items, campaigns, now, onGo }: { items: TodoItem[]; campaigns: Campaigns; now: number; onGo: (item: TodoItem) => void }) {
-  const here = items.filter((i) => i.step !== "posta");
-  const toPost = items.length - here.length;
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>To do</CardTitle>
-        <CardDescription>Press an item to go to the row with the button for the step.</CardDescription>
-      </CardHeader>
-      <CardContent>
-        {items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing to do right now.</p>
-        ) : (
-          <ul className="divide-y divide-line text-sm" aria-label="To do">
-            {here.map((item) => (
-              <TodoItemRow key={item.key} item={item} info={campaigns[item.clip.profile]} now={now} onGo={onGo} />
-            ))}
-            {toPost > 0 && (
-              <li className="py-2.5">
-                <Link href="/queue" className="underline-offset-4 hover:underline" data-todo="posta">
-                  <span className="font-medium">
-                    {toPost === 1 ? "1 approved clip is waiting" : `${toPost} approved clips are waiting`} in Ready to post.
-                  </span>
-                  <span className="block text-muted-foreground">Post them and save the link.</span>
-                </Link>
-              </li>
-            )}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
-  );
-}
+export const itemName = ({ clip, post }: Row) => `${clip.title || "Untitled"}${post ? ` on ${PLATFORM_LABEL[post.platform]}` : ""}`;
 
 const numberInput =
   "h-8 w-full text-right tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none";
@@ -536,7 +368,7 @@ function NotPosted({ status }: { status: CampaignStatus }) {
   return (
     <p className="mt-3 text-sm text-muted-foreground lg:mt-0">
       {status === "godkand" ? (
-        <Link href="/queue" className={link}>
+        <Link href="/queue?tab=posta" className={link}>
           Post the clip in Ready to post
         </Link>
       ) : (
@@ -603,7 +435,8 @@ function RowActions({ row, step, dirty, busy, belowMin, info, onSave, onRemove }
           Save
         </Button>
       )}
-      {(NEXT_STEPS[rowStatus(row)] ?? []).map((next) => (
+      {/* General har ingen Content Rewards: inga steg att skicka in, bara fälten för visningar. */}
+      {(hasCampaign(row.clip.profile) ? (NEXT_STEPS[rowStatus(row)] ?? []) : []).map((next) => (
         <StepButton
           key={next}
           next={next}
@@ -701,98 +534,6 @@ function ClipRow({ row, info, estimate, runId, hidden, highlight, moreOpen, now,
   );
 }
 
-/** Klipploggen från servern, med Uppdatera och projekten som titlarna länkar till. */
-function useClipLog({ initialSummary = null, initialClips = null }: Props) {
-  const [summary, setSummary] = useState(initialSummary);
-  const [clips, setClips] = useState(initialClips);
-  const [error, setError] = useState<string | null>(null);
-  const [refreshing, setRefreshing] = useState(false);
-
-  const load = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const [summaryData, clipData] = await Promise.all([api.campaign.summary(), api.campaign.clips.list({ posted_off: true })]);
-      setSummary(summaryData);
-      setClips(clipData);
-      setError(null);
-      window.dispatchEvent(new Event(SUMMARY_CHANGED));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load the clip log");
-    } finally {
-      setRefreshing(false);
-    }
-  }, []);
-
-  // Servern har oftast redan hämtat datan; hämta bara här om den inte kunde.
-  const hasInitial = initialSummary !== null && initialClips !== null;
-  useEffect(() => {
-    if (!hasInitial) load();
-  }, [load, hasInitial]);
-
-  function update(updated: CampaignClip) {
-    setClips((prev) => prev?.map((c) => (c.id === updated.id ? updated : c)) ?? null);
-    // Intäkterna ändras när ett inlägg får siffror eller blir betalt.
-    api.campaign.summary().then(setSummary).catch(() => {});
-  }
-
-  return { summary, clips, error, refreshing, load, update };
-}
-
-/** Projektet som klippets titel länkar till: det senaste för samma VOD och kampanj, som i Att posta.
- * Länken är extra; listan visas ändå. */
-function useRunLinks() {
-  const [runs, setRuns] = useState<CampaignRunInfo[]>([]);
-  const reload = useCallback(() => {
-    api.campaign.runs.list().then(setRuns).catch(() => {});
-  }, []);
-  useEffect(reload, [reload]);
-  const runIdFor = (clip: CampaignClip): number | undefined =>
-    runs
-      .filter((r) => r.vod_id === clip.vod_id && r.profile === clip.profile)
-      .reduce<number | undefined>((latest, r) => Math.max(latest ?? 0, r.run_id), undefined);
-  return { runIdFor, reload };
-}
-
-/** Kampanjernas namn och länken till analytics-formuläret. De är extra; listan visas ändå. */
-function useCampaigns(profiles: string[]): Campaigns {
-  const [campaigns, setCampaigns] = useState<Campaigns>({});
-  const key = profiles.join(",");
-  useEffect(() => {
-    for (const name of key ? key.split(",").filter(hasCampaign) : []) {
-      api.campaign.profile
-        .get(name)
-        .then((d) => setCampaigns((prev) => ({ ...prev, [name]: { streamer: d.streamer, analyticsForm: d.links?.analytics_form ?? null } })))
-        .catch(() => {});
-    }
-  }, [key]);
-  return campaigns;
-}
-
-/** Filter och sökning. Filtret står i adressen (?status=…&kampanj=…), så att en länk eller omladdning visar samma lista. */
-function useFilters({ initialFilter = DEFAULT_FILTER, initialCampaign = "" }: Props) {
-  const [filter, setFilter] = useState(initialFilter);
-  const [campaign, setCampaign] = useState(initialCampaign);
-  const [search, setSearch] = useState("");
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    for (const [key, value] of [["status", filter === DEFAULT_FILTER ? "" : filter], ["kampanj", campaign]] as const) {
-      if (value) params.set(key, value);
-      else params.delete(key);
-    }
-    const query = params.toString();
-    window.history.replaceState(null, "", `${window.location.pathname}${query ? `?${query}` : ""}`);
-  }, [filter, campaign]);
-
-  const filtered = filter !== DEFAULT_FILTER || !!campaign || !!search.trim();
-  function clear() {
-    setFilter(DEFAULT_FILTER);
-    setCampaign("");
-    setSearch("");
-  }
-  return { filter, setFilter, campaign, setCampaign, search, setSearch, filtered, clear };
-}
-
 /** Raden som en punkt i Att göra pekar på: rulla dit, sätt markören på steget och markera raden en stund. */
 function useHighlight() {
   const [highlight, setHighlight] = useState<{ id: string } | null>(null);
@@ -805,46 +546,6 @@ function useHighlight() {
     return () => window.clearTimeout(timer);
   }, [highlight]);
   return [highlight?.id ?? null, (id: string) => setHighlight({ id })] as const;
-}
-
-type Filters = ReturnType<typeof useFilters>;
-
-function ListHeader({ shown, total, profiles, campaigns, f }: { shown: number; total: number; profiles: string[]; campaigns: Campaigns; f: Filters }) {
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <h2 id="inlagg-rubrik" className="text-lg font-semibold">
-        Posts and clips{" "}
-        <span className="font-normal text-muted-foreground">
-          (showing {shown} of {total})
-        </span>
-      </h2>
-      <div className="flex flex-wrap gap-2">
-        <Input
-          aria-label="Search by title or VOD"
-          type="search"
-          placeholder="Search title or VOD"
-          value={f.search}
-          onChange={(e) => f.setSearch(e.target.value)}
-          className="w-48"
-        />
-        {profiles.length > 1 && (
-          <NativeSelect aria-label="Show campaign" value={f.campaign} onChange={(e) => f.setCampaign(e.target.value)} className="w-44">
-            <option value="">All campaigns</option>
-            {profiles.map((name) => (
-              <option key={name} value={name}>
-                {campaigns[name]?.streamer ?? campaignLabel(name)}
-              </option>
-            ))}
-          </NativeSelect>
-        )}
-        {f.filtered && (
-          <Button variant="ghost" onClick={f.clear}>
-            Clear filters
-          </Button>
-        )}
-      </div>
-    </div>
-  );
 }
 
 function filterLabel(filter: Filter): string {
@@ -885,97 +586,20 @@ function EmptyList({ noClips, filtered }: { noClips: boolean; filtered: boolean 
     text = (
       <>
         No clips yet. Get clips from a stream on{" "}
-        <Link href="/" className={link}>
-          Home
+        <Link href="/create" className={link}>
+          Create clips
         </Link>
         , or upload your{" "}
         <Link href="/uploads" className={link}>
           own video
         </Link>
-        . Clips from turned-off campaigns show here only when they are posted.
+        .
       </>
     );
   }
   return <p className="rounded-xl border border-dashed px-4 py-12 text-center text-sm text-muted-foreground">{text}</p>;
 }
 
-function PageHeader({ refreshing, onRefresh }: { refreshing: boolean; onRefresh: () => void }) {
-  return (
-    <div className="flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-3xl font-bold tracking-tight">Stats</h1>
-        <p className="text-sm text-muted-foreground">
-          Your posted posts: submit, fill in views, send analytics and mark {STEP_LABEL.betald}.
-        </p>
-      </div>
-      <Button variant="outline" onClick={onRefresh} disabled={refreshing}>
-        <RefreshCw className={refreshing ? "animate-spin" : undefined} />
-        Refresh
-      </Button>
-    </div>
-  );
-}
-
-function LoadError({ error, onRetry }: { error: string; onRetry: () => void }) {
-  return (
-    <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-destructive/5 p-4 text-sm text-destructive">
-      <span>{error}</span>
-      <Button size="sm" variant="outline" onClick={onRetry}>
-        Try again
-      </Button>
-    </div>
-  );
-}
-
-/** Raden passar sökningen, kampanjen och statusfiltret. */
-const showsIn = (f: Filters) => (r: Row) => inScope(r, f.campaign, f.search) && matches(f.filter, rowStatus(r));
-
-interface ListProps {
-  clips: CampaignClip[];
-  rows: Row[];
-  profiles: string[];
-  campaigns: Campaigns;
-  f: Filters;
-  earnings?: Earnings;
-  runIdFor: (clip: CampaignClip) => number | undefined;
-  highlight: string | null;
-  more: MoreOpen;
-  now: number;
-  onUpdate: (clip: CampaignClip) => void;
-}
-
-/** Alla rader. Dolda rader finns kvar, så att osparade siffror inte försvinner när filtret byts. */
-function LogList({ clips, rows, profiles, campaigns, f, earnings, runIdFor, highlight, more, now, onUpdate }: ListProps) {
-  const shows = showsIn(f);
-  const estimates = new Map(earnings?.per_clip.map((c) => [c.id, c.usd]));
-  const shown = rows.filter(shows).length;
-  return (
-    <section className="space-y-4" aria-labelledby="inlagg-rubrik">
-      <ListHeader shown={shown} total={rows.length} profiles={profiles} campaigns={campaigns} f={f} />
-      <StatusChips rows={rows.filter((r) => inScope(r, f.campaign, f.search))} filter={f.filter} onChange={f.setFilter} />
-      {shown === 0 && <EmptyList noClips={clips.length === 0} filtered={f.filtered} />}
-      <ul className="space-y-3" aria-label="Posts and clips">
-        {rows.map((row) => (
-          <ClipRow
-            key={`${rowId(row)}-${(row.post ?? row.clip).updated}`}
-            row={row}
-            info={campaigns[row.clip.profile]}
-            estimate={estimates.get(row.clip.id)}
-            runId={runIdFor(row.clip)}
-            hidden={!shows(row)}
-            highlight={highlight === rowId(row)}
-            moreOpen={!!more.open[rowId(row)]}
-            now={now}
-            onUpdate={onUpdate}
-            onToggleMore={() => more.toggle(rowId(row))}
-          />
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** Postade inlägg och snittvisningar per klippets längd, för vald kampanj. */
 function LengthTable({ rows }: { rows: Row[] }) {
   const cell = "py-1.5 text-right tabular-nums";
   return (
@@ -1014,83 +638,122 @@ function LengthTable({ rows }: { rows: Row[] }) {
   );
 }
 
-/** Intäkter och budget, under listan. */
-function MoneySection({ summary }: { summary: CampaignSummary | null }) {
-  if (!summary) return null;
+/** Statusfiltret står i adressen (?status=), så att en länk eller omladdning visar samma lista. */
+function useFilters() {
+  const [filter, setFilter] = useState<Filter>(DEFAULT_FILTER);
+  const [search, setSearch] = useState("");
+
+  // Läses i webbläsaren efter första ritningen, så att servern och webbläsaren ritar samma sak.
+  useEffect(() => {
+    setFilter(parseFilter(new URLSearchParams(window.location.search).get("status")));
+  }, []);
+
+  function change(next: Filter) {
+    setFilter(next);
+    const url = new URL(window.location.href);
+    if (next === DEFAULT_FILTER) url.searchParams.delete("status");
+    else url.searchParams.set("status", next);
+    window.history.replaceState(window.history.state, "", url);
+  }
+
+  const filtered = filter !== DEFAULT_FILTER || !!search.trim();
+  function clear() {
+    change(DEFAULT_FILTER);
+    setSearch("");
+  }
+  return { filter, setFilter: change, search, setSearch, filtered, clear };
+}
+
+type Filters = ReturnType<typeof useFilters>;
+
+/** Raden passar sökningen och statusfiltret. */
+const showsIn = (f: Filters) => (r: Row) => inScope(r, "", f.search) && matches(f.filter, rowStatus(r));
+
+function ListHeader({ shown, total, f }: { shown: number; total: number; f: Filters }) {
   return (
-    <>
-      {summary.earnings && <EarningsCards earnings={summary.earnings} />}
-      <BudgetSection budget={summary.budget} />
-    </>
+    <div className="flex flex-wrap items-end justify-between gap-3">
+      <h2 id="inlagg-rubrik" className="text-lg font-semibold">
+        Posts and clips{" "}
+        <span className="font-normal text-muted-foreground">
+          (showing {shown} of {total})
+        </span>
+      </h2>
+      <div className="flex flex-wrap gap-2">
+        <Input
+          aria-label="Search by title or VOD"
+          type="search"
+          placeholder="Search title or VOD"
+          value={f.search}
+          onChange={(e) => f.setSearch(e.target.value)}
+          className="w-48"
+        />
+        {f.filtered && (
+          <Button variant="ghost" onClick={f.clear}>
+            Clear filters
+          </Button>
+        )}
+      </div>
+    </div>
   );
 }
 
 interface Props {
-  initialSummary?: CampaignSummary | null;
-  initialClips?: CampaignClip[] | null;
-  /** Siffrorna per viralt format för initialCampaign. null: hämtas i webbläsaren. */
-  initialFormats?: FormatStats[] | null;
-  /** ?status= och ?kampanj= ur adressen, lästa på servern så att rätt lista syns direkt. */
-  initialFilter?: Filter;
-  initialCampaign?: string;
-  /** Tiden som Att göra räknar från. Servern skickar den, så att servern och webbläsaren visar samma sak. */
-  now?: number;
+  clips: CampaignClip[];
+  info?: CampaignInfo;
+  /** Uppskattad intäkt per klipp (summary.earnings.per_clip). */
+  estimates: Map<number, number>;
+  runIdFor: (clip: CampaignClip) => number | undefined;
+  now: number;
+  onUpdate: (clip: CampaignClip) => void;
 }
 
-export function ClipLogClient(props: Props) {
-  const log = useClipLog(props);
-  const runs = useRunLinks();
-  const f = useFilters(props);
-  const [highlight, setHighlight] = useHighlight();
+/** Alla rader i kampanjen. Dolda rader finns kvar, så att osparade siffror inte försvinner när filtret byts. */
+export function PostedList({ clips, info, estimates, runIdFor, now, onUpdate }: Props) {
+  const f = useFilters();
   const more = useMoreOpen();
-  const [now] = useState(() => props.now ?? Date.now());
-  const clips = log.clips ?? [];
-  const profiles = [...new Set(clips.map((c) => c.profile))].sort();
-  const campaigns = useCampaigns(profiles);
+  const [highlight, setHighlight] = useHighlight();
   const rows = sortRows(rowsOf(clips), now);
+  const shows = showsIn(f);
+  const shown = rows.filter(shows).length;
 
-  function refresh() {
-    log.load();
-    runs.reload();
-  }
-
-  function go(item: TodoItem) {
-    const row = rows.find((r) => rowId(r) === item.rowId);
-    if (!row) return;
-    if (!showsIn(f)(row)) f.clear();
-    // Vid Analytics inskickad öppnas Fler mått i samma rendering, så att markören hamnar i Tittartid.
-    if (item.step === "analytics_inskickad") more.show(rowId(row));
-    setHighlight(rowId(row));
-  }
+  // En länk från Att göra på Overview (#inlagg-12) markerar raden, också när filtret döljer den.
+  const hash = typeof window === "undefined" ? "" : window.location.hash.slice(1);
+  const target = rows.find((r) => rowId(r) === hash);
+  useEffect(() => {
+    if (!target) return;
+    if (!showsIn(f)(target)) f.clear();
+    if (stepFor(target, now) === "analytics_inskickad") more.show(rowId(target));
+    setHighlight(rowId(target));
+    // Bara en gång, när raden har kommit.
+  }, [!!target]);
 
   return (
-    <main className="w-full max-w-[1180px] space-y-8 px-6 py-9 md:px-11">
-      <PageHeader refreshing={log.refreshing} onRefresh={refresh} />
-      {log.error && <LoadError error={log.error} onRetry={refresh} />}
-      {!log.clips && !log.error && <p className="text-sm text-muted-foreground">Loading the clip log…</p>}
-
-      {log.clips && (
-        <>
-          <TodoCard items={todoItems(clips, now)} campaigns={campaigns} now={now} onGo={go} />
-          <LengthTable rows={rows.filter((r) => inScope(r, f.campaign, ""))} />
-          <FormatTable campaign={f.campaign} clips={log.clips} initial={props.initialFormats} />
-          <LogList
-            clips={clips}
-            rows={rows}
-            profiles={profiles}
-            campaigns={campaigns}
-            f={f}
-            earnings={log.summary?.earnings}
-            runIdFor={runs.runIdFor}
-            highlight={highlight}
-            more={more}
-            now={now}
-            onUpdate={log.update}
-          />
-        </>
-      )}
-
-      <MoneySection summary={log.summary} />
-    </main>
+    <>
+      <section className="mt-4 space-y-4" aria-labelledby="inlagg-rubrik">
+        <ListHeader shown={shown} total={rows.length} f={f} />
+        <StatusChips rows={rows.filter((r) => inScope(r, "", f.search))} filter={f.filter} onChange={f.setFilter} />
+        {shown === 0 && <EmptyList noClips={clips.length === 0} filtered={f.filtered} />}
+        <ul className="space-y-3" aria-label="Posts and clips">
+          {rows.map((row) => (
+            <ClipRow
+              key={`${rowId(row)}-${(row.post ?? row.clip).updated}`}
+              row={row}
+              info={info}
+              estimate={estimates.get(row.clip.id)}
+              runId={runIdFor(row.clip)}
+              hidden={!shows(row)}
+              highlight={highlight === rowId(row)}
+              moreOpen={!!more.open[rowId(row)]}
+              now={now}
+              onUpdate={onUpdate}
+              onToggleMore={() => more.toggle(rowId(row))}
+            />
+          ))}
+        </ul>
+      </section>
+      <div className="mt-8">
+        <LengthTable rows={rows} />
+      </div>
+    </>
   );
 }

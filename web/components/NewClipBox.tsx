@@ -3,21 +3,20 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, FolderOpen, Link2, Loader2, Send, Upload, X } from "lucide-react";
+import { AlertTriangle, FolderOpen, Link2, Loader2, Upload, X } from "lucide-react";
 import { ProblemFix, readyText } from "@/components/CampaignsClient";
 import { LiveChannelCard } from "@/components/LiveChannelCard";
-import { EntryCard, isActive } from "@/components/ProjectCard";
-import { ScoutMiniCard } from "@/components/ScoutCard";
+import { LiveWatch } from "@/components/LiveWatch";
+import { isActive } from "@/components/ProjectCard";
 import { api } from "@/lib/api";
-import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { DEMO, DEMO_OFF } from "@/lib/demo";
+import { campaignLabel, NO_CAMPAIGN } from "@/lib/campaignName";
 import { handOverFiles } from "@/lib/handoff";
-import { projectEntries } from "@/lib/projects";
-import { stepCount } from "@/lib/steps";
+import { runningCampaigns, setSelectedCampaign } from "@/lib/selectedCampaign";
 import { finishCost } from "@/lib/transcription";
 import { parseLinkInput } from "@/lib/linkInput";
 import { clock, cn, duration, parseClock, serverTime } from "@/lib/utils";
-import type { CampaignProfile, CampaignProject, CampaignRunInfo, CampaignSummary, LinkInfo, ScoutCampaign, StreamInfo, VodInfo } from "@/lib/types";
+import type { CampaignProfile, CampaignRunInfo, LinkInfo, StreamInfo, VodInfo } from "@/lib/types";
 
 const FOCUS_MAX = 300;
 const RUNS_POLL_MS = 5000;
@@ -62,57 +61,6 @@ function Chip({ label, children, warn }: { label: string; children: React.ReactN
 // Fält som ser ut som text i chipet tills man klickar.
 const chipField =
   "rounded-full bg-transparent px-1.5 py-0.5 font-medium text-foreground outline-none hover:bg-white/5 focus:bg-white/5";
-
-function TodoCard({
-  count,
-  label,
-  note,
-  href,
-  cta,
-}: {
-  count: number;
-  label: string;
-  /** En del av siffran, till exempel underkända klipp i Att granska. */
-  note?: string;
-  href: string;
-  cta: string;
-}) {
-  return (
-    <Link
-      href={href}
-      className="rounded-2xl border border-line bg-panel p-4 transition-colors hover:border-[#3a3a44] focus-visible:outline-2 focus-visible:outline-brand"
-    >
-      <p className={cn("text-3xl font-bold tabular-nums", count === 0 && "text-muted-foreground")}>{count}</p>
-      <p className="text-[13px] text-muted-foreground">{label}</p>
-      {note && <p className="text-[13px] text-warn">{note}</p>}
-      <p className="mt-2 text-[13px] text-brand">{cta}</p>
-    </Link>
-  );
-}
-
-function WhopCard({ count }: { count: number }) {
-  return (
-    <section
-      aria-label="Submit on Whop"
-      className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-3 rounded-2xl border border-brand/60 bg-brand/10 px-4 py-3.5"
-    >
-      <Send className="size-5 shrink-0 text-brand" aria-hidden />
-      <div className="min-w-0 flex-1">
-        <h3 className="font-semibold">Submit on Whop</h3>
-        <p className="text-[13px] text-muted-foreground">
-          {count === 1 ? "1 posted clip is not submitted yet." : `${count} posted clips are not submitted yet.`} Submit
-          the links to get paid.
-        </p>
-      </div>
-      <Link
-        href="/queue?tab=skicka-in"
-        className="inline-flex h-9 items-center rounded-lg bg-brand px-3.5 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-      >
-        Open Submit
-      </Link>
-    </section>
-  );
-}
 
 const streamDay = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" });
 /** Twitch kan sakna datumet; då sorteras streamen sist bland de nyaste. */
@@ -248,8 +196,14 @@ function videoFiles(list: FileList | null): File[] {
   return Array.from(list ?? []).filter((f) => VIDEO_TYPES.some((type) => f.name.toLowerCase().endsWith(type)));
 }
 
-export function HomeClient() {
+/**
+ * Create clips: klistra in en länk eller dra in en egen video (beslut 18), sedan Live clips och kampanjens senaste streams.
+ * Länken hamnar alltid i den valda kampanjen (beslut 16). Passar inte kanalen säger servern det när projektet startar.
+ */
+export function NewClipBox({ campaign }: { campaign: string }) {
   const router = useRouter();
+  // General tar alla kanaler och länkar, och har ingen profil att vara redo.
+  const general = campaign === NO_CAMPAIGN;
   const [link, setLink] = useState("");
   const [vod, setVod] = useState<VodInfo | null>(null);
   const [vodError, setVodError] = useState<string | null>(null);
@@ -259,15 +213,11 @@ export function HomeClient() {
   const [linkError, setLinkError] = useState<string | null>(null);
   const [linkLoading, setLinkLoading] = useState(false);
   const [profiles, setProfiles] = useState<CampaignProfile[]>([]);
-  const [summary, setSummary] = useState<CampaignSummary | null>(null);
   const [runs, setRuns] = useState<CampaignRunInfo[] | null>(null);
-  const [ownProjects, setOwnProjects] = useState<CampaignProject[]>([]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [streams, setStreams] = useState<StreamInfo[] | null>(null);
   const [streamsError, setStreamsError] = useState(false);
   const [streamSort, setStreamSort] = useState<StreamSort>("best");
-  // De tre bästa från bevakningen. Ett fel eller en äldre server döljer rutan tyst.
-  const [scout, setScout] = useState<ScoutCampaign[]>([]);
   // Gammal server utan betyg: listan som servern skickar, nyast först.
   const scored = streams?.some((s) => s.score != null) ?? false;
   const shownStreams = streams && scored ? sortStreams(streams, streamSort) : streams;
@@ -277,7 +227,6 @@ export function HomeClient() {
   const [quickBusy, setQuickBusy] = useState<string | null>(null);
   const [quickErrors, setQuickErrors] = useState<Record<string, string>>({});
 
-  const [profileName, setProfileName] = useState("");
   const [game, setGame] = useState("");
   const [minS, setMinS] = useState("");
   const [maxS, setMaxS] = useState("");
@@ -295,31 +244,24 @@ export function HomeClient() {
 
   function loadStreams() {
     setStreamsError(false);
-    api.campaign.streams().then(setStreams).catch(() => setStreamsError(true));
+    api.campaign
+      .streams()
+      .then((list) => setStreams(general ? list : list.filter((s) => s.campaigns.includes(campaign))))
+      .catch(() => setStreamsError(true));
   }
 
   const load = useCallback(() => {
     setLoadError(null);
-    Promise.all([api.campaign.profiles(), api.campaign.summary(), api.campaign.runs.list()])
-      .then(([p, s, r]) => {
+    Promise.all([api.campaign.profiles(), api.campaign.runs.list()])
+      .then(([p, r]) => {
         setProfiles(p);
-        setSummary(s);
         setRuns(r);
       })
-      .catch((err) => {
-        // Siffrorna visas inte när servern inte svarar: 0 skulle se ut som att inget väntar.
-        setSummary(null);
-        setLoadError(err instanceof Error ? err.message : "Could not load the home page");
-      });
-    // Kampanjernas projekt för egna filer och uppladdningar. Ett fel här döljer bara korten för dem.
-    api.campaign.projects.list().then(setOwnProjects).catch(() => setOwnProjects([]));
+      .catch((err) => setLoadError(err instanceof Error ? err.message : "Could not load the campaign"));
     // Egen hämtning: Twitch kan vara långsam, och ett fel här ska inte stoppa resten av sidan.
     loadStreams();
-    api.campaign.scout
-      .status()
-      .then((s) => setScout(s.campaigns.slice(0, 3))) // servern sorterar och skickar inte bortsorterade
-      .catch(() => setScout([]));
-  }, []);
+    // loadStreams läser bara campaign (och general, som följer campaign), som redan står i listan.
+  }, [campaign]);
 
   useEffect(() => {
     load();
@@ -328,16 +270,14 @@ export function HomeClient() {
     if (wanted) setLink(wanted);
   }, [load]);
 
-  // Läs om projekten och siffrorna var femte sekund medan något projekt pågår, också efter ett misslyckat anrop.
-  const anyActive = (runs?.some(isActive) ?? false) || ownProjects.some((p) => p.active);
+  // Läs om projekten var femte sekund medan något projekt pågår, också efter ett misslyckat anrop.
+  const anyActive = runs?.some(isActive) ?? false;
   useEffect(() => {
     if (!anyActive) return;
     const timer = setTimeout(() => {
-      Promise.all([
-        api.campaign.runs.list().then(setRuns),
-        api.campaign.projects.list().then(setOwnProjects),
-        api.campaign.summary().then(setSummary),
-      ])
+      api.campaign.runs
+        .list()
+        .then(setRuns)
         .catch(() => {})
         .finally(() => setPollTick((t) => t + 1));
     }, RUNS_POLL_MS);
@@ -411,23 +351,16 @@ export function HomeClient() {
   const video: VodInfo | LinkInfo | null = vod ?? linkVideo;
   const what = linkVideo ? "video" : "VOD";
   const thing = linkVideo ? "video" : "stream";
-  // En videolänk kan startas utan kampanj.
-  const allowsNone = !!linkVideo?.campaigns.includes(NO_CAMPAIGN);
-
-  const matching = useMemo(
-    () => profiles.filter((p) => video?.campaigns.includes(p.name)),
-    [profiles, video]
+  const profile = profiles.find((p) => p.name === campaign) ?? null;
+  // Kanalen hör inte till den valda kampanjen. Starten går ändå, och servern säger vad som gäller.
+  const fits = general || !video || video.campaigns.includes(campaign);
+  // Kampanjer som passar kanalen, att byta till.
+  const others = useMemo(
+    () => runningCampaigns(profiles).filter((p) => p.name !== campaign && video?.campaigns.includes(p.name)),
+    [profiles, video, campaign]
   );
-
-  // Förval: den enda kampanjen som passar kanalen. En videolänk utan kampanj som passar får Ingen kampanj.
-  useEffect(() => {
-    setProfileName(matching.length === 1 ? matching[0].name : matching.length === 0 && allowsNone ? NO_CAMPAIGN : "");
-  }, [matching, allowsNone]);
-
-  const profile = matching.find((p) => p.name === profileName) ?? null;
-  const noCampaign = allowsNone && profileName === NO_CAMPAIGN;
   // Snabbläget: signalerna väljer, utan Claude. Då finns inget Leta efter och ingen Claude-kostnad.
-  const fast = !!profileName && !!video?.fast_campaigns?.includes(profileName);
+  const fast = !!video?.fast_campaigns?.includes(campaign);
 
   useEffect(() => {
     setMinS(profile?.clip_min_s != null ? String(profile.clip_min_s) : "");
@@ -456,11 +389,7 @@ export function HomeClient() {
         linkText: "Open the project",
       });
     }
-    if (matching.length === 0 && !allowsNone) {
-      blockers.push({ text: `No campaign fits the channel ${video.channel_name}. Create a campaign for the channel first.` });
-    } else if (!profile && !noCampaign) {
-      blockers.push({ text: "Choose a campaign." });
-    } else if (profile && !profile.ready) {
+    if (profile && !profile.ready) {
       blockers.push({ text: `The campaign ${profile.streamer || profile.name} is not ready. Fix what is listed below.` });
     }
     if (!video.estimate.fits) {
@@ -484,10 +413,9 @@ export function HomeClient() {
     }
     if (!fast && focus.length > FOCUS_MAX) blockers.push({ text: `Look for can be at most ${FOCUS_MAX} characters.` });
   }
-  const canStart = !!video && (!!profile || noCampaign) && blockers.length === 0 && !starting;
+  const canStart = !!video && (general || !!profile) && blockers.length === 0 && !starting;
   // Samma stream och kampanj är samma projekt. En ny körning hamnar i det projektet.
-  const existing =
-    video && (profile || noCampaign) ? runs?.find((r) => r.vod_id === video.vod_id && r.profile === profileName) : undefined;
+  const existing = video ? runs?.find((r) => r.vod_id === video.vod_id && r.profile === campaign) : undefined;
 
   async function handleStart() {
     if (!video || !canStart) return;
@@ -495,7 +423,7 @@ export function HomeClient() {
     setStartError(null);
     try {
       const run = await api.campaign.runs.create({
-        profile: profile?.name ?? NO_CAMPAIGN,
+        profile: campaign,
         // En videolänk skickar länken, en Twitch-VOD sitt id.
         ...(linkVideo ? { url: linkVideo.url } : { vod_id: video.vod_id }),
         game: game.trim() || undefined,
@@ -517,17 +445,16 @@ export function HomeClient() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
-  /** Hämta klipp på kortet: startar direkt med kampanjens val när en enda kampanj passar och är redo. */
+  /** Hämta klipp på kortet: startar direkt med kampanjens val när kampanjen är redo. */
   async function quickFetch(s: StreamInfo) {
-    const fits = profiles.filter((p) => p.active && s.campaigns.includes(p.name));
-    if (fits.length !== 1 || !fits[0].ready || running) {
+    if ((!general && !profile?.ready) || running) {
       pick(s.vod_id); // valet eller hindret syns under knappen överst
       return;
     }
     setQuickBusy(s.vod_id);
     setQuickErrors((all) => ({ ...all, [s.vod_id]: "" }));
     try {
-      const run = await api.campaign.runs.create({ profile: fits[0].name, vod_id: s.vod_id, game: s.game ?? undefined });
+      const run = await api.campaign.runs.create({ profile: campaign, vod_id: s.vod_id, game: s.game ?? undefined });
       router.push(`/runs/${run.id}`);
     } catch (err) {
       setQuickErrors((all) => ({ ...all, [s.vod_id]: err instanceof Error ? err.message : "Could not start the project. Try again." }));
@@ -543,18 +470,18 @@ export function HomeClient() {
       return;
     }
     handOverFiles(files);
-    router.push(profileName ? `/uploads?kampanj=${encodeURIComponent(profileName)}` : "/uploads");
+    router.push(`/uploads?kampanj=${encodeURIComponent(campaign)}`);
   }
 
-  const counts = summary?.counts ?? {};
-  const underkand = counts.underkand ?? 0;
-  // En egen fil syns i kampanjens projekt, inte som ett eget kort.
-  const projects = useMemo(() => projectEntries(runs ?? [], ownProjects), [runs, ownProjects]);
+  function switchTo(id: string) {
+    setSelectedCampaign(id);
+    router.refresh();
+  }
 
   return (
-    <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">
-      <section className="mx-auto max-w-[720px] pt-7 pb-2 text-center">
-        <h1 className="text-4xl font-bold tracking-tight">Make clips</h1>
+    <>
+      <section className="mx-auto max-w-[720px] pt-2 pb-2 text-center">
+        <h2 className="text-2xl font-bold tracking-tight">Make clips</h2>
         <p className="mt-1.5 text-muted-foreground">Paste a video link (Twitch, YouTube and more), or drag in your own video. The app does the rest.</p>
 
         <form
@@ -684,30 +611,10 @@ export function HomeClient() {
           {video && (
             <>
               <div className="mt-3.5 flex flex-wrap justify-center gap-2">
-                <Chip label="Campaign:" warn={matching.length === 0 && !allowsNone}>
-                  {matching.length === 0 && !allowsNone ? (
-                    <span className="px-1.5 font-medium text-warn">none fits</span>
-                  ) : (
-                    <select
-                      value={profileName}
-                      onChange={(e) => setProfileName(e.target.value)}
-                      className={cn(chipField, "cursor-pointer [&>option]:bg-panel")}
-                    >
-                      {matching.length + (allowsNone ? 1 : 0) > 1 && (
-                        <option value="" disabled>
-                          Choose…
-                        </option>
-                      )}
-                      {matching.map((p) => (
-                        <option key={p.name} value={p.name}>
-                          {p.streamer}
-                        </option>
-                      ))}
-                      {allowsNone && (
-                        <option value={NO_CAMPAIGN}>No campaign (clips cannot be posted until you choose a campaign)</option>
-                      )}
-                    </select>
-                  )}
+                <Chip label="Campaign:" warn={!fits}>
+                  <span className={cn("px-1.5 font-medium", fits ? "text-foreground" : "text-warn")}>
+                    {profile?.streamer || campaignLabel(campaign)}
+                  </span>
                 </Chip>
                 <Chip label="Game:">
                   <input
@@ -825,7 +732,30 @@ export function HomeClient() {
               ))}
             </ul>
           )}
-          {vod && matching.length === 0 && (
+          {video && !fits && (
+            <div role="status" className="mt-3 rounded-lg border border-[#5a4416] bg-[#1b160b] px-3 py-2 text-left text-sm text-warn">
+              <p>
+                The channel {video.channel_name} is not part of {profile?.streamer || campaign}. The app checks it when you
+                press Get clips.
+              </p>
+              {others.length > 0 && (
+                <p className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                  Campaigns that fit:
+                  {others.map((p) => (
+                    <button
+                      key={p.name}
+                      type="button"
+                      onClick={() => switchTo(p.name)}
+                      className="rounded-md border border-[#5a4416] px-2 py-0.5 font-medium hover:bg-white/5"
+                    >
+                      {p.streamer || p.name}
+                    </button>
+                  ))}
+                </p>
+              )}
+            </div>
+          )}
+          {vod && !fits && others.length === 0 && (
             <Link
               href={`/campaigns/new?${new URLSearchParams({ channel: vod.channel, streamer: vod.channel_name })}`}
               className="mt-3 inline-flex h-9 items-center gap-1.5 rounded-lg bg-brand px-3 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
@@ -858,7 +788,7 @@ export function HomeClient() {
             className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-line px-3 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-brand"
           >
             <FolderOpen className="size-4" aria-hidden />
-            All projects{runs ? ` (${projects.length})` : ""}
+            All projects
           </Link>
           <Link
             href="/uploads"
@@ -869,7 +799,7 @@ export function HomeClient() {
           </Link>
         </nav>
       </section>
-      <LiveChannelCard />
+      {!general && <LiveWatch profile={campaign} />}
 
       {loadError && (
         <div role="alert" className="mt-8 flex flex-wrap items-center gap-3 rounded-lg border border-[#4d1d1d] bg-[#1c0f10] px-3 py-2 text-sm text-[#fca5a5]">
@@ -945,61 +875,8 @@ export function HomeClient() {
         )
       )}
 
-      {summary && (
-        <section aria-label="Waiting for you">
-          <h2 className="mt-12 mb-3 text-lg font-semibold">Waiting for you</h2>
-          {(counts.postad ?? 0) > 0 && <WhopCard count={counts.postad ?? 0} />}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-3">
-            {/* Samma siffra som menyn och fliken Att granska: underkända klipp ingår, de ska rättas eller nekas. */}
-            <TodoCard
-              count={stepCount(counts, "granska")}
-              label="clips to review"
-              note={underkand > 0 ? `of which ${underkand} ${underkand === 1 ? "failed check" : "failed checks"} to fix` : undefined}
-              href="/queue?tab=granska"
-              cta="Review"
-            />
-            <TodoCard count={counts.godkand ?? 0} label="approved clips to post" href="/queue?tab=posta" cta="Post" />
-            <TodoCard count={counts.inskickad ?? 0} label="submitted, fill in stats" href="/log?status=inskickad" cta="Fill in views" />
-          </div>
-        </section>
-      )}
-
-      {scout.length > 0 && (
-        <section aria-label="Best campaigns right now">
-          <div className="mt-9 mb-3 flex items-baseline justify-between gap-4">
-            <h2 className="text-lg font-semibold">Best campaigns right now</h2>
-            <Link href="/scout" className="text-sm text-muted-foreground hover:text-foreground">
-              All campaigns in the scout
-            </Link>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {scout.map((c) => (
-              <ScoutMiniCard key={c.ref} campaign={c} />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Servern svarade inte från början: bara felet ovanför, ingen tom rubrik. */}
-      {(runs !== null || !loadError) && (
-        <div className="mt-9 mb-3 flex items-baseline justify-between gap-4">
-          <h2 className="text-lg font-semibold">Latest projects</h2>
-          <Link href="/projects" className="text-sm text-muted-foreground hover:text-foreground">
-            All projects{runs ? ` (${projects.length})` : ""}
-          </Link>
-        </div>
-      )}
-      {runs === null && !loadError && <p className="text-sm text-muted-foreground">Loading the projects…</p>}
-      {runs?.length === 0 && projects.length === 0 && (
-        <p className="rounded-2xl border border-dashed border-line px-4 py-10 text-center text-sm text-muted-foreground">
-          No projects yet. Paste a video link or drag in your own video above to make the first one.
-        </p>
-      )}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {projects.slice(0, SHOWN_PROJECTS).map((entry) => (
-          <EntryCard key={entry.key} entry={entry} />
-        ))}
-      </div>
-    </main>
+      <LiveChannelCard />
+    </>
   );
 }
+

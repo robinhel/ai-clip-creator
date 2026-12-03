@@ -1,6 +1,7 @@
 // The demo mode: with NEXT_PUBLIC_DEMO=1 the web reads sample data from here instead of the API.
 // demoFetch answers like the server, from memory only. It never calls fetch, so a demo can never reach an API.
 import type { CampaignClip, CampaignProfile, CampaignProject, CampaignRunInfo, CampaignStatus, CampaignSummary, ClipPost, TranscriptionSetting } from "../types";
+import type { GeneralSettings, GeneralSettingsBody } from "../generalApi";
 import {
   DEMO_NOW,
   KEY_GROUPS,
@@ -40,7 +41,15 @@ interface Store {
   submitHelper: boolean;
   /** Settings > Transcription. Only in memory: nothing is downloaded in the demo. */
   transcription: TranscriptionSetting;
+  /** Settings > General. Only in memory. */
+  general: GeneralSettings;
 }
+
+const GENERAL: GeneralSettings = {
+  forbidden_words: ["gambling", "casino"],
+  overlay: { required: false, file: null, has_image: false },
+  caption: { template: "{title}", hashtags: ["#gaming", "#fyp"] },
+};
 
 const TRANSCRIPTION: TranscriptionSetting = {
   engine: "berget",
@@ -56,7 +65,7 @@ const TRANSCRIPTION: TranscriptionSetting = {
 let store: Store | null = null;
 
 function state(): Store {
-  store ??= { clips: makeClips(), profiles: PROFILES.map((p) => ({ ...p })), submitHelper: true, transcription: TRANSCRIPTION };
+  store ??= { clips: makeClips(), profiles: PROFILES.map((p) => ({ ...p })), submitHelper: true, transcription: TRANSCRIPTION, general: GENERAL };
   return store;
 }
 
@@ -71,10 +80,48 @@ const INSTAGRAM_EXPIRES = new Date(Date.parse(DEMO_NOW) + 52 * 24 * 60 * 60 * 10
 
 const runs = () => makeRuns(state().clips);
 
-function summary(): CampaignSummary {
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The last 8 weeks, Monday first, as on the server. */
+function viewsByWeek(clips: CampaignClip[]) {
+  const now = new Date(DEMO_NOW);
+  const monday = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - ((now.getUTCDay() + 6) % 7));
+  return Array.from({ length: 8 }, (_, i) => {
+    const start = monday - (7 - i) * WEEK_MS;
+    const views = clips
+      .filter((c) => c.views && Date.parse(c.updated) >= start && Date.parse(c.updated) < start + WEEK_MS)
+      .reduce((sum, c) => sum + (c.views ?? 0), 0);
+    return { week: new Date(start).toISOString().slice(0, 10), views };
+  });
+}
+
+/** What the app learned for a campaign (GET /learning): only the views. The rest is empty in the demo. */
+function learning(profile: string) {
+  const clips = state().clips.filter((c) => c.profile === profile);
+  const views = clips
+    .flatMap((c) => (c.posts ?? []).map((p) => ({ clip_id: c.id, title: c.title, platform: p.platform, url: p.url, views: p.views, likes: p.likes, created: p.created })))
+    .sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
+  return { examples: [], yes_rate_weeks: [], reject_reasons: [], views, recreated: { made: 0, yes: 0, rejected: 0 } };
+}
+
+/** The app's own changes to a campaign (GET /changes), newest first. */
+function changes() {
+  const day = (n: number) => new Date(Date.parse(DEMO_NOW) - n * 86_400_000).toISOString();
+  return {
+    progress: { measured: 30, needed: 30 },
+    changes: [
+      { id: 2, key: "caption.hashtags", old_value: ["#gaming", "#twitch"], new_value: ["#arcraiders", "#gaming", "#twitchclips"], why: "Top clips put the game name first.", at: day(3), undone_at: null, status: "active" },
+      { id: 1, key: "clip_max_s", old_value: 45, new_value: 32, why: "Shorter clips got 2.4x more views per day.", at: day(5), undone_at: null, status: "active" },
+    ],
+  };
+}
+
+/** The whole app, or one campaign with ?profile=. */
+function summary(profile: string | null): CampaignSummary & { views_by_week?: { week: string; views: number }[] } {
+  const clips = state().clips.filter((c) => !profile || c.profile === profile);
   const counts: Partial<Record<CampaignStatus, number>> = {};
-  for (const c of state().clips) counts[c.status] = (counts[c.status] ?? 0) + 1;
-  const posts = state().clips.flatMap((c) => c.posts ?? []);
+  for (const c of clips) counts[c.status] = (counts[c.status] ?? 0) + 1;
+  const posts = clips.flatMap((c) => c.posts ?? []);
   const estimated = posts.reduce((s, p) => s + (p.estimate_usd ?? 0), 0);
   const paid = posts.reduce((s, p) => s + (p.paid_usd ?? 0), 0);
   return {
@@ -99,11 +146,12 @@ function summary(): CampaignSummary {
         { month: "2026-10", usd: 6.4 },
         { month: "2026-11", usd: Math.round(estimated * 100) / 100 },
       ],
-      per_clip: state()
-        .clips.filter((c) => c.posts?.length)
+      per_clip: clips
+        .filter((c) => c.posts?.length)
         .map((c) => ({ id: c.id, views: c.views, usd: c.posts?.[0]?.estimate_usd ?? 0 })),
     },
     disk: { free_gb: 312, total_gb: 500, connected: true, problem: null },
+    ...(profile ? { views_by_week: viewsByWeek(clips) } : {}),
   };
 }
 
@@ -170,8 +218,18 @@ function findProfile(name: string): CampaignProfile {
 type Handler = (match: string[], query: URLSearchParams, body: unknown) => unknown;
 
 const GET: [RegExp, Handler][] = [
-  [/^\/campaign\/summary$/, () => summary()],
+  [/^\/campaign\/summary$/, (_, query) => summary(query.get("profile"))],
+  [/^\/campaign\/deleted$/, () => ({ campaigns: [{ id: "ember_old", name: "Ember (old campaign)", earned: 18.4, paid: 12 }] })],
+  [/^\/campaign\/cleanup$/, () => ({
+    campaigns: state().profiles.map((p) => ({
+      profile: p.name, campaign: p.campaign, exists: true, archived: !!(p as { archived?: boolean }).archived, active: p.active,
+      work_bytes: 0, out_bytes: 0, vods: [],
+    })),
+    backups: [], backups_remove_bytes: 0, scheduled_old: 0, scout_hidden: 0,
+  })],
   [/^\/campaign\/profiles$/, () => state().profiles],
+  [/^\/campaign\/general\/settings$/, () => state().general],
+  [/^\/campaign\/general\/winners$/, () => []],
   [/^\/campaign\/profiles\/([^/]+)$/, ([name]) => profileDetail(findProfile(name))],
   [/^\/campaign\/profiles\/([^/]+)\/yaml$/, ([name]) => ({ yaml: `# Sample campaign (demo mode)\nname: ${name}\nchannel: ${findProfile(name).channel}\n` })],
   [/^\/campaign\/profiles\/([^/]+)\/examples$/, () => ({ source: null, problem: "Demo mode: no example clips in the sample data.", clips: [], earners: [] })],
@@ -180,6 +238,11 @@ const GET: [RegExp, Handler][] = [
       .filter((r) => r.profile === name)
       .map((r) => ({ vod_id: r.vod_id, title: r.title, kind: r.project_id != null ? "local" : "twitch", created: r.created, duration_s: r.duration_s, has_video: false, has_transcript: r.status === "done", clips: Object.values(r.clip_counts).reduce((a, b) => a + (b ?? 0), 0), run_id: r.run_id }))],
   [/^\/campaign\/profiles\/([^/]+)\/chats$/, () => []],
+  [/^\/campaign\/profiles\/([^/]+)\/learning$/, ([name]) => learning(findProfile(name).name)],
+  [/^\/campaign\/profiles\/([^/]+)\/changes$/, ([name]) => {
+    findProfile(name); // 400 for a campaign that does not exist, as on the server
+    return changes();
+  }],
   [/^\/campaign\/profiles\/([^/]+)\/reframe$/, () => ({ mode: "split", split_ratio: 0.36, webcam_rect: [1440, 0, 480, 270], webcam_rects: [[1440, 0, 480, 270]], gameplay_rect: [240, 0, 1440, 1080], source_width: 1920, source_height: 1080, webcam_aspect: 16 / 9, gameplay_aspect: 4 / 3 })],
   [/^\/campaign\/runs$/, () => runs()],
   [/^\/campaign\/runs\/(\d+)$/, ([id]) => runDetail(findRun(Number(id)))],
@@ -260,6 +323,10 @@ const WRITE: [string, RegExp, Handler][] = [
     if (!clip) throw new DemoError("The post does not exist.", 404);
     return replaceClip(withPosts(clip, (clip.posts ?? []).filter((p) => p.id !== Number(id))));
   }],
+  ["PUT", /^\/campaign\/general\/settings$/, (_, __, body) => {
+    const { overlay, ...rest } = body as GeneralSettingsBody;
+    return (state().general = { ...rest, overlay: { ...overlay, has_image: state().general.overlay.has_image } });
+  }],
   ["PUT", /^\/campaign\/preferences$/, (_, __, body) => {
     state().submitHelper = !!(body as { submit_helper?: boolean })?.submit_helper;
     return { submit_helper: state().submitHelper };
@@ -279,6 +346,13 @@ const WRITE: [string, RegExp, Handler][] = [
   ["PUT", /^\/campaign\/profiles\/([^/]+)\/active$/, ([name], _, body) => {
     const active = !!(body as { active?: boolean })?.active;
     state().profiles = state().profiles.map((p) => (p.name === name ? { ...p, active } : p));
+    return profileDetail(findProfile(name));
+  }],
+  // Archive turns the campaign off. Restore leaves it off, as on the server.
+  ["PUT", /^\/campaign\/profiles\/([^/]+)\/archived$/, ([name], _, body) => {
+    const archived = !!(body as { archived?: boolean })?.archived;
+    findProfile(name);
+    state().profiles = state().profiles.map((p) => (p.name === name ? { ...p, archived, active: false } : p));
     return profileDetail(findProfile(name));
   }],
   ["POST", /^\/campaign\/scout\/[^?]+\/(dismiss|undismiss)$/, () => ({})],

@@ -1,4 +1,4 @@
-"""Klipp utan kampanj (_ingen): dold i listorna, och kan aldrig godkännas eller postas."""
+"""Läget General (_ingen): dold i kampanjlistorna, men klippen följer samma regler som andra klipp."""
 
 from __future__ import annotations
 
@@ -18,7 +18,6 @@ from campaign.rules import NO_CAMPAIGN, check_clip
 from .conftest import PAKET
 
 KEY = {"X-Api-Key": "nyckel"}
-NO_CAMPAIGN_TEXT = "The clip has no campaign. Choose a campaign first."
 
 
 @pytest.fixture
@@ -71,38 +70,16 @@ def test_the_hidden_campaign_is_not_listed(client, hidden) -> None:
     assert answer.status_code == 404
 
 
-def test_a_clip_without_a_campaign_has_a_problem(hidden) -> None:
+def test_a_general_clip_has_no_campaign_problem(hidden) -> None:
     profile = load_profile(NO_CAMPAIGN, hidden.profiles_dir)
     info = {"width": 1080, "height": 1920, "duration": 20.0, "has_audio": True}
-    problems, _ = check_clip(info, {}, profile, "Speed går bananas")
-    assert problems == [NO_CAMPAIGN_TEXT]
-    timmy = load_profile("skiimasktimmy", hidden.profiles_dir)
-    problems, _ = check_clip(
-        info,
-        {"text_applied": True, "overlay_applied": True},
-        timmy,
-        "x twitch.tv/skiimasktimmy #skiimasktimmy #twitchclips #fps #gaming",
-    )
-    assert NO_CAMPAIGN_TEXT not in problems
+    assert check_clip(info, {}, profile, "Speed går bananas") == ([], [])
 
 
-def test_a_clip_without_a_campaign_cannot_be_uploaded(hidden) -> None:
-    log = ClipLog(hidden.data_dir / "klipp.db")
-    path = hidden.out_dir / "555_live_1" / "klipp.mp4"
-    path.parent.mkdir(parents=True)
-    path.write_bytes(b"mp4")
-    # Även om klippet på något sätt blivit godkänt.
-    clip_id = log.add(
-        vod_id="555_live_1",
-        profile=NO_CAMPAIGN,
-        file=str(path),
-        title="t",
-        caption="c",
-        status="godkand",
-    )
+def test_an_approved_general_clip_can_be_uploaded(hidden) -> None:
+    log, clip_id = _hidden_clip(hidden, "godkand")
     for platform in ("youtube", "tiktok"):
-        with pytest.raises(schedule.ScheduleError, match="no campaign"):
-            schedule.clip_file(hidden, log.get(clip_id), platform)
+        assert schedule.clip_file(hidden, log.get(clip_id), platform).name == "klipp.mp4"
 
 
 def test_a_free_live_part_is_run_without_twitch_and_with_the_channel_name(
@@ -165,59 +142,29 @@ def cli_main(hidden, monkeypatch):
     return cli.main
 
 
-@pytest.mark.parametrize("status", ["godkand", "postad", "inskickad", "analytics_inskickad", "betald"])
-def test_the_command_line_cannot_approve_or_post_a_clip_without_a_campaign(
-    hidden, cli_main, capsys, status
-) -> None:
+def test_the_command_line_can_approve_and_post_a_general_clip(hidden, cli_main) -> None:
     log, clip_id = _hidden_clip(hidden, "renderad")
-    assert cli_main(["mark", str(clip_id), status]) == 1
-    assert NO_CAMPAIGN_TEXT in capsys.readouterr().out
-    assert log.get(clip_id)["status"] == "renderad"
-    assert cli_main(["mark", str(clip_id), "nekad"]) == 0  # neka går alltid
+    assert cli_main(["mark", str(clip_id), "godkand"]) == 0
+    assert log.get(clip_id)["status"] == "godkand"
+    assert cli_main(["posted", str(clip_id), "https://www.tiktok.com/@a/video/1"]) == 0
+    assert log.get(clip_id)["status"] == "postad"
 
 
-def test_the_command_line_cannot_mark_a_clip_without_a_campaign_as_posted(
-    hidden, cli_main, capsys
-) -> None:
-    log, clip_id = _hidden_clip(hidden, "godkand")  # även om klippet på något sätt blivit godkänt
-    assert cli_main(["posted", str(clip_id), "https://www.tiktok.com/@a/video/1"]) == 1
-    assert NO_CAMPAIGN_TEXT in capsys.readouterr().out
-    assert (log.get(clip_id)["status"], log.posts(clip_id)) == ("godkand", [])
-    # Kontroll: ett klipp i en riktig kampanj går att markera som postat som förut.
-    log, timmy = _hidden_clip(hidden, "godkand", profile="skiimasktimmy")
-    assert cli_main(["posted", str(timmy), "https://www.tiktok.com/@a/video/2"]) == 0
-    assert log.get(timmy)["status"] == "postad"
-
-
-def test_the_api_cannot_add_a_post_to_a_clip_without_a_campaign(client, hidden) -> None:
-    log, clip_id = _hidden_clip(hidden, "godkand")
-    answer = client.post(
-        f"/campaign/clips/{clip_id}/posts",
-        json={"platform": "tiktok", "url": "https://www.tiktok.com/@a/video/1"},
-        headers=KEY,
-    )
-    assert (answer.status_code, answer.json()["detail"]) == (400, NO_CAMPAIGN_TEXT)
-    assert log.posts(clip_id) == []
-
-
-def test_the_api_cannot_approve_or_post_a_clip_without_a_campaign(client, hidden) -> None:
+def test_the_api_can_approve_and_post_a_general_clip(client, hidden) -> None:
     log, clip_id = _hidden_clip(hidden, "renderad")
     answer = client.patch(f"/campaign/clips/{clip_id}", json={"status": "godkand"}, headers=KEY)
-    assert (answer.status_code, answer.json()["detail"]) == (400, NO_CAMPAIGN_TEXT)
-    assert log.get(clip_id)["status"] == "renderad"
-
-    log, approved = _hidden_clip(hidden, "godkand")
+    assert (answer.status_code, answer.json()["status"]) == (200, "godkand")
     link = {"url": "https://www.tiktok.com/@a/video/1", "platform": "tiktok"}
-    answer = client.patch(f"/campaign/clips/{approved}", json={"status": "postad", **link}, headers=KEY)
-    assert (answer.status_code, answer.json()["detail"]) == (400, NO_CAMPAIGN_TEXT)
-    assert (log.get(approved)["status"], log.posts(approved)) == ("godkand", [])
+    answer = client.patch(f"/campaign/clips/{clip_id}", json={"status": "postad", **link}, headers=KEY)
+    assert (answer.status_code, answer.json()["status"]) == (200, "postad")
 
-    log, posted = _hidden_clip(hidden, "postad")
-    answer = client.patch(f"/campaign/clips/{posted}", json={"status": "inskickad"}, headers=KEY)
-    assert (answer.status_code, answer.json()["detail"]) == (400, NO_CAMPAIGN_TEXT)
 
-    answer = client.patch(f"/campaign/clips/{clip_id}", json={"status": "nekad"}, headers=KEY)
-    assert (answer.status_code, answer.json()["status"]) == (200, "nekad")  # neka går alltid
+def test_the_api_still_refuses_to_approve_a_general_clip_that_is_not_green(client, hidden) -> None:
+    log, clip_id = _hidden_clip(hidden, "underkand")
+    log.update(clip_id, problems=["The clip has no sound. The stream's sound must be heard."])
+    answer = client.patch(f"/campaign/clips/{clip_id}", json={"status": "godkand"}, headers=KEY)
+    assert answer.status_code == 400
+    assert log.get(clip_id)["status"] == "underkand"
 
 
 @pytest.mark.parametrize("path", ["", "/yaml", "/overlay", "/reframe"])
@@ -226,28 +173,42 @@ def test_a_hidden_campaign_is_not_found(client, path) -> None:
         assert client.get(f"/campaign/profiles/{name}{path}", headers=KEY).status_code == 404
 
 
-def test_approve_on_the_command_line_skips_a_clip_without_a_campaign(hidden, cli_main, monkeypatch) -> None:
+def test_approve_on_the_command_line_takes_a_general_clip(hidden, cli_main, monkeypatch) -> None:
     log, clip_id = _hidden_clip(hidden, "renderad")
-    monkeypatch.setattr("builtins.input", lambda *a: "j")
+    answers = iter(["j"])
+    monkeypatch.setattr("builtins.input", lambda *a: next(answers, "h"))
     assert cli_main(["approve"]) == 0
-    assert log.get(clip_id)["status"] == "renderad"
+    assert log.get(clip_id)["status"] == "godkand"
 
 
-def test_the_hidden_campaign_has_no_material_and_no_chat(client, monkeypatch) -> None:
-    from campaign import chat
-
-    monkeypatch.setattr(chat, "send", lambda *a, **k: pytest.fail("ingen Claude"))
+def test_general_has_material_and_a_chat(client) -> None:
     for path in ("/material", "/chats"):
-        assert client.get(f"/campaign/profiles/{NO_CAMPAIGN}{path}", headers=KEY).status_code == 404
-    answer = client.post(f"/campaign/profiles/{NO_CAMPAIGN}/chats", json={"message": "roliga"}, headers=KEY)
-    assert answer.status_code == 404
-    # Kontroll: en riktig kampanj har sitt material som förut.
-    assert client.get("/campaign/profiles/skiimasktimmy/material", headers=KEY).status_code == 200
+        assert client.get(f"/campaign/profiles/{NO_CAMPAIGN}{path}", headers=KEY).status_code == 200
+    assert client.get("/campaign/profiles/_finns_inte/chats", headers=KEY).status_code == 404
 
 
-def test_a_project_cannot_be_started_for_the_hidden_campaign(client, hidden, monkeypatch) -> None:
-    monkeypatch.setattr(api, "_facts", lambda *a, **k: pytest.fail("ingen Twitch"))
-    monkeypatch.setattr(api, "run_campaign_vod", lambda *a, **k: pytest.fail("ingen körning"))
-    answer = client.post("/campaign/runs", json={"profile": NO_CAMPAIGN, "vod_id": "2925991945"}, headers=KEY)
-    assert (answer.status_code, answer.json()["detail"]) == (404, f"The campaign {NO_CAMPAIGN} does not exist.")
-    assert ClipLog(hidden.data_dir / "klipp.db").runs() == []
+# ---------- fixrunda 1: mark godkand kollar problemen ----------
+
+
+def test_mark_approved_on_the_command_line_refuses_a_clip_with_problems(hidden, cli_main, capsys) -> None:
+    log, clip_id = _hidden_clip(hidden, "underkand")
+    log.update(clip_id, problems=["The clip has no sound. The stream's sound must be heard."])
+    assert cli_main(["mark", str(clip_id), "godkand"]) == 1
+    assert log.get(clip_id)["status"] == "underkand"
+    assert "no sound" in capsys.readouterr().out
+
+
+def test_mark_approved_checks_forbidden_words_added_later(hidden, cli_main) -> None:
+    log, clip_id = _hidden_clip(hidden, "renderad")
+    path = hidden.profiles_dir / "_ingen.yaml"
+    path.write_text(path.read_text() + "forbidden_words: [c]\n")  # klippets caption är "c"
+    assert cli_main(["mark", str(clip_id), "godkand"]) == 1
+    clip = log.get(clip_id)
+    assert (clip["status"], clip["problems"]) == ("renderad", ["Caption has a forbidden word: c. Remove it."])
+
+
+def test_mark_approved_ignores_the_old_no_campaign_problem(hidden, cli_main) -> None:
+    log, clip_id = _hidden_clip(hidden, "underkand")
+    log.update(clip_id, problems=["Klippet har ingen kampanj. Välj kampanj först."])
+    assert cli_main(["mark", str(clip_id), "godkand"]) == 0
+    assert (log.get(clip_id)["status"], log.get(clip_id)["problems"]) == ("godkand", [])

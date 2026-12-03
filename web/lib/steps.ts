@@ -34,9 +34,9 @@ export function stepOrder(counts: Partial<Record<CampaignStatus, number>>): Clip
   return stepCount(counts, "skicka-in") > 0 ? ["skicka-in", "granska", "posta"] : ["granska", "posta", "skicka-in"];
 }
 
-/** Fliken utan ?tab: den första i ordningen som har klipp, annars Att granska. */
-export function defaultStep(counts: Partial<Record<CampaignStatus, number>>): ClipStep {
-  return stepOrder(counts).find((step) => stepCount(counts, step) > 0) ?? "granska";
+/** Fliken utan ?tab: den första i ordningen som har klipp, annars Att granska. order: General har ingen Skicka in. */
+export function defaultStep(counts: Partial<Record<CampaignStatus, number>>, order = stepOrder(counts)): ClipStep {
+  return order.find((step) => stepCount(counts, step) > 0) ?? "granska";
 }
 
 /** Content Rewards tar bara emot ett inlägg inom 30 minuter. Appen räknar från att länken sparades. */

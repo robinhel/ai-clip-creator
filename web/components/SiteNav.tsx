@@ -3,27 +3,53 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Clapperboard, Clock, Film, Home, Megaphone, Settings, Workflow } from "lucide-react";
+import {
+  Clapperboard,
+  Clock,
+  Film,
+  FolderOpen,
+  LayoutDashboard,
+  Megaphone,
+  Settings,
+  SlidersHorizontal,
+  Sparkles,
+  Upload,
+  Wand2,
+  Workflow,
+} from "lucide-react";
+import { CampaignSwitcher } from "@/components/CampaignSwitcher";
 import { api } from "@/lib/api";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
+import { overviewApi } from "@/lib/overviewApi";
+import { menuFor } from "@/lib/selectedCampaign";
 import { cn, SUMMARY_CHANGED, usd } from "@/lib/utils";
 import { stepCount, submitDeadline, type ClipStep } from "@/lib/steps";
-import type { CampaignSummary } from "@/lib/types";
+import type { CampaignProfile, CampaignSummary } from "@/lib/types";
 
-// Sex punkter. Projekt och Egna videor nås från Hem, Bevakning från Kampanjer; sidorna finns kvar.
+// Den valda kampanjens delar (beslut 12). Projekten nås från Create clips; sidorna finns kvar.
 const LINKS = [
-  { href: "/", label: "Home", icon: Home, also: ["/projects", "/runs", "/uploads"] },
+  { href: "/", label: "Overview", icon: LayoutDashboard, also: ["/projects", "/runs"] },
+  { href: "/create", label: "Create clips", icon: Wand2, also: [] },
   { href: "/queue", label: "Clips", icon: Film, also: [] },
-  { href: "/log", label: "Stats", icon: BarChart3, also: [] },
+  { href: "/learning", label: "Learning", icon: Sparkles, also: [] },
+  { href: "/material", label: "Material", icon: FolderOpen, also: [] },
+  { href: "/setup", label: "Campaign setup", icon: SlidersHorizontal, also: [] },
+];
+
+// Längst ner (beslut 13). Bevakning nås från Campaigns.
+const APP_LINKS = [
   { href: "/campaigns", label: "Campaigns", icon: Megaphone, also: ["/scout"] },
+  { href: "/uploads", label: "Uploads", icon: Upload, also: [] },
   { href: "/settings", label: "Settings", icon: Settings, also: [] },
   { href: "/how-it-works", label: "How it works", icon: Workflow, also: [] },
 ];
 
-// Stegen i Klippen, med samma färger som statusen i klippraden.
-const STEPS: { step: ClipStep; label: string; tone: string }[] = [
+// Stegen i Klippen, med samma färger som statusen i klippraden. Posted har ingen siffra.
+const STEPS: { step: ClipStep | "postade"; label: string; tone: string }[] = [
   { step: "granska", label: "To review", tone: "bg-amber-500/20 text-amber-200" },
   { step: "posta", label: "Ready to post", tone: "bg-sky-500/20 text-sky-200" },
   { step: "skicka-in", label: "Submit", tone: "bg-violet-500/25 text-violet-200" },
+  { step: "postade", label: "Posted", tone: "" },
 ];
 
 const gb = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
@@ -52,7 +78,7 @@ function Meter({ label, pct, tone, detail, className }: {
 }
 
 /** Menyns data: antal per status, budget och disk, och minuter kvar för Skicka in. */
-function useNavSummary(pathname: string) {
+function useNavSummary(pathname: string, profile: string) {
   const [summary, setSummary] = useState<CampaignSummary | null>(null);
   // När den första väntande länken måste vara inskickad i Content Rewards, i ms. null: inget väntar.
   const [deadline, setDeadline] = useState<number | null>(null);
@@ -61,19 +87,22 @@ function useNavSummary(pathname: string) {
   // Läs om vid varje sidbyte och när ett klipp ändras, så att antal, klocka, budget och disk följer med.
   useEffect(() => {
     const load = () =>
-      api.campaign
-        .summary()
+      overviewApi
+        .summary(profile)
         .then((s) => {
           setSummary(s);
           setNow(Date.now());
-          if (!s.counts.postad) return setDeadline(null);
-          return api.campaign.clips.list({ status: "postad" }).then((clips) => setDeadline(submitDeadline(clips)));
+          // General har ingen Submit och ingen klocka.
+          if (profile === NO_CAMPAIGN || !s.counts.postad) return setDeadline(null);
+          return api.campaign.clips
+            .list({ status: "postad" })
+            .then((clips) => setDeadline(submitDeadline(clips.filter((c) => c.profile === profile))));
         })
         .catch(() => setSummary(null));
     load();
     window.addEventListener(SUMMARY_CHANGED, load);
     return () => window.removeEventListener(SUMMARY_CHANGED, load);
-  }, [pathname]);
+  }, [pathname, profile]);
 
   // Klockan räknar ner medan något väntar.
   useEffect(() => {
@@ -167,20 +196,21 @@ function SubmitClock({ minutesLeft }: { minutesLeft: number }) {
 }
 
 /** Siffrorna per steg i Klippen. Smal skärm: i punkten. Bred skärm: ett steg per rad, med länk till fliken. */
-function StepCounts({ count, minutesLeft, list }: { count: (step: ClipStep) => number; minutesLeft: number; list?: boolean }) {
+function StepCounts({ count, minutesLeft, list, general }: {
+  count: (step: ClipStep) => number; minutesLeft: number; list?: boolean; general: boolean;
+}) {
+  const steps = general ? STEPS.filter((s) => s.step !== "skicka-in") : STEPS;
   if (!list) {
     return (
       <span className="flex items-center gap-1 md:hidden" aria-hidden>
-        {STEPS.map(({ step, tone }) => (
-          <CountBadge key={step} n={count(step)} tone={tone} />
-        ))}
+        {steps.map(({ step, tone }) => step !== "postade" && <CountBadge key={step} n={count(step)} tone={tone} />)}
         <SubmitClock minutesLeft={minutesLeft} />
       </span>
     );
   }
   return (
     <ul aria-label="Clips per step" className="mt-0.5 mb-1 hidden space-y-0.5 pl-8 md:block">
-      {STEPS.map(({ step, label, tone }) => (
+      {steps.map(({ step, label, tone }) => (
         <li key={step}>
           <Link
             href={`/queue?tab=${step}`}
@@ -188,7 +218,7 @@ function StepCounts({ count, minutesLeft, list }: { count: (step: ClipStep) => n
           >
             <span className="flex-1">{label}</span>
             {step === "skicka-in" && <SubmitClock minutesLeft={minutesLeft} />}
-            <CountBadge n={count(step)} tone={tone} />
+            {step !== "postade" && <CountBadge n={count(step)} tone={tone} />}
           </Link>
         </li>
       ))}
@@ -196,51 +226,81 @@ function StepCounts({ count, minutesLeft, list }: { count: (step: ClipStep) => n
   );
 }
 
-export function SiteNav() {
+function NavLink({ href, label, icon: Icon, active, children }: {
+  href: string;
+  label: string;
+  icon: typeof Film;
+  active: boolean;
+  children?: React.ReactNode;
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
+        "aria-[current=page]:bg-panel aria-[current=page]:text-foreground focus-visible:outline-2 focus-visible:outline-brand"
+      )}
+    >
+      <Icon className="size-4 shrink-0" aria-hidden />
+      <span className="md:flex-1">{label}</span>
+      {children}
+    </Link>
+  );
+}
+
+/** profiles och selected kommer från servern (layout.tsx), så att menyn och sidan visar samma kampanj. */
+export function SiteNav({ profiles, selected }: { profiles: CampaignProfile[] | null; selected: string }) {
   const pathname = usePathname();
-  const { summary, minutesLeft } = useNavSummary(pathname);
+  const { summary, minutesLeft } = useNavSummary(pathname, selected);
   const count = (step: ClipStep) => (summary ? stepCount(summary.counts, step) : 0);
+  const general = selected === NO_CAMPAIGN;
 
   return (
     // Kolumnen går hela sidans höjd och ritar kanten; menyn i den står fast i fönstret.
     <div className="contents md:block md:border-r md:border-line">
-      {/* Smal skärm: en rad som rullar i sidled och står fast överst. Bred skärm: kolumnen till vänster. */}
-      <aside className="sticky top-0 z-30 border-b border-line bg-background md:flex md:h-screen md:flex-col md:gap-1 md:border-b-0 md:px-3.5 md:py-5">
+      {/* Smal skärm: växlaren och en rad som rullar i sidled, fast överst. Bred skärm: kolumnen till vänster. */}
+      <aside className="sticky top-0 z-30 border-b border-line bg-background md:flex md:h-screen md:flex-col md:gap-1 md:overflow-y-auto md:border-b-0 md:px-3.5 md:py-5">
+        <Link
+          href="/"
+          aria-label="Clips, to Overview"
+          className="hidden shrink-0 items-center gap-2 px-2 pb-4 text-lg font-bold tracking-tight md:flex"
+        >
+          <Clapperboard className="size-5 text-brand" aria-hidden />
+          <span>Clips</span>
+        </Link>
+        <CampaignSwitcher profiles={profiles} selected={selected} />
         <div className="flex items-center gap-1 overflow-x-auto px-2 py-1.5 [scrollbar-width:none] md:block md:overflow-visible md:p-0">
-          <Link
-            href="/"
-            aria-label="Clips, to Home"
-            className="flex shrink-0 items-center gap-2 px-1.5 text-lg font-bold tracking-tight md:px-2 md:pb-4"
-          >
-            <Clapperboard className="size-5 text-brand" aria-hidden />
-            <span className="hidden md:inline">Clips</span>
-          </Link>
-          <nav aria-label="Main menu" className="flex gap-0.5 md:flex-col md:gap-1">
-            {LINKS.map(({ href, label, icon: Icon, also }) => (
+          <nav aria-label="Campaign menu" className="flex gap-0.5 md:flex-col md:gap-1">
+            {menuFor(LINKS, selected).map(({ href, label, icon, also }) => (
               <div key={href} className="shrink-0">
-                <Link
-                  href={href}
-                  aria-current={isActive(pathname, href, also) ? "page" : undefined}
-                  className={cn(
-                    "flex items-center gap-2 rounded-lg px-2.5 py-2 text-sm whitespace-nowrap text-muted-foreground transition-colors hover:text-foreground",
-                    "aria-[current=page]:bg-panel aria-[current=page]:text-foreground focus-visible:outline-2 focus-visible:outline-brand"
-                  )}
-                >
-                  <Icon className="size-4 shrink-0" aria-hidden />
-                  <span className="md:flex-1">{label}</span>
-                  {href === "/queue" && <StepCounts count={count} minutesLeft={minutesLeft} />}
-                </Link>
-                {href === "/queue" && <StepCounts count={count} minutesLeft={minutesLeft} list />}
+                <NavLink href={href} label={label} icon={icon} active={isActive(pathname, href, also)}>
+                  {href === "/queue" && <StepCounts count={count} minutesLeft={minutesLeft} general={general} />}
+                </NavLink>
+                {href === "/queue" && <StepCounts count={count} minutesLeft={minutesLeft} general={general} list />}
               </div>
+            ))}
+          </nav>
+          <span className="mx-1 h-5 w-px shrink-0 bg-line md:hidden" aria-hidden />
+          <nav aria-label="App menu" className="flex gap-0.5 md:hidden">
+            {APP_LINKS.map(({ href, label, icon, also }) => (
+              <NavLink key={href} href={href} label={label} icon={icon} active={isActive(pathname, href, also)} />
             ))}
           </nav>
         </div>
 
-        {summary && (
-          <div className="mt-auto hidden space-y-4 border-t border-line px-2.5 pt-4 md:block">
-            <Meters summary={summary} />
-          </div>
-        )}
+        <div className="mt-auto hidden space-y-4 border-t border-line pt-3 md:block">
+          <nav aria-label="App menu" className="flex flex-col gap-1">
+            {APP_LINKS.map(({ href, label, icon, also }) => (
+              <NavLink key={href} href={href} label={label} icon={icon} active={isActive(pathname, href, also)} />
+            ))}
+          </nav>
+          {summary && (
+            <div className="space-y-4 border-t border-line px-2.5 pt-4">
+              <Meters summary={summary} />
+            </div>
+          )}
+        </div>
       </aside>
 
       {/* Smal skärm: budget och disk på en rad under menyn. Den står inte fast, så den rullar bort. */}
