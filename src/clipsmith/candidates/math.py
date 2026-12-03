@@ -39,6 +39,7 @@ def compute_density_scores(
     reaction_weight: float = 0.0,
     author_cap: float | None = None,
     surge_gain: float = 0.0,
+    lag_s: float = 0.0,
 ) -> list[tuple[float, float]]:
     """Return (t_center, score) for windows that exceed peak_multiplier × baseline.
 
@@ -49,7 +50,9 @@ def compute_density_scores(
     author_cap: one sender adds at most this much to a window, so one spammer is not a hot chat.
     Messages without an author are not capped.
     surge_gain: the rise over the previous window counts this much extra, so a sudden jump
-    scores higher than the same level reached slowly. The defaults change nothing.
+    scores higher than the same level reached slowly.
+    lag_s: chat reacts after the moment, so the peak's time moves back this much (never below 0).
+    The defaults change nothing.
     """
     if not messages:
         return []
@@ -100,7 +103,7 @@ def compute_density_scores(
         ratio = raw_score / baseline
 
         if ratio >= peak_multiplier:
-            center = t + window_s / 2
+            center = max(0.0, t + window_s / 2 - lag_s)
             results.append((center, raw_score))
 
         t += step_s
