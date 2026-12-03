@@ -26,7 +26,7 @@ from . import drafts
 from .caption import build_caption, headline_text
 from .cliplog import ClipLog
 from .config import Settings
-from .finish import ENCODER_ARGS, finish_clip, hook_clean
+from .finish import finish_clip, hook_clean, mellanfil_args
 from .media import need, probe, run
 from .profile import Profile
 from .rubrik import SWEAR
@@ -194,9 +194,9 @@ def _tmp(path: Path, tag: str) -> Path:
 
 
 def _trim(src: Path, out: Path, in_s: float, out_s: float, encoder: str) -> None:
-    """Koda om (inte -c copy), så att klippet börjar på rätt bildruta."""
+    """Koda om (inte -c copy), så att klippet börjar på rätt bildruta. Nästan förlustfritt: det är en mellanfil."""
     run([need("ffmpeg"), "-y", "-v", "error", "-ss", f"{in_s:.3f}", "-i", str(src), "-t", f"{out_s - in_s:.3f}",
-         "-map", "0:v:0", "-map", "0:a:0?", *ENCODER_ARGS.get(encoder, ENCODER_ARGS["libx264"]),
+         "-map", "0:v:0", "-map", "0:a:0?", *mellanfil_args(encoder),
          "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)])
 
 
@@ -364,6 +364,7 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
     if state["start_s"] is None:
         raise ValueError("The clip lacks its time in the source video, so it cannot be recut.")
     reframe = load_config(settings.root / (profile.clipsmith_config or "")).reframe
+    reframe = reframe.model_copy(update={"video_args": mellanfil_args(settings.encoder)})
     data, _ = _words(raw, profile, settings)
     meta, source = edit_meta(raw), source_path(raw)
     done = raw.parent / "klara" / raw.name

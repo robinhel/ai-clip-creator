@@ -51,7 +51,7 @@ def test_the_viral_formats_cut_the_intermediate_with_the_chosen_encoder(monkeypa
     assert _video_args(seen[0]) == MELLANFIL_ARGS[encoder]
 
 
-def test_the_run_gives_clipsmith_the_intermediate_rows_of_the_chosen_encoder(settings, vod) -> None:
+def test_the_run_gives_clipsmith_the_intermediate_rows_of_the_chosen_encoder(settings, vod) -> None:  # noqa: F811
     settings.encoder = "h264_videotoolbox"
     vod.picker = FakePicker([_yes("clutch"), _no()])
     _make(settings, vod)

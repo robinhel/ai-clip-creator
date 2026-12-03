@@ -36,6 +36,7 @@ from .budget import budget_from_settings
 from .cliplog import ClipLog
 from .config import BERGET_MISSING, Settings
 from .download import download_vod
+from .finish import mellanfil_args
 from .link import download_link
 from .local_whisper import loading_message, transcribe_local
 from .media import probe
@@ -135,13 +136,16 @@ def finish(vod_id: str, profile: Profile, settings: Settings, game: str | None,
                       stop=stop)
 
 
-def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_dir: Path, cfg) -> list[Path]:
+def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_dir: Path, cfg,
+              encoder: str = "libx264") -> list[Path]:
     """Skär klippen. Undertexten bränns in i finish, så att Robin kan rätta orden i redigeraren (ordfilen per
     klipp). Utan omformatering (mode none) skär clipsmith utan undertext med -c copy, och då glider orden:
-    där bränner clipsmith in undertexten som förut."""
+    där bränner clipsmith in undertexten som förut. Råklippet är en mellanfil: nästan förlustfritt med encoder."""
     words_file = cfg.caption.enabled and cfg.reframe.mode != "none"
-    cut_cfg = cfg.model_copy(update={"caption": cfg.caption.model_copy(update={"enabled": False})}) \
-        if words_file else cfg
+    update = {"reframe": cfg.reframe.model_copy(update={"video_args": mellanfil_args(encoder)})}
+    if words_file:
+        update["caption"] = cfg.caption.model_copy(update={"enabled": False})
+    cut_cfg = cfg.model_copy(update=update)
     paths = cut_all_clips(mp4, transcript, picks, run_dir, cut_cfg)  # väljer webbkamera per klipp
     if words_file:
         for path, result in zip(paths, picks, strict=True):
@@ -360,7 +364,7 @@ def make_clips(
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format
         if picks:
             report("clip", 85.0, "")
-            cut_picks(mp4, transcript, picks, run_dir, cfg)
+            cut_picks(mp4, transcript, picks, run_dir, cfg, settings.encoder)
     legacy = settings.out_dir / vod_id / "picks.json"
     if not legacy.exists() and (mp4.parent / "picks.json").exists() and any(legacy.parent.glob("clip_*.mp4")):
         shutil.copy(mp4.parent / "picks.json", legacy)  # gamla klipp i out/<vod>/ behåller sina val

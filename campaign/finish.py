@@ -65,6 +65,19 @@ ENCODER_ARGS = {
     "h264_videotoolbox": ["-c:v", "h264_videotoolbox", "-b:v", "8M"],
 }
 
+# Mellanfilen: råklippet som finish, redigeraren och versionerna kodar om. Nästan förlustfri, så att
+# slutklippet tappar kvalitet en gång och inte två eller tre.
+MELLANFIL_ARGS = {
+    "libx264": ["-c:v", "libx264", "-threads", "4", "-preset", "fast", "-crf", "14"],
+    "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "14"],
+    "h264_videotoolbox": ["-c:v", "h264_videotoolbox", "-b:v", "20M"],
+}
+
+
+def mellanfil_args(encoder: str) -> list[str]:
+    """Mellanfilens kodarrader för KLIPP_ENCODER. En okänd kodare ger libx264."""
+    return MELLANFIL_ARGS.get(encoder, MELLANFIL_ARGS["libx264"])
+
 
 def _esc(value: str) -> str:
     """Skydda tecken som betyder något i ett ffmpeg-filter."""
