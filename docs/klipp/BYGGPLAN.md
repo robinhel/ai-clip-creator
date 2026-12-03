@@ -68,7 +68,7 @@ Kampanjklara Twitch-klipp som når 2 000 visningar, med några minuters eget arb
 
 ## Fas 4 – Lär av resultaten (löpande)
 
-- [ ] OMBYGGNAD.md uppgift 13: nattlig bevakning med `clipsmith watch`
+- [x] OMBYGGNAD.md uppgift 13: struken, live-läget och finish i `run_campaign_vod` gör jobbet
 - [ ] OMBYGGNAD.md uppgift 14: vilka signaler och format ger visningar?
 - [ ] Jämför modeller via Opper; tumregel minst 20 postade klipp per variant
 - [ ] Testa om maskade svordomar i undertexten påverkar räckvidden

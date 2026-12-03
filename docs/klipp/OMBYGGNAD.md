@@ -1,114 +1,146 @@
 # Ombyggnad av clipsmith
 
-**Viktigt:** Det här är listan över vad som ska byggas om i clipsmith, med fil och
-funktion. Den bygger på att jag läste källkoden 11 november 2026 (commit `c98bffc`).
-Jag har **inte kört** clipsmith. Börja därför med att köra dess egna tester.
+Listan är klar. Alla 14 punkter är gjorda eller strukna. Listan uppdaterades 2026-12-03.
 
-Ge en uppgift i taget till Claude Code, till exempel:
-"Gör uppgift 2 i docs/klipp/OMBYGGNAD.md."
+Listan skrevs 11 november 2026. Då beskrev den vad som skulle byggas om i clipsmith.
+Nu säger den vad som blev gjort, var det finns och hur.
+Där bygget blev annorlunda än planen står det under varje punkt.
 
-## Redan gjort av setup_klipp.py
+## Före listan
 
-- `src/clipsmith/llm/prompts.py` är utbytt mot en engelsk version för korta klipp
-  (15–45 sekunder). Originalet var för en spansk streamer och klipp på 150 sekunder.
+Filen `src/clipsmith/llm/prompts.py` är utbytt mot en engelsk version för korta klipp.
+Originalet var skrivet för en spansk streamer och klipp på 150 sekunder.
 
-## Fas 1 – direkt efter första körningen
+## Fas 1
 
-### 1. Rätta testet som väntar sig spanska
-- **Fil:** `tests/unit/selection/test_selector.py`, testet
-  `test_build_stream_context_contains_channel`.
-- **Varför:** det kontrollerar att ordet "Spanish" finns i prompten. Nu står det "English".
+### 1. Testet som väntade sig spanska
 
-### 2. Koppla clipsmiths Claude-anrop till budgetspärren
-- **Fil:** `src/clipsmith/llm/anthropic_provider.py`, metoden `pick`.
-- **Nu:** token-användningen loggas bara (`usage = response.usage`).
-- **Gör:** anropa `Budget.check()` före `messages.create` och `Budget.record(...)` efter,
-  med syftet `"valja"`. Bygg `Budget` som i `campaign/cli.py::_budget`.
-- **Se upp:** metoden fångar alla fel med `except Exception` och returnerar `None`.
-  `BudgetExceeded` måste släppas igenom, annars fortsätter körningen tyst.
+Gjord. Testet `test_build_stream_context_contains_channel` i `tests/unit/selection/test_selector.py` kollar nu ordet "English".
 
-### 3. Ta bort den incheckade inloggningsuppgiften
-- **Fil:** `config.yaml`, delen `cloud:` (fältet `acr_password`).
-- **Gör:** ta bort hela `cloud:`-delen i forken. Du använder `config.timmy.yaml`.
+### 2. Claudes val går via budgetspärren
 
-### 4. Sluta tvinga fram klipp som Claude sa nej till
-- **Fil:** `src/clipsmith/selection/selector.py`, funktionen `select_clips`.
-- **Nu:** om Claude godkänner färre än `min_picks=2` kandidater tvingas de bästa
-  igenom ändå, med rubriken "Momento destacado".
-- **Gör:** gör `min_picks` till en inställning i `ClipConfig` med standardvärdet 0.
+Gjord. Metoden `pick` i `src/clipsmith/llm/anthropic_provider.py` anropar `Budget.check()` före anropet.
+Efter anropet loggar den med `Budget.record`.
+`BudgetExceeded` fångas inte, så körningen stannar när budgeten är slut.
 
-## Fas 2 – kampanjklara klipp i ett pass
+### 3. Den incheckade inloggningsuppgiften
+
+Gjord. Delen `cloud:` finns inte längre i `config.yaml`.
+
+### 4. Inga tvingade klipp
+
+Gjord. `min_picks` är en inställning i `ClipConfig` i `src/clipsmith/config/models.py`.
+Standardvärdet är 0.
+Funktionen `select_clips` i `src/clipsmith/selection/selector.py` tvingar då aldrig igenom ett klipp som Claude sa nej till.
+
+## Fas 2
 
 ### 5. Format och höjdpunkt i valet
-- **Filer:** `src/clipsmith/llm/base.py` (`ClipPick`), `src/clipsmith/llm/prompts.py`
-  (schemat och prompten).
-- **Gör:** lägg till fälten `format`, `payoff_start_s` och `payoff_end_s`. Byt namn på
-  `title_es` till `title`, men läs fortfarande `title_es` från gamla filer.
-  Formaten ska komma från kampanjprofilen (`campaign.profile.Profile.formats`).
-- **Sedan:** `campaign/workflow.py::load_picks` läser redan `format` om det finns.
 
-### 6. Overlay och text i clipsmiths egen rendering
-- **Fil:** `src/clipsmith/rendering/clipper.py`, funktionerna `_stacked_filter_complex`
-  och `_stacked_encode_args`.
-- **Nu:** `python -m campaign finish` kodar om klippet en extra gång för att lägga på
-  overlay och text. Det kostar lite bildkvalitet.
-- **Gör:** lägg till overlay-bilden som en extra ingång och texten med `drawtext`,
-  på samma sätt som `campaign/finish.py::build_filter`. Låt sedan `finish` hoppa
-  över omkodningen när klippet redan har allt.
-- **Samtidigt:** kodaren är hårdkodad till `libx264 -preset fast -crf 23`. Gör den
-  valbar (`h264_nvenc` på datorn med RTX 2060) och höj kvaliteten.
+Gjord. `ClipPick` i `src/clipsmith/llm/base.py` har fälten `format`, `payoff_start_s` och `payoff_end_s`.
+Fältet heter nu `title`.
+Det gamla namnet `title_es` går fortfarande att läsa.
+Prompten i `src/clipsmith/llm/prompts.py` tar emot kampanjens format.
+
+### 6. En kodning mindre och valbar kodare
+
+Gjord, men på ett annat sätt än listan sa.
+Overlay och text bakas inte in i clipsmiths rendering.
+Det blev inte ett enda pass, av två skäl.
+
+Det första skälet är redigeraren, versionerna och varianterna.
+De gör om finish från ett rent råklipp.
+Är texten inbakad i råklippet går den inte att byta.
+
+Det andra skälet är VOD-filen.
+Ett pass direkt ur VOD:en kräver att VOD-filen finns.
+Robin kan ta bort VOD-filen i appen.
+
+I stället kodas råklippet nästan förlustfritt.
+Då tappar slutklippet kvalitet en gång, i finish, och inte två gånger.
+Kodarraderna för råklippet finns i `MELLANFIL_ARGS` i `campaign/finish.py`.
+Funktionen `mellanfil_args` väljer rad efter `KLIPP_ENCODER`.
+
+Kodaren är valbar med `KLIPP_ENCODER`.
+Värdena är `libx264`, `h264_nvenc` och `h264_videotoolbox`.
+Förvalet är `libx264`.
+clipsmith tar emot kodarraderna via `reframe.video_args` i `src/clipsmith/rendering/clipper.py`.
+Utan `video_args` kodar clipsmith som förut, med libx264 crf 23.
+
+Ett prov jämförde kodarna mot en förlustfri kodning.
+`h264_videotoolbox` med `-b:v 20M` gav bäst bild, SSIM 0,9932.
+Den tog 17 sekunder.
+libx264 tog mellan 105 och 374 sekunder.
+SSIM är ett mått på hur lik bilden är originalet, där 1 är helt lik.
 
 ### 7. Undertexter i säker zon
-- **Fil:** `src/clipsmith/rendering/captions.py`, funktionen `_write_ass`.
-- **Gör:** placera undertexterna i skarven mellan facecam och gameplay i staplat läge,
-  och ovanför `safe_zone.bottom` annars. Mät zonen mot en skärmbild från TikTok.
 
-### 8. MCP-server så att Claude Code kan styra verktyget
-- **Ny fil:** `campaign/mcp_server.py`.
-- **Verktyg:** `status`, `queue`, `decide` (ja eller nej), `clip_frames` (bildrutor ur
-  ett klipp), `candidates` och `transcript` (läser `work/<VOD>/candidates.json` och
-  `transcript.json`), `cut` (kör `clipsmith clip`).
-- **Se upp:** Python-paketet `mcp` version 2 har bytt namn på `FastMCP` till `MCPServer`.
-  Läs paketets dokumentation innan du skriver koden.
+Gjord. Placeringen finns i `src/clipsmith/rendering/captions.py`.
+I staplat läge ligger undertexten i skarven mellan facecam och gameplay.
+Annars ligger den ovanför `safe_zone.bottom`.
+Om zonen är mätt mot en skärmbild från TikTok är okänt.
 
-## Fas 3 – bättre ögonblick
+### 8. MCP-server
+
+Gjord, men med andra verktyg än listan sa.
+Servern finns i `campaign/mcp_server.py`.
+Verktygen anropar appens API på port 8000.
+Exempel är `summary`, `list_clips`, `update_clip`, `edit_clip`, `start_run` och `finish_run`.
+Verktygen `queue`, `decide`, `candidates` och `cut` från listan finns inte under de namnen.
+
+## Fas 3
 
 ### 9. Höjdpunkten först
-- **Fil:** `src/clipsmith/rendering/clipper.py`, funktionen `_build_ffmpeg_cmd`.
-- **Nu:** ett klipp är ett sammanhängande stycke (`-ss` och `-t`).
-- **Gör:** när `payoff_start_s` finns, lägg 2–3 sekunder av höjdpunkten först och
-  sedan hela klippet (två ingångar och `concat`). Undertexternas tider i
-  `captions.py` måste flyttas lika mycket.
+
+Gjord, men i finish och inte i `clipper.py`.
+Funktionen `hook_span` i `campaign/timemap.py` tar fram höjdpunkten ur `payoff_start_s` och `payoff_end_s`.
+Höjdpunkten är högst 3 sekunder.
+Finish lägger den först i klippet när profilen har `cold_open` på.
+Funktionen `plan` i samma fil gör tidskartan, och `move_words` flyttar undertexternas tider.
 
 ### 10. Chatten reagerar efter ögonblicket
-- **Fil:** `src/clipsmith/candidates/math.py`, funktionen `compute_density_scores`.
-- **Gör:** ny inställning `chat_lag_s` i `CandidatesConfig`. Dra den från chattoppens
-  tid. Testa 5, 8 och 12 sekunder mot facit.
+
+Gjord. Inställningen `chat_lag_s` finns i `CandidatesConfig` i `src/clipsmith/config/models.py`.
+Funktionen `compute_density_scores` i `src/clipsmith/candidates/math.py` drar värdet från chattoppens tid.
+Standardvärdet är 0.
+
+En mätning jämförde värdena mot facit.
+Den tog topp 20 kandidater mot 45 ögonblick i facit, på två VOD:er.
+Värdet 0 gav 17 träffar, 5 gav 15, 8 gav 14 och 12 gav 17.
+Ett annat värde gav ingen vinst, så värdet stannar på 0.
 
 ### 11. Claude läser hela transkriptet
-- **Nu:** `selector.py` skickar ett anrop per kandidat med ±60 sekunder text.
-  Ögonblick utan signal blir aldrig kandidater.
-- **Gör:** nytt läge i en ny fil, `src/clipsmith/selection/full_transcript.py`: ett
-  anrop med hela transkriptet plus kandidatlistan, svar med en lista av klipp.
-  Jämför de två lägena mot facit och behåll det bästa.
-- **Kostnad:** uppskattningsvis 0,10–0,40 dollar per VOD med Sonnet 5.5.
+
+Gjord, men i Robins lager och inte i clipsmith.
+Läget finns i `select_full` i `campaign/hela_transkriptet.py`.
+Det slås på med `KLIPP_SELECTION=full`.
+Förvalet är `KLIPP_SELECTION=candidates`, alltså dagens läge.
+
+En mätning jämförde de två lägena mot facit.
+Med topp 10 gav dagens läge 8 träffar.
+Hela transkriptet gav 3 träffar.
+Dagens läge stannar därför som förval.
+Mätningen kostade 0,83 USD.
 
 ### 12. Facecam-rutan
-- **Fil:** `src/clipsmith/rendering/detect.py` (ansiktsdetektering med OpenCV).
-- **Gör:** kontrollera resultatet i `work/<VOD>/webcam_rect.json` mot en skärmbild.
-  Stämmer det inte, skriv in rutan för hand i `config.timmy.yaml`
-  (`reframe.webcam_rect`). OpenShorts (`camera_inset.py`, MIT) har en mer avancerad
-  metod att låna idéer från om det behövs.
 
-## Fas 4 – automatik
+Gjord. Rutan är inskriven för hand i `config.timmy.yaml`, under `reframe.webcam_rect`.
+Det finns också `webcam_rects` med två rutor.
+
+## Fas 4
 
 ### 13. Nattlig bevakning
-- `clipsmith watch` finns redan och klipper nya VODs automatiskt.
-- **Gör:** kör `python -m campaign finish` efter varje VOD, så att klippen väntar i
-  godkänn-kön på morgonen.
+
+Struken.
+Live-läget i `campaign/live.py` klipper redan medan streamen pågår.
+Varje körning går via `run_campaign_vod` i `campaign/pipeline.py`, och den kör finish.
+Klippen hamnar då i godkänn-kön utan `clipsmith watch`.
+`clipsmith watch` kör bara clipsmiths egen pipeline, utan finish och klipplogg.
 
 ### 14. Lär av resultaten
-- Klipploggen (`klippdata/klipp.db`) sparar signaler, format, visningar och
-  engagemang per klipp.
-- **Gör:** ett kommando som visar vilka signaler och format som ger flest visningar,
-  och justera vikterna i `config.timmy.yaml` (`candidates:`) efter det.
+
+Gjord, som lärandet etapp 1 till 4.
+Koden finns i `campaign/larande.py`, med funktionen `run_round`.
+Lärandet läser klippen och deras visningar.
+Det föreslår ändringar i kampanjprofilen, till exempel längd, format och hashtaggar.
+`run_campaign_vod` i `campaign/pipeline.py` startar en lärorunda i bakgrunden efter en körning.
