@@ -16,12 +16,13 @@ from clipsmith.selection.selector import PickResult, _clamp_duration, _inside_vi
 from clipsmith.settings import ClipConfig
 
 from .brain import Brain
+from .budget import BudgetExceeded
 from .chat import _words, place
 
 log = logging.getLogger(__name__)
 
-# Sonnet 5.5 tar 1M tokens, men ett längre transkript än så här (cirka 8 h stream) kostar mer än det ger:
-# då används valet per kandidat.
+# Sonnet 5.5 tar 1M tokens, men ett längre transkript än så här (cirka 8 h stream, grov uppskattning, inte
+# mätt) kostar mer än det ger: då används valet per kandidat.
 MAX_TRANSCRIPT_TOKENS = 200_000
 MAX_TOKENS = 16_000  # Sonnet 5.5 tänker först; listan med klipp ska inte klippas av
 
@@ -99,13 +100,13 @@ def _apart(pick: ClipPick, other: ClipPick) -> bool:
     return pick.end_offset_s <= other.start_offset_s or pick.start_offset_s >= other.end_offset_s
 
 
-def _best(picks: list[ClipPick], max_clips: int) -> list[ClipPick]:
+def _best(results: list[PickResult], max_clips: int) -> list[PickResult]:
     """De högst max_clips bästa klippen som inte överlappar ett bättre, i tidsordning."""
-    kept: list[ClipPick] = []
-    for pick in sorted(picks, key=lambda p: p.score, reverse=True):
-        if len(kept) < max_clips and all(_apart(pick, k) for k in kept):
-            kept.append(pick)
-    return sorted(kept, key=lambda p: p.start_offset_s)
+    kept: list[PickResult] = []
+    for result in sorted(results, key=lambda r: r.pick.score, reverse=True):
+        if len(kept) < max_clips and all(_apart(result.pick, k.pick) for k in kept):
+            kept.append(result)
+    return sorted(kept, key=lambda r: r.pick.start_offset_s)
 
 
 def _candidate(pick: ClipPick, candidates: list[CandidateMoment]) -> CandidateMoment:
@@ -145,17 +146,40 @@ def select_full(
     video_end_s: float = 0.0,
 ) -> list[PickResult] | None:
     """Ett anrop till Claude med hela transkriptet, med kampanjens clipsmith-config (clip: längderna,
-    llm: modellen och instruktionerna). None när transkriptet saknas eller är för långt: då ska anroparen
-    välja per kandidat (select_clips). Fel från Claude och budgetspärren kastas vidare."""
+    llm: modellen och instruktionerna). None när transkriptet saknas eller är för långt, eller när Claudes svar
+    är trasigt: då ska anroparen välja per kandidat (select_clips). Budgetspärren kastas vidare."""
     content = _content(transcript, candidates, stream_context)
     if content is None:
         return None
-    answer = brain.ask(purpose="valja", model=config.llm.model_anthropic,
-                       system=system_prompt(config.llm.instructions, max_clips), content=content, schema=SCHEMA,
-                       max_tokens=MAX_TOKENS, force_tool=False)
-    clips = answer.get("clips") or []
+    clips = _ask(brain, config, content, max_clips)
+    if clips is None:
+        return None
     words = _words(transcript)
     picks = [p for item in clips if (p := _pick(item, words, config.clip, video_end_s))]
-    results = [PickResult(candidate=_candidate(p, candidates), pick=p) for p in _best(picks, max_clips)]
+    if clips and not picks:
+        log.warning("Inget av Claudes %d klipp var giltigt: valet görs per kandidat (candidates)", len(clips))
+        return None
+    # _inside_video före _best: den kan flytta början bakåt, och _best ska se de flyttade tiderna
+    moved = _inside_video([PickResult(candidate=_candidate(p, candidates), pick=p) for p in picks],
+                          video_end_s, config.clip)
+    results = _best(moved, max_clips)
     log.info("Hela transkriptet: Claude gav %d klipp, %d används", len(clips), len(results))
-    return _inside_video(results, video_end_s, config.clip)
+    return results
+
+
+def _ask(brain: Brain, config: AppConfig, content: str, max_clips: int) -> list | None:
+    """Claudes lista med klipp, eller None när svaret är trasigt. Budgetspärren kastas vidare."""
+    try:
+        answer = brain.ask(purpose="valja", model=config.llm.model_anthropic,
+                           system=system_prompt(config.llm.instructions, max_clips), content=content,
+                           schema=SCHEMA, max_tokens=MAX_TOKENS, force_tool=False)
+    except BudgetExceeded:
+        raise
+    except RuntimeError as exc:
+        log.warning("Claude svarade inte med en lista (%s): valet görs per kandidat (candidates)", exc)
+        return None
+    clips = answer.get("clips")
+    if not isinstance(clips, list):
+        log.warning("Claudes svar saknar en lista med klipp: valet görs per kandidat (candidates)")
+        return None
+    return clips
