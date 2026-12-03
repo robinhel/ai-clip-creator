@@ -7,9 +7,10 @@ import logging
 import pytest
 
 from campaign import hela_transkriptet as full
+from campaign.budget import BudgetExceeded
 from campaign.config import load_settings
 from clipsmith.config.models import AppConfig, LLMConfig
-from clipsmith.llm.prompts import HEADLINE_RULES
+from clipsmith.llm.prompts import _SCORED_HEAD, _STREAM_INTRO, HEADLINE_RULES
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.models.transcript import Segment, Transcript, Word
 from clipsmith.selection.selector import PickResult
@@ -35,18 +36,21 @@ def _clip(start: float, end: float, **fields) -> dict:
 
 
 class FakeBrain:
-    def __init__(self, clips: list[dict]):
-        self.clips = clips
+    def __init__(self, clips: list[dict], answer: dict | None = None, error: Exception | None = None):
+        self.answer = {"clips": clips} if answer is None else answer
+        self.error = error
         self.calls: list[dict] = []
         self.last_usd = 0.0
 
     def ask(self, **kwargs) -> dict:
         self.calls.append(kwargs)
-        return {"clips": self.clips}
+        if self.error:
+            raise self.error
+        return self.answer
 
 
-def _select(clips: list[dict], candidates=None, transcript=None, **kwargs):
-    brain = FakeBrain(clips)
+def _select(clips: list[dict], candidates=None, transcript=None, answer=None, error=None, **kwargs):
+    brain = FakeBrain(clips, answer, error)
     picks = full.select_full(transcript or _transcript(), candidates or [], brain, "Stream context:\nChannel: timmy\n",
                              CONFIG, **kwargs)
     return picks, brain
@@ -94,6 +98,19 @@ def test_invalid_clips_are_dropped(bad) -> None:
     assert [p.pick.start_offset_s for p in picks] == [200.0]
 
 
+def test_the_prompt_replacements_took() -> None:
+    # Ändras texten i clipsmiths prompts.py gör replace inget, tyst. Det här testet säger till.
+    old_intro = "You get one candidate moment: viewer and audio signals plus the transcript around it."
+    assert old_intro in _STREAM_INTRO and old_intro not in full._INTRO
+    assert "You get the whole transcript of one stream." in full._INTRO
+    assert "Reject (include: false)" in _STREAM_INTRO and "Reject (include: false)" not in full._INTRO
+    for old in ("Respond ONLY with a valid JSON object matching this schema",
+                "The transcript lines show offsets relative to the candidate center.",
+                "- If include is false, still fill the times and title with a best estimate."):
+        assert old in _SCORED_HEAD and old not in full._ANSWER
+    assert '{"clips": [<clip>, ...]}' in full._ANSWER and "Each transcript line starts with its VOD second." in full._ANSWER
+
+
 def test_the_length_follows_min_and_max_from_the_config() -> None:
     picks, _ = _select([_clip(100, 103), _clip(300, 400)])
     assert [p.pick.duration_s for p in picks] == [15.0, 45.0]
@@ -124,6 +141,39 @@ def test_a_too_long_transcript_gives_none_without_a_call_and_a_line_in_the_log(m
         picks, brain = _select([_clip(100, 130)])
     assert picks is None and brain.calls == []
     assert "candidates" in caplog.text
+
+
+def test_clips_moved_inside_the_video_do_not_overlap() -> None:
+    # Klippet vid slutet flyttas bakåt till 585-600 och krockar då med 570-595, som har högre poäng.
+    picks, _ = _select([_clip(570, 595, hook=25), _clip(598, 620, hook=5)], video_end_s=600.0)
+    assert [(p.pick.start_offset_s, p.pick.end_offset_s) for p in picks] == [(570.0, 595.0)]
+
+
+def test_an_empty_transcript_gives_none_without_a_call() -> None:
+    picks, brain = _select([_clip(100, 130)], transcript=Transcript("123", "en", []))
+    assert picks is None and brain.calls == []
+
+
+def test_the_budget_stop_is_raised() -> None:
+    with pytest.raises(BudgetExceeded):
+        _select([], error=BudgetExceeded("taket"))
+
+
+@pytest.mark.parametrize("answer, error", [
+    (None, RuntimeError("Claude svarade utan strukturerat svar.")),  # tomt svar eller trasig JSON
+    ({}, None),  # clips saknas
+    ({"clips": "x"}, None),  # fel typ
+    ({"clips": None}, None),
+    ({"clips": ["x", _clip(700, 730)]}, None),  # bara ogiltiga klipp
+])
+def test_a_broken_answer_gives_none_so_the_run_chooses_per_candidate(answer, error) -> None:
+    picks, brain = _select([], answer=answer, error=error, video_end_s=600.0)
+    assert picks is None and len(brain.calls) == 1
+
+
+def test_an_empty_list_is_claudes_answer_and_gives_no_clips() -> None:
+    picks, _ = _select([])
+    assert picks == []
 
 
 def test_klipp_selection_is_candidates_by_default_and_full_when_set(monkeypatch, tmp_path) -> None:
