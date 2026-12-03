@@ -162,13 +162,14 @@ def test_other_hidden_campaigns_are_still_not_found(client, general, started) ->
 def test_general_settings_are_read_and_saved_with_the_comments_kept(client, general) -> None:
     before = client.get("/campaign/general/settings", headers=KEY)
     assert before.status_code == 200
-    assert before.json() == {"forbidden_words": [], "overlay": {"required": False, "file": None},
+    assert before.json() == {"forbidden_words": [], "overlay": {"required": False, "file": None, "has_image": False},
                              "caption": {"template": "{title}", "hashtags": []}}
     body = {"forbidden_words": ["gamble", "casino"], "overlay": {"required": False, "file": None},
             "caption": {"template": "{title} | clips", "hashtags": ["#clips", "gaming"]}}
     saved = client.put("/campaign/general/settings", json=body, headers=KEY)
     assert saved.status_code == 200, saved.text
-    want = {**body, "caption": {"template": "{title} | clips", "hashtags": ["#clips", "#gaming"]}}
+    want = {**body, "overlay": {"required": False, "file": None, "has_image": False},
+            "caption": {"template": "{title} | clips", "hashtags": ["#clips", "#gaming"]}}
     assert saved.json() == want
     assert client.get("/campaign/general/settings", headers=KEY).json() == want
     text = (general.profiles_dir / "_ingen.yaml").read_text()
@@ -208,17 +209,18 @@ def test_an_overlay_is_uploaded_for_general_and_can_be_turned_on(client, general
                          headers=KEY)
     assert answer.status_code == 200, answer.text
     # bara bilden: profilen är orörd, så overlay av förblir av tills Robin slår på den
-    assert answer.json()["overlay"] == {"required": False, "file": None}
+    assert answer.json()["overlay"] == {"required": False, "file": None, "has_image": True}
     assert load_profile(NO_CAMPAIGN, general.profiles_dir).overlay_file is None
     assert (general.root / "overlays" / "_ingen.png").read_bytes() == _png(1080, 1920)
-    body = {**answer.json(), "overlay": {"required": True, "file": "overlays/_ingen.png"}}
+    # has_image från svaret följer med, som webben skickar det: PUT bryr sig inte om fältet
+    body = {**answer.json(), "overlay": {"required": True, "file": "overlays/_ingen.png", "has_image": False}}
     on = client.put("/campaign/general/settings", json=body, headers=KEY)
     assert on.status_code == 200, on.text
     profile = load_profile(NO_CAMPAIGN, general.profiles_dir)
     assert (profile.overlay_required, profile.overlay_file) == (True, "overlays/_ingen.png")
     off = client.put("/campaign/general/settings", json={**body, "overlay": {"required": False, "file": None}},
                      headers=KEY)
-    assert off.json()["overlay"] == {"required": False, "file": None}  # av: ingen overlay i klippen
+    assert off.json()["overlay"] == {"required": False, "file": None, "has_image": True}  # av: ingen overlay i klippen
 
 
 def test_a_bad_overlay_is_refused(client, general) -> None:
@@ -320,12 +322,13 @@ def test_overlay_off_saves_no_file_even_when_the_web_sends_one_and_keeps_the_ima
     image.write_bytes(_png(1080, 1920))
     assert _put(client, overlay={"required": True, "file": "overlays/_ingen.png"}).status_code == 200
     off = _put(client, overlay={"required": False, "file": "overlays/_ingen.png"})  # som webben skickade förut
-    assert (off.status_code, off.json()["overlay"]) == (200, {"required": False, "file": None})
-    assert client.get("/campaign/general/settings", headers=KEY).json()["overlay"] == {"required": False, "file": None}
+    assert (off.status_code, off.json()["overlay"]) == (200, {"required": False, "file": None, "has_image": True})
+    got = client.get("/campaign/general/settings", headers=KEY).json()["overlay"]
+    assert got == {"required": False, "file": None, "has_image": True}  # av, men bilden finns: ingen "No image yet"
     assert load_profile(NO_CAMPAIGN, general.profiles_dir).overlay_file is None  # finish lägger inte på bilden
     assert image.read_bytes() == _png(1080, 1920)  # bilden finns kvar
     on = _put(client, overlay={"required": True, "file": "overlays/_ingen.png"})  # på igen utan ny uppladdning
-    assert (on.status_code, on.json()["overlay"]) == (200, {"required": True, "file": "overlays/_ingen.png"})
+    assert (on.status_code, on.json()["overlay"]) == (200, {"required": True, "file": "overlays/_ingen.png", "has_image": True})
 
 
 def test_overlay_on_without_the_image_asks_for_an_upload(client) -> None:

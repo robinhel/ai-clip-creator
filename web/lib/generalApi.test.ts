@@ -3,7 +3,7 @@ import { generalApi, splitList, type GeneralSettings } from "./generalApi";
 
 const settings: GeneralSettings = {
   forbidden_words: ["casino"],
-  overlay: { required: true, file: "general.png" },
+  overlay: { required: true, file: "general.png", has_image: true },
   caption: { template: "{hook}", hashtags: ["#fyp"] },
 };
 

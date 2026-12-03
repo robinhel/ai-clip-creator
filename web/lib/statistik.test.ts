@@ -9,6 +9,7 @@ import {
   POSTED,
   rowsOf,
   sortRows,
+  stepFor,
   todoItems,
   undoStatus,
   watchPctOfLength,
@@ -183,6 +184,17 @@ describe("lengthGroups", () => {
       { label: "15–20 s", posts: 0, avgViews: null },
       { label: "Over 20 s", posts: 0, avgViews: null },
     ]);
+  });
+});
+
+describe("stepFor i General", () => {
+  it("ett postat klipp i General väntar på visningarna, inte på Skicka in", () => {
+    const general = (p: ClipPost) => ({ clip: clip({ profile: "_ingen", status: "postad", posts: [p] }), post: p });
+    expect(stepFor(general(post({ status: "postad" })), NOW)).toBe("visningar");
+    expect(stepFor(general(post({ status: "postad", views: 300, updated: daysAgo(1) })), NOW)).toBeNull();
+    expect(stepFor(general(post({ status: "postad", views: 300, updated: daysAgo(4) })), NOW)).toBe("visningar_igen");
+    const campaign = post({ status: "postad" });
+    expect(stepFor({ clip: clip({ status: "postad", posts: [campaign] }), post: campaign }, NOW)).toBe("inskickad");
   });
 });
 
