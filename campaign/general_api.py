@@ -43,7 +43,9 @@ class GeneralSettings(BaseModel):
 def _read(settings: Settings) -> dict:
     profile = _profile(NO_CAMPAIGN, settings)
     return {"forbidden_words": profile.forbidden_words,
-            "overlay": {"required": profile.overlay_required, "file": profile.overlay_file},
+            "overlay": {"required": profile.overlay_required, "file": profile.overlay_file,
+                        # bilden kan finnas fast overlay är av (file null), så webben frågar inte efter en ny
+                        "has_image": edit.overlay_target(settings.root, OVERLAY_FILE).is_file()},
             "caption": {"template": profile.caption_template, "hashtags": profile.hashtags}}
 
 

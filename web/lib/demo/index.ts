@@ -1,7 +1,7 @@
 // The demo mode: with NEXT_PUBLIC_DEMO=1 the web reads sample data from here instead of the API.
 // demoFetch answers like the server, from memory only. It never calls fetch, so a demo can never reach an API.
 import type { CampaignClip, CampaignProfile, CampaignProject, CampaignRunInfo, CampaignStatus, CampaignSummary, ClipPost, TranscriptionSetting } from "../types";
-import type { GeneralSettings } from "../generalApi";
+import type { GeneralSettings, GeneralSettingsBody } from "../generalApi";
 import {
   DEMO_NOW,
   KEY_GROUPS,
@@ -47,7 +47,7 @@ interface Store {
 
 const GENERAL: GeneralSettings = {
   forbidden_words: ["gambling", "casino"],
-  overlay: { required: false, file: null },
+  overlay: { required: false, file: null, has_image: false },
   caption: { template: "{title}", hashtags: ["#gaming", "#fyp"] },
 };
 
@@ -323,7 +323,10 @@ const WRITE: [string, RegExp, Handler][] = [
     if (!clip) throw new DemoError("The post does not exist.", 404);
     return replaceClip(withPosts(clip, (clip.posts ?? []).filter((p) => p.id !== Number(id))));
   }],
-  ["PUT", /^\/campaign\/general\/settings$/, (_, __, body) => (state().general = body as GeneralSettings)],
+  ["PUT", /^\/campaign\/general\/settings$/, (_, __, body) => {
+    const { overlay, ...rest } = body as GeneralSettingsBody;
+    return (state().general = { ...rest, overlay: { ...overlay, has_image: state().general.overlay.has_image } });
+  }],
   ["PUT", /^\/campaign\/preferences$/, (_, __, body) => {
     state().submitHelper = !!(body as { submit_helper?: boolean })?.submit_helper;
     return { submit_helper: state().submitHelper };

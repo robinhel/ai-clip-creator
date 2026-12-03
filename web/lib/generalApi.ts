@@ -6,9 +6,15 @@ import type { OtherWinner } from "./types";
 /** Standardprofilen för General, under Settings (beslut 33). */
 export interface GeneralSettings {
   forbidden_words: string[];
-  overlay: { required: boolean; file: string | null };
+  /** has_image: overlays/_ingen.png finns, också när overlay är av och file är null. */
+  overlay: { required: boolean; file: string | null; has_image: boolean };
   caption: { template: string; hashtags: string[] };
 }
+
+/** Det som sparas med PUT. has_image räknar servern ut själv. */
+export type GeneralSettingsBody = Omit<GeneralSettings, "overlay"> & {
+  overlay: Omit<GeneralSettings["overlay"], "has_image">;
+};
 
 /** Texten för ett fel från servern: detail som text, eller det första felet i listan vid 422 från FastAPI. */
 function errorMessage(status: number, detail: unknown): string {
@@ -37,7 +43,7 @@ async function generalFetch<T>(path: string, init: RequestInit = {}): Promise<T>
 
 export const generalApi = {
   settings: () => generalFetch<GeneralSettings>("/campaign/general/settings"),
-  save: (settings: GeneralSettings) =>
+  save: (settings: GeneralSettingsBody) =>
     generalFetch<GeneralSettings>("/campaign/general/settings", { method: "PUT", body: JSON.stringify(settings) }),
   overlay: (file: File) => {
     const form = new FormData();

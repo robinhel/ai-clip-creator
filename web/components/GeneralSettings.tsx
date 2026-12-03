@@ -85,7 +85,7 @@ export function GeneralSettings() {
                 <span id="general-overlay" className="font-medium">
                   Overlay
                 </span>
-                <p className="text-xs text-muted-foreground">The image over the clip. {saved.overlay.file ? `File: ${saved.overlay.file}` : "No image yet. Upload a 1080x1920 image."}</p>
+                <p className="text-xs text-muted-foreground">The image over the clip. {saved.overlay.has_image ? "Image uploaded." : "No image yet. Upload a 1080x1920 image."}</p>
               </div>
               <button
                 type="button"
