@@ -28,6 +28,11 @@ describe("stegen i Klippen", () => {
     expect(defaultStep({ godkand: 2, nekad: 9 })).toBe("posta");
     expect(defaultStep({})).toBe("granska");
   });
+
+  it("tar emot ordningen utan Skicka in, som i General", () => {
+    expect(defaultStep({ postad: 1, godkand: 1 }, ["granska", "posta"])).toBe("posta");
+    expect(defaultStep({ postad: 1 }, ["granska", "posta"])).toBe("granska");
+  });
 });
 
 describe("submitDeadline", () => {

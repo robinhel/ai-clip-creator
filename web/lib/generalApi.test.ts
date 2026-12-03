@@ -48,6 +48,16 @@ describe("generalApi", () => {
     stubFetch({ detail: "Bad word list" }, 400);
     await expect(generalApi.save(settings)).rejects.toThrow("Bad word list");
   });
+
+  it("gives the first validation message on 422", async () => {
+    stubFetch({ detail: [{ loc: ["body", "caption"], msg: "Only {title} is allowed", type: "value_error" }] }, 422);
+    await expect(generalApi.save(settings)).rejects.toThrow("Only {title} is allowed");
+  });
+
+  it("gives the text on 400", async () => {
+    stubFetch({ detail: "Upload an image first." }, 400);
+    await expect(generalApi.save(settings)).rejects.toThrow("Upload an image first.");
+  });
 });
 
 describe("splitList", () => {
