@@ -1,5 +1,6 @@
 import type { CampaignClip, CampaignStatus, ClipPost, PostStatus } from "./types";
 import { parseNumber } from "./numbers";
+import { hasCampaign } from "./campaignName";
 import { serverTime } from "./utils";
 
 /** Siffrorna som fylls i per inlägg, med orden som Statistik visar. */
@@ -213,6 +214,12 @@ export function rowsOf(clips: CampaignClip[]): Row[] {
   return clips.flatMap((clip) => (clip.posts?.length ? clip.posts.map((post) => ({ clip, post })) : [{ clip }]));
 }
 
+/** Visningarna, när inget annat väntar: först fylls de i, sedan påminner Att göra efter REFRESH_DAYS. */
+function viewsStep(data: CampaignClip | ClipPost, now: number): Step | null {
+  if (data.views == null) return "visningar";
+  return now - serverTime(data.updated) >= REFRESH_DAYS * DAY_MS ? "visningar_igen" : null;
+}
+
 /** Steget som väntar på raden, eller null. */
 export function stepFor(row: Row, now: number): Step | null {
   const data = row.post ?? row.clip;
@@ -220,11 +227,11 @@ export function stepFor(row: Row, now: number): Step | null {
     case "godkand":
       return "posta";
     case "postad":
-      return "inskickad";
+      // General har ingen Content Rewards att skicka in till: bara visningarna.
+      return hasCampaign(row.clip.profile) ? "inskickad" : viewsStep(data, now);
     case "inskickad":
-      if (data.views == null) return "visningar";
-      if (data.views >= minViewsOf(row.clip)) return "analytics_inskickad";
-      return now - serverTime(data.updated) >= REFRESH_DAYS * DAY_MS ? "visningar_igen" : null;
+      if (data.views != null && data.views >= minViewsOf(row.clip)) return "analytics_inskickad";
+      return viewsStep(data, now);
     case "analytics_inskickad":
       return "betald";
     default:

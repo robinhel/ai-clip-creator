@@ -10,5 +10,5 @@ type Query = string | string[] | undefined;
 export default async function QueuePage({ searchParams }: { searchParams: Promise<{ tab?: Query }> }) {
   const [{ tab }, profile] = await Promise.all([searchParams, getSelectedCampaign()]);
   // key: ny kampanj ger nytt tillstånd, inte förra kampanjens klipp.
-  return <QueueClient key={profile ?? ""} tab={typeof tab === "string" ? tab : undefined} profile={profile} />;
+  return <QueueClient key={profile} tab={typeof tab === "string" ? tab : undefined} profile={profile} />;
 }

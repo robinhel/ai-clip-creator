@@ -1,4 +1,6 @@
-// Den valda kampanjen (beslut 9-11 och 17): id i cookien "kampanj". Klienten skriver den, servern läser den.
+// Den valda kampanjen (beslut 9-11, 17 och 27): id i cookien "kampanj". Klienten skriver den, servern läser den.
+// General har id:t "_ingen" och är alltid ett giltigt val.
+import { NO_CAMPAIGN } from "./campaignName";
 
 export const CAMPAIGN_COOKIE = "kampanj";
 
@@ -19,10 +21,19 @@ export function runningCampaigns<T extends CampaignChoice>(profiles: T[]): T[] {
   return profiles.filter((p) => p.active && !p.archived);
 }
 
-/** Cookiens kampanj om den är igång, annars den första som är igång. Ingen igång: null. */
-export function pickCampaign(profiles: CampaignChoice[], cookie: string | null | undefined): string | null {
+/** Cookiens val om det är General eller en kampanj som är igång, annars den första som är igång, annars General. */
+export function pickCampaign(profiles: CampaignChoice[], cookie: string | null | undefined): string {
+  if (cookie === NO_CAMPAIGN) return NO_CAMPAIGN;
   const running = runningCampaigns(profiles);
-  return running.find((p) => p.name === cookie)?.name ?? running[0]?.name ?? null;
+  return running.find((p) => p.name === cookie)?.name ?? running[0]?.name ?? NO_CAMPAIGN;
+}
+
+// Sidorna som finns i General (beslut 24). De andra leder till /create.
+const GENERAL_PAGES = ["/create", "/queue", "/learning"];
+
+/** Menyn för det valda: i General bara Create clips, Clips och Learning. */
+export function menuFor<T extends { href: string }>(links: T[], selected: string): T[] {
+  return selected === NO_CAMPAIGN ? links.filter((l) => GENERAL_PAGES.includes(l.href)) : links;
 }
 
 // Underdelarna i Campaign setup, som de gamla länkarna skriver dem (?tab=facecam eller ?del=facecam).

@@ -203,13 +203,14 @@ def _ingen(settings) -> None:
     shutil.copy(PAKET / "config.live.yaml", settings.root / "config.live.yaml")
 
 
-def test_no_campaign_is_never_offered_or_accepted_for_a_link(
+def test_general_is_never_offered_for_a_link_but_takes_one(
     client, settings, started, ydl
 ) -> None:
     _ingen(settings)
     assert client.get("/campaign/link", params={"url": URL}).json()["campaigns"] == []
-    assert client.post("/campaign/runs", json={"profile": "_ingen", "url": URL}).status_code == 404
-    assert started == []
+    # General tar länken, men erbjuds inte som kampanj (webben visar General för sig).
+    assert client.post("/campaign/runs", json={"profile": "_ingen", "url": URL}).status_code == 201
+    assert len(started) == 1
 
 
 def test_a_link_to_a_campaign_without_links_names_one_that_takes_links(

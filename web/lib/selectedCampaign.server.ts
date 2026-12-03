@@ -23,10 +23,11 @@ export const getProfiles = cache(async (): Promise<CampaignProfile[] | null> => 
 });
 
 /**
- * Den valda kampanjen. Är cookiens kampanj inte igång, eller saknas cookien: den första som är igång. Ingen igång: null.
+ * Den valda kampanjen eller General ("_ingen"). Är cookiens kampanj inte igång, eller saknas cookien: den första som
+ * är igång, annars General.
  * asked (?kampanj=<id>) visar en kampanj som finns och inte är arkiverad, även om den är av, utan att ändra cookien.
  */
-export async function getSelectedCampaign(asked?: string): Promise<string | null> {
+export async function getSelectedCampaign(asked?: string): Promise<string> {
   const [jar, profiles] = await Promise.all([cookies(), getProfiles()]);
   const shown = (profiles as CampaignChoice[] | null)?.find((p) => p.name === asked && !p.archived);
   if (shown) return shown.name;

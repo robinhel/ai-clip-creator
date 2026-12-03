@@ -19,7 +19,9 @@ import {
 } from "lucide-react";
 import { CampaignSwitcher } from "@/components/CampaignSwitcher";
 import { api } from "@/lib/api";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { overviewApi } from "@/lib/overviewApi";
+import { menuFor } from "@/lib/selectedCampaign";
 import { cn, SUMMARY_CHANGED, usd } from "@/lib/utils";
 import { stepCount, submitDeadline, type ClipStep } from "@/lib/steps";
 import type { CampaignProfile, CampaignSummary } from "@/lib/types";
@@ -76,7 +78,7 @@ function Meter({ label, pct, tone, detail, className }: {
 }
 
 /** Menyns data: antal per status, budget och disk, och minuter kvar för Skicka in. */
-function useNavSummary(pathname: string, profile: string | null) {
+function useNavSummary(pathname: string, profile: string) {
   const [summary, setSummary] = useState<CampaignSummary | null>(null);
   // När den första väntande länken måste vara inskickad i Content Rewards, i ms. null: inget väntar.
   const [deadline, setDeadline] = useState<number | null>(null);
@@ -90,7 +92,8 @@ function useNavSummary(pathname: string, profile: string | null) {
         .then((s) => {
           setSummary(s);
           setNow(Date.now());
-          if (!profile || !s.counts.postad) return setDeadline(null);
+          // General har ingen Submit och ingen klocka.
+          if (profile === NO_CAMPAIGN || !s.counts.postad) return setDeadline(null);
           return api.campaign.clips
             .list({ status: "postad" })
             .then((clips) => setDeadline(submitDeadline(clips.filter((c) => c.profile === profile))));
@@ -193,18 +196,21 @@ function SubmitClock({ minutesLeft }: { minutesLeft: number }) {
 }
 
 /** Siffrorna per steg i Klippen. Smal skärm: i punkten. Bred skärm: ett steg per rad, med länk till fliken. */
-function StepCounts({ count, minutesLeft, list }: { count: (step: ClipStep) => number; minutesLeft: number; list?: boolean }) {
+function StepCounts({ count, minutesLeft, list, general }: {
+  count: (step: ClipStep) => number; minutesLeft: number; list?: boolean; general: boolean;
+}) {
+  const steps = general ? STEPS.filter((s) => s.step !== "skicka-in") : STEPS;
   if (!list) {
     return (
       <span className="flex items-center gap-1 md:hidden" aria-hidden>
-        {STEPS.map(({ step, tone }) => step !== "postade" && <CountBadge key={step} n={count(step)} tone={tone} />)}
+        {steps.map(({ step, tone }) => step !== "postade" && <CountBadge key={step} n={count(step)} tone={tone} />)}
         <SubmitClock minutesLeft={minutesLeft} />
       </span>
     );
   }
   return (
     <ul aria-label="Clips per step" className="mt-0.5 mb-1 hidden space-y-0.5 pl-8 md:block">
-      {STEPS.map(({ step, label, tone }) => (
+      {steps.map(({ step, label, tone }) => (
         <li key={step}>
           <Link
             href={`/queue?tab=${step}`}
@@ -244,11 +250,11 @@ function NavLink({ href, label, icon: Icon, active, children }: {
 }
 
 /** profiles och selected kommer från servern (layout.tsx), så att menyn och sidan visar samma kampanj. */
-export function SiteNav({ profiles, selected }: { profiles: CampaignProfile[] | null; selected: string | null }) {
+export function SiteNav({ profiles, selected }: { profiles: CampaignProfile[] | null; selected: string }) {
   const pathname = usePathname();
   const { summary, minutesLeft } = useNavSummary(pathname, selected);
-  // Utan vald kampanj visas inga siffror: de vore hela appens.
-  const count = (step: ClipStep) => (summary && selected ? stepCount(summary.counts, step) : 0);
+  const count = (step: ClipStep) => (summary ? stepCount(summary.counts, step) : 0);
+  const general = selected === NO_CAMPAIGN;
 
   return (
     // Kolumnen går hela sidans höjd och ritar kanten; menyn i den står fast i fönstret.
@@ -266,12 +272,12 @@ export function SiteNav({ profiles, selected }: { profiles: CampaignProfile[] | 
         <CampaignSwitcher profiles={profiles} selected={selected} />
         <div className="flex items-center gap-1 overflow-x-auto px-2 py-1.5 [scrollbar-width:none] md:block md:overflow-visible md:p-0">
           <nav aria-label="Campaign menu" className="flex gap-0.5 md:flex-col md:gap-1">
-            {LINKS.map(({ href, label, icon, also }) => (
+            {menuFor(LINKS, selected).map(({ href, label, icon, also }) => (
               <div key={href} className="shrink-0">
                 <NavLink href={href} label={label} icon={icon} active={isActive(pathname, href, also)}>
-                  {href === "/queue" && <StepCounts count={count} minutesLeft={minutesLeft} />}
+                  {href === "/queue" && <StepCounts count={count} minutesLeft={minutesLeft} general={general} />}
                 </NavLink>
-                {href === "/queue" && <StepCounts count={count} minutesLeft={minutesLeft} list />}
+                {href === "/queue" && <StepCounts count={count} minutesLeft={minutesLeft} general={general} list />}
               </div>
             ))}
           </nav>

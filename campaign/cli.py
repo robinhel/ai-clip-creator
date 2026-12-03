@@ -22,9 +22,9 @@ from .local_whisper import loading_message, transcribe_local
 from .media import probe
 from .pipeline import clipsmith_config
 from .profile import Profile, load_profile
+from .rules import approval_problems
 from .transcribe import EUR_PER_MINUTE, berget_post, transcribe_vod
 from .workflow import finish_vod, load_picks
-from .schedule import ScheduleError, _require_campaign  # efter workflow: schedule och editor importerar varandra
 
 
 def _budget(settings: Settings) -> Budget:
@@ -45,25 +45,27 @@ def _profile(settings: Settings, name: str | None) -> Profile:
     return load_profile(name, settings.profiles_dir)
 
 
-def _campaign_problem(clip: dict) -> str | None:
-    """Felet för ett klipp utan kampanj (_ingen), som aldrig blir godkänt eller postat. Samma spärr som schemat."""
-    try:
-        _require_campaign(clip)
-    except ScheduleError as error:
-        return f"#{clip['id']}: {error}"
-    return None
-
-
-def _with_campaign(clips: list[dict]) -> list[dict]:
-    """Klippen som går att godkänna: inte de utan kampanj. De nekas i appen eller med mark."""
-    return [clip for clip in clips if not _campaign_problem(clip)]
-
-
 def _post_problem(clip: dict) -> str | None:
     """Varför klippet inte får markeras som postat, annars None."""
     if clip["status"] not in ("godkand", *POST_STATUSES):  # samma regel som webben: bara godkända klipp postas
         return f"#{clip['id']} is {clip['status']}. Approve the clip before it is marked as posted."
-    return _campaign_problem(clip)
+    return None
+
+
+def _refused(log: ClipLog, clip_id: int, settings: Settings) -> bool:
+    """Samma kontroll som ett ja i appen. Problemen sparas i klippet, utan de gamla texterna om saknad kampanj,
+    och skrivs ut. True: klippet får inte godkännas."""
+    clip = log.get(clip_id)
+    if clip is None:
+        print(f"#{clip_id} does not exist.")
+        return True
+    problems = approval_problems(clip["problems"], clip["caption"], _profile(settings, clip["profile"]))
+    log.update(clip_id, problems=problems)
+    if problems:
+        print(f"#{clip_id} has problems. Fix them before you approve:")
+    for problem in problems:
+        print(f"    problem: {problem}")
+    return bool(problems)
 
 
 def _print_budget(budget: Budget) -> None:
@@ -235,7 +237,7 @@ def cmd_local(args, settings: Settings) -> int:
 
 def cmd_approve(args, settings: Settings) -> int:
     log = _log(settings)
-    waiting = _with_campaign(log.list("renderad"))
+    waiting = log.list("renderad")
     if not waiting:
         print("No clips are waiting.")
         return 0
@@ -252,16 +254,21 @@ def cmd_approve(args, settings: Settings) -> int:
         if answer == "n":
             reason = input("  Why not? ").strip()
             log.update(clip["id"], status="nekad", note=reason)
-        elif answer in ("y", "j"):
-            fields = {"status": "godkand"}
-            if profile.formats and not clip["format"]:
-                for number, fmt in enumerate(profile.formats, 1):
-                    print(f"    {number}. {fmt['name']}")
-                choice = input("  Which format? (number) ").strip()
-                if choice.isdigit() and 0 < int(choice) <= len(profile.formats):
-                    fields["format"] = profile.formats[int(choice) - 1]["id"]
-            log.update(clip["id"], **fields)
+        elif answer in ("y", "j") and not _refused(log, clip["id"], settings):
+            log.update(clip["id"], status="godkand", **_format_choice(profile, clip))
     return cmd_status(args, settings)
+
+
+def _format_choice(profile: Profile, clip: dict) -> dict:
+    """Formatet för ett ja, när kampanjen har format och klippet saknar ett."""
+    if not profile.formats or clip["format"]:
+        return {}
+    for number, fmt in enumerate(profile.formats, 1):
+        print(f"    {number}. {fmt['name']}")
+    choice = input("  Which format? (number) ").strip()
+    if choice.isdigit() and 0 < int(choice) <= len(profile.formats):
+        return {"format": profile.formats[int(choice) - 1]["id"]}
+    return {}
 
 
 def cmd_posted(args, settings: Settings) -> int:
@@ -306,9 +313,7 @@ def cmd_reframe(args, settings: Settings) -> int:
 
 def cmd_mark(args, settings: Settings) -> int:
     log = _log(settings)
-    problem = _campaign_problem(log.get(args.clip_id)) if args.status in ("godkand", *POST_STATUSES) else None
-    if problem:
-        print(problem)
+    if args.status == "godkand" and _refused(log, args.clip_id, settings):
         return 1
     posts = log.posts(args.clip_id)
     if posts and args.status in POST_STATUSES:  # steget gäller alla klippets inlägg

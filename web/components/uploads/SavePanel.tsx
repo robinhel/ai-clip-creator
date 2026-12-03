@@ -24,23 +24,10 @@ function MadeNote({ made }: { made: number }) {
   );
 }
 
-function NoCampaign() {
-  return (
-    <p className="text-xs text-muted-foreground">
-      No active campaign.{" "}
-      <Link href="/campaigns" className="underline underline-offset-4 hover:text-foreground">
-        Turn one on under Campaigns
-      </Link>
-      .
-    </p>
-  );
-}
-
 interface Props {
   profiles: CampaignProfile[];
   profile: string;
   onProfile: (name: string) => void;
-  profilesLoaded: boolean;
   source: string | null | undefined;
   busy: boolean;
   waiting: number;
@@ -51,14 +38,13 @@ interface Props {
   onMakeAll: () => void;
 }
 
-/** Knappen går inte när något pågår, inget väntar, kampanj saknas eller en video har fel val. */
+/** Knappen går inte när något pågår, inget väntar, valet inte är laddat eller en video har fel val. General finns alltid. */
 const cannotMake = ({ busy, waiting, profile, block }: Props) => busy || waiting === 0 || !profile || !!block;
 
 /** Texterna under knappen. */
-function PanelNotes({ profile, profilesLoaded, busy, made, block }: Props) {
+function PanelNotes({ busy, made, block }: Props) {
   return (
     <>
-      {profilesLoaded && !profile && <NoCampaign />}
       {!busy && made > 0 && <MadeNote made={made} />}
       {block && <p className="text-xs break-words text-[#fca5a5]">{block}</p>}
     </>

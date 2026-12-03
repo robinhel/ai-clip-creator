@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { oldCampaignLink, pickCampaign, runningCampaigns } from "./selectedCampaign";
+import { menuFor, oldCampaignLink, pickCampaign, runningCampaigns } from "./selectedCampaign";
 
 const profiles = [
   { name: "av", active: false },
@@ -21,8 +21,15 @@ describe("pickCampaign", () => {
   it("picks the first running one without a cookie", () => {
     expect(pickCampaign(profiles, null)).toBe("timmy");
   });
-  it("is null when none is running", () => {
-    expect(pickCampaign([{ name: "av", active: false }], "av")).toBeNull();
+  it("picks General when none is running", () => {
+    expect(pickCampaign([{ name: "av", active: false }], "av")).toBe("_ingen");
+    expect(pickCampaign([], null)).toBe("_ingen");
+  });
+  it("keeps General when the cookie says General", () => {
+    expect(pickCampaign(profiles, "_ingen")).toBe("_ingen");
+  });
+  it("picks the first running one when the cookie points at a campaign that is gone", () => {
+    expect(pickCampaign(profiles, "borta")).toBe("timmy");
   });
 });
 
@@ -56,5 +63,15 @@ describe("oldCampaignLink", () => {
   it("goes to the overview without a tab", () => {
     expect(link("")).toBe("/");
     expect(link("tab=okand")).toBe("/");
+  });
+});
+
+describe("menuFor", () => {
+  const links = ["/", "/create", "/queue", "/learning", "/material", "/setup"].map((href) => ({ href }));
+  it("shows only Create clips, Clips and Learning in General", () => {
+    expect(menuFor(links, "_ingen").map((l) => l.href)).toEqual(["/create", "/queue", "/learning"]);
+  });
+  it("shows all links for a campaign", () => {
+    expect(menuFor(links, "timmy")).toEqual(links);
   });
 });

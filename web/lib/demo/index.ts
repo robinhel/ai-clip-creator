@@ -1,6 +1,7 @@
 // The demo mode: with NEXT_PUBLIC_DEMO=1 the web reads sample data from here instead of the API.
 // demoFetch answers like the server, from memory only. It never calls fetch, so a demo can never reach an API.
 import type { CampaignClip, CampaignProfile, CampaignProject, CampaignRunInfo, CampaignStatus, CampaignSummary, ClipPost, TranscriptionSetting } from "../types";
+import type { GeneralSettings, GeneralSettingsBody } from "../generalApi";
 import {
   DEMO_NOW,
   KEY_GROUPS,
@@ -40,7 +41,15 @@ interface Store {
   submitHelper: boolean;
   /** Settings > Transcription. Only in memory: nothing is downloaded in the demo. */
   transcription: TranscriptionSetting;
+  /** Settings > General. Only in memory. */
+  general: GeneralSettings;
 }
+
+const GENERAL: GeneralSettings = {
+  forbidden_words: ["gambling", "casino"],
+  overlay: { required: false, file: null, has_image: false },
+  caption: { template: "{title}", hashtags: ["#gaming", "#fyp"] },
+};
 
 const TRANSCRIPTION: TranscriptionSetting = {
   engine: "berget",
@@ -56,7 +65,7 @@ const TRANSCRIPTION: TranscriptionSetting = {
 let store: Store | null = null;
 
 function state(): Store {
-  store ??= { clips: makeClips(), profiles: PROFILES.map((p) => ({ ...p })), submitHelper: true, transcription: TRANSCRIPTION };
+  store ??= { clips: makeClips(), profiles: PROFILES.map((p) => ({ ...p })), submitHelper: true, transcription: TRANSCRIPTION, general: GENERAL };
   return store;
 }
 
@@ -219,6 +228,8 @@ const GET: [RegExp, Handler][] = [
     backups: [], backups_remove_bytes: 0, scheduled_old: 0, scout_hidden: 0,
   })],
   [/^\/campaign\/profiles$/, () => state().profiles],
+  [/^\/campaign\/general\/settings$/, () => state().general],
+  [/^\/campaign\/general\/winners$/, () => []],
   [/^\/campaign\/profiles\/([^/]+)$/, ([name]) => profileDetail(findProfile(name))],
   [/^\/campaign\/profiles\/([^/]+)\/yaml$/, ([name]) => ({ yaml: `# Sample campaign (demo mode)\nname: ${name}\nchannel: ${findProfile(name).channel}\n` })],
   [/^\/campaign\/profiles\/([^/]+)\/examples$/, () => ({ source: null, problem: "Demo mode: no example clips in the sample data.", clips: [], earners: [] })],
@@ -311,6 +322,10 @@ const WRITE: [string, RegExp, Handler][] = [
     const clip = state().clips.find((c) => c.posts?.some((p) => p.id === Number(id)));
     if (!clip) throw new DemoError("The post does not exist.", 404);
     return replaceClip(withPosts(clip, (clip.posts ?? []).filter((p) => p.id !== Number(id))));
+  }],
+  ["PUT", /^\/campaign\/general\/settings$/, (_, __, body) => {
+    const { overlay, ...rest } = body as GeneralSettingsBody;
+    return (state().general = { ...rest, overlay: { ...overlay, has_image: state().general.overlay.has_image } });
   }],
   ["PUT", /^\/campaign\/preferences$/, (_, __, body) => {
     state().submitHelper = !!(body as { submit_helper?: boolean })?.submit_helper;

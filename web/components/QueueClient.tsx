@@ -39,6 +39,7 @@ import type {
   CampaignClip,
   CampaignProfile,
   CampaignProfileDetail,
+  CampaignStatus,
   CampaignRunInfo,
   Platform,
   ScheduledPost,
@@ -48,6 +49,13 @@ import type {
 
 /** Flikarna: stegen och Posted, som följer postade inlägg (förut sidan Stats). */
 type Tab = ClipStep | "postade";
+
+/** Fliken i ?tab om den finns, annars den första med klipp. counts null: listan är inte läst än. */
+function pickTab(tabParam: string | undefined, order: ClipStep[], counts: Partial<Record<CampaignStatus, number>> | null): Tab {
+  if (tabParam === "postade") return tabParam;
+  if (isStep(tabParam) && order.includes(tabParam)) return tabParam;
+  return counts ? defaultStep(counts, order) : "granska";
+}
 
 const TABS: Record<Tab, { label: string; description: string }> = {
   granska: {
@@ -180,11 +188,10 @@ const NOTICES: Record<string, (clip: CampaignClip, name: string) => Notice> = {
     undo: back(clip, "renderad"),
     rejectId: clip.reject_reason ? undefined : clip.id,
   }),
-  "godkand>postad": (clip) => ({
-    text: "Posted. Submit the link in Content Rewards within 30 minutes.",
-    href: `/queue?tab=skicka-in#klipp-${clip.id}`,
-    linkText: "Open Submit",
-  }),
+  "godkand>postad": (clip) =>
+    hasCampaign(clip.profile)
+      ? { text: "Posted. Submit the link in Content Rewards within 30 minutes.", href: `/queue?tab=skicka-in#klipp-${clip.id}`, linkText: "Open Submit" }
+      : { text: "Posted. Fill in the views under Posted when they come.", href: "/queue?tab=postade", linkText: "Open Posted" },
   "postad>inskickad": () => ({ text: "Submitted. Fill in the views under Posted when they come.", href: "/queue?tab=postade", linkText: "Open Posted" }),
   "nekad>renderad": (clip, name) => ({ text: `${name} is in To review again.`, href: `/queue?tab=granska#klipp-${clip.id}`, linkText: "Show" }),
 };
@@ -228,8 +235,8 @@ function navKey(e: KeyboardEvent): "j" | "k" | null {
   return key === "j" || key === "k" ? key : null;
 }
 
-/** profile: den valda kampanjen. Clips visar bara dess klipp. null: ingen vald, då visas alla. */
-export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile: string | null }) {
+/** profile: den valda kampanjen eller General. Clips visar bara dess klipp. */
+export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const [clips, setClips] = useState<CampaignClip[] | null>(null);
@@ -280,10 +287,10 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   }, []);
 
   // Alla klipp i kampanjen, också postade klipp när kampanjen är avstängd.
-  const listClips = useCallback(() => (profile ? api.campaign.profileClips(profile) : api.campaign.clips.list()), [profile]);
+  const listClips = useCallback(() => api.campaign.profileClips(profile), [profile]);
 
   const loadEstimates = useCallback(() => {
-    if (!profile) return;
+    if (!hasCampaign(profile)) return; // General tjänar inget
     overviewApi
       .summary(profile)
       .then((s) => setEstimates(new Map(s.earnings?.per_clip.map((c) => [c.id, c.usd]))))
@@ -356,8 +363,9 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   }, [listClips, loadTiktok]);
 
   const counts = useMemo(() => countByStatus(clips ?? []), [clips]);
-  const order = stepOrder(counts);
-  const tab: Tab = tabParam === "postade" || isStep(tabParam) ? tabParam : clips ? defaultStep(counts) : "granska";
+  // General har ingen Submit: ett postat klipp står under Posted.
+  const order = stepOrder(counts).filter((step) => hasCampaign(profile) || step !== "skicka-in");
+  const tab = pickTab(tabParam, order, clips ? counts : null);
   const postedCount = rowsOf(clips ?? []).filter((r) => POSTED.includes(rowStatus(r))).length;
   const deadline = submitDeadline(clips ?? [], now);
 

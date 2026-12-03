@@ -3,17 +3,30 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { uploadsApi, type DraftOptions } from "@/lib/uploadsApi";
+import { campaignLabel, NO_CAMPAIGN } from "@/lib/campaignName";
+import { CAMPAIGN_COOKIE, pickCampaign } from "@/lib/selectedCampaign";
 import type { CampaignClip, CampaignProfile, MusicFile } from "@/lib/types";
 import { errorText } from "./ui";
 
-/** Kampanjerna och de egna klippen. ?kampanj=<id> väljer kampanjen, till exempel från kampanjsidan. */
+/** General som ett val i listan: klipp utan kampanj (_ingen). Servern har ingen profil för den. */
+const GENERAL: CampaignProfile = {
+  name: NO_CAMPAIGN, streamer: campaignLabel(NO_CAMPAIGN), campaign: campaignLabel(NO_CAMPAIGN), language: "", channel: "", formats: [], problems: [], ready: true,
+  active: true, clip_min_s: null, clip_max_s: null, key_problems: [], state: "",
+};
+
+/** Cookien med den valda kampanjen, eller null. */
+function selectedCookie(): string | null {
+  const pair = document.cookie.split("; ").find((c) => c.startsWith(`${CAMPAIGN_COOKIE}=`));
+  return pair ? decodeURIComponent(pair.slice(CAMPAIGN_COOKIE.length + 1)) : null;
+}
+
+/** General och kampanjerna som är på, och de egna klippen. ?kampanj=<id> väljer kampanjen, till exempel från kampanjsidan, annars cookien. */
 export function useUploadData() {
   const [profiles, setProfiles] = useState<CampaignProfile[]>([]);
   const [profile, setProfile] = useState("");
   const [clips, setClips] = useState<CampaignClip[]>([]);
   // Servern svarar inte: visas i stället för "Ingen aktiv kampanj" och en tom lista.
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [profilesLoaded, setProfilesLoaded] = useState(false);
 
   const loadClips = useCallback(() => {
     api.campaign.clips
@@ -24,20 +37,20 @@ export function useUploadData() {
 
   const load = useCallback(() => {
     setLoadError(null);
-    const wanted = new URLSearchParams(window.location.search).get("kampanj");
+    // ?kampanj först, annars den valda i cookien, som servern läser den (selectedCampaign.server.ts).
+    const wanted = new URLSearchParams(window.location.search).get("kampanj") ?? selectedCookie();
     api.campaign
       .profiles()
       .then((list) => {
         const active = list.filter((p) => p.active);
-        setProfiles(active);
-        setProfile((current) => current || (active.find((p) => p.name === wanted) ?? active[0])?.name || "");
-        setProfilesLoaded(true);
+        setProfiles([GENERAL, ...active]);
+        setProfile((current) => current || pickCampaign(active, wanted));
       })
       .catch((err) => setLoadError(errorText(err, "Could not load the campaigns")));
     loadClips();
   }, [loadClips]);
 
-  return { profiles, profile, setProfile, clips, setClips, loadError, profilesLoaded, load, loadClips };
+  return { profiles, profile, setProfile, clips, setClips, loadError, load, loadClips };
 }
 
 /** En låt som är uppladdad till kampanjen `to`. */
