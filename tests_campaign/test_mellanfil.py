@@ -93,3 +93,63 @@ def test_reframe_clip_cuts_the_new_raw_clip_with_the_chosen_encoder(settings, bl
         editor.reframe_clip(log.get(clip_id), blizzard, settings, log)
     assert seen["reframe"].video_args == MELLANFIL_ARGS["h264_videotoolbox"]
     assert seen["reframe"].mode == "zoom"  # kampanjens bildläge är kvar
+
+
+def _cut_cfg_spy(monkeypatch) -> dict:
+    """clipsmith_config ger standardconfigen, och cut_all_clips sparar configen och stoppar körningen."""
+    from clipsmith.config.models import AppConfig
+
+    seen: dict = {}
+
+    def cut_all(mp4, transcript, picks, out, cfg):
+        seen["cfg"] = cfg
+        raise _Stop
+
+    monkeypatch.setattr(pipeline, "clipsmith_config", lambda profile, settings: AppConfig())
+    monkeypatch.setattr(pipeline, "cut_all_clips", cut_all)
+    return seen
+
+
+def test_the_chat_cuts_the_intermediate_with_the_chosen_encoder(settings, monkeypatch) -> None:
+    from campaign import chat
+
+    settings.encoder = "h264_videotoolbox"
+    (settings.work_dir / "vid").mkdir(parents=True)
+    (settings.work_dir / "vid" / "vid.mp4").touch()
+    seen = _cut_cfg_spy(monkeypatch)
+    monkeypatch.setattr(chat, "_transcript", lambda settings, vod_id: None)
+    monkeypatch.setattr(chat, "_emit", lambda *a, **k: None)
+    hits = [{"start_s": 2.0, "end_s": 14.0, "title": "T", "reason": "r", "grade": 8}]
+    with pytest.raises(_Stop):
+        chat._clip_vod(None, 1, "vid", hits, None, None, settings, None)
+    assert seen["cfg"].reframe.video_args == MELLANFIL_ARGS["h264_videotoolbox"]
+
+
+def test_efterlikna_cuts_the_intermediate_with_the_chosen_encoder(settings, monkeypatch) -> None:
+    from campaign import efterlikna
+
+    settings.encoder = "h264_videotoolbox"
+    (settings.work_dir / "vid").mkdir(parents=True)
+    (settings.work_dir / "vid" / "vid.mp4").touch()
+    (settings.work_dir / "vid" / "transcript.json").write_text("{}", encoding="utf-8")
+    seen = _cut_cfg_spy(monkeypatch)
+    monkeypatch.setattr(efterlikna.Transcript, "from_json", staticmethod(lambda text: None))
+    with pytest.raises(_Stop):
+        efterlikna._default_cut("vid", None, settings)([], settings.out_dir)
+    assert seen["cfg"].reframe.video_args == MELLANFIL_ARGS["h264_videotoolbox"]
+
+
+@pytest.mark.parametrize("encoder", ["libx264", "h264_videotoolbox"])
+def test_a_version_cuts_the_raw_clip_as_an_intermediate_with_the_chosen_encoder(monkeypatch, tmp_path: Path,
+                                                                                encoder) -> None:
+    from types import SimpleNamespace
+
+    from campaign import drafts
+
+    seen: list[list[str]] = []
+    monkeypatch.setattr(drafts, "need", lambda name: name)
+    monkeypatch.setattr(drafts, "run", lambda cmd, *a, **k: seen.append(cmd))
+    plan = SimpleNamespace(start=1.0, raw_length=10.0, choices=SimpleNamespace(end_s=11.0, framing="fit"),
+                           settings=SimpleNamespace(encoder=encoder))
+    drafts.make_raw(tmp_path / "a.mp4", tmp_path / "b.mp4", plan)
+    assert _video_args(seen[0]) == MELLANFIL_ARGS[encoder]
