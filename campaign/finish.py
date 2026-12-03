@@ -66,9 +66,10 @@ ENCODER_ARGS = {
 }
 
 # Mellanfilen: råklippet som finish, redigeraren och versionerna kodar om. Nästan förlustfri, så att
-# slutklippet tappar kvalitet en gång och inte två eller tre.
+# slutklippet tappar kvalitet en gång och inte två eller tre. Provet (VOD 2919470283, SSIM mot crf 0):
+# veryfast crf 12 lika bra som fast crf 14 men snabbare; videotoolbox 20M bäst och cirka 6 gånger snabbare.
 MELLANFIL_ARGS = {
-    "libx264": ["-c:v", "libx264", "-threads", "4", "-preset", "fast", "-crf", "14"],
+    "libx264": ["-c:v", "libx264", "-threads", "4", "-preset", "veryfast", "-crf", "12"],
     "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p5", "-cq", "14"],
     "h264_videotoolbox": ["-c:v", "h264_videotoolbox", "-b:v", "20M"],
 }
