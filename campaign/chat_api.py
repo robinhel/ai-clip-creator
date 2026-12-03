@@ -19,16 +19,18 @@ from clipsmith.db.models import Run, RunStatus
 from . import aterskapa, chat, editor
 from .api import _log, _profile, _start_lock, get_settings, router
 from .budget import BudgetExceeded
+from .cliplog import ClipLog
 from .config import Settings
 from .pipeline import clipsmith_config
-from .rules import NO_CAMPAIGN
+from .profile import Profile
+from .rules import is_general
 
 NO_VIDEO = "The video no longer exists."
 
 
 def _campaign(profile_id: str, settings: Settings) -> str:
     """404 också för dolda kampanjer: de börjar med _. Utom General (_ingen), som har material och chatt."""
-    named = profile_id == NO_CAMPAIGN or re.fullmatch(r"[a-z0-9][a-z0-9_]{1,39}", profile_id)
+    named = is_general(profile_id) or re.fullmatch(r"[a-z0-9][a-z0-9_]{1,39}", profile_id)
     if not named or not (settings.profiles_dir / f"{profile_id}.yaml").exists():
         raise HTTPException(404, f"The campaign {profile_id} does not exist.")
     return profile_id
@@ -154,6 +156,15 @@ class HitIds(BaseModel):
     hit_ids: list[int]
 
 
+def _channel_name(profile: Profile, vod_id: str, log: ClipLog) -> str:
+    """Kanalen i chattens körning. General har ingen egen kanal: videons kanal från en tidigare körning,
+    annars General. Profilens etikett (Twitch-kanal) räknas inte, den finns i gamla chattkörningar."""
+    if not is_general(profile.name):
+        return profile.streamer
+    return next((run["channel_name"] for run in log.runs() if run["vod_id"] == vod_id and run["channel_name"]
+                 and run["channel_name"] != profile.streamer), "General")
+
+
 @router.post("/chats/{chat_id}/clips", status_code=202, summary="Make clips of selected hits",
              dependencies=[Depends(verify_api_key)])
 def chat_clips(chat_id: int, body: HitIds, request: Request, background_tasks: BackgroundTasks,
@@ -192,7 +203,7 @@ def chat_clips(chat_id: int, body: HitIds, request: Request, background_tasks: B
             raise HTTPException(409, "A clip is being edited or Claude is searching. Wait until it is done.")
         runs = []
         for vod_id in groups:
-            run = Run(vod_id=vod_id, channel=profile.streamer.lower(), status=RunStatus.pending)
+            run = Run(vod_id=vod_id, channel=_channel_name(profile, vod_id, log).lower(), status=RunStatus.pending)
             db.add(run)
             db.commit()
             db.refresh(run)
@@ -204,7 +215,8 @@ def chat_clips(chat_id: int, body: HitIds, request: Request, background_tasks: B
             source = sources[vod_id]
             # origin chat: körningen tar inte över videons kort. En egen fil hamnar i kampanjens projekt.
             log.add_run(run.id, vod_id, profile.name, source["game"], focus=focus or None, title=source["title"],
-                        channel_name=profile.streamer, thumbnail_url=None, duration_s=source["duration_s"],
+                        channel_name=_channel_name(profile, vod_id, log), thumbnail_url=None,
+                        duration_s=source["duration_s"],
                         origin="chat")
         store.set_hits([hit_id for ids in groups.values() for hit_id in ids], status="vald", problem=None)
     except Exception:  # annars står körningen som pågående tills servern startas om

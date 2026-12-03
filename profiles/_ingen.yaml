@@ -22,7 +22,7 @@ on_screen_text:
   hook_text: false   # ingen rubrik på bilden
 
 overlay:
-  required: false    # ingen overlay
+  required: false    # ändras under Settings, General. false: ingen file, och klippen får ingen overlay
 
 facecam:
   required: false

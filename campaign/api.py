@@ -32,7 +32,7 @@ from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
 from .pipeline import finish_run, run_campaign_vod
 from .profile import PLATFORMS, Profile, load_profile
-from .rules import NO_CAMPAIGN, NO_FORMAT, OLD_NO_FORMAT
+from .rules import NO_FORMAT, OLD_NO_FORMAT, approval_problems, current_problems, is_general
 from .vodinfo import VodNotFound, vod_facts
 
 router = APIRouter(prefix="/campaign", tags=["campaign"])
@@ -411,7 +411,7 @@ def create_run(
                                      "Paste the link to the whole VOD.") from error
         url = ""
     # Dolda kampanjer finns inte här, utom General (_ingen), som tar alla kanaler och länkar.
-    if body.profile.startswith("_") and body.profile != NO_CAMPAIGN:
+    if body.profile.startswith("_") and not is_general(body.profile):
         raise HTTPException(404, f"The campaign {body.profile} does not exist.")
     return _create_run(body, request, background_tasks, db, settings, source_url=url or None)
 
@@ -432,7 +432,7 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
     source_url: en länk till en video var som helst. Utan own_file hämtas videon från länken."""
     vod_id = body.vod_id or link.link_id(source_url or "")
     profile = _profile(body.profile, settings)
-    general = profile.name == NO_CAMPAIGN
+    general = is_general(profile.name)
     if source_url and not (general or _takes_links(profile)):
         raise HTTPException(400, f"The campaign {profile.name} only takes videos from its own source, "
                                  "not from a link. Turn on source.links in the campaign to allow links. "
@@ -708,7 +708,18 @@ def _split_warnings(clip: dict) -> tuple[list[str], list[str]]:
     return shown, old_notes
 
 
+def _fresh(clip: dict) -> dict:
+    """Klippet utan de gamla texterna om saknad kampanj (rules.OLD_NO_CAMPAIGN). Ett klipp som bara hade dem
+    är grönt: det står som renderad och kan godkännas."""
+    problems = current_problems(clip["problems"])
+    if problems == (clip["problems"] or []):
+        return clip
+    status = "renderad" if clip["status"] == "underkand" and not problems else clip["status"]
+    return {**clip, "problems": problems, "status": status}
+
+
 def _public(clip: dict, settings: Settings) -> dict:
+    clip = _fresh(clip)
     out = {k: v for k, v in clip.items() if k != "file"}
     out["filename"] = Path(clip["file"] or "").name
     out["problems"] = clip["problems"] or []
@@ -904,7 +915,7 @@ def patch_clip(clip_id: int, body: ClipPatch, settings: Settings = Depends(get_s
 
 def _patch_clip(clip_id: int, body: ClipPatch, settings: Settings) -> dict:
     log = _log(settings)
-    clip = _get(log, clip_id)
+    clip = _fresh(_get(log, clip_id))
     profile = _profile(clip["profile"], settings)
     fields = body.model_dump(exclude_unset=True)
     if "status" in fields and fields["status"] is None:
@@ -937,8 +948,8 @@ def _patch_clip(clip_id: int, body: ClipPatch, settings: Settings) -> dict:
         if new not in NEXT_STATUS[status]:
             raise HTTPException(400, f"A clip with status {status} cannot become {new}.")
         if new == "godkand":
-            if problems:
-                raise HTTPException(400, "The clip has problems. Fix them before you approve.")
+            _refuse_approval(log, clip, problems, fields.get("caption", clip["caption"]), profile)
+            fields["problems"] = []  # de gamla texterna om saknad kampanj tas bort ur klipp.db
             if profile.formats and not (fields.get("format") or clip["format"]):
                 raise HTTPException(400, "Choose a format before you approve.")
         if new == "renderad" and problems:
@@ -960,6 +971,16 @@ def _patch_clip(clip_id: int, body: ClipPatch, settings: Settings) -> dict:
         except UploadRunning as error:
             raise HTTPException(409, str(error)) from error
     return _public(log.get(clip_id), settings)
+
+
+def _refuse_approval(log: ClipLog, clip: dict, problems: list[str], caption: str, profile: Profile) -> None:
+    """Ett ja kontrollerar captionen mot kampanjens förbjudna ord som de är nu, t.ex. ett ord som kom efter
+    klippet. Nya problem sparas i klippet, och ett problem nekar ja:et."""
+    checked = approval_problems(problems, caption, profile)
+    if checked != problems:
+        log.update(clip["id"], problems=checked, **({"status": "underkand"} if clip["status"] == "renderad" else {}))
+    if checked:
+        raise HTTPException(400, "The clip has problems. Fix them before you approve.")
 
 
 def _check_min_views(views: int | None, profile: Profile) -> None:

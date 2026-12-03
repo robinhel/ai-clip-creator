@@ -29,14 +29,14 @@ from .config import Settings
 from .media import probe
 from .drafts import FRAMINGS, UPLOAD, VIDEO_TYPES, Choices, FrameChoices, Plan
 from .profile import Profile
-from .rules import NO_CAMPAIGN
+from .rules import NO_CAMPAIGN, is_general
 
 KEY = [Depends(verify_api_key)]
 
 
 def _known(profile: str, settings: Settings) -> bool:
     """En kampanj i listan, eller General (_ingen). Bara ett namn, ingen sökväg."""
-    if profile == NO_CAMPAIGN:
+    if is_general(profile):
         return (settings.profiles_dir / f"{NO_CAMPAIGN}.yaml").is_file()
     return profile in _profile_names(settings)
 

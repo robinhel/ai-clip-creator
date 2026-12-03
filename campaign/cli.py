@@ -22,6 +22,7 @@ from .local_whisper import loading_message, transcribe_local
 from .media import probe
 from .pipeline import clipsmith_config
 from .profile import Profile, load_profile
+from .rules import approval_problems
 from .transcribe import EUR_PER_MINUTE, berget_post, transcribe_vod
 from .workflow import finish_vod, load_picks
 
@@ -49,6 +50,22 @@ def _post_problem(clip: dict) -> str | None:
     if clip["status"] not in ("godkand", *POST_STATUSES):  # samma regel som webben: bara godkända klipp postas
         return f"#{clip['id']} is {clip['status']}. Approve the clip before it is marked as posted."
     return None
+
+
+def _refused(log: ClipLog, clip_id: int, settings: Settings) -> bool:
+    """Samma kontroll som ett ja i appen. Problemen sparas i klippet, utan de gamla texterna om saknad kampanj,
+    och skrivs ut. True: klippet får inte godkännas."""
+    clip = log.get(clip_id)
+    if clip is None:
+        print(f"#{clip_id} does not exist.")
+        return True
+    problems = approval_problems(clip["problems"], clip["caption"], _profile(settings, clip["profile"]))
+    log.update(clip_id, problems=problems)
+    if problems:
+        print(f"#{clip_id} has problems. Fix them before you approve:")
+    for problem in problems:
+        print(f"    problem: {problem}")
+    return bool(problems)
 
 
 def _print_budget(budget: Budget) -> None:
@@ -237,16 +254,21 @@ def cmd_approve(args, settings: Settings) -> int:
         if answer == "n":
             reason = input("  Why not? ").strip()
             log.update(clip["id"], status="nekad", note=reason)
-        elif answer in ("y", "j"):
-            fields = {"status": "godkand"}
-            if profile.formats and not clip["format"]:
-                for number, fmt in enumerate(profile.formats, 1):
-                    print(f"    {number}. {fmt['name']}")
-                choice = input("  Which format? (number) ").strip()
-                if choice.isdigit() and 0 < int(choice) <= len(profile.formats):
-                    fields["format"] = profile.formats[int(choice) - 1]["id"]
-            log.update(clip["id"], **fields)
+        elif answer in ("y", "j") and not _refused(log, clip["id"], settings):
+            log.update(clip["id"], status="godkand", **_format_choice(profile, clip))
     return cmd_status(args, settings)
+
+
+def _format_choice(profile: Profile, clip: dict) -> dict:
+    """Formatet för ett ja, när kampanjen har format och klippet saknar ett."""
+    if not profile.formats or clip["format"]:
+        return {}
+    for number, fmt in enumerate(profile.formats, 1):
+        print(f"    {number}. {fmt['name']}")
+    choice = input("  Which format? (number) ").strip()
+    if choice.isdigit() and 0 < int(choice) <= len(profile.formats):
+        return {"format": profile.formats[int(choice) - 1]["id"]}
+    return {}
 
 
 def cmd_posted(args, settings: Settings) -> int:
@@ -291,6 +313,8 @@ def cmd_reframe(args, settings: Settings) -> int:
 
 def cmd_mark(args, settings: Settings) -> int:
     log = _log(settings)
+    if args.status == "godkand" and _refused(log, args.clip_id, settings):
+        return 1
     posts = log.posts(args.clip_id)
     if posts and args.status in POST_STATUSES:  # steget gäller alla klippets inlägg
         for post in posts:
