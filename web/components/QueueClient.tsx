@@ -39,6 +39,7 @@ import type {
   CampaignClip,
   CampaignProfile,
   CampaignProfileDetail,
+  CampaignStatus,
   CampaignRunInfo,
   Platform,
   ScheduledPost,
@@ -48,6 +49,13 @@ import type {
 
 /** Flikarna: stegen och Posted, som följer postade inlägg (förut sidan Stats). */
 type Tab = ClipStep | "postade";
+
+/** Fliken i ?tab om den finns, annars den första med klipp. counts null: listan är inte läst än. */
+function pickTab(tabParam: string | undefined, order: ClipStep[], counts: Partial<Record<CampaignStatus, number>> | null): Tab {
+  if (tabParam === "postade") return tabParam;
+  if (isStep(tabParam) && order.includes(tabParam)) return tabParam;
+  return counts ? defaultStep(counts, order) : "granska";
+}
 
 const TABS: Record<Tab, { label: string; description: string }> = {
   granska: {
@@ -357,12 +365,7 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   const counts = useMemo(() => countByStatus(clips ?? []), [clips]);
   // General har ingen Submit: ett postat klipp står under Posted.
   const order = stepOrder(counts).filter((step) => hasCampaign(profile) || step !== "skicka-in");
-  const tab: Tab =
-    tabParam === "postade" || (isStep(tabParam) && order.includes(tabParam))
-      ? tabParam
-      : clips
-        ? defaultStep(counts, order)
-        : "granska";
+  const tab = pickTab(tabParam, order, clips ? counts : null);
   const postedCount = rowsOf(clips ?? []).filter((r) => POSTED.includes(rowStatus(r))).length;
   const deadline = submitDeadline(clips ?? [], now);
 

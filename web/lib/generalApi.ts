@@ -10,6 +10,14 @@ export interface GeneralSettings {
   caption: { template: string; hashtags: string[] };
 }
 
+/** Texten för ett fel från servern: detail som text, eller det första felet i listan vid 422 från FastAPI. */
+function errorMessage(status: number, detail: unknown): string {
+  if (status === 503 && detail === "Backend unavailable") return "The app server is not running. Start it and press Try again.";
+  if (typeof detail === "string") return detail;
+  const first = Array.isArray(detail) ? (detail[0] as { msg?: unknown } | undefined)?.msg : undefined;
+  return typeof first === "string" ? first : `The server answered with error ${status}. Try again.`;
+}
+
 async function generalFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (DEMO) return demoFetch<T>(path, init);
   const res = await fetch(`/api${path}`, {
@@ -24,14 +32,7 @@ async function generalFetch<T>(path: string, init: RequestInit = {}): Promise<T>
   } catch {
     detail = undefined;
   }
-  if (res.status === 503 && detail === "Backend unavailable") {
-    throw new Error("The app server is not running. Start it and press Try again.");
-  }
-  if (typeof detail === "string") throw new Error(detail);
-  // 422 från FastAPI: en lista med fel, det första räcker.
-  const first = Array.isArray(detail) ? (detail[0] as { msg?: unknown } | undefined)?.msg : undefined;
-  if (typeof first === "string") throw new Error(first);
-  throw new Error(`The server answered with error ${res.status}. Try again.`);
+  throw new Error(errorMessage(res.status, detail));
 }
 
 export const generalApi = {
