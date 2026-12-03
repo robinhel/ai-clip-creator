@@ -71,6 +71,29 @@ jobs:
     steps:
       - run: test "${{ needs.tests-shard.result }}" = "success"
 
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    env:
+      CYPRESS_INSTALL_BINARY: "0" # the checks below never start Cypress
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - run: npx tsc --noEmit
+      - run: npx vitest run --project unit
+      - run: npx next build
+
   security:
     runs-on: ubuntu-latest
     steps:
