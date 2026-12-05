@@ -655,3 +655,15 @@ def test_w1_a_clipped_moment_has_the_clip_status(client, settings) -> None:  # n
     store.update([outro["id"]], status="klippt", clip_id=9999)  # klippet är borta
     listed = client.get(f"/campaign/runs/{run_id}/moments").json()["moments"]
     assert [m["clip_status"] for m in listed] == ["godkand", None]
+
+
+def test_start_never_stops_the_server_on_a_missing_or_broken_db(settings) -> None:
+    from campaign.moments_api import start
+
+    assert not settings.data_dir.exists()
+    start(settings)  # tom mapp: datamappen skapas
+    assert settings.data_dir.is_dir()
+
+    (settings.data_dir / "klipp.db").unlink(missing_ok=True)
+    (settings.data_dir / "klipp.db").mkdir()  # trasig: en mapp där db-filen ska ligga
+    start(settings)
