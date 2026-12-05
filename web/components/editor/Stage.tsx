@@ -305,6 +305,7 @@ function Captions({
         top: `${track.position.y * 100}%`,
         transform: "translate(-50%, -50%)",
         fontFamily: st.font,
+        fontSize: size * em(st.font), // radavstånd och mellanslag i samma storlek som orden
         fontWeight: 800,
         textTransform: st.uppercase ? "uppercase" : undefined,
         textShadow: st.shadow ? `0 ${H * 0.004}px ${H * 0.006}px rgba(0,0,0,0.8)` : undefined,
