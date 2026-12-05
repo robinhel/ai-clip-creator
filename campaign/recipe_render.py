@@ -234,6 +234,11 @@ def peaks(path: Path, start: float, end: float, buckets: int) -> list[float]:
     samples = array.array("h", result.stdout[: len(result.stdout) // 2 * 2])
     if sys.byteorder == "big":
         samples.byteswap()
+    return _bucket_peaks(samples, buckets)
+
+
+def _bucket_peaks(samples: array.array, buckets: int) -> list[float]:
+    """Största utslaget i varje del, 0-1."""
     n = len(samples)
     out = []
     for i in range(buckets):

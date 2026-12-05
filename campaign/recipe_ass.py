@@ -32,18 +32,23 @@ def pages(words: list[dict], words_per_page: int, max_lines: int) -> list[list[l
     """Orden som sidor av rader. Ny sida vid words_per_page ord eller en lucka på minst GAP_S."""
     found: list[list[dict]] = []
     for word in words:
-        if found and (
-            len(found[-1]) >= words_per_page or word["start"] - found[-1][-1]["end"] >= GAP_S - 1e-6
-        ):
-            found.append([])
-        if not found:
+        if not found or _full(found[-1], word, words_per_page):
             found.append([])
         found[-1].append(word)
     return [_lines(page, max_lines) for page in found]
 
 
+def _full(page: list[dict], word: dict, words_per_page: int) -> bool:
+    """Ordet börjar en ny sida: sidan har sina ord, eller luckan före ordet är minst GAP_S."""
+    return len(page) >= words_per_page or word["start"] - page[-1]["end"] >= GAP_S - 1e-6
+
+
+def _too_long(page: list[dict]) -> bool:
+    return len(page) > 1 and len(" ".join(w["text"] for w in page)) > LINE_CHARS
+
+
 def _lines(page: list[dict], max_lines: int) -> list[list[dict]]:
-    if max_lines >= 2 and len(page) > 1 and len(" ".join(w["text"] for w in page)) > LINE_CHARS:
+    if max_lines >= 2 and _too_long(page):
         half = math.ceil(len(page) / 2)
         return [page[:half], page[half:]]
     return [page]
@@ -82,26 +87,21 @@ def _word_colour(track: dict, word: dict, state: str) -> tuple[str, bool]:
 def _page_text(track: dict, page: list[list[dict]], at: float, box: bool) -> str:
     """Sidan vid tiden at, med orden sagda, aktiva eller kommande som i webben (wordColor). box: rutans lager,
     där bara det aktiva ordets ruta syns."""
-    upper = track["style"].get("uppercase", False)
-    lines = []
-    for line in page:
-        parts = []
-        for word in line:
-            state = (
-                "spoken" if at >= word["end"] else "active" if at >= word["start"] else "upcoming"
-            )
-            colour, shown = _word_colour(track, word, state)
-            scale = round(100 * float((word.get("style") or {}).get("scale") or 1))
-            text = _clean(word["text"]).upper() if upper else _clean(word["text"])
-            if box:
-                tag = f"\\fscx{scale}\\fscy{scale}\\3a&H{'00' if state == 'active' else 'FF'}&"
-            else:
-                tag = f"\\1c&H{_bgr(colour)}&\\fscx{scale}\\fscy{scale}" + (
-                    "" if shown else "\\alpha&HFF&"
-                )
-            parts.append(f"{{{tag}}}{text}")
-        lines.append(" ".join(parts))
-    return "\\N".join(lines)
+    return "\\N".join(" ".join(_word_text(track, word, at, box) for word in line) for line in page)
+
+
+def _word_text(track: dict, word: dict, at: float, box: bool) -> str:
+    """Ordet med sina taggar vid tiden at."""
+    state = "spoken" if at >= word["end"] else "active" if at >= word["start"] else "upcoming"
+    colour, shown = _word_colour(track, word, state)
+    scale = round(100 * float((word.get("style") or {}).get("scale") or 1))
+    text = _clean(word["text"])
+    text = text.upper() if track["style"].get("uppercase", False) else text
+    if box:
+        tag = f"\\fscx{scale}\\fscy{scale}\\3a&H{'00' if state == 'active' else 'FF'}&"
+    else:
+        tag = f"\\1c&H{_bgr(colour)}&\\fscx{scale}\\fscy{scale}" + ("" if shown else "\\alpha&HFF&")
+    return f"{{{tag}}}{text}"
 
 
 def _caption_events(
@@ -110,29 +110,29 @@ def _caption_events(
     width, height = size
     pos = f"{{\\an5\\pos({_n(track['position']['x'] * width)},{_n(track['position']['y'] * height)})}}"
     found = pages(words, int(track["words_per_page"]), int(track["max_lines"]))
-    box = bool(track["style"].get("box"))
     events = []
     for p, page in enumerate(found):
-        flat = [w for line in page for w in line]
-        end = flat[-1]["end"] + HOLD_S
-        if p + 1 < len(found):
-            end = min(end, found[p + 1][0][0]["start"])
-        # Nytt läge vid varje ords start och slut: ett event per läge.
-        times = sorted(
-            {flat[0]["start"], end, *(t for w in flat for t in (w["start"], w["end"]) if t < end)}
-        )
-        for a, b in zip(times, times[1:]):
-            if box:
-                events.append(
-                    (
-                        0,
-                        "Box",
-                        a,
-                        b,
-                        pos + "{\\1a&HFF&\\4a&HFF&}" + _page_text(track, page, a, True),
-                    )
-                )
-            events.append((1, "Text", a, b, pos + _page_text(track, page, a, False)))
+        next_start = found[p + 1][0][0]["start"] if p + 1 < len(found) else math.inf
+        events += _page_events(track, page, next_start, pos)
+    return events
+
+
+def _page_events(
+    track: dict, page: list[list[dict]], next_start: float, pos: str
+) -> list[tuple[int, str, float, float, str]]:
+    """Sidan till nästa sidas start, högst HOLD_S efter sista ordet. Nytt event vid varje ords start och slut."""
+    flat = [w for line in page for w in line]
+    end = min(next_start, flat[-1]["end"] + HOLD_S)
+    times = sorted(
+        {flat[0]["start"], end, *(t for w in flat for t in (w["start"], w["end"]) if t < end)}
+    )
+    events = []
+    for a, b in zip(times, times[1:]):
+        if track["style"].get("box"):
+            events.append(
+                (0, "Box", a, b, pos + "{\\1a&HFF&\\4a&HFF&}" + _page_text(track, page, a, True))
+            )
+        events.append((1, "Text", a, b, pos + _page_text(track, page, a, False)))
     return events
 
 
@@ -152,25 +152,31 @@ def _text_events(recipe: dict, size: tuple[int, int]) -> list[tuple[int, str, fl
         return []
     from .recipe import kept_pieces  # bara när det finns textlager
 
-    width, height = size
     pieces, cold = kept_pieces(recipe), bool(recipe.get("cold_open"))
     total = sum(end - start for start, end in pieces)
     events = []
     for layer in layers:
-        tr, st = layer.get("transform") or {}, layer.get("style") or {}
         a = _out_time(float(layer.get("start") or 0.0), pieces, cold)
         b = total if layer.get("end") is None else _out_time(float(layer["end"]), pieces, cold)
-        scale, rotate = round(100 * float(tr.get("scale", 1))), float(tr.get("rotate", 0))
-        tags = (
-            f"\\an5\\pos({_n(tr.get('x', 0.5) * width)},{_n(tr.get('y', 0.5) * height)})"
-            f"\\fn{_font(st.get('font', 'Montserrat'))}\\fs{_n(st.get('size', 0.05) * height)}"
-            f"\\1c&H{_bgr(st.get('color', '#FFFFFF'))}&\\3c&H{_bgr(st.get('stroke', '#000000'))}&"
-            f"\\bord{_n(st.get('stroke_width', 0.004) * height)}\\fscx{scale}\\fscy{scale}"
-            f"\\frz{_n(-rotate) if rotate else 0}"
-        )
         if b > a:
-            events.append((2, "Text", a, b, f"{{{tags}}}{_clean(layer.get('text', ''))}"))
+            events.append(
+                (2, "Text", a, b, f"{{{_layer_tags(layer, size)}}}{_clean(layer.get('text', ''))}")
+            )
     return events
+
+
+def _layer_tags(layer: dict, size: tuple[int, int]) -> str:
+    """Textlagrets plats, typsnitt, färger, skala och rotation som ASS-taggar."""
+    width, height = size
+    tr, st = layer.get("transform") or {}, layer.get("style") or {}
+    scale, rotate = round(100 * float(tr.get("scale", 1))), float(tr.get("rotate", 0))
+    return (
+        f"\\an5\\pos({_n(tr.get('x', 0.5) * width)},{_n(tr.get('y', 0.5) * height)})"
+        f"\\fn{_font(st.get('font', 'Montserrat'))}\\fs{_n(st.get('size', 0.05) * height)}"
+        f"\\1c&H{_bgr(st.get('color', '#FFFFFF'))}&\\3c&H{_bgr(st.get('stroke', '#000000'))}&"
+        f"\\bord{_n(st.get('stroke_width', 0.004) * height)}\\fscx{scale}\\fscy{scale}"
+        f"\\frz{_n(-rotate) if rotate else 0}"
+    )
 
 
 def write_ass(
