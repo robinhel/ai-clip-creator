@@ -55,6 +55,16 @@ class Settings:
     ai_engine: str = field(default_factory=lambda: _choice("KLIPP_AI_ENGINE", AI_ENGINES, "abonnemang"))
 
     @property
+    def claude_ready(self) -> bool:
+        """Claude kan svara: API-nyckeln finns, eller abonnemanget är valt och claude -p finns.
+        Abonnemanget är förval, så nyckeln är bara reserv."""
+        if self.anthropic_api_key:
+            return True
+        from .ai_engine import claude_bin
+
+        return self.ai_engine == "abonnemang" and claude_bin() is not None
+
+    @property
     def engine(self) -> str:
         """Vem som transkriberar: valet i Settings, annars Berget om nyckeln finns och den lokala modellen om inte."""
         if self.transcribe_engine in ENGINES:

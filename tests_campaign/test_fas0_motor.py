@@ -375,3 +375,67 @@ def test_brain_is_available_with_the_subscription_and_no_key(settings, budget, m
     settings.ai_engine = "api"
     monkeypatch.setattr(ai_engine, "claude_bin", lambda: "/fake/bin/claude")
     assert not Brain(settings, budget).available
+
+
+def test_brain_without_a_key_gives_cli_failed_when_claude_fails(
+    settings, budget, monkeypatch
+) -> None:
+    settings.anthropic_api_key = ""
+    brain, fake = _brain(settings, budget, "abonnemang", monkeypatch)
+
+    def fail(**kw):
+        raise CliFailed("fel")
+
+    monkeypatch.setattr(ai_engine, "run_claude", fail)
+    with pytest.raises(CliFailed):
+        _ask(brain)
+    assert fake.messages.calls == [] and _rows(budget) == []
+
+
+# --- F3: abonnemanget räcker, nyckeln är reserv ---
+
+
+def test_claude_ready_with_the_subscription_and_no_key(settings, monkeypatch) -> None:
+    settings.anthropic_api_key = ""
+    settings.ai_engine = "abonnemang"
+    monkeypatch.setattr(ai_engine, "claude_bin", lambda: "/fake/bin/claude")
+    assert settings.claude_ready
+    monkeypatch.setattr(ai_engine, "claude_bin", lambda: None)
+    assert not settings.claude_ready
+    settings.ai_engine = "api"
+    monkeypatch.setattr(ai_engine, "claude_bin", lambda: "/fake/bin/claude")
+    assert not settings.claude_ready
+    settings.anthropic_api_key = "k"
+    assert settings.claude_ready
+
+
+def test_key_problems_skip_the_claude_key_with_the_subscription(settings, monkeypatch) -> None:
+    import shutil
+
+    from campaign import api
+
+    from .conftest import PAKET
+
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    settings.anthropic_api_key = ""
+    settings.transcribe_engine = "local"
+    settings.ai_engine = "abonnemang"
+    monkeypatch.setattr(ai_engine, "claude_bin", lambda: "/fake/bin/claude")
+    assert api._describe_profile("skiimasktimmy", settings)["key_problems"] == []
+    settings.ai_engine = "api"
+    problems = api._describe_profile("skiimasktimmy", settings)["key_problems"]
+    assert len(problems) == 1 and "ANTHROPIC_API_KEY" in problems[0]
+
+
+def test_check_setup_accepts_the_subscription(settings, monkeypatch, capsys) -> None:
+    from campaign import cli
+
+    settings.anthropic_api_key = ""
+    settings.ai_engine = "abonnemang"
+    monkeypatch.setattr(ai_engine, "claude_bin", lambda: "/fake/bin/claude")
+    cli.cmd_check_setup(SimpleNamespace(profile="skiimasktimmy"), settings)
+    out = capsys.readouterr().out
+    assert "OK  Claude via the subscription" in out and "FAIL ANTHROPIC_API_KEY" not in out
+    settings.ai_engine = "api"
+    cli.cmd_check_setup(SimpleNamespace(profile="skiimasktimmy"), settings)
+    assert "FAIL ANTHROPIC_API_KEY in .env" in capsys.readouterr().out

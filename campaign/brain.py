@@ -23,9 +23,7 @@ class Brain:
 
     @property
     def available(self) -> bool:
-        if self._client is not None or self.settings.anthropic_api_key:
-            return True
-        return self.settings.ai_engine == "abonnemang" and ai_engine.claude_bin() is not None
+        return self._client is not None or self.settings.claude_ready
 
     def _get_client(self):
         if self._client is None:
@@ -50,12 +48,15 @@ class Brain:
         force_tool=False låter modellen välja verktyget själv (tool_choice auto), för modeller som inte tar ett
         tvingat verktyg, som Sonnet 5.5. Svarar den med text läses det första JSON-objektet i texten.
         Med abonnemang (och utan injicerad client) provas claude -p först. Taket gäller bara API:t.
-        Kastar BudgetExceeded före API-anropet om ett tak är nått.
+        Kastar BudgetExceeded före API-anropet om ett tak är nått, och CliFailed när claude -p
+        misslyckas och nyckeln saknas.
         """
         if self._client is None and self.settings.ai_engine == "abonnemang":
             try:
                 data = ai_engine.run_claude(model=model, system=system, content=content, schema=schema)
             except ai_engine.CliFailed as exc:
+                if not self.settings.anthropic_api_key:
+                    raise  # ingen nyckel: API:t kan inte ta över
                 log.warning("claude -p misslyckades (%s), frågan går till API:t: %s", purpose, exc)
             else:
                 tokens = ai_engine.usage_tokens(data)

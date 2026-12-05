@@ -111,7 +111,8 @@ def _turned_off(settings: Settings) -> set[str]:
 # webben kan visa dem en gång i stället för på varje kampanj.
 # Berget-nyckeln behövs bara när Berget är valt för transkriberingen (Settings > Transcription).
 KEY_PROBLEMS = (("berget_api_key", BERGET_MISSING),
-                ("anthropic_api_key", "Claude key (ANTHROPIC_API_KEY) is missing. Add it under Settings."))
+                # med abonnemanget och claude -p behövs ingen nyckel (Settings.claude_ready)
+                ("claude_ready", "Claude key (ANTHROPIC_API_KEY) is missing. Add it under Settings."))
 # Profilens problem som gör varje klipp underkänt i regelkontrollen (campaign/rules.py).
 FAILS_CLIPS = ("The overlay image is missing", "on_screen_text.text is empty")
 
