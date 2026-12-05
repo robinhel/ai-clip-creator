@@ -95,16 +95,18 @@ class AnthropicProvider:
         video: Path | None = None,
         frame_span_s: float = 45.0,
         mode: str = "v2",
+        engine: str = "api",
     ):
-        if not api_key:
+        if not api_key and engine == "api":
             raise ValueError("ANTHROPIC_API_KEY is required for the Anthropic provider")
         try:
             import anthropic as _anthropic
         except ImportError as exc:
             raise ImportError("anthropic package required: pip install anthropic") from exc
-        self._client = _anthropic.Anthropic(
-            api_key=api_key, max_retries=0
-        )  # WAITS_S does the retries
+        # WAITS_S does the retries. No key (subscription only): no API fallback.
+        self._client = _anthropic.Anthropic(api_key=api_key, max_retries=0) if api_key else None
+        # abonnemang: claude -p first (campaign.ai_engine), the API when it fails
+        self._engine = engine
         self._api_error = _anthropic.APIError
         self._model = model
         self._retry_cfg = retry_cfg or RetryConfig()
@@ -142,8 +144,39 @@ class AnthropicProvider:
             for _, data in shots
         ]
 
+    def _ask_cli(
+        self, system: str, content: list[dict], *, candidate_id: str, purpose: str
+    ) -> str | None:
+        """claude -p with the subscription. None for engine api, or when it fails and the API can take over."""
+        if self._engine != "abonnemang":
+            return None
+        from campaign import ai_engine  # lazy: clipsmith does not need campaign to import
+
+        try:
+            data = ai_engine.run_claude(model=self._model, system=system, content=content)
+        except ai_engine.CliFailed as exc:
+            if self._client is None:
+                raise  # no key: pick skips this candidate, rank keeps the first scores
+            log.warning("claude_cli_failed candidate=%s, using the API: %s", candidate_id, exc)
+            return None
+        if self._budget is not None:
+            tokens = ai_engine.usage_tokens(data)
+            self._budget.record(self._model, purpose, **tokens, engine="abonnemang")
+        return str(data["result"])
+
+    def _check_budget(self) -> None:
+        if self._budget is not None:
+            self._budget.check()  # BudgetExceeded is never caught for a new try
+
     def _ask(self, system: str, content: list[dict], *, candidate_id: str, purpose: str) -> str:
-        """One Claude call with retries; the cost goes to the budget. Returns the answer's text."""
+        """One Claude call; the cost goes to the budget. Returns the answer's text.
+        With the subscription claude -p goes first. The API (with retries) only runs when it fails,
+        and only the API call checks the budget cap. Without a key a failed claude -p raises CliFailed."""
+        text = self._ask_cli(system, content, candidate_id=candidate_id, purpose=purpose)
+        if text is not None:
+            return text
+        assert self._client is not None  # engine api always has a key: the constructor checks it
+        self._check_budget()
         retry = build_retry(
             self._retry_cfg, candidate_id=candidate_id, provider="anthropic", waits=WAITS_S
         )
@@ -188,9 +221,7 @@ class AnthropicProvider:
         the first scores stay, and the picks are kept."""
         # one line per clip: a line break in a title or the transcript would look like the next clip
         clips = "\n".join(f"{i}. {' '.join(line.split())}" for i, line in enumerate(lines, 1))
-        try:
-            if self._budget is not None:
-                self._budget.check()  # over budget: no call, the picks are already paid for
+        try:  # over budget (BudgetExceeded in _ask): no call, the picks are already paid for
             text = self._ask(
                 RANK_PROMPT,
                 [{"type": "text", "text": f"{stream_context}\n## Accepted clips\n{clips}"}],
@@ -212,6 +243,10 @@ class AnthropicProvider:
         candidate: CandidateMoment,
         stream_context: str,
     ) -> ClipPick | None:
+        from campaign.budget import (
+            BudgetExceeded,
+        )  # lazy: clipsmith does not need campaign to import
+
         candidate_id = f"{candidate.t_center:.1f}"
         candidate_prompt = build_candidate_prompt(transcript_window, candidate)
         t0 = time.monotonic()
@@ -223,8 +258,6 @@ class AnthropicProvider:
                 "candidate_id": candidate_id,
             },
         ):
-            if self._budget is not None:
-                self._budget.check()  # BudgetExceeded stoppar körningen, fångas inte nedan
             try:
                 images = self._frame_blocks(candidate.t_center)
                 text = self._ask(
@@ -259,6 +292,8 @@ class AnthropicProvider:
                     round(elapsed * 1000),
                 )
                 return pick
+            except BudgetExceeded:
+                raise  # stops the run: the cap is reached
             except Exception as exc:
                 log.warning(
                     "llm_failed provider=anthropic candidate=%s error=%s", candidate_id, exc

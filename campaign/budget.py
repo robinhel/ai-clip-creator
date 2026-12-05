@@ -7,6 +7,9 @@ Spärren här är ett extra skydd. Sätt också en utgiftsgräns i Claude Consol
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -14,6 +17,25 @@ import yaml
 
 LONG_PROMPT_TOKENS = 100_000  # Haiku 5.5 kostar mer över den här gränsen
 FALLBACK_PRICE = {"input": 8.0, "output": 40.0}  # okänd modell räknas dyrt, inte billigt
+NEW_COLUMNS = {"run_id": "INTEGER", "engine": "TEXT NOT NULL DEFAULT 'api'"}
+INSERT = (
+    "INSERT INTO usage (ts, model, purpose, input_tokens, output_tokens,"
+    " cache_read, cache_write, usd, run_id, engine) VALUES (?,?,?,?,?,?,?,?,?,?)"
+)
+
+# Körningen som pågår i den här tråden eller uppgiften. Budget byggs nytt per anrop,
+# så run_id kan inte ligga på objektet.
+current_run_id: ContextVar[int | None] = ContextVar("current_run_id", default=None)
+
+
+@contextmanager
+def run_scope(run_id: int | None) -> Iterator[None]:
+    """Alla anrop inne i blocket loggas med run_id."""
+    token = current_run_id.set(run_id)
+    try:
+        yield
+    finally:
+        current_run_id.reset(token)
 
 
 class BudgetExceeded(RuntimeError):
@@ -42,6 +64,14 @@ class Budget:
                     input_tokens INTEGER, output_tokens INTEGER,
                     cache_read INTEGER, cache_write INTEGER, usd REAL)"""
             )
+            have = {row[1] for row in db.execute("PRAGMA table_info(usage)")}
+            for name, kind in NEW_COLUMNS.items():
+                if name not in have:
+                    try:
+                        db.execute(f"ALTER TABLE usage ADD COLUMN {name} {kind}")
+                    except sqlite3.OperationalError as error:  # en annan tråd hann först
+                        if "duplicate column" not in str(error):
+                            raise
 
     @staticmethod
     def _load_prices(path: Path) -> dict:
@@ -84,43 +114,46 @@ class Budget:
         output_tokens: int,
         cache_read: int = 0,
         cache_write: int = 0,
+        *,
+        engine: str = "api",
     ) -> float:
-        """Spara ett anrop i loggen. Returnerar kostnaden i dollar."""
-        usd = self.cost(model, input_tokens, output_tokens, cache_read, cache_write)
-        with self._db() as db:
-            db.execute(
-                "INSERT INTO usage VALUES (?,?,?,?,?,?,?,?)",
-                (
-                    self._now().isoformat(),
-                    model,
-                    purpose,
-                    input_tokens,
-                    output_tokens,
-                    cache_read,
-                    cache_write,
-                    usd,
-                ),
-            )
+        """Spara ett anrop i loggen. Returnerar kostnaden i dollar.
+        Anrop via abonnemanget kostar 0 dollar men loggas med sina tokens."""
+        usd = (
+            self.cost(model, input_tokens, output_tokens, cache_read, cache_write)
+            if engine == "api"
+            else 0.0
+        )
+        self._insert(
+            model, purpose, input_tokens, output_tokens, cache_read, cache_write, usd, engine
+        )
         return usd
+
+    def _insert(
+        self,
+        model: str,
+        purpose: str,
+        input_tokens: int,
+        output_tokens: int,
+        cache_read: int,
+        cache_write: int,
+        usd: float,
+        engine: str = "api",
+    ) -> None:
+        row = (self._now().isoformat(), model, purpose, input_tokens, output_tokens)
+        with self._db() as db:
+            db.execute(INSERT, (*row, cache_read, cache_write, usd, current_run_id.get(), engine))
 
     def record_audio(self, model: str, minutes: float) -> float:
         """Spara en transkribering via Berget. Priset per minut ljud står under transcription i priser.yaml.
         En modell som inte står där kostar 0, eftersom priset inte är känt."""
         usd = minutes * float((self.prices.get("transcription") or {}).get(model, 0.0))
-        with self._db() as db:
-            db.execute(
-                "INSERT INTO usage VALUES (?,?,?,?,?,?,?,?)",
-                (self._now().isoformat(), model, "transkribering", 0, 0, 0, 0, usd),
-            )
+        self._insert(model, "transkribering", 0, 0, 0, 0, usd)
         return usd
 
     def record_apify(self, usd: float, purpose: str) -> float:
         """Spara en Apify-körning. Den räknas mot samma månad och dygn som Claude."""
-        with self._db() as db:
-            db.execute(
-                "INSERT INTO usage VALUES (?,?,?,?,?,?,?,?)",
-                (self._now().isoformat(), "apify", purpose, 0, 0, 0, 0, usd),
-            )
+        self._insert("apify", purpose, 0, 0, 0, 0, usd)
         return usd
 
     def left(self) -> float:
@@ -130,7 +163,8 @@ class Budget:
     def _spent(self, prefix: str) -> float:
         with self._db() as db:
             row = db.execute(
-                "SELECT COALESCE(SUM(usd), 0) FROM usage WHERE ts LIKE ?", (prefix + "%",)
+                "SELECT COALESCE(SUM(usd), 0) FROM usage WHERE engine = 'api' AND ts LIKE ?",
+                (prefix + "%",),
             ).fetchone()
         return float(row[0])
 
@@ -151,6 +185,18 @@ class Budget:
             raise BudgetExceeded(
                 f"The daily cap is reached: {day:.2f} of {self.day_cap:.2f} dollars."
             )
+
+    def run_cost(self, run_id: int) -> dict:
+        """Kostnaden för en körning: summan i dollar (allt) och antal Claude-anrop per motor.
+        Transkribering och Apify kostar men räknas inte som anrop."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT engine, SUM(purpose != 'transkribering' AND model != 'apify'),"
+                " COALESCE(SUM(usd), 0) FROM usage WHERE run_id = ? GROUP BY engine",
+                (run_id,),
+            ).fetchall()
+        calls = {"api": 0, "abonnemang": 0} | {engine: n for engine, n, _ in rows}
+        return {"usd": float(sum(u for *_, u in rows)), "calls": calls}
 
     def summary(self) -> dict:
         with self._db() as db:

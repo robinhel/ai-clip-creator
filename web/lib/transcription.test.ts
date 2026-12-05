@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chosenModel, costParts, FREE_TRANSCRIPTION, finishCost, transcriptionNote } from "./transcription";
+import { chosenModel, costParts, FREE_TRANSCRIPTION, finishCost, measuredCost, transcriptionNote } from "./transcription";
 import type { TranscriptionSetting } from "./types";
 
 const base: TranscriptionSetting = {
@@ -46,5 +46,21 @@ describe("cost to finish a VOD", () => {
   it("says that the fast mode with local transcription is free", () => {
     expect(finishCost(0.62, cloud, true)).toBe(" and $0.14 to finish (Berget only: the signals choose, without Claude)");
     expect(finishCost(0.48, local, true)).toBe(" to finish. Free transcription on this computer. The signals choose, without Claude");
+  });
+});
+
+describe("measured cost of a run", () => {
+  it("shows the dollars and the Claude calls per engine", () => {
+    expect(measuredCost({ usd: 0.14, calls: { api: 2, abonnemang: 4 } })).toBe(
+      "Cost: $0.14, 4 calls via the subscription, 2 via the API.",
+    );
+    expect(measuredCost({ usd: 0, calls: { api: 0, abonnemang: 1 } })).toBe(
+      "Cost: $0.00, 1 call via the subscription, 0 via the API.",
+    );
+  });
+
+  it("shows a cost without calls (only transcription) and nothing before the run has used anything", () => {
+    expect(measuredCost({ usd: 0.05, calls: { api: 0, abonnemang: 0 } })).toMatch(/^Cost: \$0\.05/);
+    expect(measuredCost({ usd: 0, calls: { api: 0, abonnemang: 0 } })).toBeNull();
   });
 });

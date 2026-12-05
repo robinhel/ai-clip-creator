@@ -281,11 +281,19 @@ def _harvest_clips(db: Session, run_id: int, vod_id: str, cfg: AppConfig) -> Non
 
 
 def _build_signal_breakdown(candidate: dict) -> dict[str, float] | None:
-    """Map candidate sources to equal-split score contributions."""
+    """Map candidate sources to score contributions, by real share when known."""
     sources = candidate.get("sources", [])
     total = candidate.get("score", 0.0) or 0.0
     if not sources or total == 0.0:
         return None
+    signal_scores = candidate.get("signal_scores") or {}
+    raw_sum = sum(signal_scores.values())
+    if raw_sum > 0:
+        # Scale raw shares to the (normalized) score; sources without a share keep a 0 entry.
+        return {
+            src: round(total * signal_scores.get(src, 0.0) / raw_sum, 2)
+            for src in dict.fromkeys([*sources, *signal_scores])
+        }
     per_source = round(total / len(sources), 2)
     return {src: per_source for src in sources}
 

@@ -12,9 +12,9 @@ import { api, cancelRun } from "@/lib/api";
 import { campaignLabel } from "@/lib/campaignName";
 import { countClips, latestAttempt } from "@/lib/projects";
 import { rejectedFix } from "@/lib/steps";
-import { costParts, FREE_TRANSCRIPTION } from "@/lib/transcription";
+import { costParts, FREE_TRANSCRIPTION, measuredCost } from "@/lib/transcription";
 import { clock, cn, duration, serverTime, usd } from "@/lib/utils";
-import type { CampaignClip, CampaignProfile, CampaignRunDetail, Run, RunStep } from "@/lib/types";
+import type { CampaignClip, CampaignProfile, CampaignRunCost, CampaignRunDetail, Run, RunStep } from "@/lib/types";
 
 const POLL_INTERVAL_MS = 3000;
 const day = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" });
@@ -132,12 +132,33 @@ function runPart(run: CampaignRunDetail): string | null {
 function costText(run: CampaignRunDetail): string {
   const cost = run.cost_estimate;
   if (run.fast && cost) {
-    const transcription = cost.berget_usd === 0 ? FREE_TRANSCRIPTION : `Costs about ${usd.format(cost.berget_usd)} at Berget.`;
+    const transcription = cost.berget_usd === 0 ? FREE_TRANSCRIPTION : `Estimated cost: about ${usd.format(cost.berget_usd)} at Berget.`;
     return `${transcription} The signals choose, without Claude. `;
   }
   if (run.cost_estimate_usd == null) return "";
   const parts = cost ? ` (${costParts(cost)})` : "";
-  return `Costs about ${usd.format(run.cost_estimate_usd)}${parts}. `;
+  return `Estimated cost: about ${usd.format(run.cost_estimate_usd)}${parts}. `;
+}
+
+/** "Cost: $0.14, 4 calls via the subscription, 2 via the API." Uppmätt i budget.db. Hämtas igen när körningen går
+ * vidare. Ett sent svar skriver inte över ett nyare, och vid fel står det senaste värdet kvar. */
+function RunCost({ run }: { run: CampaignRunDetail }) {
+  const [cost, setCost] = useState<CampaignRunCost | null>(null);
+  useEffect(() => {
+    let stale = false;
+    api.campaign.runs
+      .cost(run.run_id)
+      .then((next) => {
+        if (!stale) setCost(next);
+      })
+      .catch(() => {}); // behåll det senaste värdet
+    return () => {
+      stale = true;
+    };
+  }, [run.run_id, run.status, run.message]);
+  const text = cost && measuredCost(cost);
+  if (!text) return null;
+  return <p className="text-sm text-muted-foreground tabular-nums">{text}</p>;
 }
 
 function RunHeader({ run, clips }: { run: CampaignRunDetail; clips: CampaignClip[] | null }) {
@@ -154,6 +175,7 @@ function RunHeader({ run, clips }: { run: CampaignRunDetail; clips: CampaignClip
       </p>
       {part && <p className="text-sm text-muted-foreground tabular-nums">Part of the VOD: {part}</p>}
       {run.focus && <p className="mt-1 text-sm text-muted-foreground">Looked for: {run.focus}</p>}
+      <RunCost run={run} />
     </div>
   );
 }

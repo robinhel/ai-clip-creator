@@ -332,3 +332,11 @@ def test_apify_token_shows_in_the_setup_check_as_set_or_not_without_the_value(se
     response = client.get("/campaign/setup")
     row = next(c for c in response.json()["checks"] if c["id"] == "apify")
     assert row["ok"] is True and SECRET not in response.text
+
+
+@pytest.mark.parametrize("ready", [False, True])
+def test_the_claude_row_is_ok_with_the_subscription_and_no_key(settings, env, monkeypatch, ready) -> None:
+    monkeypatch.setattr(keys, "_tools", lambda: [])
+    monkeypatch.setattr(type(settings), "claude_ready", property(lambda self: ready))
+    row = next(c for c in _client(settings).get("/campaign/setup").json()["checks"] if c["id"] == "anthropic")
+    assert row["ok"] is ready and ("subscription" in row["detail"] if ready else "Missing" in row["detail"])

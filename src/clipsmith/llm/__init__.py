@@ -20,17 +20,19 @@ def get_provider(
         from campaign.budget import budget_from_settings
         from campaign.config import load_settings
 
+        settings = load_settings()
         return AnthropicProvider(
             secrets.anthropic_api_key,
             model=config.llm.model_anthropic,
             retry_cfg=config.llm.retry,
             prompt_version=prompt_version,
-            budget=budget_from_settings(load_settings()),
+            budget=budget_from_settings(settings),
             instructions=config.llm.instructions,
             frames=config.llm.frames if video else 0,
             video=video,
             frame_span_s=config.clip.max_seconds,
             mode=config.clip.selection_mode,
+            engine=settings.ai_engine,
         )
     if provider == "openai":
         return OpenAIProvider(

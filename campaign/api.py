@@ -111,7 +111,8 @@ def _turned_off(settings: Settings) -> set[str]:
 # webben kan visa dem en gång i stället för på varje kampanj.
 # Berget-nyckeln behövs bara när Berget är valt för transkriberingen (Settings > Transcription).
 KEY_PROBLEMS = (("berget_api_key", BERGET_MISSING),
-                ("anthropic_api_key", "Claude key (ANTHROPIC_API_KEY) is missing. Add it under Settings."))
+                # med abonnemanget och claude -p behövs ingen nyckel (Settings.claude_ready)
+                ("claude_ready", "Claude key (ANTHROPIC_API_KEY) is missing. Add it under Settings."))
 # Profilens problem som gör varje klipp underkänt i regelkontrollen (campaign/rules.py).
 FAILS_CLIPS = ("The overlay image is missing", "on_screen_text.text is empty")
 
@@ -620,6 +621,13 @@ def get_run(run_id: int, db: Session = Depends(get_db),
                                       runinfo.fast(meta["profile"], settings)))
     out["retry_problem"] = _own_file_missing(meta["vod_id"], settings, meta.get("source_url"))  # varför Kör igen inte går
     return out
+
+
+@router.get("/runs/{run_id}/cost", summary="What a project cost: dollars and calls per AI engine")
+def get_run_cost(run_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    if _log(settings).run(run_id) is None:
+        raise HTTPException(404, "The project does not exist.")
+    return budget_from_settings(settings).run_cost(run_id)
 
 
 @router.post("/runs/{run_id}/cancel", status_code=202, summary="Cancel a running project",
