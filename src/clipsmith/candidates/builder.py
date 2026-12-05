@@ -131,7 +131,12 @@ def build_candidates(
         cuts = find_scene_cuts(mp4_path, config.scene_threshold, cache_dir=mp4_path.parent)
         for t, score in sorted(cuts, key=lambda c: c[1], reverse=True)[: config.scene_max]:
             raw.append(
-                (t, score * config.scene_boost, "scene_change", f"picture cut at {t:.1f}s (scene {score:.2f})")
+                (
+                    t,
+                    score * config.scene_boost,
+                    "scene_change",
+                    f"picture cut at {t:.1f}s (scene {score:.2f})",
+                )
             )
 
     # --- Merge: deduplicate within dedupe_window_s, keeping max score ---
@@ -172,12 +177,16 @@ def _dedupe(
         total_score = sum(x[1] for x in group)
         sources = list(dict.fromkeys(x[2] for x in group))
         reasons = list(dict.fromkeys(x[3] for x in group))
+        signal_scores: dict[str, float] = {}
+        for _, score, src, _ in group:
+            signal_scores[src] = signal_scores.get(src, 0.0) + score
         candidates.append(
             CandidateMoment(
                 t_center=best[0],
                 score=total_score,
                 sources=sources,
                 reasons=reasons,
+                signal_scores=signal_scores,
             )
         )
     return candidates

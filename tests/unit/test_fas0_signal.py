@@ -71,3 +71,12 @@ def test_to_dict_has_signal_scores():
         t_center=1.0, score=5.0, sources=["a"], reasons=["r"], signal_scores={"a": 2.0}
     )
     assert c.to_dict()["signal_scores"] == {"a": 2.0}
+
+
+def test_breakdown_keeps_source_without_share_as_zero():
+    cand = {
+        "score": 10.0,
+        "sources": ["chat_density", "repliker"],
+        "signal_scores": {"chat_density": 4.0},
+    }
+    assert _build_signal_breakdown(cand) == {"chat_density": 10.0, "repliker": 0.0}
