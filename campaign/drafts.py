@@ -35,7 +35,7 @@ from . import audio, versions
 from .caption import build_caption
 from .cliplog import UPLOADS, ClipLog
 from .config import Settings
-from .finish import ENCODER_ARGS, HEIGHT, WIDTH, _overlay_used, build_filter, finish_clip
+from .finish import HEIGHT, WIDTH, _overlay_used, build_filter, finish_clip, mellanfil_args
 from .media import find_font, need, probe, run
 from .profile import Profile
 from .rules import TOO_SHORT, check_clip
@@ -210,12 +210,12 @@ def check_length(plan: Plan) -> None:
 
 
 def make_raw(source: Path, out: Path, plan: Plan) -> None:
-    """Råklippet: bildläget och start och slut."""
+    """Råklippet: bildläget och start och slut. En mellanfil som finish kodar om, så nästan förlustfri."""
     cut = ["-ss", f"{plan.start:.3f}"] if plan.start else []
     end = ["-t", f"{plan.raw_length:.3f}"] if plan.choices.end_s else []
     run([need("ffmpeg"), "-y", "-v", "error", *cut, "-i", str(source), *end, "-vf", FRAMINGS[plan.choices.framing],
          "-map", "0:v:0", "-map", "0:a:0?",
-         *ENCODER_ARGS.get(plan.settings.encoder, ENCODER_ARGS["libx264"]), "-c:a", "aac", "-b:a", "192k",
+         *mellanfil_args(plan.settings.encoder), "-c:a", "aac", "-b:a", "192k",
          "-movflags", "+faststart", str(out)])
 
 

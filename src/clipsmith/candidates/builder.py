@@ -73,6 +73,7 @@ def build_candidates(
         reaction_weight=config.reaction_weight,
         author_cap=config.density_author_cap,
         surge_gain=config.density_surge_gain,
+        lag_s=config.chat_lag_s,
     )
     kind = "chat density peak with reactions" if config.reaction_weight else "chat density peak"
     for t, score in density_scores:

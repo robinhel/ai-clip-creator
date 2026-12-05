@@ -21,3 +21,7 @@ def test_formatprov_hide_uses_at_most_4_threads(monkeypatch, tmp_path: Path) -> 
     monkeypatch.setattr(formatprov, "run", lambda cmd, *a, **k: seen.append(cmd))
     formatprov._hide(tmp_path / "v.mp4", [(0, 0, 10, 10)], tmp_path / "out.mp4")
     assert _threads(seen[0]) == "4"
+
+
+def test_intermediate_libx264_uses_at_most_4_threads() -> None:
+    assert _threads(finish.MELLANFIL_ARGS["libx264"]) == "4"
