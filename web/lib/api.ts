@@ -59,6 +59,8 @@ import type { FreedSpace } from "./types";
 import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUpload } from "./types";
 // Videolänk var som helst (valfri-lank).
 import type { LinkInfo } from "./types";
+// Editorn (fas 3).
+import type { EditingItem, EditTemplate, PresetList, Recipe, RecipeResponse } from "./recipe";
 import type { Timeline } from "./timeline";
 // Demoläget (NEXT_PUBLIC_DEMO=1): påhittad data ur lib/demo i stället för API:t. Växlas bara här och i de andra fetch-hjälparna.
 import { DEMO, DEMO_OFF, demoFetch, picture } from "./demo";
@@ -413,3 +415,76 @@ export function uploadWithProgress(form: FormData, onProgress: (percent: number)
 /** Ta bort projektets VOD-fil och delar. Klippen och klipploggen finns kvar. 409 medan projektet pågår. */
 export const deleteRunVod = (runId: number) =>
   apiFetch<FreedSpace>(`/campaign/runs/${runId}/vod`, { method: "DELETE" });
+
+// --- Editorn och fliken Editing (fas 3, blueprint-editing-fliken.md) ---
+
+/** GET /edit: som förut, plus receptet och regelpanelen. */
+export const getEdit = (id: number) => api.campaign.clips.edit(id);
+
+/** Flytta klippet till Editing. Servern gör ett förvalt recept om det saknas. */
+export const startEditing = (id: number) =>
+  apiFetch<RecipeResponse>(`/campaign/clips/${id}/editing`, { method: "POST" });
+
+/** Tillbaka till To review. Receptet tas bort. */
+export const stopEditing = (id: number) => apiFetch<unknown>(`/campaign/clips/${id}/editing`, { method: "DELETE" });
+
+/** Spara receptet. 409 (err.status) när base_version inte är den sparade versionen. */
+export const saveRecipe = (id: number, recipe: Recipe, baseVersion: number) =>
+  apiFetch<RecipeResponse>(`/campaign/clips/${id}/edit`, {
+    method: "PUT",
+    body: JSON.stringify({ recipe, base_version: baseVersion }),
+  });
+
+/** Klar: renderar och kör regelkontrollen. 400 när regelpanelen har rött, 409 när något annat pågår. */
+export const finishRecipe = (id: number) =>
+  apiFetch<CampaignClip & { moved_to: "posta" | "granska" }>(`/campaign/clips/${id}/edit/done`, { method: "POST" });
+
+export const getPresets = () => apiFetch<PresetList>("/campaign/edit/presets");
+
+/** Ljudvågen för källans tid start-end, toppar 0-1. */
+export const getWaveform = (id: number, start: number, end: number, buckets = 400) =>
+  apiFetch<{ start: number; end: number; peaks: number[] }>(
+    `/campaign/clips/${id}/edit/waveform?start=${start}&end=${end}&buckets=${buckets}`
+  );
+
+/** Chattens antal meddelanden per del. Tom lista när chatten saknas. */
+export const getChat = (id: number, start: number, end: number, buckets = 200) =>
+  apiFetch<{ start: number; end: number; counts: number[] }>(
+    `/campaign/clips/${id}/edit/chat?start=${start}&end=${end}&buckets=${buckets}`
+  );
+
+/** Tre rubriker från Claude (kostar lite budget). */
+export const suggestHeadlines = (id: number) =>
+  apiFetch<{ suggestions: string[] }>(`/campaign/clips/${id}/edit/headlines`, { method: "POST" });
+
+/** Index för nyckelorden i undertexten, från Claude Haiku (kostar lite budget). */
+export const suggestKeywords = (id: number) =>
+  apiFetch<{ indices: number[] }>(`/campaign/clips/${id}/edit/keywords`, { method: "POST" });
+
+export const listTemplates = () => apiFetch<EditTemplate[]>("/campaign/edit/templates");
+
+export const saveTemplate = (name: string, part: EditTemplate["part"]) =>
+  apiFetch<EditTemplate>("/campaign/edit/templates", { method: "POST", body: JSON.stringify({ name, part }) });
+
+export const deleteTemplate = (templateId: string) =>
+  apiFetch<unknown>(`/campaign/edit/templates/${encodeURIComponent(templateId)}`, { method: "DELETE" });
+
+export const applyTemplate = (templateId: string, clipIds: number[]) =>
+  apiFetch<unknown>(`/campaign/edit/templates/${encodeURIComponent(templateId)}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ clip_ids: clipIds }),
+  });
+
+/** Klippen i Editing. profile: bara den kampanjens. */
+export const listEditing = (profile?: string) =>
+  apiFetch<EditingItem[]>(`/campaign/editing${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`);
+
+/** Källfilen med Range, för videon i spelaren. */
+export const editSourceUrl = (id: number) => `${PROXY}/campaign/clips/${id}/edit/source`;
+
+/** En exakt bildruta (PNG) ur det sparade receptet vid tiden t på det färdiga klippet. */
+export const editFrameUrl = (id: number, t: number, w?: number, h?: number) =>
+  `${PROXY}/campaign/clips/${id}/edit/frame?t=${t}${w ? `&w=${w}` : ""}${h ? `&h=${h}` : ""}`;
+
+/** Typsnittsfilen ur campaign/fonts/. url från getPresets är redan en sökväg på servern: använd api.campaign.proxied. */
+export const fontUrl = (file: string) => `${PROXY}/campaign/edit/fonts/${encodeURIComponent(file)}`;

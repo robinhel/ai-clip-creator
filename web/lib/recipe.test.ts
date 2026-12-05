@@ -252,7 +252,9 @@ describe("A5: sidor", () => {
       { start: 0, end: 1 },
       { start: 2, end: 3 },
     ]);
-    expect(pageTimes(pages(many, 3, 2))[0]).toEqual({ start: 0, end: 0.9 });
+    const first = pageTimes(pages(many, 3, 2))[0];
+    expect(first.start).toBe(0);
+    expect(first.end).toBeCloseTo(0.9, 6);
   });
 });
 

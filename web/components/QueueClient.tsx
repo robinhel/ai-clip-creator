@@ -58,6 +58,10 @@ function pickTab(tabParam: string | undefined, order: ClipStep[], counts: Partia
 }
 
 const TABS: Record<Tab, { label: string; description: string }> = {
+  redigera: {
+    label: "Editing",
+    description: "Clips you are editing. Open one in the editor, or pick several and apply a template.",
+  },
   granska: {
     label: "To review",
     description: "All clips in the campaign waiting for your yes or no. J and K switch clips, Y is yes and N is no.",
