@@ -130,8 +130,10 @@ def test_a_page_shows_until_the_next_page_but_at_most_0_8_s_after_its_last_word(
     recipe_ass.write_ass(_recipe(words, words_per_page=1), words, out, (1080, 1920))
     events = _dialogues(out.read_text(encoding="utf-8-sig"))
     assert [(e[1], e[2]) for e in events] == [
-        ("0:00:00.00", "0:00:01.00"),
-        ("0:00:03.00", "0:00:04.00"),
+        ("0:00:00.00", "0:00:00.20"),
+        ("0:00:00.20", "0:00:01.00"),
+        ("0:00:03.00", "0:00:03.20"),
+        ("0:00:03.20", "0:00:04.00"),
     ]
 
 
@@ -150,7 +152,7 @@ def test_colours_are_ass_bgr_and_a_word_keeps_its_own_colour_and_scale(tmp_path:
     assert all(
         "\\1c&H303BFF&\\fscx130\\fscy130}NEJ" in e[9] for e in events
     )  # versaler, egen färg i alla lägen
-    assert "\\1c&H00D4FF&\\fscx100\\fscy100}DÅ" in events[1][9]  # aktiv: #FFD400
+    assert "\\1c&H00D4FF&\\fscx100\\fscy100}DÅ" in events[2][9]  # [1] är luckan  # aktiv: #FFD400
 
 
 def test_karaoke_colours_spoken_words_active_and_word_by_word_hides_upcoming(
@@ -159,7 +161,7 @@ def test_karaoke_colours_spoken_words_active_and_word_by_word_hides_upcoming(
     words = _words(["a", "b", "c"])
     out = tmp_path / "a.ass"
     recipe_ass.write_ass(_recipe(words, animation="karaoke"), words, out, (1080, 1920))
-    second = _dialogues(out.read_text(encoding="utf-8-sig"))[1][9]
+    second = _dialogues(out.read_text(encoding="utf-8-sig"))[2][9]  # [1] är luckan mellan a och b
     assert re.search(r"\\1c&H00D4FF&[^}]*}A .*\\1c&H00D4FF&[^}]*}B .*\\1c&HFFFFFF&[^}]*}C", second)
     recipe_ass.write_ass(_recipe(words, animation="word-by-word"), words, out, (1080, 1920))
     first = _dialogues(out.read_text(encoding="utf-8-sig"))[0][9]
@@ -176,9 +178,13 @@ def test_box_draws_a_box_layer_behind_the_active_word_only(tmp_path: Path) -> No
         (1080, 1920),
     )
     text = out.read_text(encoding="utf-8-sig")
-    assert re.search(r"Style: Box,Montserrat,[\d.]+,&H00FFFFFF,&H000000FF,&H0000D4FF,", text)
+    assert re.search(
+        r"Style: Box,Montserrat ExtraBold,[\d.]+,&H00FFFFFF,&H000000FF,&H0000D4FF,", text
+    )
     boxes = [e for e in _dialogues(text) if e[3] == "Box"]
-    assert len(boxes) == 2 and "\\3a&H00&}A" in boxes[0][9] and "\\3a&H00&}B" in boxes[1][9]
+    active = [e[9] for e in boxes if "\\3a&H00&" in e[9]]
+    assert len(active) == 2 and "\\3a&H00&}A" in active[0] and "\\3a&H00&}B" in active[1]
+    assert len(boxes) == len([e for e in _dialogues(text) if e[3] == "Text"])
 
 
 def test_a_disabled_caption_track_writes_no_captions(tmp_path: Path) -> None:
@@ -256,7 +262,7 @@ def test_the_same_recipe_in_two_sizes_has_the_same_relative_place_and_size(tmp_p
     assert "PlayResX: 540" in s and "PlayResY: 960" in s and "PlayResX: 1080" in b
     pos = r"\\pos\(([\d.]+),([\d.]+)\)"
     assert [x * 2 for x in _numbers(s, pos)] == _numbers(b, pos)
-    style = r"Style: Text,Montserrat,([\d.]+),"
+    style = r"Style: Text,Montserrat ExtraBold,([\d.]+),"
     assert [x * 2 for x in _numbers(s, style)] == _numbers(b, style)
 
 
@@ -301,3 +307,38 @@ def test_the_text_lands_on_the_same_relative_place_in_two_rendered_sizes(tmp_pat
     recipe_ass.write_ass(_recipe(words), words, big, (1080, 1920))
     a, b = _bright_box(small, (540, 960)), _bright_box(big, (1080, 1920))
     assert all(abs(x - y) < 0.01 for x, y in zip(a, b)), (a, b)
+
+
+@needs_subtitles
+def test_libass_finds_the_recipe_fonts_in_the_fonts_folder(tmp_path: Path) -> None:
+    words = _words(["hej"])
+    for font, file in (
+        ("Montserrat", "Montserrat-ExtraBold"),
+        ("DM Serif Display", "DMSerifDisplay-Regular"),
+    ):
+        ass = tmp_path / "a.ass"
+        style = {**_recipe([])["tracks"][0]["style"], "font": font}
+        recipe_ass.write_ass(_recipe(words, style=style), words, ass, (540, 960))
+        fontsdir = str(recipe_ass.FONTS).replace(":", "\\:")
+        log = subprocess.run(
+            [
+                "ffmpeg",
+                "-v",
+                "debug",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=c=black:s=540x960:d=1",
+                "-vf",
+                f"subtitles=filename='{ass}':fontsdir='{fontsdir}'",
+                "-frames:v",
+                "1",
+                "-f",
+                "null",
+                "-",
+            ],
+            capture_output=True,
+            text=True,
+        ).stderr
+        selected = [line for line in log.splitlines() if "fontselect" in line]
+        assert selected and all(f"-> {file}" in line for line in selected), selected

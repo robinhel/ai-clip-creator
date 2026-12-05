@@ -31,6 +31,7 @@ HOOK_LINE = 1.25  # hookens radavstånd som del av storleken
 HOOK_LINE_H = int(HOOK_FONT_SIZE * HOOK_LINE)  # en rad hook, med luft
 HOOK_PAD = 24  # det svarta fältets luft ovanför första raden; under sista raden är luften raden ut
 HOOK_SECONDS = 3  # formatmallarna: så länge en rubrik som kampanjen kräver syns (formatrender, formatmall.APP_HOOK)
+FADE_S = 0.005  # ljudets övertoning i varje skarv mellan bitarna
 TEXT_LINE = 1.6  # kampanjens vita text: höjden den tar, som del av storleken
 FONTS = Path(__file__).parent / "fonts"
 HOOK_FONTS = {"sans": FONTS / "Montserrat-ExtraBold.ttf", "serif": FONTS / "DMSerifDisplay-Regular.ttf"}
@@ -336,7 +337,10 @@ def _pieces(pieces: list[tuple[float, float]], has_audio: bool, cold_open: bool)
         parts.append(f"[{src}:v]trim={span},setpts=PTS-STARTPTS[v{i}]")
         inputs += f"[v{i}]"
         if has_audio:
-            parts.append(f"[{src}:a]atrim={span},asetpts=PTS-STARTPTS[a{i}]")
+            # Med flera bitar tonas ljudet in och ut i varje skarv (FADE_S), så att klippet inte klickar.
+            fade = (f",afade=t=in:d={FADE_S},afade=t=out:st={end - start - FADE_S:.6f}:d={FADE_S}"
+                    if len(pieces) > 1 else "")
+            parts.append(f"[{src}:a]atrim={span},asetpts=PTS-STARTPTS{fade}[a{i}]")
             inputs += f"[a{i}]"
     outputs = "[cv][ca]" if has_audio else "[cv]"
     parts.append(f"{inputs}concat=n={len(pieces)}:v=1:a={int(has_audio)}{outputs}")
@@ -378,7 +382,8 @@ def build_filter(
     som bestämmer var hooken står. hook_font: en egen font till hooken; None ger stilens (profile.hook_style).
     font är kampanjens vita text. hook_dir: mappen där hookens rader med emoji sparas som PNG (_hook). En
     rubrik utan emoji behöver ingen mapp och skriver inga filer; en rubrik med emoji utan mapp ger ValueError."""
-    burn = f",subtitles=filename='{_esc(str(subtitles))}'" if subtitles else ""
+    # fontsdir: libass hittar typsnitten i fonts/ (receptets undertext); systemets typsnitt finns kvar.
+    burn = f",subtitles=filename='{_esc(str(subtitles))}':fontsdir='{_esc(str(FONTS))}'" if subtitles else ""
     parts = _pieces(pieces, has_audio, cold_open) if pieces else []
     ov = 2 if pieces and cold_open else 1
     video, audio = ("cv", "ca") if pieces else ("0:v", "0:a")
