@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { clippable, hms, shownMoments, signalLabel, signalsIn, span } from "./moments";
+import type { Moment } from "./types";
+
+const base: Moment = {
+  id: 1,
+  run_id: 7,
+  vod_id: "123",
+  start_s: 0,
+  end_s: 30,
+  score: 50,
+  signals: {},
+  subscores: null,
+  title: "",
+  reason: "",
+  quote: "",
+  source: "auto",
+  status: "ny",
+  clip_id: null,
+  problem: null,
+  has_video: true,
+};
+const m = (over: Partial<Moment>): Moment => ({ ...base, ...over });
+
+const list = [
+  m({ id: 1, start_s: 300, score: 60, signals: { chat_density: 0.6, audio_energy: 0.4 } }),
+  m({ id: 2, start_s: 100, score: 90, signals: { existing_clip: 1 } }),
+  m({ id: 3, start_s: 200, score: 70, signals: { chat_density: 1 }, status: "avfardad" }),
+  m({ id: 4, start_s: 50, score: 90, signals: {} }),
+];
+const ids = (ms: Moment[]) => ms.map((x) => x.id);
+
+describe("shownMoments", () => {
+  it("sorts by time and hides dismissed", () => {
+    expect(ids(shownMoments(list, { sort: "time", signal: null, dismissed: false }))).toEqual([4, 2, 1]);
+  });
+  it("sorts by score, highest first, then by time", () => {
+    expect(ids(shownMoments(list, { sort: "score", signal: null, dismissed: false }))).toEqual([4, 2, 1]);
+    expect(ids(shownMoments(list, { sort: "score", signal: null, dismissed: true }))).toEqual([4, 2, 3, 1]);
+  });
+  it("filters on a signal", () => {
+    expect(ids(shownMoments(list, { sort: "time", signal: "chat_density", dismissed: true }))).toEqual([3, 1]);
+  });
+  it("does not change the list it gets", () => {
+    shownMoments(list, { sort: "score", signal: null, dismissed: true });
+    expect(ids(list)).toEqual([1, 2, 3, 4]);
+  });
+});
+
+describe("signalsIn", () => {
+  it("lists each signal once, most common first", () => {
+    expect(signalsIn(list)).toEqual(["chat_density", "audio_energy", "existing_clip"]);
+  });
+});
+
+describe("clippable", () => {
+  it("keeps only checked moments that are new", () => {
+    const all = [...list, m({ id: 5, status: "vald" }), m({ id: 6, status: "klippt" })];
+    expect(clippable(all, new Set([1, 3, 5, 6, 99]))).toEqual([1]);
+  });
+});
+
+describe("time", () => {
+  it("writes h:mm:ss", () => {
+    expect(hms(0)).toBe("0:00:00");
+    expect(hms(3725.6)).toBe("1:02:05");
+  });
+  it("writes the span and the length", () => {
+    expect(span(m({ start_s: 3600, end_s: 3645 }))).toBe("1:00:00–1:00:45 (45 s)");
+  });
+});
+
+describe("signalLabel", () => {
+  it("names known signals and keeps unknown ones", () => {
+    expect(signalLabel("chat_density")).toBe("chat peak");
+    expect(signalLabel("something_new")).toBe("something_new");
+  });
+});
