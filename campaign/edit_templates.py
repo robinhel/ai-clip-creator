@@ -6,6 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import threading
 from pathlib import Path
 
 from . import recipe as recipes
@@ -14,6 +15,7 @@ from .config import Settings
 CAPTION_KEYS = ("preset", "words_per_page", "max_lines", "animation", "position", "style")
 LAYOUT_KEYS = ("mode", "webcam", "game", "split")
 NAME_MAX, TEMPLATES_MAX = 60, 200
+_lock = threading.Lock()  # läs och skriv utan att två anrop blandas
 
 
 def _path(settings: Settings) -> Path:
@@ -53,22 +55,24 @@ def add(name: str, part: dict, settings: Settings) -> dict:
     name = name.strip()
     if not name or len(name) > NAME_MAX:
         raise ValueError(f"The name must be 1–{NAME_MAX} characters.")
-    templates = load(settings)
-    if len(templates) >= TEMPLATES_MAX:
-        raise ValueError(f"There can be at most {TEMPLATES_MAX} templates.")
-    template = {
-        "id": max((t["id"] for t in templates), default=0) + 1,
-        "name": name,
-        "part": _check_part(part),
-    }
-    _write([*templates, template], settings)
+    with _lock:
+        templates = load(settings)
+        if len(templates) >= TEMPLATES_MAX:
+            raise ValueError(f"There can be at most {TEMPLATES_MAX} templates.")
+        template = {
+            "id": max((t["id"] for t in templates), default=0) + 1,
+            "name": name,
+            "part": _check_part(part),
+        }
+        _write([*templates, template], settings)
     return template
 
 
 def delete(template_id: int, settings: Settings) -> bool:
-    templates = load(settings)
-    kept = [t for t in templates if t["id"] != template_id]
-    _write(kept, settings)
+    with _lock:
+        templates = load(settings)
+        kept = [t for t in templates if t["id"] != template_id]
+        _write(kept, settings)
     return len(kept) != len(templates)
 
 

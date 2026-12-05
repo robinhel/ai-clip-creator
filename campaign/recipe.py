@@ -44,7 +44,13 @@ SAFE_ZONES = {
     "reels": {"x": [0.04, 0.88], "y": [0.10, 0.80]},
     "shorts": {"x": [0.04, 0.86], "y": [0.08, 0.80]},
 }
-SAFE = {"x": (0.04, 0.84), "y": (0.10, 0.78)}
+SAFE = {
+    axis: (
+        max(z[axis][0] for z in SAFE_ZONES.values()),
+        min(z[axis][1] for z in SAFE_ZONES.values()),
+    )
+    for axis in ("x", "y")
+}
 
 FONTS_DIR = Path(__file__).resolve().parent / "fonts"
 # Blueprintens typsnitt. Bara de med en fil i campaign/fonts/ går att välja (beslut B11).
@@ -254,7 +260,7 @@ def _dict(value: object, name: str) -> dict:
 
 
 def _font(value: object, name: str) -> None:
-    if value not in fonts():
+    if not isinstance(value, str) or value not in fonts():
         raise ValueError(
             f"{name}: the font {value!r} is not available. Choose one of {', '.join(fonts())}."
         )
@@ -416,6 +422,20 @@ def _outside(x: float, y: float) -> bool:
     return not (SAFE["x"][0] <= x <= SAFE["x"][1] and SAFE["y"][0] <= y <= SAFE["y"][1])
 
 
+def headline_shown(profile: Profile) -> bool:
+    """Rubriken syns bara när kampanjen visar den (finish_clip ritar den då)."""
+    return bool(profile.hook_text)
+
+
+def headline(recipe: dict, clip: dict) -> str | None:
+    """Rubrikens text i bilden: Robins text, annars titeln (caption.headline_text). None utan rubrikspår.
+    Samma text i regelpanelen och renderingen."""
+    head = next((t for t in recipe["tracks"] if t.get("role") == "headline"), None)
+    if head is None:
+        return None
+    return head["text"].strip() or headline_text({"title": clip.get("title")})
+
+
 def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
     """Regelpanelen: rött per fel, grönt för varje regel utan fel."""
     red: list[dict] = []
@@ -430,11 +450,8 @@ def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dic
             )
         )
     roles = {t["role"]: t for t in recipe["tracks"] if t.get("role")}
-    head = roles.get("headline")
-    if (
-        head is not None and profile.hook_text
-    ):  # rubriken syns bara när kampanjen visar den (finish_clip)
-        text = head["text"].strip() or headline_text({"title": clip.get("title")})
+    head, text = roles.get("headline"), headline(recipe, clip)
+    if head is not None and text is not None and headline_shown(profile):
         said = " ".join(w["text"] for w in output_words(recipe))
         red += [
             _rule("headline", problem, head["id"]) for problem in headline_problems(text, said, ())
@@ -653,24 +670,29 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
 # ---------- PUT ----------
 
 
-def _source_words(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> list[dict]:
-    """Orden i källan mellan in och out, med tider från in. VOD: ur transkriptet. Råklipp: ur ordfilen."""
+def _source_words(
+    recipe: dict, clip: dict, profile: Profile, settings: Settings
+) -> list[dict] | None:
+    """Orden i källan mellan in och out, med tider från in. VOD: ur transkriptet. Råklipp: ur ordfilen.
+    None när transkriptet eller ordfilen inte går att läsa."""
     s = recipe["source"]
     if s["kind"] == "vod":
         try:
             path = settings.work_dir / clip["vod_id"] / "transcript.json"
             transcript = Transcript.from_json(path.read_text(encoding="utf-8"))
         except (OSError, ValueError, KeyError, TypeError):
-            return []
+            return None
         found = pick_words(transcript, s["in"], s["out"])
     else:
         raw = editor.raw_path(clip, settings)
         data = (
             load_words(raw, editor.source_path(raw)) if raw is not None and raw.is_file() else None
         )
+        if data is None:
+            return None
         found = [
             {**w, "start": round(w["start"] - s["in"], 3), "end": round(w["end"] - s["in"], 3)}
-            for w in (data or {}).get("words", [])
+            for w in data.get("words", [])
             if s["in"] <= w["start"] and w["end"] <= s["out"] + 0.5
         ]
     if profile.mask_swears:
@@ -687,6 +709,11 @@ def _new_words(recipe: dict, clip: dict, profile: Profile, settings: Settings) -
         return
     old = captions["words"]  # tider från det nya in, som orden ur källan: källtiden jämförs direkt
     words = _source_words(recipe, clip, profile, settings)
+    if words is None:  # källan går inte att läsa: Robins ord inom det nya intervallet behålls
+        captions["words"] = [
+            w for w in old if 0 <= w["start"] and w["end"] <= _duration(recipe) + 0.5
+        ]
+        return
     for w in words:
         same = next((o for o in old if abs(o["start"] - w["start"]) <= SAME_WORD_S), None)
         if same is not None:
@@ -696,9 +723,30 @@ def _new_words(recipe: dict, clip: dict, profile: Profile, settings: Settings) -
     captions["words"] = words
 
 
+def _trim(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> None:
+    """in eller out har ändrats: ord ur källan, cold_open inom 0..längd (null om den hamnar utanför) och inga
+    textlager helt utanför. Före validate, så att ett kortare klipp inte ger 400."""
+    duration = _duration(recipe)
+    _new_words(recipe, clip, profile, settings)
+    cold = recipe.get("cold_open")
+    if cold is not None:
+        a, b = max(0.0, cold[0]), min(duration, cold[1])
+        recipe["cold_open"] = [a, b] if b - a >= 0.1 else None
+    recipe["tracks"] = [
+        t
+        for t in recipe["tracks"]
+        if t.get("type") != "text"
+        or t.get("role")
+        or ((t.get("start") or 0) < duration and (t.get("end") is None or t["end"] > 0))
+    ]
+    for t in recipe["tracks"]:
+        if t.get("type") == "text" and not t.get("role") and (t.get("start") or 0) < 0:
+            t["start"] = 0.0
+
+
 def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
-    """Ett nytt recept från webben, normaliserat och med nästa version. Källans fil, gränser och storlek, klippets
-    id, rendered_version och overlayns bild tas från det sparade receptet."""
+    """Ett nytt recept från webben, normaliserat och med nästa version. Källans fil, gränser och storlek,
+    formatet, klippets id, rendered_version och overlayns bild tas från det sparade receptet."""
     new = copy.deepcopy(_dict(new, "The recipe"))
     source = _dict(new.get("source"), "source")
     new["source"] = {**saved["source"], "in": source.get("in"), "out": source.get("out")}
@@ -706,6 +754,7 @@ def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Setti
         clip_id=saved["clip_id"],
         rendered_version=saved.get("rendered_version"),
         version=saved["version"],
+        format=saved["format"],
     )
     overlay = next(
         (t["src"] for t in saved["tracks"] if t.get("type") == "image"), profile.overlay_file
@@ -713,10 +762,14 @@ def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Setti
     for t in new.get("tracks") or []:
         if isinstance(t, dict) and t.get("type") == "image":
             t["src"] = overlay
-    recipe = validate(new)
     old = saved["source"]
-    if (recipe["source"]["in"], recipe["source"]["out"]) != (old["in"], old["out"]):
-        _new_words(recipe, clip, profile, settings)
+    if (new["source"]["in"], new["source"]["out"]) != (old["in"], old["out"]):
+        try:
+            _num(new["source"]["out"] - new["source"]["in"], "The length", 0.1)
+            _trim(new, clip, profile, settings)
+        except (TypeError, KeyError, AttributeError, IndexError, ValueError):
+            pass  # trasigt recept: validate säger vad som är fel
+    recipe = validate(new)
     recipe["cuts"] = normalize_cuts(recipe["cuts"], _duration(recipe))
     recipe["version"] = saved["version"] + 1
     return recipe
@@ -746,6 +799,12 @@ def save(recipe: dict, settings: Settings) -> None:
         os.replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
+
+
+def source_path(recipe: dict, settings: Settings) -> Path | None:
+    """Receptets källfil, bara om den finns och ligger under KLIPP_ROOT."""
+    file = (settings.root / recipe["source"]["file"]).resolve()
+    return file if file.is_relative_to(settings.root.resolve()) and file.is_file() else None
 
 
 def remove(clip_id: int, settings: Settings) -> None:

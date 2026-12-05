@@ -25,7 +25,7 @@ from .editor import _trim
 from .finish import finish_clip, mellanfil_args
 from .media import need, probe, run
 from .profile import Profile
-from .recipe import kept_pieces, output_words
+from .recipe import headline, kept_pieces, output_words, source_path
 from .recipe_ass import write_ass
 
 FRAME_WINDOW_S = 0.2  # frame() renderar bara så mycket av klippet runt tiden t
@@ -67,19 +67,16 @@ def _profile(recipe: dict, profile: Profile) -> Profile:
     return dataclasses.replace(profile, **changes) if changes else profile
 
 
-def _headline(recipe: dict) -> str:
-    return next((t.get("text") or "" for t in recipe["tracks"] if t.get("role") == "headline"), "")
-
-
 def _source(recipe: dict, settings: Settings) -> Path:
-    path = (settings.root / recipe["source"]["file"]).resolve()
-    if not path.is_relative_to(settings.root.resolve()) or not path.is_file():
+    path = source_path(recipe, settings)
+    if path is None:
         raise ValueError(f"The source video is missing: {recipe['source']['file']}.")
     return path
 
 
 def _render(
     recipe: dict,
+    clip: dict,
     profile: Profile,
     settings: Settings,
     out: Path,
@@ -126,7 +123,7 @@ def _render(
             _profile(recipe, profile),
             settings.root,
             settings.encoder,
-            title=_headline(recipe),
+            title=headline(recipe, clip) or "",
             subtitles=ass,
             plan=plan,
             frame=recipe["layout"]["mode"],
@@ -138,7 +135,7 @@ def _render(
 def render(recipe: dict, clip: dict, profile: Profile, settings: Settings, out: Path) -> dict:
     """Det färdiga klippet ur receptet till out, atomiskt. Manifestet som finish_clip ger, plus recipe_version."""
     manifest = _render(
-        recipe, profile, settings, out, kept_pieces(recipe), bool(recipe.get("cold_open"))
+        recipe, clip, profile, settings, out, kept_pieces(recipe), bool(recipe.get("cold_open"))
     )
     return {**manifest, "recipe_version": recipe["version"]}
 
@@ -175,6 +172,7 @@ def frame(
         lo = max(start - before - 0.5 / fps, -recipe["source"]["in"])
         _render(
             recipe,
+            clip,
             profile,
             settings,
             clip_part,

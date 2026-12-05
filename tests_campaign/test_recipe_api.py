@@ -9,7 +9,17 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from campaign import api, cleanup, editor, editor_api, finish, recipe, subtitles, timemap
+from campaign import (
+    api,
+    cleanup,
+    editor,
+    editor_api,
+    finish,
+    recipe,
+    recipe_render,
+    subtitles,
+    timemap,
+)
 from campaign.cliplog import ClipLog
 from campaign.profile import load_profile
 from campaign.workflow import finish_vod
@@ -288,7 +298,7 @@ def test_frame_ignores_the_version_parameter(setup, settings, monkeypatch) -> No
         seen.append((t, size))
         out.write_bytes(b"\x89PNG")
 
-    monkeypatch.setattr(editor_api, "_frame", frame)
+    monkeypatch.setattr(recipe_render, "frame", frame)
     response = client.get(
         f"/campaign/clips/{clip_id}/edit/frame", params={"t": 1.5, "w": 540, "h": 960, "v": 3}
     )
@@ -307,7 +317,7 @@ def _fake_render(settings, monkeypatch) -> list:
         shutil.copy(settings.out_dir / "123" / "klara" / RAW, out)
         return {"overlay_applied": True, "text_applied": True, "recipe_version": r["version"]}
 
-    monkeypatch.setattr(editor_api, "_render", render)
+    monkeypatch.setattr(recipe_render, "render", render)
     return calls
 
 
@@ -328,6 +338,7 @@ def test_done_renders_and_moves_a_green_clip_to_ready_to_post(setup, settings, m
     # B10: den gamla dialogen kan inte ändra klippet längre
     info = client.get(f"/campaign/clips/{clip_id}/edit").json()
     assert info["reason"] == "The clip was made in the editor. Open it in Editing."
+    assert info["recipe"] is None and "check" not in info  # bara i Editing
     assert client.post(f"/campaign/clips/{clip_id}/edit", json={"title": "New"}).status_code == 400
     # och kan öppnas i editorn igen med samma recept
     assert _open(client, clip_id)["recipe"]["version"] == r["version"]
@@ -369,10 +380,24 @@ def test_done_gives_409_while_a_run_or_another_edit_runs(setup, settings, monkey
         editor.lock.release()
 
 
-def test_writes_need_the_api_key(setup, monkeypatch) -> None:
+WRITES = [
+    (method, route.path)
+    for route in editor_api.router.routes
+    for method in route.methods
+    if method not in ("GET", "HEAD")
+]
+
+
+@pytest.mark.parametrize("method, path", WRITES)
+def test_writes_need_the_api_key(setup, monkeypatch, method, path) -> None:
     client, _, clip_id = setup
     monkeypatch.setenv("CLIPSMITH_API_KEY", "hemlig")
-    assert client.post(f"/campaign/clips/{clip_id}/editing").status_code == 401
+    url = path.replace("{clip_id}", str(clip_id)).replace("{template_id}", "1")
+    assert client.request(method, url, json={}).status_code == 401
+
+
+def test_all_write_routes_are_tested() -> None:
+    assert len(WRITES) >= 10
 
 
 # ---------- städningen ----------
@@ -435,7 +460,23 @@ def test_presets_and_fonts(setup) -> None:
     assert {f["name"] for f in body["fonts"]} == {"Montserrat", "DM Serif Display"}
     font = client.get(body["fonts"][0]["url"])
     assert font.status_code == 200 and len(font.content) > 1000
-    assert client.get("/campaign/edit/fonts/..%2Fapi.py").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "name", ["..%2Fapi.py", "..%2F..%2Fpyproject.toml", "%2E%2E%2Frecipe.py", "../api.py"]
+)
+def test_fonts_cannot_leave_the_folder(setup, name) -> None:
+    client, _, _ = setup
+    assert client.get(f"/campaign/edit/fonts/{name}").status_code == 404
+
+
+@pytest.mark.parametrize("file", ["../outside.mp4", "/etc/hosts", "out/../../outside.mp4"])
+def test_the_source_cannot_leave_the_root(setup, settings, file) -> None:
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    shutil.copy(settings.out_dir / "123" / RAW, settings.root.parent / "outside.mp4")
+    recipe.save({**r, "source": {**r["source"], "file": file}}, settings)
+    assert client.get(f"/campaign/clips/{clip_id}/edit/source").status_code == 404
 
 
 class FakeBrain:
@@ -491,3 +532,121 @@ def test_chat_counts_from_the_vod_chat(setup, settings) -> None:
         f"/campaign/clips/{clip_id}/edit/chat", params={"start": 0, "end": 10, "buckets": 5}
     ).json()
     assert body["counts"] == [2, 0, 1, 0, 0]
+
+
+# ---------- fixrunda 1 ----------
+
+
+def _captions(r: dict) -> dict:
+    return next(t for t in r["tracks"] if t["type"] == "captions")
+
+
+def test_trimming_shorter_fixes_words_cold_open_and_texts(setup) -> None:
+    """Webben flyttar men tar inte bort det som hamnar utanför. Servern tar om orden och klipper resten."""
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    r["source"]["in"], r["source"]["out"] = 2.0, 8.0  # 6 s kvar
+    for w in _captions(r)["words"]:  # som webben: samma ställe i källan
+        w["start"], w["end"] = round(w["start"] - 2, 3), round(w["end"] - 2, 3)
+    _captions(r)["words"].append({"text": "late", "start": 9.5, "end": 9.8})  # utanför
+    r["cold_open"] = [4.5, 7.0]
+    r["tracks"] += [
+        {"id": "t1", "type": "text", "text": "gone", "start": 6.5, "end": 8.0},
+        {"id": "t2", "type": "text", "text": "kept", "start": 1.0, "end": 9.0},
+    ]
+    response = _put(client, clip_id, r)
+    assert response.status_code == 200, response.text
+    saved = response.json()["recipe"]
+    assert [(w["text"], w["start"]) for w in _captions(saved)["words"]] == [
+        ("wei", 0.0),
+        ("uh", 1.0),
+        ("wow", 4.0),
+    ]
+    assert saved["cold_open"] == [4.5, 6.0]
+    assert [t["id"] for t in saved["tracks"] if t["type"] == "text" and not t.get("role")] == ["t2"]
+
+
+def test_a_cold_open_outside_the_clip_is_removed(setup) -> None:
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    r["source"]["out"] = 5.0
+    r["cold_open"] = [6.0, 8.0]
+    response = _put(client, clip_id, r)
+    assert response.status_code == 200, response.text
+    assert response.json()["recipe"]["cold_open"] is None
+
+
+def test_a_broken_transcript_keeps_the_old_words(setup, settings) -> None:
+    client, _, clip_id = setup
+    _vod(settings)
+    r = _open(client, clip_id)["recipe"]
+    (settings.work_dir / "123" / "transcript.json").write_text("{trasig", encoding="utf-8")
+    r["source"]["in"] = 101.0
+    for w in _captions(r)["words"]:  # som webben
+        w["start"], w["end"] = round(w["start"] - 1, 3), round(w["end"] - 1, 3)
+    response = _put(client, clip_id, r)
+    assert response.status_code == 200, response.text
+    texts = [w["text"] for w in _captions(response.json()["recipe"])["words"]]
+    assert texts == ["no", "wei", "uh", "wow"]  # Bro, låg före det nya in
+
+
+def test_get_edit_says_if_the_headline_is_shown(setup, settings) -> None:
+    client, _, clip_id = setup
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    info = client.get(f"/campaign/clips/{clip_id}/edit").json()
+    assert info["headline_shown"] is bool(profile.hook_text)
+    assert info["recipe"] is None and "check" not in info
+
+
+def test_patch_on_a_clip_in_editing_gives_400(setup) -> None:
+    client, log, clip_id = setup
+    _open(client, clip_id)
+    response = client.patch(f"/campaign/clips/{clip_id}", json={"status": "godkand"})
+    assert response.status_code == 400, response.text
+    assert log.get(clip_id)["status"] == "redigeras"
+
+
+def test_put_while_the_clip_renders_gives_409_and_done_keeps_a_late_put(
+    setup, settings, monkeypatch
+) -> None:
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    editor.editing = clip_id
+    try:
+        assert _put(client, clip_id, r).status_code == 409
+    finally:
+        editor.editing = None
+
+    def render(rendering, clip, profile, s, out):
+        late = recipe.load(clip_id, settings)  # en PUT som hann före låset
+        recipe.save({**late, "version": late["version"] + 1, "cuts": []}, settings)
+        shutil.copy(settings.out_dir / "123" / "klara" / RAW, out)
+        return {"overlay_applied": True, "text_applied": True}
+
+    monkeypatch.setattr(recipe_render, "render", render)
+    assert client.post(f"/campaign/clips/{clip_id}/edit/done").status_code == 200
+    saved = recipe.load(clip_id, settings)
+    assert (saved["version"], saved["rendered_version"], saved["cuts"]) == (2, 1, [])
+
+
+def test_opening_again_without_the_vod_makes_a_new_recipe(setup, settings) -> None:
+    client, log, clip_id = setup
+    _vod(settings)
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    old = recipe.default_recipe(log.get(clip_id), profile, settings)
+    recipe.save({**old, "version": 5, "rendered_version": 5}, settings)
+    (settings.work_dir / "123" / "123.mp4").unlink()  # städad
+    r = _open(client, clip_id)["recipe"]
+    assert r["version"] == 1 and r["source"]["kind"] == "raw"
+
+
+def test_put_keeps_the_format_and_refuses_a_bad_font(setup) -> None:
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    original = r["format"]
+    r["format"] = {"width": 4000, "height": 4000, "fps": 60}
+    saved = _put(client, clip_id, r).json()["recipe"]
+    assert saved["format"] == original
+    _captions(saved)["style"]["font"] = {"name": "Montserrat"}
+    response = _put(client, clip_id, saved)
+    assert response.status_code == 400 and "font" in response.json()["detail"]

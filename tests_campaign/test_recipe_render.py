@@ -422,3 +422,22 @@ def test_the_subtitles_find_the_fonts_in_the_fonts_folder() -> None:
         Profile(name="x", streamer="y"), False, True, None, subtitles=Path("/tmp/a.ass")
     )
     assert f"subtitles=filename='/tmp/a.ass':fontsdir='{finish._esc(str(finish.FONTS))}'" in graph
+
+
+def test_an_empty_headline_draws_the_clip_title(settings, profile, monkeypatch) -> None:
+    """Samma text som regelpanelen kollar (recipe.headline): tom rubrik ger klippets titel."""
+    _video(settings.root / "raw.mp4", "1080x1920", 2)
+    seen: list = []
+
+    def fake(*args, **kwargs):
+        seen.append(kwargs["title"])
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(recipe_render, "finish_clip", fake)
+    r = _recipe("raw.mp4", out_s=2.0)
+    next(t for t in r["tracks"] if t.get("role") == "headline")["text"] = " "
+    with pytest.raises(RuntimeError):
+        recipe_render.render(
+            r, {"id": 1, "title": "No way"}, profile, settings, settings.root / "d.mp4"
+        )
+    assert seen == ["No way"]

@@ -15,6 +15,7 @@ from pathlib import Path
 from clipsmith.rendering.captions import _ass_time
 
 from .finish import FONTS
+from .recipe import kept_pieces
 
 __all__ = ["FONTS", "pages", "write_ass"]
 
@@ -150,8 +151,6 @@ def _text_events(recipe: dict, size: tuple[int, int]) -> list[tuple[int, str, fl
     layers = [t for t in recipe["tracks"] if t.get("type") == "text" and not t.get("role")]
     if not layers:
         return []
-    from .recipe import kept_pieces  # bara när det finns textlager
-
     pieces, cold = kept_pieces(recipe), bool(recipe.get("cold_open"))
     total = sum(end - start for start, end in pieces)
     events = []

@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
 
-from . import edit_templates, editor, recipe
+from . import edit_templates, editor, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -40,8 +40,9 @@ def get_edit(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
     clip = _get(_log(settings), clip_id)
     profile = _profile(clip["profile"], settings)
     info = editor.edit_info(clip, profile, settings)
-    r = recipe.load(clip_id, settings)
-    return {**info, "recipe": r, **({"check": recipe.check(r, clip, profile, settings)} if r else {})}
+    r = recipe.load(clip_id, settings) if clip["status"] == "redigeras" else None
+    return {**info, "headline_shown": recipe.headline_shown(profile), "recipe": r,
+            **({"check": recipe.check(r, clip, profile, settings)} if r else {})}
 
 
 @router.get("/clips/{clip_id}/original", summary="The raw clip before trimming (with Range support)")
@@ -112,25 +113,6 @@ def _brain(settings: Settings) -> Brain:
     return Brain(settings, budget_from_settings(settings))
 
 
-def _render(r: dict, clip: dict, profile: Profile, settings: Settings, out: Path) -> dict:
-    from .recipe_render import render  # W2:s rendering
-
-    return render(r, clip, profile, settings, out)
-
-
-def _frame(r: dict, clip: dict, profile: Profile, settings: Settings, t: float, out: Path,
-           size: tuple[int, int] | None) -> None:
-    from .recipe_render import frame
-
-    frame(r, clip, profile, settings, t, out, size)
-
-
-def _peaks(path: Path, start: float, end: float, buckets: int) -> list[float]:
-    from .recipe_render import peaks
-
-    return peaks(path, start, end, buckets)
-
-
 @contextmanager
 def _clip_lock(clip_id: int) -> Iterator[None]:
     """Samma lås som PATCH: bara när just det här klippet renderas blir det 409."""
@@ -166,7 +148,7 @@ def start_editing(clip_id: int, settings: Settings = Depends(get_settings)) -> d
             raise HTTPException(400, editor.FORMAT_CLIP)
         profile = _profile(clip["profile"], settings)
         r = recipe.load(clip_id, settings)
-        if r is None:
+        if r is None or recipe.source_path(r, settings) is None:  # källan städad: nytt recept ur råklippet
             try:
                 r = recipe.default_recipe(clip, profile, settings)
             except ValueError as error:
@@ -202,9 +184,9 @@ class RecipeBody(BaseModel):
 @router.put("/clips/{clip_id}/edit", summary="Save the clip's recipe", dependencies=[Depends(verify_api_key)])
 def put_recipe(clip_id: int, body: RecipeBody, settings: Settings = Depends(get_settings)) -> dict:
     clip, _, profile = _editing(clip_id, settings)
-    if editor.editing == clip_id:
-        raise HTTPException(409, "The clip is rendering. Wait until it is done.")
     with _recipe_lock:
+        if editor.editing == clip_id:  # inuti låset: Klar sparar rendered_version under samma lås
+            raise HTTPException(409, "The clip is rendering. Wait until it is done.")
         saved = recipe.load(clip_id, settings)
         if saved is None:
             raise HTTPException(400, NOT_IN_EDITING)
@@ -228,7 +210,7 @@ def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: Clip
     done.parent.mkdir(parents=True, exist_ok=True)
     tmp = done.with_name(f".{done.stem}.recipe.mp4")  # punkt först: finish_vod letar bara efter clip_*
     try:
-        rendered = _render(r, clip, profile, settings, tmp)
+        rendered = recipe_render.render(r, clip, profile, settings, tmp)
         if log.get(clip["id"])["status"] != "redigeras":  # flyttades ur Editing under renderingen
             raise editor.EditConflict("The clip changed during the render. It is no longer in Editing.")
         os.replace(tmp, done)
@@ -246,8 +228,9 @@ def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: Clip
         fields.update(start_s=round(source["offset"] + source["in"], 3),
                       end_s=round(source["offset"] + source["out"], 3))
     log.update(clip["id"], **fields)
-    with _recipe_lock:
-        recipe.save({**r, "rendered_version": r["version"]}, settings)
+    with _recipe_lock:  # läs om: en PUT som hann före renderingen skrivs inte över
+        saved = recipe.load(clip["id"], settings) or r
+        recipe.save({**saved, "rendered_version": r["version"]}, settings)
     if problems or (profile.formats and not clip["format"]):
         return "granska"
     try:  # samma kontroll som ett ja med PATCH
@@ -288,8 +271,8 @@ def finish_recipe(clip_id: int, request: Request, settings: Settings = Depends(g
 
 
 def _source_file(r: dict, settings: Settings) -> Path:
-    path = (settings.root / r["source"]["file"]).resolve()
-    if not path.is_file():
+    path = recipe.source_path(r, settings)
+    if path is None:
         raise HTTPException(404, "The source video is missing.")
     return path
 
@@ -311,7 +294,7 @@ def get_frame(clip_id: int, t: float = Query(ge=0), w: int | None = Query(None, 
     with tempfile.TemporaryDirectory(prefix="ruta-") as folder:
         out = Path(folder) / "frame.png"
         try:
-            _frame(r, clip, profile, settings, t, out, (w, h) if w and h else None)
+            recipe_render.frame(r, clip, profile, settings, t, out, (w, h) if w and h else None)
         except RuntimeError as error:
             raise HTTPException(500, f"The frame could not be made: {error}") from error
         return Response(out.read_bytes(), media_type="image/png")
@@ -332,7 +315,7 @@ def get_waveform(clip_id: int, start: float | None = None, end: float | None = N
     _, r, _ = _editing(clip_id, settings)
     a, b = _span(r, start, end)
     try:
-        peaks = _peaks(_source_file(r, settings), a, b, buckets)
+        peaks = recipe_render.peaks(_source_file(r, settings), a, b, buckets)
     except RuntimeError as error:
         raise HTTPException(500, f"The sound could not be read: {error}") from error
     return {"start": a, "end": b, "peaks": peaks}

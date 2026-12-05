@@ -220,6 +220,22 @@ def test_a_bad_headline_gives_the_same_errors_as_today(settings, profile) -> Non
     assert {x["target"] for x in reds} == {"rubrik"}
 
 
+def test_the_headline_rule_follows_whether_the_headline_is_shown(settings, profile) -> None:
+    """Av: ingen rubrikregel. På och tom text: kontrollen kollar titeln, som renderingen ritar."""
+    r = _recipe()
+    _track(r, "rubrik")["text"] = '"Totally" wait for it #wow'
+    profile.hook_text = False
+    assert recipe.headline_shown(profile) is False
+    assert "headline" not in _red(recipe.check(r, CLIP, profile, settings))
+    profile.hook_text = True
+    assert "headline" in _red(recipe.check(r, CLIP, profile, settings))
+    _track(r, "rubrik")["text"] = " "
+    assert recipe.headline(r, CLIP) == "No way"
+    said = " ".join(w["text"] for w in recipe.output_words(r))
+    reds = _red(recipe.check(r, CLIP, profile, settings))["headline"]
+    assert [x["text"] for x in reds] == headline_problems("No way", said, ())
+
+
 def test_a_swear_word_in_a_free_text_is_red(settings, profile) -> None:
     r = _recipe()
     r["tracks"].append(
@@ -273,6 +289,10 @@ def test_bad_recipes_are_refused(path, value) -> None:
         lambda r: r["tracks"].append({"id": "img", "type": "image", "src": "/etc/passwd"}),
         lambda r: r["tracks"].append({"id": "captions", "type": "text", "text": "dubbel"}),
         lambda r: _track(r, "rubrik").update(text="rad\nbrytning"),
+        lambda r: _track(r, "captions")["style"].update(font={"name": "Montserrat"}),
+        lambda r: r["tracks"].append(
+            {"id": "t1", "type": "text", "text": "x", "style": {"font": ["a"]}}
+        ),
     ],
 )
 def test_bad_tracks_are_refused(change) -> None:
