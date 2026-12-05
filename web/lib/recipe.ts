@@ -128,7 +128,7 @@ export interface PresetList {
 
 /** En sparad mall (klippdata/editor_mallar.json). part: captions och/eller layout. */
 export interface EditTemplate {
-  id: string;
+  id: number;
   name: string;
   part: {
     captions?: Partial<Pick<CaptionTrack, "preset" | "words_per_page" | "max_lines" | "animation" | "position" | "style">>;
@@ -142,10 +142,11 @@ export interface EditingItem {
   title: string;
   profile: string;
   vod_id: string;
-  length_s: number;
+  /** null när receptet saknas. */
+  length_s: number | null;
   score: number | null;
   state: "not_opened" | "started" | "rendering";
-  version: number;
+  version: number | null;
 }
 
 /** Svaret från PUT /edit, POST /editing och GET /edit (recipe och check). */

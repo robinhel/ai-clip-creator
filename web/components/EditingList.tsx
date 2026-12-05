@@ -56,7 +56,7 @@ export function EditingList({ profile, clips, onChanged }: { profile: string; cl
     try {
       const list = await listTemplates();
       setTemplates(list);
-      setTemplate(list[0]?.id ?? "");
+      setTemplate(String(list[0]?.id ?? ""));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the templates");
     }
@@ -102,7 +102,7 @@ export function EditingList({ profile, clips, onChanged }: { profile: string; cl
                 size="sm"
                 disabled={busy || shown.length === 0 || !template}
                 onClick={() =>
-                  run(() => applyTemplate(template, shown), `The template is applied to ${shown.length} clip${shown.length === 1 ? "" : "s"}.`)
+                  run(() => applyTemplate(Number(template), shown), `The template is applied to ${shown.length} clip${shown.length === 1 ? "" : "s"}.`)
                 }
               >
                 {busy && <Loader2 className="animate-spin" aria-hidden />}
@@ -143,7 +143,7 @@ export function EditingList({ profile, clips, onChanged }: { profile: string; cl
                       // eslint-disable-next-line @next/next/no-img-element
                       <img src={src} alt="" className="h-full w-full object-cover transition-opacity group-hover:opacity-80" />
                     )}
-                    <span className="absolute top-2 right-2 rounded-md bg-black/70 px-1.5 text-xs tabular-nums">{clock(item.length_s)}</span>
+                    <span className="absolute top-2 right-2 rounded-md bg-black/70 px-1.5 text-xs tabular-nums">{item.length_s == null ? "–" : clock(item.length_s)}</span>
                     <span className="absolute bottom-2 left-2 rounded-md bg-black/70 px-1.5 text-xs">{STATE_LABEL[item.state]}</span>
                   </div>
                   <p className="truncate px-3 pt-2 text-sm font-medium group-hover:underline">{item.title}</p>

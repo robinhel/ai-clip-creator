@@ -461,16 +461,19 @@ export const suggestHeadlines = (id: number) =>
 export const suggestKeywords = (id: number) =>
   apiFetch<{ indices: number[] }>(`/campaign/clips/${id}/edit/keywords`, { method: "POST" });
 
-export const listTemplates = () => apiFetch<EditTemplate[]>("/campaign/edit/templates");
+/** Servern svarar {"templates": [...]}. */
+export const listTemplates = async () =>
+  (await apiFetch<{ templates: EditTemplate[] }>("/campaign/edit/templates")).templates;
 
 export const saveTemplate = (name: string, part: EditTemplate["part"]) =>
   apiFetch<EditTemplate>("/campaign/edit/templates", { method: "POST", body: JSON.stringify({ name, part }) });
 
-export const deleteTemplate = (templateId: string) =>
+export const deleteTemplate = (templateId: number) =>
   apiFetch<unknown>(`/campaign/edit/templates/${encodeURIComponent(templateId)}`, { method: "DELETE" });
 
-export const applyTemplate = (templateId: string, clipIds: number[]) =>
-  apiFetch<unknown>(`/campaign/edit/templates/${encodeURIComponent(templateId)}/apply`, {
+/** skipped: klipp som inte är i Editing, renderas eller inte tål mallen, med skälet. */
+export const applyTemplate = (templateId: number, clipIds: number[]) =>
+  apiFetch<{ applied: number[]; skipped: { clip_id: number; reason: string }[] }>(`/campaign/edit/templates/${encodeURIComponent(templateId)}/apply`, {
     method: "POST",
     body: JSON.stringify({ clip_ids: clipIds }),
   });
