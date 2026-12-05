@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { ClipResultRow, ignoreKey } from "@/components/ClipResultRow";
+import { EditingList } from "@/components/EditingList";
 import { PostedList } from "@/components/PostedList";
 import { useInstagramStatus } from "@/components/InstagramSend";
 import { freePlatforms, type Posting, PublishFor, type PublishRequest } from "@/components/PublishDialog";
@@ -506,8 +507,8 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   const sortBy = shownList === "postade" ? "newest" : sort?.list === shownList ? sort.by : SORTS[shownList][0];
   // Alla vägar som byter lista (flikar, Rejected, länkar, schemat) går via shownList.
   useEffect(() => setSort(null), [shownList]);
-  // Posted har en egen lista, PostedList.
-  const visible = tab === "postade" ? [] : sortClips(shownList === "nekad" ? rejected : list(tab), sortBy, now);
+  // Posted och Editing har egna listor.
+  const visible = tab === "postade" || tab === "redigera" ? [] : sortClips(shownList === "nekad" ? rejected : list(tab), sortBy, now);
   // Postade och inskickade klipp som saknar en av kampanjens plattformar. Hopfällda under Att posta.
   const morePlatforms = (clips ?? []).filter((c) => c.status === "inskickad" && freePlatforms(c).length > 0);
 
@@ -743,6 +744,8 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
               </>
             )
           )
+        ) : tab === "redigera" ? (
+          <EditingList profile={profile} clips={clips} onChanged={load} />
         ) : tab === "postade" ? (
           <PostedList
             clips={clips}

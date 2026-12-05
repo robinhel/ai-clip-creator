@@ -2,7 +2,8 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, CheckCircle2, Download, ExternalLink, Layers, Loader2, MoreHorizontal, Pencil, Scissors, Send, ThumbsDown, ThumbsUp, XCircle } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clapperboard, Download, ExternalLink, Layers, Loader2, MoreHorizontal, Pencil, Scissors, Send, ThumbsDown, ThumbsUp, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,7 +15,7 @@ import { ClipEditor } from "@/components/ClipEditor";
 import { ClipPosts } from "@/components/ClipPosts";
 import { CopyButton } from "@/components/CopyButton";
 import { CampaignRules, type Posting, PublishButton } from "@/components/PublishDialog";
-import { api } from "@/lib/api";
+import { api, startEditing } from "@/lib/api";
 import { HEADLINE_MAX, textEdit } from "@/lib/headline";
 import { VersionButton } from "@/components/VersionDialog";
 import { englishProblem } from "@/lib/oldProblems";
@@ -498,6 +499,21 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
   }, [clip.caption, clip.title, clip.headline, editing]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+
+  /** Flytta klippet till Editing och öppna editorn. */
+  async function openInEditor() {
+    setBusy(true);
+    setError(null);
+    try {
+      await startEditing(clip.id);
+      window.dispatchEvent(new Event(SUMMARY_CHANGED));
+      router.push(`/edit/${clip.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the editor");
+      setBusy(false);
+    }
+  }
 
   const captionDirty = caption !== (clip.caption ?? "");
   const textBody = textEdit(title, clip.title ?? "", headline, clip.headline);
@@ -864,6 +880,10 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
             {editInfo && (
               <ClipEditor clip={clip} info={editInfo} open onOpenChange={(o) => !o && setEditInfo(null)} onSaved={handleEdited} />
             )}
+            <Button className="h-9 justify-start" variant="outline" disabled={busy} onClick={openInEditor}>
+              <Clapperboard aria-hidden />
+              Open in editor
+            </Button>
           </>
         )}
         {clip.filename && <VariantButton clip={clip} />}
