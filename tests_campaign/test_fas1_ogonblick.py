@@ -495,3 +495,152 @@ def test_patch_accepts_only_new_and_dismissed(client, settings, status) -> None:
     assert (
         client.patch(f"/campaign/moments/{roof['id']}", json={"status": status}).status_code == 200
     )
+
+
+# ---------- fixrunda 1 ----------
+
+
+def test_b1_restart_puts_chosen_moments_back_but_a_new_store_does_not(settings) -> None:
+    run_id = _moment_run(settings)
+    store = Moments(settings.data_dir / "klipp.db")
+    roof, outro = store.of_run(run_id)
+    store.update([roof["id"]], status="vald")
+    store.update([outro["id"]], status="klippt", clip_id=7)
+    Moments(settings.data_dir / "klipp.db")  # en ny Moments under en pågående klippning rör inget
+    assert store.get(roof["id"])["status"] == "vald"
+
+    moments_api_module().start(settings)  # serverstarten
+
+    assert (store.get(roof["id"])["status"], store.get(roof["id"])["problem"]) == (
+        "ny",
+        "Interrupted. Try again.",
+    )
+    assert (store.get(outro["id"])["status"], store.get(outro["id"])["clip_id"]) == ("klippt", 7)
+
+
+def test_b2_a_failure_keeps_moments_that_were_already_clipped(
+    client, settings, monkeypatch
+) -> None:  # noqa: F811
+    run_id = _moment_run(settings)
+    store = Moments(settings.data_dir / "klipp.db")
+    roof, outro = store.of_run(run_id)
+    store.update([roof["id"], outro["id"]], status="vald")
+
+    def half(*a, **k):
+        store.update([roof["id"]], status="klippt", clip_id=5)
+        raise RuntimeError("broke")
+
+    monkeypatch.setattr(moments_api_module().chat, "clip_picks", half)
+    moments_api_module().clip_moments(
+        _run("running", VOD), VOD, [roof["id"], outro["id"]], "skiimasktimmy", settings
+    )
+    assert (store.get(roof["id"])["status"], store.get(roof["id"])["clip_id"]) == ("klippt", 5)
+    assert store.get(outro["id"])["status"] == "ny"
+
+
+@pytest.mark.parametrize("broken", ["_store", "get_session"])
+def test_b3_the_lock_is_released_when_the_start_of_the_job_breaks(
+    settings, monkeypatch, broken
+) -> None:
+    from types import SimpleNamespace
+
+    def boom(*a, **k):
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(moments_api_module(), broken, boom)
+    app = SimpleNamespace(state=SimpleNamespace(active_run_id=12))
+    with pytest.raises(RuntimeError):
+        moments_api_module().clip_moments(12, VOD, [1], "skiimasktimmy", settings, app)
+    assert app.state.active_run_id is None
+
+
+def test_b4_moments_mode_saves_the_picks_in_the_run_folder_only(
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+) -> None:
+    _make_clips_setup(settings, monkeypatch, [_pick(100, 120, "Roof jump")])
+    old = '[{"pick": {"title_es": "old"}}]'
+    (settings.work_dir / VOD / "picks.json").write_text(old)  # förra körningen
+    run_id = _run("pending", VOD)
+    ClipLog(settings.data_dir / "klipp.db").add_run(
+        run_id, VOD, "skiimasktimmy", None, mode="ogonblick"
+    )
+
+    pipeline.run_campaign_vod(run_id, VOD, "skiimasktimmy", None, settings, mode="ogonblick")
+
+    own = json.loads((settings.out_dir / VOD / f"run_{run_id}" / "picks.json").read_text())
+    assert [p["pick"]["title"] for p in own] == ["Roof jump"]
+    assert (settings.work_dir / VOD / "picks.json").read_text() == old
+    timeline = client.get(f"/campaign/runs/{run_id}/timeline").json()
+    assert [p["title"] for p in timeline["picks"]] == ["Roof jump"]
+
+
+def test_b5_finish_refuses_a_moments_project(client, settings) -> None:  # noqa: F811
+    run_id = _moment_run(settings)
+    answer = client.post(f"/campaign/runs/{run_id}/finish")
+    assert answer.status_code == 400
+    assert "moments" in answer.json()["detail"]
+    assert client.app.state.active_run_id is None
+
+
+def test_b6_deleting_a_project_deletes_its_moments(settings) -> None:
+    from campaign import cleanup
+    from clipsmith.db.session import get_session
+
+    run_id = _moment_run(settings)
+    other = _moment_run(settings)
+    db = get_session()
+    try:
+        cleanup.delete_run(settings, run_id, lambda vod_id, run: False, db)
+    finally:
+        db.close()
+    store = Moments(settings.data_dir / "klipp.db")
+    assert store.of_run(run_id) == [] and len(store.of_run(other)) == 2
+
+
+def test_b7_the_memory_skips_empty_titles(client, settings) -> None:  # noqa: F811
+    run_id = _moment_run(settings, [_pick(100, 120, ""), _pick(200, 220, "Pool landing")])
+    store = Moments(settings.data_dir / "klipp.db")
+    store.update([r["id"] for r in store.of_run(run_id)], status="avfardad")
+    text = selection_memory(ClipLog(settings.data_dir / "klipp.db"), "skiimasktimmy")
+    assert "The user dismissed these moments: 'Pool landing'." in text
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("patch", "/campaign/moments/{moment}", {"status": "avfardad"}),
+        ("post", "/campaign/runs/{run}/moments/clip", {"moment_ids": [1]}),
+    ],
+)
+def test_b8_the_new_routes_need_the_api_key(
+    client, settings, monkeypatch, method, path, body
+) -> None:  # noqa: F811
+    run_id = _moment_run(settings)
+    moment = Moments(settings.data_dir / "klipp.db").of_run(run_id)[0]["id"]
+    monkeypatch.setenv("CLIPSMITH_API_KEY", "hemlig")
+    url = path.format(moment=moment, run=run_id)
+    assert getattr(client, method)(url, json=body).status_code == 401
+    assert (
+        getattr(client, method)(url, json=body, headers={"X-Api-Key": "hemlig"}).status_code != 401
+    )
+
+
+def test_w1_a_clipped_moment_has_the_clip_status(client, settings) -> None:  # noqa: F811
+    run_id = _moment_run(settings)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    clip_id = log.add(
+        vod_id=VOD,
+        profile="skiimasktimmy",
+        file="clip_01_roof.mp4",
+        title="Roof jump",
+        caption="",
+        status="godkand",
+    )
+    store = Moments(settings.data_dir / "klipp.db")
+    roof, outro = store.of_run(run_id)
+    store.update([roof["id"]], status="klippt", clip_id=clip_id)
+    store.update([outro["id"]], status="klippt", clip_id=9999)  # klippet är borta
+    listed = client.get(f"/campaign/runs/{run_id}/moments").json()["moments"]
+    assert [m["clip_status"] for m in listed] == ["godkand", None]
