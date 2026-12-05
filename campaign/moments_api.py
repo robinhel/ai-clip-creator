@@ -3,6 +3,7 @@ campaign.api.router, som importerar modulen sist. Klippningen går chattens väg
 
 from __future__ import annotations
 
+import logging
 import os
 from typing import Any
 
@@ -23,6 +24,8 @@ from .config import Settings, load_settings
 from .moments import Moments, pick_result, public
 from .profile import load_profile
 
+log = logging.getLogger(__name__)
+
 
 class MomentChange(BaseModel):
     status: str  # 400, inte 422, för andra värden än ny och avfardad (kontraktet)
@@ -41,7 +44,12 @@ def start(settings: Settings | None = None) -> None:
     inte i Moments(), som en pågående klippning också gör. Utan settings: aldrig i tester."""
     if settings is None and "PYTEST_CURRENT_TEST" in os.environ:
         return
-    _store(settings or load_settings()).fail_interrupted()
+    try:
+        settings = settings or load_settings()
+        settings.data_dir.mkdir(parents=True, exist_ok=True)
+        _store(settings).fail_interrupted()
+    except Exception:  # ett fel här får aldrig stoppa servern
+        log.exception("Ögonblick som klipptes när servern dog")
 
 
 @router.get("/runs/{run_id}/moments", summary="The moments a project found, by start")
