@@ -30,6 +30,7 @@ from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_
 from .config import BERGET_MISSING, Settings, load_settings
 from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
+from .moments import Moments
 from .pipeline import finish_run, run_campaign_vod
 from .profile import PLATFORMS, Profile, load_profile
 from .rules import NO_FORMAT, OLD_NO_FORMAT, approval_problems, current_problems, is_general
@@ -384,6 +385,7 @@ class CampaignRunCreate(BaseModel):
     focus: str = Field(default="", max_length=300)
     min_s: int | None = None
     max_s: int | None = None
+    mode: Literal["klipp", "ogonblick"] = "klipp"  # ogonblick: stannar efter urvalet, Robin väljer själv
 
     @model_validator(mode="after")
     def _vod_or_url(self) -> CampaignRunCreate:
@@ -499,7 +501,7 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
                                min_s=min_s, max_s=max_s, title=facts["title"],
                                channel_name=facts["channel_name"], thumbnail_url=facts["thumbnail_url"],
                                duration_s=facts["duration_s"], start_s=body.start_s, end_s=body.end_s,
-                               source_url=source_url)
+                               source_url=source_url, mode=body.mode)
     except Exception:  # annars står körningen som pågående, och appen säger 429 tills servern startas om
         run.status, run.error = RunStatus.failed, "The project could not be saved in the clip log. Try again."
         db.commit()
@@ -508,7 +510,8 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
     background_tasks.add_task(run_campaign_vod, run.id, vod_id, profile.name, game, settings,
                               start_s=body.start_s, end_s=body.end_s, focus=focus, min_s=min_s,
                               max_s=max_s, local=own_file is not None,
-                              url="" if own_file is not None else (source_url or ""), app=request.app)
+                              url="" if own_file is not None else (source_url or ""), mode=body.mode,
+                              app=request.app)
     return run.to_dict()
 
 
@@ -539,7 +542,7 @@ def retry_run(
         raise HTTPException(400, "Only a project that failed or was cancelled can run again.")
     values = dict(profile=meta["profile"], vod_id=meta["vod_id"], game=meta["game"],
                   start_s=meta.get("start_s") or 0.0, end_s=meta.get("end_s") or 0.0,
-                  focus=meta["focus"] or "", min_s=meta["min_s"], max_s=meta["max_s"])
+                  focus=meta["focus"] or "", min_s=meta["min_s"], max_s=meta["max_s"], mode=meta["mode"] or "klipp")
     if meta["vod_id"].isdigit():
         return _create_run(CampaignRunCreate(**values), request, background_tasks, db, settings)
     # En egen fil: VOD-id är filens namn och klarar inte kontrollen för Twitch-id. En länk körs från filen
@@ -620,6 +623,7 @@ def get_run(run_id: int, db: Session = Depends(get_db),
     out.update(runinfo.steps_and_cost(progress, meta["duration_s"], _berget_price(settings),
                                       runinfo.fast(meta["profile"], settings)))
     out["retry_problem"] = _own_file_missing(meta["vod_id"], settings, meta.get("source_url"))  # varför Kör igen inte går
+    out["moments"] = Moments(log.db_path).count(run_id)
     return out
 
 
@@ -1145,4 +1149,4 @@ def _earnings(clips: list[dict], settings: Settings, posts: list[dict]) -> dict:
 
 
 # Vägarna för inlägg ligger i posts_api.py och registreras på samma router.
-from . import chat_api, general_api, posts_api, uploads_api, versions_api  # noqa: E402, F401
+from . import chat_api, general_api, moments_api, posts_api, uploads_api, versions_api  # noqa: E402, F401
