@@ -32,7 +32,7 @@ from clipsmith.twitch.client import TwitchClient
 
 from . import repliker
 from .brain import Brain
-from .budget import budget_from_settings
+from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog
 from .config import BERGET_MISSING, Settings
 from .download import download_vod
@@ -494,9 +494,10 @@ def run_campaign_vod(
             start_taste_refresh(profile, settings)
         except Exception:
             log.exception("Smaken för %s kunde inte börja uppdateras", profile_name)
-        cfg, why_none = make_clips(vod_id, profile, settings, game=game, start_s=start_s, end_s=end_s,
-                                   focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local, url=url,
-                                   emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
+        with run_scope(run_id):  # kostnaden per körning; smaken ovan hör till kampanjen
+            cfg, why_none = make_clips(vod_id, profile, settings, game=game, start_s=start_s, end_s=end_s,
+                                       focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local,
+                                       url=url, emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
         _harvest_clips(db, run_id, vod_id, cfg)
         _emit(db, run_id, "done", 100.0, why_none or "Klart", status=RunStatus.done)
     except BaseException as error:  # SystemExit från kampanjlagret ska också synas i appen
@@ -541,8 +542,9 @@ def finish_run(run_id: int, vod_id: str, profile_name: str, game: str | None, se
     _track(run_id)
     try:
         _emit(db, run_id, "finish", 90.0, "Making the clips campaign-ready again")
-        results = finish(vod_id, load_profile(profile_name, settings.profiles_dir), settings, game, run_id,
-                         lambda: _stop_if_cancelled(run_id))
+        with run_scope(run_id):
+            results = finish(vod_id, load_profile(profile_name, settings.profiles_dir), settings, game, run_id,
+                             lambda: _stop_if_cancelled(run_id))
         _emit(db, run_id, "done", 100.0, finish_summary(results), status=RunStatus.done)
     except RunCancelled:  # klippen som hann göras om är hela och sparade; projektet är fortfarande klart
         _emit(db, run_id, "done", 100.0, "You cancelled. The clips that were redone in time are saved.", status=RunStatus.done)

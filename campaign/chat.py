@@ -30,7 +30,7 @@ from clipsmith.selection.selector import PickResult, _matches, _token
 
 from . import download, locate, pipeline
 from .brain import Brain
-from .budget import budget_from_settings
+from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog, card_runs
 from .config import Settings
 from .profile import Profile, load_profile
@@ -653,7 +653,8 @@ def make_clips(chat_id: int, jobs: list[tuple[int, str, list[int]]], profile_nam
             try:
                 profile = load_profile(profile_name, settings.profiles_dir)
                 game = (clip_log.run(run_id) or {}).get("game")
-                _clip_vod(db, run_id, vod_id, hits, game, profile, settings, store)
+                with run_scope(run_id):  # kostnaden per körning
+                    _clip_vod(db, run_id, vod_id, hits, game, profile, settings, store)
             except BaseException as error:  # SystemExit från kampanjlagret ska också synas i appen
                 pipeline._fail(db, run_id, error)
                 store.set_hits(hit_ids, status="ny", problem=f"The clip could not be made: {error}")

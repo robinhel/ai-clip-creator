@@ -622,6 +622,13 @@ def get_run(run_id: int, db: Session = Depends(get_db),
     return out
 
 
+@router.get("/runs/{run_id}/cost", summary="What a project cost: dollars and calls per AI engine")
+def get_run_cost(run_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    if _log(settings).run(run_id) is None:
+        raise HTTPException(404, "The project does not exist.")
+    return budget_from_settings(settings).run_cost(run_id)
+
+
 @router.post("/runs/{run_id}/cancel", status_code=202, summary="Cancel a running project",
              dependencies=[Depends(verify_api_key)])
 def cancel_run(run_id: int, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)) -> dict:
