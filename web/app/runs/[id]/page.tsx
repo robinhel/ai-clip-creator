@@ -14,7 +14,7 @@ import { countClips, latestAttempt } from "@/lib/projects";
 import { rejectedFix } from "@/lib/steps";
 import { costParts, FREE_TRANSCRIPTION } from "@/lib/transcription";
 import { clock, cn, duration, serverTime, usd } from "@/lib/utils";
-import type { CampaignClip, CampaignProfile, CampaignRunDetail, Run, RunStep } from "@/lib/types";
+import type { CampaignClip, CampaignProfile, CampaignRunCost, CampaignRunDetail, Run, RunStep } from "@/lib/types";
 
 const POLL_INTERVAL_MS = 3000;
 const day = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" });
@@ -140,6 +140,26 @@ function costText(run: CampaignRunDetail): string {
   return `Costs about ${usd.format(run.cost_estimate_usd)}${parts}. `;
 }
 
+/** "Cost: $0.12, and 4 calls via the subscription." Uppmätt i budget.db. Hämtas igen när körningen går vidare. */
+function RunCost({ run }: { run: CampaignRunDetail }) {
+  const [cost, setCost] = useState<CampaignRunCost | null>(null);
+  useEffect(() => {
+    api.campaign.runs
+      .cost(run.run_id)
+      .then(setCost)
+      .catch(() => setCost(null));
+  }, [run.run_id, run.status, run.message]);
+  if (!cost || cost.calls.api + cost.calls.abonnemang === 0) return null;
+  const sub = cost.calls.abonnemang;
+  const subText = sub ? `, and ${sub} ${sub === 1 ? "call" : "calls"} via the subscription` : "";
+  return (
+    <p className="text-sm text-muted-foreground tabular-nums">
+      Cost: {usd.format(cost.usd)}
+      {subText}.
+    </p>
+  );
+}
+
 function RunHeader({ run, clips }: { run: CampaignRunDetail; clips: CampaignClip[] | null }) {
   const part = runPart(run);
   return (
@@ -154,6 +174,7 @@ function RunHeader({ run, clips }: { run: CampaignRunDetail; clips: CampaignClip
       </p>
       {part && <p className="text-sm text-muted-foreground tabular-nums">Part of the VOD: {part}</p>}
       {run.focus && <p className="mt-1 text-sm text-muted-foreground">Looked for: {run.focus}</p>}
+      <RunCost run={run} />
     </div>
   );
 }

@@ -178,6 +178,12 @@ export interface StreamInfo {
   recommended?: boolean;
 }
 
+/** Uppmätt kostnad för en körning ur budget.db. Abonnemangets anrop kostar 0 dollar. */
+export interface CampaignRunCost {
+  usd: number;
+  calls: { api: number; abonnemang: number };
+}
+
 export interface CampaignRunDetail extends CampaignRunInfo {
   /** Senaste händelsens text, till exempel "Del 3 av 8". */
   message?: string | null;

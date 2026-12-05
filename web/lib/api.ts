@@ -10,6 +10,7 @@ import type {
   CampaignProfileCreate,
   CampaignProfileDetail,
   CampaignRunCreate,
+  CampaignRunCost,
   CampaignRunDetail,
   CampaignProject,
   CampaignRunInfo,
@@ -191,6 +192,7 @@ export const api = {
     runs: {
       list: () => apiFetch<CampaignRunInfo[]>("/campaign/runs"),
       get: (runId: number) => apiFetch<CampaignRunDetail>(`/campaign/runs/${runId}`),
+      cost: (runId: number) => apiFetch<CampaignRunCost>(`/campaign/runs/${runId}/cost`),
       create: (body: CampaignRunCreate) =>
         apiFetch<{ id: number }>("/campaign/runs", { method: "POST", body: JSON.stringify(body) }),
       /** Ny körning med samma val. 201 med det nya id:t, 400 om körningen inte misslyckades, 429 om en körning pågår. */
