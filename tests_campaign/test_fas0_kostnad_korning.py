@@ -65,5 +65,5 @@ def test_the_cost_of_a_run(client, settings) -> None:  # noqa: F811
         budget_from_settings(settings).record("claude-haiku-4-5", "b", 10, 10, engine="abonnemang")
     response = client.get(f"/campaign/runs/{run_id}/cost")
     assert response.status_code == 200
-    assert response.json() == {"usd": 0.5, "calls": {"api": 1, "abonnemang": 1}}
+    assert response.json() == {"usd": 0.5, "calls": {"api": 0, "abonnemang": 1}}  # Apify är inget anrop
     assert client.get("/campaign/runs/999/cost").status_code == 404
