@@ -1,6 +1,6 @@
 # Plan: ögonblickssök och klipp själv-läge
 
-5 december 2026 · Robin
+5 december 2026, Robin
 
 ## Viktigt
 

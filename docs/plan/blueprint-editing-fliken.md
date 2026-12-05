@@ -1,6 +1,6 @@
 # Blueprint: Editing-fliken i klippappen
 
-5 december 2026 · Robin
+5 december 2026, Robin
 
 ## Viktigt
 
