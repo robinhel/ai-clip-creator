@@ -218,6 +218,17 @@ def test_three_failures_in_a_row_skip_claude_for_15_minutes(fake_run, monkeypatc
     assert len(fake_run.calls) == 4 and ai_engine._failures == 0
 
 
+def test_the_breaker_warns_once_when_it_opens(fake_run, monkeypatch, caplog) -> None:
+    monkeypatch.setattr(ai_engine, "_clock", lambda: 1000.0)
+    fake_run.returncode = 1
+    with caplog.at_level("WARNING", logger="campaign.ai_engine"):
+        for _ in range(4):  # det fjärde anropet hoppas över: ingen ny varning
+            with pytest.raises(CliFailed):
+                run_claude(model="haiku", system="s", content="x", schema=SCHEMA)
+    warnings = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert warnings == ["claude -p skipped for 15 min after 3 failures in a row"]
+
+
 def test_a_success_resets_the_count(fake_run, monkeypatch) -> None:
     monkeypatch.setattr(ai_engine, "_clock", lambda: 0.0)
     for code in (1, 1, 0, 1, 1):

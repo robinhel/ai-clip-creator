@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 import shutil
 import subprocess  # nosec B404
@@ -27,6 +28,9 @@ SYSTEM_PATH = ("/opt/homebrew/bin", "/usr/bin", "/bin")
 EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 
 
+log = logging.getLogger(__name__)
+
+
 class CliFailed(RuntimeError):
     """claude -p gav inget användbart svar: fel, tidsgräns, nådd gräns eller trasig JSON."""
 
@@ -43,6 +47,12 @@ def _note(ok: bool) -> None:
     with _lock:
         _failures = 0 if ok else _failures + 1
         if _failures >= BREAK_AFTER:
+            if _clock() >= _open_until:  # varna en gång per öppning, inte för samtidiga fel
+                log.warning(
+                    "claude -p skipped for %d min after %d failures in a row",
+                    BREAK_S // 60,
+                    BREAK_AFTER,
+                )
             _open_until = _clock() + BREAK_S
 
 
