@@ -3,8 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Bell, Check, FolderOpen, Loader2, RotateCcw, Sparkles, Square, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Bell, Check, FolderOpen, ListChecks, Loader2, RotateCcw, Sparkles, Square, X } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DeleteVod } from "@/components/DeleteVod";
 import { ClipsSection } from "@/components/ProjectClient";
 import { SignalTimeline } from "@/components/SignalTimeline";
@@ -617,6 +617,7 @@ export default function RunDetailPage() {
   // rättas inte av den: de rättas på raden, eller så trycker Robin Nej (rejectedFix).
   const canRedo = (clips ?? []).some((c) => rejectedFix(c)?.kind === "projekt");
   const formats = profiles.find((p) => p.name === run.profile)?.formats ?? [];
+  const moments = run.mode === "ogonblick" && run.status === "done";
 
   return (
     <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">
@@ -630,8 +631,15 @@ export default function RunDetailPage() {
         <RunHeader run={run} clips={clips} />
         <div className="flex flex-wrap items-start gap-2">
           {/* Bara när knappen kan rätta något. Ett misslyckat projekt har inga klipp att göra om; servern svarar 400. */}
-          {run.status !== "failed" && (canRedo || finish.running) && (
-            <FinishButton running={finish.running} disabled={isActive} onClick={finish.start} />
+          {/* Ögonblicksläget gör inga klipp här. Robin väljer ögonblicken på listan. */}
+          {moments ? (
+            <Link href={`/runs/${run.run_id}/moments`} className={buttonVariants({ className: "h-9" })}>
+              <ListChecks aria-hidden />
+              Show moments ({run.moments ?? 0})
+            </Link>
+          ) : (
+            run.status !== "failed" &&
+            (canRedo || finish.running) && <FinishButton running={finish.running} disabled={isActive} onClick={finish.start} />
           )}
           <DeleteVod run={run} onDeleted={fetchRun} />
         </div>

@@ -59,6 +59,8 @@ import type { FreedSpace } from "./types";
 import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUpload } from "./types";
 // Videolänk var som helst (valfri-lank).
 import type { LinkInfo } from "./types";
+// Ögonblickslistan (fas 1).
+import type { Moment, RunMoments } from "./types";
 import type { Timeline } from "./timeline";
 // Demoläget (NEXT_PUBLIC_DEMO=1): påhittad data ur lib/demo i stället för API:t. Växlas bara här och i de andra fetch-hjälparna.
 import { DEMO, DEMO_OFF, demoFetch, picture } from "./demo";
@@ -202,6 +204,18 @@ export const api = {
         apiFetch<{ started: boolean }>(`/campaign/runs/${runId}/finish`, { method: "POST" }),
       /** Signalerna i VOD:en och AI:ns val. 404 med text när kandidaterna inte är sparade än. */
       timeline: (runId: number) => apiFetch<Timeline>(`/campaign/runs/${runId}/timeline`),
+      moments: (runId: number) => apiFetch<RunMoments>(`/campaign/runs/${runId}/moments`),
+      /** Klipper de valda ögonblicken i en ny körning. 202 med den nya körningen, 400 eller 409 med text. */
+      clipMoments: (runId: number, momentIds: number[]) =>
+        apiFetch<{ run_id: number }>(`/campaign/runs/${runId}/moments/clip`, {
+          method: "POST",
+          body: JSON.stringify({ moment_ids: momentIds }),
+        }),
+    },
+    moments: {
+      /** Avfärda ("avfardad") eller ångra ("ny"). 400 för valda och klippta. */
+      update: (id: number, status: "ny" | "avfardad") =>
+        apiFetch<Moment>(`/campaign/moments/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
     },
     // Inlägg per plattform. Svaret är hela klippet med alla dess inlägg.
     posts: {
