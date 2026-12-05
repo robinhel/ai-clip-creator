@@ -169,8 +169,13 @@ uppgiften kräver det, så att `git pull upstream` fortsätter fungera.
 ### Regler
 
 - Checka aldrig in `.env`. Skriv aldrig ut API-nycklar i terminalen eller i svar.
-- Alla Claude API-anrop ska gå via `campaign.brain.Brain` eller logga i
+- Alla Claude-anrop ska gå via `campaign.brain.Brain` eller logga i
   `campaign.budget.Budget`. Budgeten är 200 USD i månaden.
+- `KLIPP_AI_ENGINE` väljer motor. `abonnemang` är förval och kör `claude -p` med Robins
+  abonnemang (`campaign/ai_engine.py`). Ger det fel går anropet till API:t. `api` använder bara API:t.
+- Varje anrop loggas i tabellen `usage` med motor (`engine`) och körning (`run_id`).
+- Budgettaket räknar bara API-anrop. Abonnemangets anrop loggas med tokens och 0 USD.
+- Underprocessen `claude -p` får aldrig `ANTHROPIC_*` eller `CLAUDE*` i miljön.
 - Kör `python -m pytest tests_campaign -q` efter varje ändring i `campaign/`,
   och `python -m pytest tests/unit -q` efter ändringar i `src/clipsmith/`.
 - Använd inte `cloud:`-delen i clipsmiths `config.yaml` eller `clipsmith cloud`.
