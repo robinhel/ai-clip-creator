@@ -32,7 +32,7 @@ def get_provider(
             video=video,
             frame_span_s=config.clip.max_seconds,
             mode=config.clip.selection_mode,
-            engine=getattr(settings, "ai_engine", "api"),  # tests pass settings without it
+            engine=settings.ai_engine,
         )
     if provider == "openai":
         return OpenAIProvider(

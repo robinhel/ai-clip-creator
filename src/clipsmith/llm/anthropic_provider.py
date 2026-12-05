@@ -15,9 +15,6 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from campaign import ai_engine
-from campaign.budget import BudgetExceeded
-
 from ..models.candidates import CandidateMoment
 from ..telemetry import LLM_CALL_DURATION, llm_call_duration, llm_calls_total, tracer
 from .base import SUBSCORES, ClipPick, LLMUnavailable, _bounded
@@ -150,19 +147,22 @@ class AnthropicProvider:
     def _ask(self, system: str, content: list[dict], *, candidate_id: str, purpose: str) -> str:
         """One Claude call; the cost goes to the budget. Returns the answer's text.
         With the subscription claude -p goes first. The API (with retries) only runs when it fails,
-        and only the API call checks the budget cap."""
+        and only the API call checks the budget cap. Without a key a failed claude -p raises CliFailed."""
         if self._engine == "abonnemang":
+            from campaign import ai_engine  # lazy: clipsmith does not need campaign to import
+
             try:
                 data = ai_engine.run_claude(model=self._model, system=system, content=content)
             except ai_engine.CliFailed as exc:
+                if self._client is None:
+                    raise  # no key: pick skips this candidate, rank keeps the first scores
                 log.warning("claude_cli_failed candidate=%s, using the API: %s", candidate_id, exc)
             else:
                 if self._budget is not None:
                     tokens = ai_engine.usage_tokens(data)
                     self._budget.record(self._model, purpose, **tokens, engine="abonnemang")
                 return str(data["result"])
-        if self._client is None:
-            raise LLMUnavailable("claude -p failed and ANTHROPIC_API_KEY is missing for the API.")
+        assert self._client is not None  # engine api always has a key: the constructor checks it
         if self._budget is not None:
             self._budget.check()  # BudgetExceeded is never caught for a new try
         retry = build_retry(
@@ -231,6 +231,10 @@ class AnthropicProvider:
         candidate: CandidateMoment,
         stream_context: str,
     ) -> ClipPick | None:
+        from campaign.budget import (
+            BudgetExceeded,
+        )  # lazy: clipsmith does not need campaign to import
+
         candidate_id = f"{candidate.t_center:.1f}"
         candidate_prompt = build_candidate_prompt(transcript_window, candidate)
         t0 = time.monotonic()
@@ -276,8 +280,8 @@ class AnthropicProvider:
                     round(elapsed * 1000),
                 )
                 return pick
-            except (BudgetExceeded, LLMUnavailable):
-                raise  # stops the run: the cap is reached, or neither claude -p nor the API can answer
+            except BudgetExceeded:
+                raise  # stops the run: the cap is reached
             except Exception as exc:
                 log.warning(
                     "llm_failed provider=anthropic candidate=%s error=%s", candidate_id, exc

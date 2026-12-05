@@ -13,7 +13,6 @@ from campaign import ai_engine
 from campaign.ai_engine import CliFailed
 from campaign.budget import Budget, BudgetExceeded
 from clipsmith.llm.anthropic_provider import AnthropicProvider
-from clipsmith.llm.base import LLMUnavailable
 from clipsmith.models.candidates import CandidateMoment
 
 pytestmark = pytest.mark.unit
@@ -96,11 +95,24 @@ def test_budget_exceeded_in_the_fallback_reaches_the_caller(tmp_path, monkeypatc
     provider._client.messages.create.assert_not_called()
 
 
-def test_without_a_key_a_failed_claude_stops_the_run(tmp_path, monkeypatch) -> None:
+def test_without_a_key_a_failed_claude_skips_only_the_candidate(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(ai_engine, "run_claude", _fail)
-    provider, _ = _provider(tmp_path, key="", engine="abonnemang")
-    with pytest.raises(LLMUnavailable):
-        provider.pick("text", _candidate(), "ctx")
+    provider, budget = _provider(tmp_path, key="", engine="abonnemang")
+    assert provider.pick("text", _candidate(), "ctx") is None
+    assert provider.rank(["a", "b"], "ctx") is None
+    assert _engines(budget) == []
+
+
+def test_the_module_does_not_import_campaign() -> None:
+    import subprocess
+    import sys
+
+    code = (
+        "import sys; import clipsmith.llm.anthropic_provider; "
+        "print(any(m == 'campaign' or m.startswith('campaign.') for m in sys.modules))"
+    )
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "False"
 
 
 def test_rank_with_subscription_uses_claude(tmp_path, monkeypatch) -> None:
