@@ -15,6 +15,7 @@ import subprocess  # nosec B404
 import tempfile
 import threading
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 TIMEOUT_S = 300
@@ -25,6 +26,13 @@ BREAK_S = 15 * 60
 # betalar API:t, och ärver den CLAUDE* från en Claude Code-session misslyckas inloggningen.
 KEEP_ENV = ("HOME", "USER", "LANG", "TMPDIR")
 SYSTEM_PATH = ("/opt/homebrew/bin", "/usr/bin", "/bin")
+# Budget.record-namnet och nyckeln i claude -p:s usage
+USAGE_KEYS = {
+    "input_tokens": "input_tokens",
+    "output_tokens": "output_tokens",
+    "cache_read": "cache_read_input_tokens",
+    "cache_write": "cache_creation_input_tokens",
+}
 EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif"}
 
 
@@ -56,6 +64,13 @@ def _note(ok: bool) -> None:
             _open_until = _clock() + BREAK_S
 
 
+def _check_breaker() -> None:
+    """CliFailed direkt när brytaren är öppen: claude körs inte alls."""
+    with _lock:
+        if _clock() < _open_until:
+            raise CliFailed("claude -p is skipped for a while after failures in a row")
+
+
 def claude_bin() -> str | None:
     """Sökvägen till claude. Launchd-tjänstens PATH saknar ~/.local/bin, där installationen lägger den."""
     found = shutil.which("claude")
@@ -83,15 +98,28 @@ def _prompt(content: str | list[dict], folder: Path) -> tuple[str, bool]:
             parts.append(block["text"])
         elif kind == "image" and block.get("source", {}).get("type") == "base64":
             images += 1
-            source = block["source"]
-            path = folder / f"bild-{images}.{EXTENSIONS.get(source.get('media_type'), 'jpg')}"
-            path.write_bytes(base64.b64decode(source["data"]))
-            parts.append(
-                f"[Image {images}: open {path} with the Read tool and look at it before you answer.]"
-            )
+            parts.append(_save_image(block["source"], folder, images))
         else:
             raise CliFailed(f"block of type {kind!r} cannot be sent to claude -p")
     return "\n\n".join(parts), images > 0
+
+
+@dataclass(frozen=True)
+class _Call:
+    """Det run_claude fick: vad som ska frågas och hur länge det får ta."""
+
+    model: str
+    system: str | list[dict]
+    content: str | list[dict]
+    schema: dict | None
+    timeout: float
+
+
+def _save_image(source: dict, folder: Path, number: int) -> str:
+    """Sparar en base64-bild i `folder`. Returnerar raden som säger var den ligger."""
+    path = folder / f"bild-{number}.{EXTENSIONS.get(source.get('media_type', ''), 'jpg')}"
+    path.write_bytes(base64.b64decode(source["data"]))
+    return f"[Image {number}: open {path} with the Read tool and look at it before you answer.]"
 
 
 def run_claude(
@@ -105,11 +133,9 @@ def run_claude(
     """Ett anrop till claude -p. Returnerar svaret från --output-format json: result (text),
     structured_output (när schema gavs) och usage. Allt som inte ger ett svar blir CliFailed.
     Är brytaren öppen körs claude inte alls, och anropet blir CliFailed direkt."""
-    with _lock:
-        if _clock() < _open_until:
-            raise CliFailed("claude -p is skipped for a while after failures in a row")
+    _check_breaker()
     try:
-        data = _run(model=model, system=system, content=content, schema=schema, timeout=timeout)
+        data = _run(_Call(model, system, content, schema, timeout))
     except CliFailed:
         _note(False)
         raise
@@ -120,88 +146,105 @@ def run_claude(
     return data
 
 
-def _run(
-    *,
-    model: str,
-    system: str | list[dict],
-    content: str | list[dict],
-    schema: dict | None,
-    timeout: float,
-) -> dict:
+def _run(call: _Call) -> dict:
     binary = claude_bin()
     if binary is None:
         raise CliFailed("claude was not found (PATH or ~/.local/bin)")
-    env = {key: os.environ[key] for key in KEEP_ENV if key in os.environ}
-    env["PATH"] = os.pathsep.join((str(Path(binary).parent), *SYSTEM_PATH))
     with tempfile.TemporaryDirectory(prefix="klipp-claude-") as tmp:
         # /var är en länk till /private/var på macOS; Read-regeln behöver den riktiga vägen
         folder = Path(tmp).resolve()
-        system_file = folder / "system.txt"
-        system_file.write_text(_text(system), encoding="utf-8")
-        prompt, has_images = _prompt(content, folder)
-        args = [
-            binary, "-p",
-            "--output-format", "json",
-            "--model", model,
-            "--system-prompt-file", str(system_file),
-            "--strict-mcp-config",
-            "--setting-sources", "",
-            "--disable-slash-commands",
-            "--no-session-persistence",
-            # Prompten har otrodd text (chatten): filverktygen stannar i mappen, och inget väntar på ett ja
-            "--restricted",
-            "--permission-prompts", "none",
-        ]  # fmt: skip
-        if has_images:
-            args += [
-                "--tools",
-                "Read",
-                "--allowedTools",
-                f"Read(/{folder}/**)",
-                "--add-dir",
-                str(folder),
-            ]
-        else:
-            args += ["--tools", ""]
-        if schema is not None:
-            args += ["--json-schema", json.dumps(schema)]
-        try:
-            # cwd i mappen: ingen CLAUDE.md från repot följer med, och Read når bara mappen
-            done = subprocess.run(  # nosec B603 — fast kommando, ingen skal
-                args,
-                input=prompt,
-                capture_output=True,
-                text=True,
-                env=env,
-                cwd=folder,
-                timeout=timeout,
-                check=False,
-            )
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            raise CliFailed(f"claude -p did not finish: {exc}") from exc
+        args, prompt = _command(binary, call, folder)
+        done = _execute(args, prompt, folder, call.timeout)
+    return _answer(done, call.schema)
+
+
+def _command(binary: str, call: _Call, folder: Path) -> tuple[list[str], str]:
+    """Kommandoraden och prompten. Systemprompten och bilderna sparas som filer i `folder`."""
+    system_file = folder / "system.txt"
+    system_file.write_text(_text(call.system), encoding="utf-8")
+    prompt, has_images = _prompt(call.content, folder)
+    args = [
+        binary, "-p",
+        "--output-format", "json",
+        "--model", call.model,
+        "--system-prompt-file", str(system_file),
+        "--strict-mcp-config",
+        "--setting-sources", "",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+        # Prompten har otrodd text (chatten): filverktygen stannar i mappen, och inget väntar på ett ja
+        "--restricted",
+        "--permission-prompts", "none",
+    ]  # fmt: skip
+    if has_images:
+        args += [
+            "--tools",
+            "Read",
+            "--allowedTools",
+            f"Read(/{folder}/**)",
+            "--add-dir",
+            str(folder),
+        ]
+    else:
+        args += ["--tools", ""]
+    if call.schema is not None:
+        args += ["--json-schema", json.dumps(call.schema)]
+    return args, prompt
+
+
+def _execute(
+    args: list[str], prompt: str, folder: Path, timeout: float
+) -> subprocess.CompletedProcess[str]:
+    """Kör claude med en ren miljö. cwd i mappen: ingen CLAUDE.md från repot följer med."""
+    env = {key: os.environ[key] for key in KEEP_ENV if key in os.environ}
+    env["PATH"] = os.pathsep.join((str(Path(args[0]).parent), *SYSTEM_PATH))
+    try:
+        return subprocess.run(  # nosec B603 — fast kommando, ingen skal
+            args,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=folder,
+            timeout=timeout,
+            check=False,
+        )
+    except (subprocess.TimeoutExpired, OSError) as exc:
+        raise CliFailed(f"claude -p did not finish: {exc}") from exc
+
+
+def _answer(done: subprocess.CompletedProcess[str], schema: dict | None) -> dict:
+    """Svaret ur stdout. Fel, trasig JSON och tomma svar blir CliFailed."""
+    data = _parse(done)
+    if schema is not None:
+        if not isinstance(data.get("structured_output"), dict):
+            raise CliFailed("claude -p answered without structured_output")
+    elif not data.get("result"):
+        raise CliFailed("claude -p gave an empty answer")
+    return data
+
+
+def _check_exit(done: subprocess.CompletedProcess[str]) -> None:
     if done.returncode != 0:
-        raise CliFailed(f"claude -p exit {done.returncode}: {(done.stderr or done.stdout)[-300:]}")
+        tail = (done.stderr or done.stdout)[-300:]
+        raise CliFailed(f"claude -p exit {done.returncode}: {tail}")
+
+
+def _parse(done: subprocess.CompletedProcess[str]) -> dict:
+    """stdout som ett JSON-objekt. Felkod, trasig JSON och is_error blir CliFailed."""
+    _check_exit(done)
     try:
         data = json.loads(done.stdout)
     except ValueError as exc:
         raise CliFailed(f"claude -p gave no JSON: {done.stdout[:200]!r}") from exc
-    if not isinstance(data, dict) or data.get("is_error"):
-        raise CliFailed(
-            f"claude -p failed: {str(data.get('result') if isinstance(data, dict) else data)[:300]}"
-        )
-    if schema is not None and not isinstance(data.get("structured_output"), dict):
-        raise CliFailed("claude -p answered without structured_output")
-    if schema is None and not data.get("result"):
-        raise CliFailed("claude -p gave an empty answer")
+    if not isinstance(data, dict):
+        raise CliFailed(f"claude -p failed: {str(data)[:300]}")
+    if data.get("is_error"):
+        raise CliFailed(f"claude -p failed: {str(data.get('result'))[:300]}")
     return data
 
 
 def usage_tokens(data: dict) -> dict:
     """Tokens ur claude -p:s svar, med samma namn som Budget.record."""
     usage = data.get("usage") or {}
-    return {
-        "input_tokens": int(usage.get("input_tokens") or 0),
-        "output_tokens": int(usage.get("output_tokens") or 0),
-        "cache_read": int(usage.get("cache_read_input_tokens") or 0),
-        "cache_write": int(usage.get("cache_creation_input_tokens") or 0),
-    }
+    return {name: int(usage.get(key) or 0) for name, key in USAGE_KEYS.items()}

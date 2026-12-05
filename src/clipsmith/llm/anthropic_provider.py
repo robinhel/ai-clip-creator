@@ -144,27 +144,39 @@ class AnthropicProvider:
             for _, data in shots
         ]
 
+    def _ask_cli(
+        self, system: str, content: list[dict], *, candidate_id: str, purpose: str
+    ) -> str | None:
+        """claude -p with the subscription. None for engine api, or when it fails and the API can take over."""
+        if self._engine != "abonnemang":
+            return None
+        from campaign import ai_engine  # lazy: clipsmith does not need campaign to import
+
+        try:
+            data = ai_engine.run_claude(model=self._model, system=system, content=content)
+        except ai_engine.CliFailed as exc:
+            if self._client is None:
+                raise  # no key: pick skips this candidate, rank keeps the first scores
+            log.warning("claude_cli_failed candidate=%s, using the API: %s", candidate_id, exc)
+            return None
+        if self._budget is not None:
+            tokens = ai_engine.usage_tokens(data)
+            self._budget.record(self._model, purpose, **tokens, engine="abonnemang")
+        return str(data["result"])
+
+    def _check_budget(self) -> None:
+        if self._budget is not None:
+            self._budget.check()  # BudgetExceeded is never caught for a new try
+
     def _ask(self, system: str, content: list[dict], *, candidate_id: str, purpose: str) -> str:
         """One Claude call; the cost goes to the budget. Returns the answer's text.
         With the subscription claude -p goes first. The API (with retries) only runs when it fails,
         and only the API call checks the budget cap. Without a key a failed claude -p raises CliFailed."""
-        if self._engine == "abonnemang":
-            from campaign import ai_engine  # lazy: clipsmith does not need campaign to import
-
-            try:
-                data = ai_engine.run_claude(model=self._model, system=system, content=content)
-            except ai_engine.CliFailed as exc:
-                if self._client is None:
-                    raise  # no key: pick skips this candidate, rank keeps the first scores
-                log.warning("claude_cli_failed candidate=%s, using the API: %s", candidate_id, exc)
-            else:
-                if self._budget is not None:
-                    tokens = ai_engine.usage_tokens(data)
-                    self._budget.record(self._model, purpose, **tokens, engine="abonnemang")
-                return str(data["result"])
+        text = self._ask_cli(system, content, candidate_id=candidate_id, purpose=purpose)
+        if text is not None:
+            return text
         assert self._client is not None  # engine api always has a key: the constructor checks it
-        if self._budget is not None:
-            self._budget.check()  # BudgetExceeded is never caught for a new try
+        self._check_budget()
         retry = build_retry(
             self._retry_cfg, candidate_id=candidate_id, provider="anthropic", waits=WAITS_S
         )

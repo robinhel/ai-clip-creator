@@ -32,6 +32,23 @@ class Brain:
             self._client = anthropic.Anthropic(api_key=self.settings.anthropic_api_key)
         return self._client
 
+    def _ask_cli(self, purpose: str, call: dict) -> dict | None:
+        """claude -p med abonnemanget (och utan injicerad client). `call` har model, system, content
+        och schema. None när motorn är API:t, eller när claude -p misslyckas och API:t kan ta över."""
+        if self._client is not None or self.settings.ai_engine != "abonnemang":
+            return None
+        try:
+            data = ai_engine.run_claude(**call)
+        except ai_engine.CliFailed as exc:
+            if not self.settings.anthropic_api_key:
+                raise  # ingen nyckel: API:t kan inte ta över
+            log.warning("claude -p misslyckades (%s), frågan går till API:t: %s", purpose, exc)
+            return None
+        tokens = ai_engine.usage_tokens(data)
+        self.budget.record(call["model"], purpose, **tokens, engine="abonnemang")
+        self.last_usd = 0.0
+        return dict(data["structured_output"])
+
     def ask(
         self,
         *,
@@ -51,18 +68,10 @@ class Brain:
         Kastar BudgetExceeded före API-anropet om ett tak är nått, och CliFailed när claude -p
         misslyckas och nyckeln saknas.
         """
-        if self._client is None and self.settings.ai_engine == "abonnemang":
-            try:
-                data = ai_engine.run_claude(model=model, system=system, content=content, schema=schema)
-            except ai_engine.CliFailed as exc:
-                if not self.settings.anthropic_api_key:
-                    raise  # ingen nyckel: API:t kan inte ta över
-                log.warning("claude -p misslyckades (%s), frågan går till API:t: %s", purpose, exc)
-            else:
-                tokens = ai_engine.usage_tokens(data)
-                self.budget.record(model, purpose, **tokens, engine="abonnemang")
-                self.last_usd = 0.0
-                return dict(data["structured_output"])
+        call = {"model": model, "system": system, "content": content, "schema": schema}
+        answer = self._ask_cli(purpose, call)
+        if answer is not None:
+            return answer
         self.budget.check()
         response = self._get_client().messages.create(
             model=model,
@@ -93,7 +102,7 @@ class Brain:
         text = "".join(getattr(block, "text", "") for block in response.content)
         if not force_tool and "{" in text:
             try:
-                return dict(json.JSONDecoder().raw_decode(text[text.index("{"):])[0])
+                return dict(json.JSONDecoder().raw_decode(text[text.index("{") :])[0])
             except ValueError:
                 pass
         raise RuntimeError("Claude svarade utan strukturerat svar.")
