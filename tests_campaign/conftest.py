@@ -42,6 +42,12 @@ class FakeClient:
 
 
 @pytest.fixture(autouse=True)
+def _ai_engine_api(monkeypatch):
+    """Inga tester startar riktiga claude -p. test_fas0_motor.py väljer abonnemanget själv, med mockad underprocess."""
+    monkeypatch.setenv("KLIPP_AI_ENGINE", "api")
+
+
+@pytest.fixture(autouse=True)
 def _no_taste_refresh(monkeypatch):
     """En körning hämtar annars virala klipp från Twitch och Content Rewards i bakgrunden
     (pipeline.start_taste_refresh). test_larande_b.py provar den riktiga."""
