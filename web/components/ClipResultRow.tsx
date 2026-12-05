@@ -880,10 +880,13 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
             {editInfo && (
               <ClipEditor clip={clip} info={editInfo} open onOpenChange={(o) => !o && setEditInfo(null)} onSaved={handleEdited} />
             )}
-            <Button className="h-9 justify-start" variant="outline" disabled={busy} onClick={openInEditor}>
-              <Clapperboard aria-hidden />
-              Open in editor
-            </Button>
+            {/* Servern nekar versioner och klipp i ett viralt format. */}
+            {!clip.version_of && !clip.viral_format?.trim() && (
+              <Button className="h-9 justify-start" variant="outline" disabled={busy} onClick={openInEditor}>
+                <Clapperboard aria-hidden />
+                Open in editor
+              </Button>
+            )}
           </>
         )}
         {clip.filename && <VariantButton clip={clip} />}

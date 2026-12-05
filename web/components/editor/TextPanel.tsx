@@ -20,9 +20,11 @@ interface Props {
   selection: Selection;
   onSelect: (sel: Selection) => void;
   apply: Apply;
+  /** false: kampanjen visar inte rubriken i bilden (hook_text). */
+  headlineShown: boolean;
 }
 
-export function TextPanel({ id, recipe, rel, originals, selection, onSelect, apply }: Props) {
+export function TextPanel({ id, recipe, rel, originals, selection, onSelect, apply, headlineShown }: Props) {
   const [ideas, setIdeas] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,6 +68,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
     <div className="space-y-5">
       <section className="space-y-2">
         <h3 className="text-sm font-medium">Headline</h3>
+        {!headlineShown && <p className="text-xs text-muted-foreground">This campaign does not show the headline in the frame.</p>}
         {headline ? (
           <TextField
             label="Text at the top of the frame"

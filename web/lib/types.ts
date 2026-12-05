@@ -1322,6 +1322,8 @@ export interface ClipEditInfo {
   recipe?: Recipe | null;
   /** Regelpanelen när receptet finns. */
   check?: RuleCheck;
+  /** false: kampanjen har ingen hook_text, så rubriken ritas inte i bilden. Saknas hos äldre servrar. */
+  headline_shown?: boolean;
 }
 
 // --- Videolänk var som helst, inte bara Twitch (valfri-lank) ---

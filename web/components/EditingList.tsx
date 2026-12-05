@@ -166,7 +166,9 @@ export function EditingList({ profile, clips, onChanged }: { profile: string; cl
                   variant="ghost"
                   className="mx-2 mb-2"
                   disabled={busy || item.state === "rendering"}
-                  onClick={() => run(() => stopEditing(item.clip_id), `${item.title} is in To review again.`)}
+                  onClick={() => {
+                    if (window.confirm("Your edits in the editor will be lost.")) void run(() => stopEditing(item.clip_id), `${item.title} is in To review again.`);
+                  }}
                 >
                   <Undo2 aria-hidden />
                   Back to review

@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import {
   captionTrack,
   clipDuration,
+  keptPieces,
   outputWords,
   pages,
   pageTimes,
@@ -22,6 +23,11 @@ import { overlayUrl, type Apply, type Selection, type Zone } from "./types";
 // Rubriken som finish ritar den: 64 px i 1920, vit, under övre säkra zonen (ungefär).
 const HOOK_SIZE = 64 / 1920;
 const CAMPAIGN_SIZE = 48 / 1920;
+// libass sätter Fontsize = typsnittets höjd (OS/2 usWinAscent + usWinDescent), inte em. Faktorn är
+// unitsPerEm / (winAscent + winDescent) ur campaign/fonts/*.ttf, så att förhandsvisningen får serverns storlek.
+const LIBASS_EM: Record<string, number> = { Montserrat: 1000 / (1109 + 453), "DM Serif Display": 1000 / (1036 + 335) };
+const em = (font: string) => LIBASS_EM[font] ?? 1;
+const BOX_PAD = 0.25; // som recipe_ass: rutans luft runt ordet, andel av Fontsize
 
 type Drag = { id: string; op: "move" | "scale"; px: number; py: number; x: number; y: number; scale: number; cx: number; cy: number; key: string };
 
@@ -34,10 +40,14 @@ interface Props {
   onSelect: (sel: Selection) => void;
   apply: Apply;
   zone: Zone;
+  /** false: kampanjen ritar ingen rubrik (hook_text). */
+  headlineShown: boolean;
+  /** Klippets titel, som servern ritar när rubriken är tom. */
+  title: string;
 }
 
 /** Klippet i 9:16: videon beskuren som layouten säger, och lagren ovanpå. */
-export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone }: Props) {
+export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone, headlineShown, title }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 360, h: 640 });
@@ -46,6 +56,7 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone 
   const drag = useRef<Drag | null>(null);
   const drags = useRef(0);
   const layout = recipe.layout;
+  const raw = recipe.source.kind === "raw";
 
   useEffect(() => {
     const el = box.current;
@@ -57,9 +68,9 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone 
 
   const draw = useCallback(
     (ctx: CanvasRenderingContext2D) => {
-      if (video.current) drawLayout(ctx, video.current, layout);
+      if (video.current) drawLayout(ctx, video.current, layout, raw);
     },
-    [video, layout]
+    [video, layout, raw]
   );
   useCanvasLoop(canvas, draw);
 
@@ -73,7 +84,11 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone 
   const headline = texts.find((tr) => tr.role === "headline");
   const campaign = texts.find((tr) => tr.role === "campaign_text");
   const overlay = recipe.tracks.find((tr): tr is ImageTrack => tr.type === "image" && tr.role === "campaign_overlay");
-  const free = texts.filter((tr) => !tr.role && (tr.start ?? 0) <= rel && rel < (tr.end ?? duration));
+  const hook = headlineShown ? headline?.text || title : "";
+  // Som renderingen: fria textlager syns inte under cold open.
+  const pieces = useMemo(() => keptPieces(recipe), [recipe]);
+  const coldEnd = recipe.cold_open && pieces[0] ? pieces[0][1] - pieces[0][0] : 0;
+  const free = t < coldEnd ? [] : texts.filter((tr) => !tr.role && (tr.start ?? 0) <= rel && rel < (tr.end ?? duration));
   const selectedId = selection?.kind === "track" ? selection.id : null;
 
   function startDrag(e: React.PointerEvent, id: string, op: Drag["op"]) {
@@ -137,7 +152,7 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone 
     >
       <canvas ref={canvas} width={540} height={960} className="absolute inset-0 h-full w-full" aria-label="Preview of the clip" />
 
-      {headline?.text && (
+      {hook && (
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 px-[6%] py-[1.2%] text-center leading-tight font-extrabold text-white",
@@ -145,7 +160,7 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone 
           )}
           style={{ top: H * 0.1, fontSize: H * HOOK_SIZE, fontFamily: "Montserrat", ...(layout.mode === "stacked" ? outline(H * 0.003) : {}) }}
         >
-          {headline.text}
+          {hook}
         </div>
       )}
       {campaign?.text && !overlay && (
@@ -172,7 +187,7 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone 
       {free.map((tr) => {
         const tf = tr.transform ?? TEXT_TRANSFORM;
         const st = tr.style ?? TEXT_STYLE;
-        const fontSize = st.size * H * tf.scale;
+        const fontSize = st.size * H * tf.scale * em(st.font);
         return (
           <div
             key={tr.id}
@@ -273,6 +288,7 @@ function Captions({
 }) {
   const st = track.style;
   const size = st.size * H;
+  const pad = BOX_PAD * size; // libass ritar rutan utan att flytta orden: luften åt sidorna tas tillbaka med marginalen
   return (
     <div
       role="button"
@@ -302,9 +318,10 @@ function Captions({
             return (
               <span key={`${w.start}-${j}`}>
                 <span
-                  className="rounded-[0.12em] px-[0.08em]"
                   style={{
-                    fontSize: size * (w.style?.scale ?? 1),
+                    fontSize: size * (w.style?.scale ?? 1) * em(st.font),
+                    padding: active && st.box ? `${pad}px` : undefined,
+                    margin: active && st.box ? `0 ${-pad}px` : undefined,
                     color: color ?? "transparent",
                     visibility: color ? undefined : "hidden",
                     background: active && st.box ? st.box : undefined,

@@ -43,6 +43,7 @@ export function LayoutPanel({ recipe, apply, video }: Props) {
   const aspect = (kind: Kind) => (layout.mode === "zoom" ? 1080 / 1920 : panelAspect(kind, layout.split));
   const boxOf = (kind: Kind): Box => (kind === "webcam" ? layout.webcam : layout.game) ?? fitBox(DEFAULTS[kind], aspect(kind), source.width, source.height);
   const withBox = (kind: Kind, box: Box): Recipe => ({ ...recipe, layout: { ...layout, [kind]: box } });
+  const raw = source.kind === "raw";
 
   const draw = useCallback(
     (ctx: CanvasRenderingContext2D) => {
@@ -108,6 +109,10 @@ export function LayoutPanel({ recipe, apply, video }: Props) {
     } finally {
       setBusy(false);
     }
+  }
+
+  if (raw) {
+    return <p className="text-sm text-muted-foreground">This clip is already 9:16, so the layout cannot be changed for it.</p>;
   }
 
   return (

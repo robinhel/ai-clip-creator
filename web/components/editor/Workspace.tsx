@@ -18,6 +18,7 @@ import {
   type RuleCheck,
   type TextTrack,
 } from "@/lib/recipe";
+import type { CampaignClip } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CaptionsPanel, withPreset } from "./CaptionsPanel";
 import { fmtTime, splitTrack } from "./editorMath";
@@ -42,15 +43,24 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "layout", label: "Layout" },
 ];
 
+/** Varför Klar lämnade klippet i To review: problemen, annars formatet eller ja-kontrollen där. */
+function whyReview(clip: Pick<CampaignClip, "problems" | "format">): string[] {
+  if (clip.problems.length) return clip.problems;
+  if (!clip.format) return ["Choose a format for the clip in To review before you press yes."];
+  return ["The clip could not be approved yet. Open it in To review to see why."];
+}
+
 interface Props {
   id: number;
   title: string;
   initial: { recipe: Recipe; check: RuleCheck };
   presets: PresetList;
+  /** false: kampanjen ritar ingen rubrik i bilden. */
+  headlineShown: boolean;
 }
 
 /** Editorn: verktyg till vänster, bilden i mitten, inställningar och regler till höger, tidslinjen under. */
-export function Workspace({ id, title, initial, presets }: Props) {
+export function Workspace({ id, title, initial, presets, headlineShown }: Props) {
   const router = useRouter();
   const [history, dispatch] = useReducer(historyReducer, initial.recipe, newHistory);
   const recipe = history.present;
@@ -64,6 +74,7 @@ export function Workspace({ id, title, initial, presets }: Props) {
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [finished, setFinished] = useState<string[] | null>(null);
   // Kampanjtexten och overlayen när editorn öppnades, så att en borttagen går att lägga tillbaka.
   const [originals] = useState(() => initial.recipe.tracks.filter((tr) => tr.type !== "captions" && (tr.role === "campaign_text" || tr.role === "campaign_overlay")));
   const player = usePlayer(recipe);
@@ -87,9 +98,10 @@ export function Workspace({ id, title, initial, presets }: Props) {
     dispatch({ type: "reset", recipe: next });
   }, []);
 
-  const saveNow = useCallback(async () => {
+  /** true när allt är sparat efteråt. */
+  const saveNow = useCallback(async (): Promise<boolean> => {
     const sent = present.current;
-    if (JSON.stringify(sent) === saved.current) return;
+    if (JSON.stringify(sent) === saved.current) return true;
     setSaving(true);
     try {
       const res = await saveRecipe(id, sent, sent.version);
@@ -105,19 +117,27 @@ export function Workspace({ id, title, initial, presets }: Props) {
         present.current = next;
         dispatch({ type: "reset", recipe: next });
       }
+      return now === sent;
     } catch (err) {
       if ((err as { status?: number }).status === 409) {
         const info = await getEdit(id).catch(() => null);
-        if (info?.recipe) take(info.recipe);
-        if (info?.check) setCheck(info.check);
-        setNotice("The clip was changed somewhere else. The editor loaded the saved version.");
+        if (info?.recipe) {
+          take(info.recipe);
+          if (info.check) setCheck(info.check);
+          setNotice("The clip was changed somewhere else. The editor loaded the saved version.");
+        } else setError("The clip was changed somewhere else and could not be loaded again. Reload the page.");
       } else setError(err instanceof Error ? err.message : "Could not save");
+      return false;
     } finally {
       setSaving(false);
     }
   }, [id, take]);
 
-  const flush = useCallback(() => (chain.current = chain.current.then(saveNow)), [saveNow]);
+  const flush = useCallback(() => {
+    const next = chain.current.then(saveNow);
+    chain.current = next.then(() => undefined);
+    return next;
+  }, [saveNow]);
   const dirty = json !== savedJson;
 
   useEffect(() => {
@@ -125,6 +145,20 @@ export function Workspace({ id, title, initial, presets }: Props) {
     const timer = setTimeout(() => void flush(), SAVE_DELAY_MS);
     return () => clearTimeout(timer);
   }, [json, dirty, flush]);
+
+  // Det som väntar sparas när editorn stängs (tillbaka, en länk i menyn). Laddas sidan om frågar webbläsaren först.
+  useEffect(() => () => void flush(), [flush]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  async function back() {
+    await flush();
+    router.push("/queue?tab=redigera");
+  }
 
   // --- Åtgärder ---
   const duration = clipDuration(recipe);
@@ -167,8 +201,18 @@ export function Workspace({ id, title, initial, presets }: Props) {
     setError(null);
     player.video.current?.pause();
     try {
-      await flush();
+      // Klar renderar det sparade receptet: inget får vänta osparat.
+      if (!(await flush()) || JSON.stringify(present.current) !== saved.current) {
+        setError((e) => e ?? "The latest change is not saved. Wait until it is saved and press Done again.");
+        setRendering(false);
+        return;
+      }
       const res = await finishRecipe(id);
+      if (res.moved_to === "granska") {
+        setFinished(whyReview(res));
+        setRendering(false);
+        return;
+      }
       router.push(`/queue?tab=${res.moved_to}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not render the clip");
@@ -244,7 +288,15 @@ export function Workspace({ id, title, initial, presets }: Props) {
       />
 
       <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-2">
-        <Link href="/queue?tab=redigera" aria-label="Back to Editing" className="rounded-md p-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-brand">
+        <Link
+          href="/queue?tab=redigera"
+          aria-label="Back to Editing"
+          onClick={(e) => {
+            e.preventDefault();
+            void back();
+          }}
+          className="rounded-md p-1 outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-brand"
+        >
           <ArrowLeft className="size-4" aria-hidden />
         </Link>
         <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{title}</h1>
@@ -258,7 +310,7 @@ export function Workspace({ id, title, initial, presets }: Props) {
           {check.ok ? <CheckCircle2 className="size-4" aria-hidden /> : <XCircle className="size-4" aria-hidden />}
           {check.ok ? "All rules green" : `${reds} rule${reds === 1 ? "" : "s"} red`}
         </span>
-        <Button onClick={() => void done()} disabled={!check.ok || rendering} title={check.ok ? undefined : "Fix the red rules first"}>
+        <Button onClick={() => void done()} disabled={!check.ok || rendering || !!finished} title={check.ok ? undefined : "Fix the red rules first"}>
           {rendering && <Loader2 className="animate-spin" aria-hidden />}
           Done
         </Button>
@@ -274,6 +326,20 @@ export function Workspace({ id, title, initial, presets }: Props) {
           </span>
         )}
       </div>
+
+      {finished && (
+        <div role="alert" className="space-y-2 border-b border-line bg-[#2a2212] px-3 py-2 text-sm">
+          <p className="font-medium">The clip is rendered and in To review.</p>
+          <ul className="list-disc pl-5 text-muted-foreground">
+            {finished.map((why, i) => (
+              <li key={`${i}-${why}`}>{why}</li>
+            ))}
+          </ul>
+          <Button size="sm" onClick={() => router.push("/queue?tab=granska")}>
+            Go to To review
+          </Button>
+        </div>
+      )}
 
       <div className="grid min-h-0 flex-1 grid-cols-[320px_minmax(0,1fr)_300px] gap-3 p-3">
         <aside className="flex min-h-0 flex-col rounded-lg border border-line">
@@ -297,7 +363,7 @@ export function Workspace({ id, title, initial, presets }: Props) {
           <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto p-3">
             {tab === "transcript" && <TranscriptPanel recipe={recipe} rel={player.rel} selection={selection} onSelect={setSelection} apply={apply} seekRel={player.seekRel} />}
             {tab === "captions" && <CaptionsPanel id={id} recipe={recipe} presets={presets} selection={selection} apply={apply} onPreview={setPreview} />}
-            {tab === "text" && <TextPanel id={id} recipe={recipe} rel={player.rel} originals={originals} selection={selection} onSelect={setSelection} apply={apply} />}
+            {tab === "text" && <TextPanel id={id} recipe={recipe} rel={player.rel} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
             {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} />}
             {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} />}
           </div>
@@ -305,7 +371,7 @@ export function Workspace({ id, title, initial, presets }: Props) {
 
         <section className="flex min-h-0 flex-col items-center gap-2" aria-label="Preview">
           <div className="flex min-h-0 w-full flex-1 justify-center gap-3">
-            <Stage recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} />
+            <Stage recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} headlineShown={headlineShown} title={title} />
             {frame && (
               <div className="relative aspect-[9/16] h-full max-h-full">
                 {/* eslint-disable-next-line @next/next/no-img-element -- serverns exakta bildruta, en PNG som ändras med tiden. */}

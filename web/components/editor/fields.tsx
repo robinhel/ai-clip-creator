@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 
@@ -29,7 +30,8 @@ export function TextField({ label, value, onChange, placeholder, maxLength }: {
   );
 }
 
-export function NumberField({ label, value, onChange, min, max, step = 0.1 }: {
+/** Text med decimalpunkt som resten av appen; type="number" visar webbläsarens decimalkomma. Komma går att skriva. */
+export function NumberField({ label, value, onChange, min, max }: {
   label: string;
   value: number;
   onChange: (v: number) => void;
@@ -37,19 +39,20 @@ export function NumberField({ label, value, onChange, min, max, step = 0.1 }: {
   max?: number;
   step?: number;
 }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = Number.isFinite(value) ? String(Math.round(value * 1000) / 1000) : "";
   return (
     <Field label={label}>
       <input
-        type="number"
+        inputMode="decimal"
         className={cn(input, "tabular-nums")}
-        value={Number.isFinite(value) ? Math.round(value * 1000) / 1000 : ""}
-        min={min}
-        max={max}
-        step={step}
+        value={draft ?? shown}
         onChange={(e) => {
-          const v = Number(e.target.value);
-          if (e.target.value !== "" && Number.isFinite(v)) onChange(v);
+          setDraft(e.target.value);
+          const v = Number(e.target.value.replace(",", "."));
+          if (e.target.value.trim() !== "" && Number.isFinite(v)) onChange(Math.min(max ?? Infinity, Math.max(min ?? -Infinity, v)));
         }}
+        onBlur={() => setDraft(null)}
       />
     </Field>
   );

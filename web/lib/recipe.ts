@@ -257,24 +257,6 @@ export function sourceTime(recipe: Recipe, t: number): number {
   return round6(recipe.source.in + (pieces.at(-1)?.[1] ?? 0));
 }
 
-/** Omvänt mot sourceTime: tiden i källfilen som tid på det färdiga klippet. null: tiden är bortklippt.
- * Cold openen räknas inte: spelaren går genom huvuddelen. */
-export function outputTime(recipe: Recipe, sourceT: number): number | null {
-  const pieces = keptPieces(recipe);
-  const t = sourceT - recipe.source.in;
-  let at = 0;
-  for (const [i, [s, e]] of pieces.entries()) {
-    if (!(recipe.cold_open && i === 0) && t >= s && t < e) return round6(at + t - s);
-    at += e - s;
-  }
-  return null;
-}
-
-/** Index för ordet som sägs vid t. -1: inget. */
-export function wordAt(words: RecipeWord[], t: number): number {
-  return words.findIndex((w) => w.start <= t && t < w.end);
-}
-
 const isFiller = (w: RecipeWord) => FILLERS.has(w.text.toLowerCase().replace(/[^\p{L}\p{N}_]/gu, "")) && w.end - w.start <= FILLER_MAX_S;
 
 /** Utfyllnadsorden som cuts. */

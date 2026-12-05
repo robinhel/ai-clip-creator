@@ -6,7 +6,6 @@ import {
   keptPieces,
   newHistory,
   normalizeCuts,
-  outputTime,
   outputWords,
   pages,
   pageTimes,
@@ -14,7 +13,6 @@ import {
   recipeLength,
   removeFillers,
   sourceTime,
-  wordAt,
   type CaptionTrack,
   type Recipe,
   type RecipeWord,
@@ -87,12 +85,10 @@ describe("A2: stryka ett ord", () => {
     expect(outputWords(more).map((x) => x.text)).not.toContain("du");
   });
 
-  it("sourceTime och outputTime går mellan det färdiga klippet och källans tid", () => {
+  it("sourceTime går från det färdiga klippet till källans tid", () => {
     const r = cutWords(recipe(WORDS), [1]);
     expect(sourceTime(r, 0.5)).toBeCloseTo(100.5, 6);
     expect(sourceTime(r, 1.2)).toBeCloseTo(101.7, 6);
-    expect(outputTime(r, 101.7)).toBeCloseTo(1.2, 6);
-    expect(outputTime(r, 101.2)).toBeNull(); // i det strukna ordet
   });
 
   it("cold open läggs först, och dess ord visas två gånger", () => {
@@ -258,9 +254,3 @@ describe("A5: sidor", () => {
   });
 });
 
-describe("wordAt", () => {
-  it("ger ordets index vid tiden, -1 i en lucka", () => {
-    expect(wordAt(WORDS, 1.2)).toBe(1);
-    expect(wordAt(WORDS, 0.7)).toBe(-1);
-  });
-});

@@ -15,13 +15,16 @@ function drawCover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, rect: Box
 
 /** Bildrutan i 9:16 som layouten säger. stacked och webcam: kamerarutan överst och spelrutan under (split).
  * center: mitten. zoom: spelrutan över hela bilden. fit: hela bilden med svart ovanför och under.
+ * raw: råklippet är redan 9:16 och visas helt.
  * shortcut: webcam och zoom ritas enklast möjligt; Exact frame visar serverns bild. */
-export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, layout: Layout) {
+export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, layout: Layout, raw = false) {
   const { width: W, height: H } = ctx.canvas;
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, W, H);
   if (!v.videoWidth || v.readyState < 2) return;
-  if (layout.mode === "stacked" || layout.mode === "webcam") {
+  if (raw) {
+    ctx.drawImage(v, 0, 0, W, H);
+  } else if (layout.mode === "stacked" || layout.mode === "webcam") {
     const top = Math.round(H * layout.split);
     drawCover(ctx, v, layout.webcam ?? FULL, 0, 0, W, top);
     drawCover(ctx, v, layout.game ?? FULL, 0, top, W, H - top);

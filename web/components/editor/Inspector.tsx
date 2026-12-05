@@ -76,11 +76,11 @@ function TextFields({ recipe, track, presets, apply }: { recipe: Recipe; track: 
 export function RulesPanel({ check, onPick }: { check: RuleCheck; onPick: (rule: Rule) => void }) {
   return (
     <ul className="space-y-1" aria-label="Rules">
-      {check.rules.map((rule) => {
+      {check.rules.map((rule, i) => {
         const red = rule.level === "red";
         const Icon = red ? XCircle : CheckCircle2;
         return (
-          <li key={rule.id}>
+          <li key={`${rule.id}-${i}`}>
             <button
               type="button"
               disabled={!red || !rule.target}
