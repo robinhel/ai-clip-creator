@@ -16,7 +16,7 @@ Målet står i `docs/klipp/BYGGPLAN.md`. Klippen ska nå 2 000 visningar med nå
 
 Repot har tre delar. `src/clipsmith/` är originalet. `campaign/` är kampanjlagret som forken lagt till. `web/` är webbappen i Next.js.
 
-Kampanjlagret är stort. `campaign/` har 101 Python-filer och cirka 29 750 rader. Webben har cirka 25 000 rader i `web/lib`, `web/app` och `web/components`.
+Kampanjlagret är stort. `campaign/` har 93 Python-filer och cirka 29 750 rader. Webben har cirka 27 000 rader utan testfiler i `web/lib`, `web/app` och `web/components`.
 
 Appen kan i dag hämta en Twitch-VOD, en länk eller en egen fil. Den transkriberar, väljer ögonblick med Claude, klipper till 9:16 och lägger på overlay, rubrik och undertext. Den kontrollerar klippen mot kampanjens regler och visar dem i en godkänn-kö. Den laddar upp till TikTok, YouTube och Instagram och hämtar visningar.
 
@@ -44,7 +44,7 @@ Samma `run_campaign_vod` används också av `python -m campaign local` i `campai
 
 Läget General, profilen `_ingen`, får ta länkar och andra kanaler. Det får också en kampanj med `source.links: true`.
 
-Bara en körning åt gången går. Låset heter `_start_lock`, och `app.state.active_run_id` håller körningens id. En andra körning får svaret 409.
+Bara en körning åt gången går. Låset heter `_start_lock`, och `app.state.active_run_id` håller körningens id. En andra körning får svaret 429. Svaret 409 kommer när redigeraren håller låset. clipsmiths `POST /runs` svarar också 429.
 
 Körningen går som FastAPI BackgroundTasks. Den kör alltså i samma process som servern. En omstart av API:t dödar körningen. Vid nästa start markerar `_fail_interrupted_runs` i `src/clipsmith/api/app.py` den som misslyckad.
 
@@ -234,7 +234,7 @@ Versioner och varianter i `campaign/versions.py` och `campaign/variant.py` gör 
 
 ### Steg 16: statistik
 
-En gång per dygn hämtar `fetch` i `campaign/visningar.py` visningar. TikTok läses med yt-dlp och vid behov med Apify. YouTube läses med Data API. Instagram hoppas över. Inlägg äldre än 30 dagar läses inte.
+En gång per dygn hämtar `fetch` i `campaign/visningar.py` visningar. TikTok läses med yt-dlp och vid behov med Apify. YouTube läses med Data API. yt-dlp tar över när ingen kanal är kopplad eller API:t inte svarar. Instagram hoppas över. Inlägg äldre än 30 dagar läses inte.
 
 Robin kan också skriva in mått för hand med `python -m campaign stats` eller `PATCH /campaign/posts/{id}`.
 
@@ -278,11 +278,15 @@ MCP-servern i `campaign/mcp_server.py` låter Claude Code styra appen. MCP är e
 
 ### Vägen till Claude
 
-Kampanjlagret anropar Claude via `Brain.ask` i `campaign/brain.py`. Den kontrollerar budgeten före anropet och loggar kostnaden efter. Svaret tvingas till JSON genom ett verktyg som heter `svar`.
+Kampanjlagret anropar Claude via `Brain.ask` i `campaign/brain.py`. Den kontrollerar budgeten före anropet och loggar kostnaden efter. Svaret tvingas i standardläget till JSON genom ett verktyg som heter `svar`.
 
-Brain har ingen prompt caching och inga omförsök. Prompt caching betyder att Anthropic sparar en del av prompten, så att nästa anrop blir billigare.
+Två anrop kör med `force_tool=False`: `campaign/hela_transkriptet.py` och chattsökningen i `campaign/chat.py`. Där väljer modellen verktyget själv. Svarar den med text läser Brain det första JSON-objektet i texten. Docstringen säger att Sonnet 5.5 inte tar ett tvingat verktyg.
 
-clipsmiths val går via `AnthropicProvider` i `src/clipsmith/llm/anthropic_provider.py`. Den har prompt caching på systemprompten och kontextblocket. Den försöker igen efter 5, 15 och 30 sekunder vid överbelastning och nätverksfel. Den loggar också kostnaden i kampanjlagrets budget.
+Brain har ingen prompt caching. Prompt caching betyder att Anthropic sparar en del av prompten, så att nästa anrop blir billigare.
+
+Brain har inga egna omförsök. Den skapar klienten utan `max_retries`, så Anthropic-SDK:ns standard gäller. I den installerade SDK:n 2.15.0 är standarden 2 omförsök vid nätverksfel, 429 och 5xx.
+
+clipsmiths val går via `AnthropicProvider` i `src/clipsmith/llm/anthropic_provider.py`. Den har prompt caching på systemprompten och kontextblocket. Den stänger av SDK:ns omförsök med `max_retries=0`. I stället försöker den igen efter 5, 15 och 30 sekunder vid överbelastning och nätverksfel. Den loggar också kostnaden i kampanjlagrets budget.
 
 ### Modeller
 
@@ -338,13 +342,37 @@ Smaken uppdateras i bakgrunden av `start_taste_refresh` i `campaign/pipeline.py`
 
 `examples_block` i `campaign/prompts.py` lägger upp till 5 exempel och ett motexempel i kontexten. Motexemplet är det senast nekade klippet. Blocket har högst 3 200 tecken.
 
+### Exempelklipp från Content Rewards
+
+`campaign/examples.py` hämtar kampanjens bästa klipp och klippare från Content Rewards publika kampanjsida. Sidan är byggd i Next.js. Koden letar datan i texten `self.__next_f.push` i sidans HTML.
+
+Koden läser fälten `topClips` och `topEarners`. Den läser också priset per land, som scoutens betyg använder. Den hämtar högst en gång per kampanj och timme.
+
+### Den virala samlingen
+
+`campaign/samling.py` samlar virala klipp från Content Rewards, Robins egna länkar och Apify. Apify är en tjänst som hämtar data från sidor som TikTok mot betalning. Varje klipp mäts två gånger.
+
+Koden räknar farten som nya visningar per timme. Den jämför farten med liknande inlägg. Inlägg med hög kvot skrivs till `utvalda.txt`. Filen går direkt in i `python -m campaign viral vod`.
+
+Kommandona heter `python -m campaign samla lagg-till`, `samla mat` och `samla lista`. Samlingen sparas i `klippdata/samling.db`.
+
+`viral.add_link` i `campaign/viral.py` tar ett klipp från en länk som Robin ger. Den hämtar videon med yt-dlp, mäter klippet och raderar videon efteråt.
+
+`python -m campaign viral vod` letar var i VOD:en de virala klippen kommer ifrån. Den jämför dem med appens egna klipp.
+
+### General-lärandet
+
+`refresh_general` i `campaign/samling.py` hämtar populära TikTok- och Shorts-klipp med Apify. Varje Apify-körning räknas i budgeten och får inte kosta mer än det som är kvar.
+
+`run_round` i `campaign/larande.py` anropar `refresh_general` först i varje lärorunda. Ett fel där stoppar inte rundan. Sedan läser `general_posts` klippen, och rundan jämför dem med kampanjens klipp.
+
 ### Lärorundan
 
 `run_round` i `campaign/larande.py` jämför de bästa och sämsta klippen efter visningar per dygn. Den kräver minst 30 klipp med mått.
 
 Rundan ändrar kampanjprofilen själv. Den kan ändra längd, `cold_open`, rubrikstil och lägga till upp till 3 hashtags. Varje ändring loggas och kan ångras.
 
-Rundan körs efter en lyckad smakuppdatering, alltså i början av en körning. `docs/klipp/OMBYGGNAD.md` punkt 14 säger att den körs efter en körning. Koden gör alltså inte som docs säger.
+Rundan körs efter en lyckad smakuppdatering, alltså i början av en körning. Den körs bara när smaken är äldre än 7 dagar. `docs/klipp/OMBYGGNAD.md` punkt 14 säger att den körs efter en körning. Koden gör alltså inte som docs säger.
 
 ### Kostnad
 
@@ -360,13 +388,21 @@ Berget kostar 0,0022 USD per minut ljud enligt `priser.yaml`. Lokal transkriberi
 
 En modell som saknas i `priser.yaml` räknas som 8 in och 40 ut. Det står i `FALLBACK_PRICE` i `campaign/budget.py`, så att spärren hellre stoppar för tidigt.
 
-Budgeten loggas i tabellen `usage` i `klippdata/budget.db`. Taket är 200 USD per månad och 10 USD per dag. Det står i `campaign/config.py`, och värdena går att ändra med `BUDGET_USD_PER_MONTH` och `BUDGET_USD_PER_DAY`. Apify räknas mot samma tak.
+Budgeten loggas i tabellen `usage` i `klippdata/budget.db`. Tabellen har åtta kolumner: tid, modell, syfte, fyra tokenantal och kostnad. Den har inget körnings-id.
+
+Månaden och dygnet räknas på UTC-datum i `campaign/budget.py`. Schemat i `campaign/schedule.py` och hämtningen av visningar räknar i stället svenskt dygn.
+
+Taket är 200 USD per månad och 10 USD per dag. Det står i `campaign/config.py`, och värdena går att ändra med `BUDGET_USD_PER_MONTH` och `BUDGET_USD_PER_DAY`. Apify räknas mot samma tak.
 
 `campaign/estimate.py` antar 0,30 USD i Claude-kostnad per körning. Det är ett antagande i koden, inte en mätning. Docstringen säger själv att det är ett antagande.
 
 Samma fil har en mätning för Berget. En VOD på 4 timmar tog cirka 8 minuter och kostade 0,46 euro.
 
-Med de siffrorna blir en körning på 4 timmar med Berget cirka 0,80 USD. Den siffran bygger på antagandet 0,30 USD för Claude.
+Bergets pris finns alltså på två ställen, och de ger olika siffror. `campaign/estimate.py` räknar 0,46 euro gånger 1,08, alltså cirka 0,50 USD för 4 timmar. Med Claude blir det cirka 0,80 USD.
+
+Appens skattning använder i stället `_berget_price` i `campaign/api.py`. Den läser 0,0022 USD per minut ur `priser.yaml`. Då kostar 4 timmar cirka 0,53 USD, och med Claude cirka 0,83 USD.
+
+Båda summorna bygger på antagandet 0,30 USD för Claude.
 
 Den verkliga kostnaden per körning är okänd. Ingen mätning finns i `docs/klipp/`. Antalet tokens in per valanrop och bildernas tokens står inte i koden.
 
@@ -380,7 +416,9 @@ Paketet heter `clipsmith-ai` version 0.3.0 i `pyproject.toml`. Det kräver Pytho
 
 API:t är FastAPI och uvicorn. Databasen nås med SQLAlchemy 2 i clipsmith och med `sqlite3` direkt i kampanjlagret.
 
-Viktiga beroenden är faster-whisper, twitch-dl, yt-dlp, anthropic, httpx, pydantic och OpenCV. `requirements-campaign.txt` lägger till `mcp`, rapidocr, scipy och Pillow.
+Viktiga grundberoenden är faster-whisper, twitch-dl, anthropic, httpx och pydantic. OpenCV är extran `vision`, och yt-dlp är extran `viral`.
+
+`requirements-campaign.txt` lägger till `mcp`, rapidocr, scipy, Pillow, OpenCV och yt-dlp.
 
 `chat-downloader` står i `pyproject.toml` men används inte i någon Python-fil.
 
@@ -400,23 +438,35 @@ Webben använder Next.js 16, React 19, Tailwind 4 och shadcn. Pakethanteraren ä
 
 Enligt projektets minne körs API:t och webben som launchd-tjänster från huvudmappen. launchd är macOS system för tjänster som startar själva. Plistfilerna ligger i `~/Library/LaunchAgents/`, utanför repot.
 
-En sökagent läste där att API:t körs med `clipsmith serve` på 127.0.0.1:8000. Webben körs med `next dev` på port 3000, alltså i utvecklingsläge. Regler för omstart gick inte att läsa ut och är okända.
+En sökagent läste där att API:t körs med `clipsmith serve` på 127.0.0.1:8000. Webben körs med `next dev` på port 3000, alltså i utvecklingsläge.
+
+Båda plistfilerna har `RunAtLoad` och `KeepAlive` satta till sant och `ThrottleInterval` satt till 10. Tjänsterna startar alltså när launchd laddar dem och startas om när de stannar. launchd väntar minst 10 sekunder mellan omstarter.
+
+I verkligheten körs appen alltså med launchd och inte med Docker. Docker-vägen är den som README beskriver.
 
 API:t kör inte `alembic upgrade head`. Tabellerna skapas av `Base.metadata.create_all` i `src/clipsmith/db/session.py`.
 
-Ingen kod sänker API:ts prioritet. Ingen `os.nice` eller `setpriority` finns i `src/` eller `campaign/`.
+Ingen kod sänker API:ts prioritet. Ingen `os.nice` eller `setpriority` finns i `src/` eller `campaign/`. Plistfilerna sänker inte heller prioriteten.
 
 `scripts/start.sh` är ett annat sätt att starta. Det skapar `.venv`, installerar beroenden och startar API:t och `pnpm dev`.
 
 ### Docker
 
-`Dockerfile` bygger på `python:3.11-slim` med ffmpeg. Den installerar `.[server,vision]` och kampanjkraven. Den kör som en vanlig användare med uid 1000.
+`Dockerfile` bygger på `python:3.11-slim` med ffmpeg. Den installerar `.[server,vision]` och kampanjkraven.
+
+Containern startar som root. `scripts/docker-entrypoint.sh` ger tomma monterade mappar till användaren `clipsmith` med uid 1000. Sedan byter skriptet till den användaren med `setpriv`.
 
 Volymerna är `work`, `out`, `data` och `klippdata`. Startskriptet `scripts/start_server.sh` kör `alembic upgrade head` och sedan uvicorn.
 
+Ingen Whisper-modell finns i avbilden. Med lokal transkribering laddar faster-whisper ner modellen första gången till `HF_HOME=/app/data/models`. Den mappen ligger på volymen `data/`, så modellen sparas mellan starter.
+
+Både `Dockerfile` och `docker-compose.yml` har en healthcheck mot `/health` var 30:e sekund.
+
 `web/Dockerfile` bygger webben som `standalone`. Bygget tar bort en automatisk middleware, annars fångar Next.js anropen till `/api` före proxyn.
 
-`docker-compose.yml` har tjänsterna `api` och `web`. Portarna öppnas bara på 127.0.0.1. `docker-compose.release.yml` använder färdiga avbilder från ghcr.io. `docker-compose.observability.yml` startar OpenTelemetry, Jaeger, Prometheus och Grafana.
+`docker-compose.yml` har tjänsterna `api` och `web`. Portarna öppnas bara på 127.0.0.1. Webben startar först när API:ts healthcheck är grön.
+
+Nycklar som sparas i appen hamnar i `data/.env`, via `KLIPP_ENV_FILE`. API:t litar på webbens proxy bara från nätet `172.29.0.0/24`, enligt `TRUSTED_PROXY_NET`. Compose ger nätet en fast adress för det. `docker-compose.release.yml` använder färdiga avbilder från ghcr.io. `docker-compose.observability.yml` startar OpenTelemetry, Jaeger, Prometheus och Grafana.
 
 ### Säkerhet
 
@@ -514,7 +564,7 @@ I samma fil sparar bitläget språket `auto` i stället för det upptäckta spr�
 
 `_resolve_quality` i `src/clipsmith/twitch/downloader.py` saknar 30-bildersvarianter. En VOD med bara 1080p30 eller 720p30 kan då falla till 480p. Det gäller väg A.
 
-`clip_file` i `campaign/schedule.py` kör inte `approval_problems` igen. Ett förbjudet ord som läggs till efter ja stoppar då inte en schemalagd uppladdning. Instagram kontrollerar captionen igen.
+`clip_file` i `campaign/schedule.py` kör ingen kontroll av captionen. Ett förbjudet ord som läggs till efter ja stoppar då inte en schemalagd uppladdning. Instagram kör `check_caption` igen i `campaign/instagram_api.py`.
 
 ### Halvfärdigt
 
@@ -528,7 +578,7 @@ Läget `face` för reframe är inte byggt.
 
 `checkpoint.enabled` i config läses aldrig. `--resume` gäller bara de tre första stegen, och bara i `clipsmith run-vod`.
 
-`signal_breakdown` i `src/clipsmith/api/worker.py` delar poängen lika mellan signalerna. Analytics bygger alltså på påhittade bidrag.
+`_build_signal_breakdown` i `src/clipsmith/api/worker.py` fyller fältet `signal_breakdown`. Den delar poängen lika mellan signalerna. Analytics bygger alltså på påhittade bidrag.
 
 Spanska rester finns kvar från originalet. Exempel är hype-orden i `config.yaml`, titeln "Momento destacado" och fältet `title_es`.
 
@@ -544,7 +594,11 @@ Budgetspärren är inte atomisk. Den kontrollerar före anropet och loggar efter
 
 Live-läget har inget tak för antal toppar per stream, bara 60 sekunder mellan toppar och budgetens tak.
 
-MCP-servern spärrar inte dyra eller publicerande verktyg i koden. Regeln står bara som text i beskrivningarna.
+MCP-servern spärrar inte dyra eller publicerande verktyg i koden. Regeln står bara som text i beskrivningarna. Ett undantag finns: `chat_send` har flaggan `confirm` för dyra sökningar, och appens chatt-API kräver den.
+
+`campaign/examples.py` hänger på formatet på Content Rewards publika sida. Byter sidan format får appen inga exempelklipp och inga kampanjpriser.
+
+`campaign/scout.py` hänger på ClippingAlphas MCP utan inloggning. Docstringen säger att ett riktigt sökresultat inte gick att se när koden byggdes. Alla fält läses därför med reserv.
 
 Värdet `selector.WINDOW_PRE_S` ändras för hela processen under valet. clipsmiths `POST /runs` har inget lås och får inte köras samtidigt, enligt kommentaren i `campaign/pipeline.py`.
 
@@ -570,7 +624,7 @@ Hela transkriptet och chattsökningen använder ingen prompt caching.
 
 Klippning finns på flera ställen: `cut_picks`, `campaign/chat.py`, `campaign/efterlikna.py`, `campaign/formatjobb.py` och live-läget.
 
-Webben har fem egna fetch-hjälpare med nästan samma felhantering: `api.ts`, `generalApi.ts`, `liveApi.ts`, `overviewApi.ts` och `cleanupApi.ts`.
+Webben har sex egna fetch-hjälpare med nästan samma felhantering: `api.ts`, `generalApi.ts`, `liveApi.ts`, `overviewApi.ts`, `cleanupApi.ts` och `uploadsApi.ts`.
 
 ### Kvalitet och tester
 
@@ -588,7 +642,7 @@ Stora filer är svåra att ändra. Exempel är `campaign/api.py` med 1 140 rader
 
 Repots CLAUDE.md säger fem signaler, men koden har sex. Den säger att `DIRECT` används för SSE, men webben använder inte SSE. Den säger att startsidan pollar körningar, men den visar översikten.
 
-`FORTSATT.md` från november 2026 säger att 33 tester ska gå igenom. I dag finns 99 testfiler i `tests_campaign/`.
+`FORTSATT.md` från november 2026 säger att 33 tester ska gå igenom. Siffran är gammal.
 
 Originalets docs i `docs/` beskriver molnläget med Azure, som forken inte använder. `CHANGELOG.md` säger inget om kampanjlagret.
 
@@ -600,8 +654,6 @@ Om den säkra zonen för undertexten är mätt mot TikTok är okänt, enligt `do
 
 Om faster-whisper kör trådarna parallellt med en delad modell är okänt.
 
-Regler för omstart i launchd-plistarna är okända. De ligger utanför repot.
-
 ## 7. Förslag på förbättringar
 
 Förslagen är sorterade så att störst nytta och minst svårighet kommer först.
@@ -610,7 +662,7 @@ Förslagen är sorterade så att störst nytta och minst svårighet kommer förs
 
 Nytta: stor. Svårighet: lätt.
 
-Budgeten loggar redan varje anrop med `purpose`. Lägg till körningens id i loggen och visa summan per körning. Då kan antagandet 0,30 USD i `campaign/estimate.py` bytas mot en mätning. Bygger på fyndet att kostnaden per körning är okänd.
+Budgeten loggar redan varje anrop med `purpose`. Lägg till en kolumn för körningens id i tabellen `usage` och visa summan per körning. Webben har redan komponenten `CostByPurpose.tsx`, som kan visa summan. Då kan antagandet 0,30 USD i `campaign/estimate.py` bytas mot en mätning. Bygger på fyndet att kostnaden per körning är okänd.
 
 ### Kör valanropen samtidigt
 
@@ -622,7 +674,7 @@ Nytta: stor. Svårighet: lätt till mellan.
 
 Nytta: stor. Svårighet: lätt.
 
-Låt `clip_file` i `campaign/schedule.py` köra `approval_problems`, som Instagram redan gör. Då kan ett förbjudet ord inte slinka igenom. Bygger på den troliga buggen i steg 15.
+Låt `clip_file` i `campaign/schedule.py` köra `check_caption`, som Instagram redan gör. `approval_problems` i `campaign/rules.py` går också att använda. Då kan ett förbjudet ord inte slinka igenom. Bygger på den troliga buggen i steg 15.
 
 ### Låt lärorundan föreslå i stället för att ändra
 
@@ -642,11 +694,13 @@ Nytta: mellan. Svårighet: lätt.
 
 Lägg `cache_control` på systemprompten i `Brain.ask`. Det sänker kostnaden för chattsökningen och hela transkriptet, som skickar samma text många gånger. Bygger på fyndet att Brain saknar caching.
 
-### Omförsök i Brain
+### Egna väntetider för omförsök i Brain
 
-Nytta: mellan. Svårighet: lätt.
+Nytta: liten till mellan. Svårighet: lätt.
 
-`campaign/brain.py` har inga omförsök. `src/clipsmith/llm/retry.py` har redan en väg för omförsök. Återanvänd den. Bygger på risken att ett nätverksfel hoppar över repliker eller granskning.
+`campaign/brain.py` förlitar sig på SDK:ns 2 omförsök. SDK:n väntar från 0,5 upp till högst 8 sekunder mellan försöken. Vid längre överbelastning kan ett anrop ändå misslyckas, och då hoppas repliker eller granskning över. `AnthropicProvider` väntar i stället 5, 15 och 30 sekunder via `src/clipsmith/llm/retry.py`.
+
+Återanvänd samma väg i Brain. Se till att `BudgetExceeded` aldrig försöks om. Bygger på fyndet att Brain saknar egna väntetider.
 
 ### Gör budgetspärren atomisk
 
@@ -688,7 +742,7 @@ Uppdatera CLAUDE.md om signaler, SSE och startsidan. Bocka av `BYGGPLAN.md` så 
 
 Nytta: liten. Svårighet: lätt.
 
-Flytta `generalApi.ts`, `liveApi.ts`, `overviewApi.ts` och `cleanupApi.ts` in i `api.ts`. Kommentaren säger att spärren som gjorde dem nödvändiga gällde till etapp 4 av lärandet. Bygger på fyndet om dubbel logik i webben.
+Flytta `generalApi.ts`, `liveApi.ts`, `overviewApi.ts`, `cleanupApi.ts` och `uploadsApi.ts` in i `api.ts`. Kommentaren i `overviewApi.ts` och `cleanupApi.ts` säger att spärren som gjorde dem nödvändiga gällde till etapp 4 av lärandet. Bygger på fyndet om dubbel logik i webben.
 
 ### Gör körningar tåliga mot omstart
 
