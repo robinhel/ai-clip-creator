@@ -62,6 +62,13 @@ class FakeRun:
         return subprocess.CompletedProcess(args, self.returncode, stdout=out, stderr="fel")
 
 
+@pytest.fixture(autouse=True)
+def _closed_breaker(monkeypatch):
+    """Varje test börjar med stängd brytare och en egen klocka."""
+    monkeypatch.setattr(ai_engine, "_failures", 0)
+    monkeypatch.setattr(ai_engine, "_open_until", 0.0)
+
+
 @pytest.fixture
 def fake_run(monkeypatch) -> FakeRun:
     fake = FakeRun()
@@ -91,7 +98,13 @@ def test_the_command_has_the_flags_and_the_prompt_goes_on_stdin(fake_run) -> Non
         assert flag in args
     assert call.seen["--system-prompt-file"] == "Du svarar kort."
     assert call.kwargs["input"] == "Ge talet 7."
-    assert call.kwargs["timeout"] > 0
+    assert call.kwargs["timeout"] == ai_engine.TIMEOUT_S
+    assert "--restricted" in args and _flag(args, "--permission-prompts") == "none"
+
+
+def test_the_timeout_reaches_subprocess_run(fake_run) -> None:
+    run_claude(model="haiku", system="s", content="x", schema=SCHEMA, timeout=12)
+    assert fake_run.calls[0].kwargs["timeout"] == 12
 
 
 def test_a_system_prompt_as_blocks_becomes_text(fake_run) -> None:
@@ -134,7 +147,9 @@ def test_images_become_files_that_read_may_open_and_the_folder_is_removed(fake_r
     folder = Path(_flag(call.args, "--add-dir"))
     assert {"bild-1.png", "bild-2.jpg"} <= set(call.seen["--add-dir"])
     assert _flag(call.args, "--tools") == "Read"
-    assert _flag(call.args, "--allowedTools") == "Read"
+    # Read bara i bildmappen, och claude körs i den (--restricted håller filverktygen där)
+    assert _flag(call.args, "--allowedTools") == f"Read(/{folder}/**)"
+    assert Path(call.kwargs["cwd"]) == folder
     prompt = call.kwargs["input"]
     assert prompt.startswith("Titta på bilden.")
     assert str(folder / "bild-1.png") in prompt and str(folder / "bild-2.jpg") in prompt
@@ -158,6 +173,62 @@ def test_every_failure_is_cli_failed(fake, monkeypatch) -> None:
     monkeypatch.setattr(ai_engine, "claude_bin", lambda: "/fake/bin/claude")
     with pytest.raises(CliFailed):
         run_claude(model="haiku", system="s", content="x", schema=SCHEMA)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        [{"type": "text"}],  # KeyError
+        [{"type": "image", "source": {"type": "base64", "data": "inte base64!"}}],  # binascii.Error
+        [{"type": "image", "source": {"type": "base64"}}],  # KeyError
+    ],
+)
+def test_a_broken_block_is_cli_failed(fake_run, content) -> None:
+    with pytest.raises(CliFailed):
+        run_claude(model="haiku", system="s", content=content, schema=SCHEMA)
+    assert fake_run.calls == []
+
+
+def test_a_broken_system_prompt_is_cli_failed(fake_run) -> None:
+    with pytest.raises(CliFailed):
+        run_claude(model="haiku", system=[{"type": "text"}], content="x", schema=SCHEMA)
+
+
+def test_stdout_that_is_not_utf8_is_cli_failed(fake_run) -> None:
+    fake_run.error = UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+    with pytest.raises(CliFailed):
+        run_claude(model="haiku", system="s", content="x", schema=SCHEMA)
+
+
+def test_three_failures_in_a_row_skip_claude_for_15_minutes(fake_run, monkeypatch) -> None:
+    now = [1000.0]
+    monkeypatch.setattr(ai_engine, "_clock", lambda: now[0])
+    fake_run.returncode = 1
+    for _ in range(3):
+        with pytest.raises(CliFailed):
+            run_claude(model="haiku", system="s", content="x", schema=SCHEMA)
+    assert len(fake_run.calls) == 3
+    now[0] += 15 * 60 - 1
+    with pytest.raises(CliFailed):
+        run_claude(model="haiku", system="s", content="x", schema=SCHEMA)
+    assert len(fake_run.calls) == 3  # brytaren är öppen: claude körs inte
+    now[0] += 2
+    fake_run.returncode = 0
+    assert run_claude(model="haiku", system="s", content="x", schema=SCHEMA)["structured_output"]
+    assert len(fake_run.calls) == 4 and ai_engine._failures == 0
+
+
+def test_a_success_resets_the_count(fake_run, monkeypatch) -> None:
+    monkeypatch.setattr(ai_engine, "_clock", lambda: 0.0)
+    for code in (1, 1, 0, 1, 1):
+        fake_run.returncode = code
+        try:
+            run_claude(model="haiku", system="s", content="x", schema=SCHEMA)
+        except CliFailed:
+            pass
+    fake_run.returncode = 0
+    run_claude(model="haiku", system="s", content="x", schema=SCHEMA)
+    assert len(fake_run.calls) == 6  # aldrig tre fel i rad: brytaren öppnades inte
 
 
 def test_an_empty_answer_without_schema_is_cli_failed(fake_run) -> None:

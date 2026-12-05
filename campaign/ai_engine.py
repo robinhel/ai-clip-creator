@@ -12,9 +12,14 @@ import os
 import shutil
 import subprocess  # nosec B404
 import tempfile
+import threading
+import time
 from pathlib import Path
 
 TIMEOUT_S = 300
+# Kretsbrytare: efter BREAK_AFTER misslyckade körningar i rad hoppas claude -p över i BREAK_S sekunder.
+BREAK_AFTER = 3
+BREAK_S = 15 * 60
 # Underprocessen får bara de här variablerna. Ärver den ANTHROPIC_API_KEY (load_dotenv lägger den i miljön)
 # betalar API:t, och ärver den CLAUDE* från en Claude Code-session misslyckas inloggningen.
 KEEP_ENV = ("HOME", "USER", "LANG", "TMPDIR")
@@ -24,6 +29,21 @@ EXTENSIONS = {"image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "im
 
 class CliFailed(RuntimeError):
     """claude -p gav inget användbart svar: fel, tidsgräns, nådd gräns eller trasig JSON."""
+
+
+_clock = time.monotonic  # testerna byter den mot en fejkad klocka
+_lock = threading.Lock()
+_failures = 0
+_open_until = 0.0
+
+
+def _note(ok: bool) -> None:
+    """Räkna misslyckanden i rad. Det tredje öppnar brytaren; en lyckad körning nollställer."""
+    global _failures, _open_until
+    with _lock:
+        _failures = 0 if ok else _failures + 1
+        if _failures >= BREAK_AFTER:
+            _open_until = _clock() + BREAK_S
 
 
 def claude_bin() -> str | None:
@@ -73,14 +93,39 @@ def run_claude(
     timeout: float = TIMEOUT_S,
 ) -> dict:
     """Ett anrop till claude -p. Returnerar svaret från --output-format json: result (text),
-    structured_output (när schema gavs) och usage. Allt som inte ger ett svar blir CliFailed."""
+    structured_output (när schema gavs) och usage. Allt som inte ger ett svar blir CliFailed.
+    Är brytaren öppen körs claude inte alls, och anropet blir CliFailed direkt."""
+    with _lock:
+        if _clock() < _open_until:
+            raise CliFailed("claude -p is skipped for a while after failures in a row")
+    try:
+        data = _run(model=model, system=system, content=content, schema=schema, timeout=timeout)
+    except CliFailed:
+        _note(False)
+        raise
+    except (KeyError, TypeError, ValueError, OSError) as exc:  # trasigt block, base64 eller fil
+        _note(False)
+        raise CliFailed(f"claude -p could not be called: {exc!r}") from exc
+    _note(True)
+    return data
+
+
+def _run(
+    *,
+    model: str,
+    system: str | list[dict],
+    content: str | list[dict],
+    schema: dict | None,
+    timeout: float,
+) -> dict:
     binary = claude_bin()
     if binary is None:
         raise CliFailed("claude was not found (PATH or ~/.local/bin)")
     env = {key: os.environ[key] for key in KEEP_ENV if key in os.environ}
     env["PATH"] = os.pathsep.join((str(Path(binary).parent), *SYSTEM_PATH))
     with tempfile.TemporaryDirectory(prefix="klipp-claude-") as tmp:
-        folder = Path(tmp)
+        # /var är en länk till /private/var på macOS; Read-regeln behöver den riktiga vägen
+        folder = Path(tmp).resolve()
         system_file = folder / "system.txt"
         system_file.write_text(_text(system), encoding="utf-8")
         prompt, has_images = _prompt(content, folder)
@@ -93,15 +138,25 @@ def run_claude(
             "--setting-sources", "",
             "--disable-slash-commands",
             "--no-session-persistence",
+            # Prompten har otrodd text (chatten): filverktygen stannar i mappen, och inget väntar på ett ja
+            "--restricted",
+            "--permission-prompts", "none",
         ]  # fmt: skip
         if has_images:
-            args += ["--tools", "Read", "--allowedTools", "Read", "--add-dir", str(folder)]
+            args += [
+                "--tools",
+                "Read",
+                "--allowedTools",
+                f"Read(/{folder}/**)",
+                "--add-dir",
+                str(folder),
+            ]
         else:
             args += ["--tools", ""]
         if schema is not None:
             args += ["--json-schema", json.dumps(schema)]
         try:
-            # cwd i den tomma mappen: ingen CLAUDE.md från repot följer med
+            # cwd i mappen: ingen CLAUDE.md från repot följer med, och Read når bara mappen
             done = subprocess.run(  # nosec B603 — fast kommando, ingen skal
                 args,
                 input=prompt,
