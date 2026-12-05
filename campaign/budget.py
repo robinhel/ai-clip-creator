@@ -67,7 +67,11 @@ class Budget:
             have = {row[1] for row in db.execute("PRAGMA table_info(usage)")}
             for name, kind in NEW_COLUMNS.items():
                 if name not in have:
-                    db.execute(f"ALTER TABLE usage ADD COLUMN {name} {kind}")
+                    try:
+                        db.execute(f"ALTER TABLE usage ADD COLUMN {name} {kind}")
+                    except sqlite3.OperationalError as error:  # en annan tråd hann först
+                        if "duplicate column" not in str(error):
+                            raise
 
     @staticmethod
     def _load_prices(path: Path) -> dict:
@@ -183,11 +187,12 @@ class Budget:
             )
 
     def run_cost(self, run_id: int) -> dict:
-        """Kostnaden för en körning: summan i dollar och antal anrop per motor."""
+        """Kostnaden för en körning: summan i dollar (allt) och antal Claude-anrop per motor.
+        Transkribering och Apify kostar men räknas inte som anrop."""
         with self._db() as db:
             rows = db.execute(
-                "SELECT engine, COUNT(*), COALESCE(SUM(usd), 0) FROM usage"
-                " WHERE run_id = ? GROUP BY engine",
+                "SELECT engine, SUM(purpose != 'transkribering' AND model != 'apify'),"
+                " COALESCE(SUM(usd), 0) FROM usage WHERE run_id = ? GROUP BY engine",
                 (run_id,),
             ).fetchall()
         calls = {"api": 0, "abonnemang": 0} | {engine: n for engine, n, _ in rows}
