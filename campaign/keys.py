@@ -324,9 +324,11 @@ def _space(disk: dict) -> list[dict]:
 
 @router.get("/setup", summary="Check: ffmpeg, keys, campaigns, budget, SSD and free space")
 def get_setup(settings: Settings = Depends(get_settings)) -> dict:
-    claude = bool(_value("ANTHROPIC_API_KEY", settings.root))
-    keys = [_row("anthropic", "The Claude key", claude,
-                 "Saved." if claude else "Missing. Paste it in the Claude box further down.", "#anthropic"),
+    key = bool(_value("ANTHROPIC_API_KEY", settings.root))
+    claude = key or settings.claude_ready  # abonnemanget med claude -p räcker utan nyckel
+    detail = ("Saved." if key else "Uses your Claude subscription (claude -p). No key needed.") if claude \
+        else "Missing. Paste it in the Claude box further down."
+    keys = [_row("anthropic", "The Claude key", claude, detail, "#anthropic"),
             _transcription_row(settings), _apify_row(settings)]
     return {"checks": [*_tools(), *keys, *_campaigns(settings), _budget(settings), *_space(storage(settings))]}
 
