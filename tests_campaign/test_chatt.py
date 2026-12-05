@@ -484,6 +484,19 @@ def test_claude_down_gives_502_and_saves_nothing(client, chatapp) -> None:  # no
     assert not chat.lock.locked()
 
 
+def test_claude_cli_failing_gives_502_and_saves_nothing(client, chatapp, monkeypatch) -> None:  # noqa: F811
+    from campaign.ai_engine import CliFailed
+
+    def failed(*args, **kwargs):
+        raise CliFailed("claude -p exit 1")
+
+    monkeypatch.setattr(chat, "send", failed)
+    answer = _new_chat(client, chatapp)
+    assert answer.status_code == 502 and "Claude is not answering" in answer.json()["detail"]
+    assert client.get("/campaign/profiles/skiimasktimmy/chats").json() == []
+    assert not chat.lock.locked()
+
+
 # ---------- nyckeln och materialet kontrolleras före Claude ----------
 
 
