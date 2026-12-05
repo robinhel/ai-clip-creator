@@ -1,5 +1,5 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
-import type { Cut, Recipe, RecipeWord, TextTrack } from "@/lib/recipe";
+import type { Box, Cut, Recipe, RecipeWord, TextTrack, Track } from "@/lib/recipe";
 
 type Span = { start: number; end: number };
 type Piece = readonly [number, number];
@@ -9,18 +9,6 @@ export function isCut(word: Span, cuts: Span[]): boolean {
   const len = word.end - word.start;
   const inside = cuts.reduce((sum, c) => sum + Math.max(0, Math.min(word.end, c.end) - Math.max(word.start, c.start)), 0);
   return len <= 0 ? cuts.some((c) => c.start <= word.start && word.start < c.end) : inside > len / 2;
-}
-
-/** Cuts för de markerade orden. Ord i följd blir ett intervall, så att luckan mellan dem också försvinner. */
-export function wordsToCuts(words: Span[], indices: number[]): Cut[] {
-  const sorted = [...new Set(indices)].filter((i) => words[i]).sort((a, b) => a - b);
-  const cuts: Cut[] = [];
-  for (const i of sorted) {
-    const last = cuts.at(-1);
-    if (last && sorted.includes(i - 1)) last.end = words[i].end;
-    else cuts.push({ start: words[i].start, end: words[i].end, why: "ord" });
-  }
-  return cuts;
 }
 
 /** Cuts utan ordets intervall: ordet kommer tillbaka. Ett cut som täcker ordet delas i två. */
@@ -50,44 +38,6 @@ export function outputAt(pieces: Piece[], index: number, rel: number): number {
   const before = pieces.slice(0, index).reduce((sum, [a, b]) => sum + b - a, 0);
   const [a, b] = pieces[index] ?? [0, 0];
   return before + Math.min(Math.max(rel - a, 0), b - a);
-}
-
-/** Längsta tid en sida syns efter sista ordets slut (kontraktet för pages). */
-export const PAGE_HOLD_S = 0.8;
-
-/** Sidan som syns vid tiden t: från första ordets start till nästa sidas start, högst 0,8 s efter sista ordet. */
-export function pageAt<W extends Span>(pages: W[][][], t: number): W[][] | null {
-  for (let i = 0; i < pages.length; i++) {
-    const words = pages[i].flat();
-    if (!words.length) continue;
-    const next = pages[i + 1]?.flat()[0]?.start ?? Infinity;
-    const end = Math.min(next, words.at(-1)!.end + PAGE_HOLD_S);
-    if (words[0].start <= t && t < end) return pages[i];
-  }
-  return null;
-}
-
-type CaptionStyle = { spoken: string; active: string; upcoming: string };
-export type Animation = "word-highlight" | "word-by-word" | "karaoke";
-
-/** Ordets läge vid tiden t. Aktivt: från ordets start till nästa ords start på sidan (eller ordets slut). */
-export function wordState(words: Span[], i: number, t: number): "said" | "active" | "upcoming" {
-  if (t < words[i].start) return "upcoming";
-  const next = words[i + 1];
-  return t < (next ? next.start : words[i].end) ? "active" : "said";
-}
-
-/** Färgen för ordet, eller null när ordet inte syns (ord för ord, kommande). Ordets egen färg gäller i alla lägen. */
-export function wordColor(
-  state: "said" | "active" | "upcoming",
-  style: CaptionStyle,
-  animation: Animation,
-  own?: string | null
-): string | null {
-  if (animation === "word-by-word" && state === "upcoming") return null;
-  if (own) return own;
-  if (animation === "karaoke") return state === "upcoming" ? style.upcoming : style.active;
-  return state === "active" ? style.active : state === "said" ? style.spoken : style.upcoming;
 }
 
 /** Två lager ur ett fritt textlager, delat vid tiden t. null när t inte ligger inne i lagret. */
@@ -146,3 +96,73 @@ export function fmtTime(s: number): string {
   const rest = (s - m * 60).toFixed(1);
   return m ? `${m}:${rest.padStart(4, "0")}` : `${rest} s`;
 }
+
+/** Rutan ur källan (andelar) beskuren till målets form (bredd/höjd i pixlar), med samma mitt. Som object-fit: cover. */
+export function coverRect(rect: Box, srcW: number, srcH: number, aspect: number): [number, number, number, number] {
+  const [x, y, w, h] = [rect[0] * srcW, rect[1] * srcH, rect[2] * srcW, rect[3] * srcH];
+  if (w / h > aspect) {
+    const nw = h * aspect;
+    return [x + (w - nw) / 2, y, nw, h];
+  }
+  const nh = w / aspect;
+  return [x, y + (h - nh) / 2, w, nh];
+}
+
+export const TEXT_TRANSFORM = { x: 0.5, y: 0.3, scale: 1, rotate: 0 };
+export const TEXT_STYLE = { font: "Montserrat", size: 0.05, color: "#FFFFFF", stroke: "#000000" };
+
+/** Receptet med spåret id ändrat av fn. */
+export function updateTrack<T extends Track>(recipe: Recipe, id: string, fn: (track: T) => T): Recipe {
+  return { ...recipe, tracks: recipe.tracks.map((tr) => (tr.id === id ? fn(tr as T) : tr)) };
+}
+
+/** Var spåret står (mitten, andelar) och hur stort det är: undertextens storlek eller textlagrets skala. */
+export function placeOf(track: Track): { x: number; y: number; scale: number } | null {
+  if (track.type === "captions") return { ...track.position, scale: track.style.size };
+  if (track.type === "text" && !track.role) {
+    const tf = track.transform ?? TEXT_TRANSFORM;
+    return { x: tf.x, y: tf.y, scale: tf.scale };
+  }
+  return null;
+}
+
+/** Flytta eller skala undertexten eller ett fritt textlager. Undertextens storlek 0,02-0,15, skalan 0,3-4. */
+export function place(recipe: Recipe, id: string, next: { x?: number; y?: number; scale?: number }): Recipe {
+  return updateTrack<Track>(recipe, id, (tr) => {
+    if (tr.type === "captions") {
+      return {
+        ...tr,
+        position: { x: clamp(next.x ?? tr.position.x, 0, 1), y: clamp(next.y ?? tr.position.y, 0, 1) },
+        style: { ...tr.style, size: clamp(next.scale ?? tr.style.size, 0.02, 0.15) },
+      };
+    }
+    if (tr.type === "text" && !tr.role) {
+      const tf = tr.transform ?? TEXT_TRANSFORM;
+      return {
+        ...tr,
+        transform: {
+          ...tf,
+          x: clamp(next.x ?? tf.x, 0, 1),
+          y: clamp(next.y ?? tf.y, 0, 1),
+          scale: clamp(next.scale ?? tf.scale, 0.3, 4),
+        },
+      };
+    }
+    return tr;
+  });
+}
+
+/** Rutan (andelar) med formen aspect (bredd/höjd i pixlar), samma mitt, inom bilden. Som CampaignFacecam:s fit. */
+export function fitBox(box: Box, aspect: number, srcW: number, srcH: number): Box {
+  const [x, y, w, h] = box;
+  const cx = (x + w / 2) * srcW;
+  const cy = (y + h / 2) * srcH;
+  const pw = clamp(w * srcW, 50, Math.min(srcW, srcH * aspect));
+  const ph = pw / aspect;
+  const px = clamp(cx - pw / 2, 0, srcW - pw);
+  const py = clamp(cy - ph / 2, 0, srcH - ph);
+  return [px / srcW, py / srcH, pw / srcW, ph / srcH];
+}
+
+/** Panelens form i pixlar i 9:16 (1080 x 1920): kameran överst (split) och spelet under. */
+export const panelAspect = (kind: "webcam" | "game", split: number) => 1080 / (1920 * (kind === "webcam" ? split : 1 - split));

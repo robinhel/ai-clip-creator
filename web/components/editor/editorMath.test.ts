@@ -4,15 +4,15 @@ import {
   isCut,
   locate,
   moveIn,
+  coverRect,
+  fitBox,
+  panelAspect,
   outputAt,
-  pageAt,
+  place,
   restoreSpan,
   snapCenter,
   splitTrack,
   toPixels,
-  wordColor,
-  wordState,
-  wordsToCuts,
 } from "./editorMath";
 
 const words = [
@@ -26,15 +26,6 @@ describe("isCut", () => {
   it("räknar ordet som struket när mer än halva ligger i cuts", () => {
     expect(isCut({ start: 0, end: 1 }, [{ start: 0.4, end: 1 }])).toBe(true);
     expect(isCut({ start: 0, end: 1 }, [{ start: 0.5, end: 1 }])).toBe(false);
-  });
-});
-
-describe("wordsToCuts", () => {
-  it("gör ord i följd till ett intervall och ensamma ord till egna", () => {
-    expect(wordsToCuts(words, [1, 0, 3])).toEqual([
-      { start: 0, end: 1.0, why: "ord" },
-      { start: 2.0, end: 2.4, why: "ord" },
-    ]);
   });
 });
 
@@ -65,31 +56,6 @@ describe("locate och outputAt", () => {
     expect(locate([...pieces], 99)).toEqual({ index: 2, rel: 4 });
     expect(outputAt([...pieces], 2, 3.5)).toBeCloseTo(3.5);
     expect(outputAt([...pieces], 1, 1.5)).toBeCloseTo(2.5);
-  });
-});
-
-describe("pageAt", () => {
-  const pages = [[[words[0], words[1]]], [[words[2]]], [[words[3]]]];
-  it("visar sidan till nästa sidas start, högst 0,8 s efter sista ordet", () => {
-    expect(pageAt(pages, 0.1)).toBe(pages[0]);
-    expect(pageAt(pages, 1.1)).toBe(pages[0]);
-    expect(pageAt(pages, 1.3)).toBe(pages[1]);
-    expect(pageAt(pages, 3.1)).toBe(pages[2]);
-    expect(pageAt(pages, 3.3)).toBeNull();
-  });
-});
-
-describe("wordState och wordColor", () => {
-  const style = { spoken: "#fff", active: "#ff0", upcoming: "#aaa" };
-  it("ger rätt läge och färg för varje animation", () => {
-    expect(wordState(words, 1, 0.3)).toBe("upcoming");
-    expect(wordState(words, 1, 0.7)).toBe("active");
-    expect(wordState(words, 1, 1.3)).toBe("said");
-    expect(wordColor("said", style, "word-highlight")).toBe("#fff");
-    expect(wordColor("upcoming", style, "word-highlight")).toBe("#aaa");
-    expect(wordColor("said", style, "karaoke")).toBe("#ff0");
-    expect(wordColor("upcoming", style, "word-by-word")).toBeNull();
-    expect(wordColor("active", style, "word-highlight", "#f00")).toBe("#f00");
   });
 });
 
@@ -136,5 +102,38 @@ describe("snapCenter och toPixels", () => {
     expect(snapCenter(0.51)).toEqual({ value: 0.5, snapped: true });
     expect(snapCenter(0.6).snapped).toBe(false);
     expect(toPixels([0.5, 0.25, 0.25, 0.5], 1920, 1080)).toEqual([960, 270, 480, 540]);
+  });
+});
+
+describe("coverRect", () => {
+  it("skär bort sidorna när rutan är bredare än målet, annars topp och botten", () => {
+    expect(coverRect([0, 0, 1, 1], 1920, 1080, 9 / 16)).toEqual([656.25, 0, 607.5, 1080]);
+    expect(coverRect([0, 0, 0.25, 1], 1920, 1080, 1)).toEqual([0, 300, 480, 480]);
+  });
+});
+
+describe("place", () => {
+  it("flyttar undertexten och ett fritt textlager, men aldrig rubriken", () => {
+    const recipe = {
+      tracks: [
+        { id: "captions", type: "captions", position: { x: 0.5, y: 0.7 }, style: { size: 0.055 } },
+        { id: "t1", type: "text", text: "x" },
+        { id: "rubrik", type: "text", role: "headline", text: "h" },
+      ],
+    } as unknown as Recipe;
+    let next = place(recipe, "captions", { y: 1.4, scale: 0.5 });
+    expect(next.tracks[0]).toMatchObject({ position: { x: 0.5, y: 1 }, style: { size: 0.15 } });
+    next = place(next, "t1", { x: 0.2, scale: 2 });
+    expect(next.tracks[1]).toMatchObject({ transform: { x: 0.2, y: 0.3, scale: 2, rotate: 0 } });
+    expect(place(next, "rubrik", { x: 0.1 }).tracks[2]).toEqual(recipe.tracks[2]);
+  });
+});
+
+describe("fitBox", () => {
+  it("ger rutan panelens form med samma mitt, inom bilden", () => {
+    const [x, y, w, h] = fitBox([0.8, 0.8, 0.3, 0.3], panelAspect("webcam", 0.4), 1920, 1080);
+    expect((w * 1920) / (h * 1080)).toBeCloseTo(1080 / (1920 * 0.4), 6);
+    expect(x + w).toBeLessThanOrEqual(1 + 1e-9);
+    expect(y + h).toBeLessThanOrEqual(1 + 1e-9);
   });
 });

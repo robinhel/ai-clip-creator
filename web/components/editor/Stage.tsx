@@ -1,0 +1,324 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { cn } from "@/lib/utils";
+import {
+  captionTrack,
+  clipDuration,
+  outputWords,
+  pages,
+  pageTimes,
+  SAFE_ZONES,
+  wordColor,
+  type CaptionTrack,
+  type ImageTrack,
+  type Recipe,
+  type TextTrack,
+} from "@/lib/recipe";
+import { drawLayout, useCanvasLoop } from "./drawLayout";
+import { place, placeOf, snapCenter, TEXT_STYLE, TEXT_TRANSFORM, updateTrack } from "./editorMath";
+import { overlayUrl, type Apply, type Selection, type Zone } from "./types";
+
+// Rubriken som finish ritar den: 64 px i 1920, vit, under övre säkra zonen (ungefär).
+const HOOK_SIZE = 64 / 1920;
+const CAMPAIGN_SIZE = 48 / 1920;
+
+type Drag = { id: string; op: "move" | "scale"; px: number; py: number; x: number; y: number; scale: number; cx: number; cy: number; key: string };
+
+interface Props {
+  recipe: Recipe;
+  t: number;
+  rel: number;
+  video: RefObject<HTMLVideoElement | null>;
+  selection: Selection;
+  onSelect: (sel: Selection) => void;
+  apply: Apply;
+  zone: Zone;
+}
+
+/** Klippet i 9:16: videon beskuren som layouten säger, och lagren ovanpå. */
+export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone }: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [size, setSize] = useState({ w: 360, h: 640 });
+  const [guides, setGuides] = useState({ x: false, y: false });
+  const [editing, setEditing] = useState<string | null>(null);
+  const drag = useRef<Drag | null>(null);
+  const drags = useRef(0);
+  const layout = recipe.layout;
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const obs = new ResizeObserver(([entry]) => setSize({ w: entry.contentRect.width, h: entry.contentRect.height }));
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  const draw = useCallback(
+    (ctx: CanvasRenderingContext2D) => {
+      if (video.current) drawLayout(ctx, video.current, layout);
+    },
+    [video, layout]
+  );
+  useCanvasLoop(canvas, draw);
+
+  const cap = captionTrack(recipe);
+  const words = useMemo(() => outputWords(recipe), [recipe]);
+  const list = useMemo(() => (cap ? pages(words, cap.words_per_page, cap.max_lines) : []), [cap, words]);
+  const times = useMemo(() => pageTimes(list), [list]);
+  const page = list[times.findIndex((p) => p.start <= t && t < p.end)];
+  const duration = clipDuration(recipe);
+  const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text");
+  const headline = texts.find((tr) => tr.role === "headline");
+  const campaign = texts.find((tr) => tr.role === "campaign_text");
+  const overlay = recipe.tracks.find((tr): tr is ImageTrack => tr.type === "image" && tr.role === "campaign_overlay");
+  const free = texts.filter((tr) => !tr.role && (tr.start ?? 0) <= rel && rel < (tr.end ?? duration));
+  const selectedId = selection?.kind === "track" ? selection.id : null;
+
+  function startDrag(e: React.PointerEvent, id: string, op: Drag["op"]) {
+    const track = recipe.tracks.find((tr) => tr.id === id);
+    const at = track && placeOf(track);
+    if (!at || editing === id) return;
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    onSelect({ kind: "track", id });
+    const rect = box.current!.getBoundingClientRect();
+    drags.current += 1;
+    drag.current = {
+      id,
+      op,
+      px: e.clientX,
+      py: e.clientY,
+      ...at,
+      cx: rect.left + at.x * rect.width,
+      cy: rect.top + at.y * rect.height,
+      key: `drag-${id}-${drags.current}`,
+    };
+  }
+
+  function onMove(e: React.PointerEvent) {
+    const d = drag.current;
+    if (!d) return;
+    if (d.op === "move") {
+      const x = snapCenter(d.x + (e.clientX - d.px) / size.w);
+      const y = snapCenter(d.y + (e.clientY - d.py) / size.h);
+      setGuides({ x: x.snapped, y: y.snapped });
+      apply(place(recipe, d.id, { x: x.value, y: y.value }), d.key);
+    } else {
+      const dist = (x: number, y: number) => Math.max(4, Math.hypot(x - d.cx, y - d.cy));
+      apply(place(recipe, d.id, { scale: (d.scale * dist(e.clientX, e.clientY)) / dist(d.px, d.py) }), d.key);
+    }
+  }
+
+  function endDrag() {
+    drag.current = null;
+    setGuides({ x: false, y: false });
+  }
+
+  function commitText(id: string, text: string) {
+    setEditing(null);
+    apply(updateTrack<TextTrack>(recipe, id, (tr) => ({ ...tr, text })));
+  }
+
+  const safe = zone === "off" ? null : SAFE_ZONES[zone];
+  const H = size.h;
+
+  return (
+    <div
+      ref={box}
+      data-testid="stage"
+      className="relative aspect-[9/16] h-full max-h-full overflow-hidden rounded-lg bg-black select-none"
+      onPointerMove={onMove}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onPointerDown={() => onSelect(null)}
+    >
+      <canvas ref={canvas} width={540} height={960} className="absolute inset-0 h-full w-full" aria-label="Preview of the clip" />
+
+      {headline?.text && (
+        <div
+          className={cn(
+            "pointer-events-none absolute inset-x-0 px-[6%] py-[1.2%] text-center leading-tight font-extrabold text-white",
+            layout.mode !== "stacked" && layout.mode !== "zoom" && "bg-black"
+          )}
+          style={{ top: H * 0.1, fontSize: H * HOOK_SIZE, fontFamily: "Montserrat", ...(layout.mode === "stacked" ? outline(H * 0.003) : {}) }}
+        >
+          {headline.text}
+        </div>
+      )}
+      {campaign?.text && !overlay && (
+        <div
+          className="pointer-events-none absolute inset-x-0 text-center font-bold text-white"
+          style={{ bottom: H * 0.2, fontSize: H * CAMPAIGN_SIZE, fontFamily: "Montserrat", ...outline(H * 0.002) }}
+        >
+          {campaign.text}
+        </div>
+      )}
+
+      {cap?.enabled && page && (
+        <Captions
+          track={cap}
+          page={page}
+          t={t}
+          H={H}
+          selected={selectedId === cap.id}
+          onPointerDown={(e) => startDrag(e, cap.id, "move")}
+          onScale={(e) => startDrag(e, cap.id, "scale")}
+        />
+      )}
+
+      {free.map((tr) => {
+        const tf = tr.transform ?? TEXT_TRANSFORM;
+        const st = tr.style ?? TEXT_STYLE;
+        const fontSize = st.size * H * tf.scale;
+        return (
+          <div
+            key={tr.id}
+            role="button"
+            tabIndex={0}
+            aria-label={`Text layer: ${tr.text}`}
+            onPointerDown={(e) => startDrag(e, tr.id, "move")}
+            onDoubleClick={() => setEditing(tr.id)}
+            onKeyDown={(e) => e.key === "Enter" && setEditing(tr.id)}
+            className={cn(
+              "absolute cursor-move rounded px-1 whitespace-pre outline-none focus-visible:ring-2 focus-visible:ring-white",
+              selectedId === tr.id && "ring-1 ring-brand"
+            )}
+            style={{
+              left: tf.x * size.w,
+              top: tf.y * H,
+              transform: `translate(-50%, -50%) rotate(${tf.rotate}deg)`,
+              fontSize,
+              fontFamily: st.font,
+              fontWeight: 800,
+              color: st.color,
+              ...outline(0.004 * H * tf.scale, st.stroke), // som recipe_ass: \bord 0,004 av höjden
+            }}
+          >
+            {editing === tr.id ? (
+              <input
+                autoFocus
+                defaultValue={tr.text}
+                aria-label="Text"
+                onPointerDown={(e) => e.stopPropagation()}
+                onBlur={(e) => commitText(tr.id, e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitText(tr.id, e.currentTarget.value);
+                  if (e.key === "Escape") setEditing(null);
+                }}
+                className="w-[8em] bg-black/60 text-center outline-none"
+                style={{ font: "inherit", color: "inherit" }}
+              />
+            ) : (
+              tr.text
+            )}
+            {selectedId === tr.id && editing !== tr.id && <ScaleHandle onPointerDown={(e) => startDrag(e, tr.id, "scale")} />}
+          </div>
+        );
+      })}
+
+      {overlay && (
+        // eslint-disable-next-line @next/next/no-img-element -- kampanjens overlay från servern, ovanpå undertexten som i finish.
+        <img src={overlayUrl(overlay.src)} alt="" className="pointer-events-none absolute inset-x-0 top-0 w-full" />
+      )}
+
+      {safe && (
+        <div className="pointer-events-none absolute inset-0" aria-hidden>
+          <div className="absolute inset-x-0 top-0 bg-black/35" style={{ height: `${safe.y[0] * 100}%` }} />
+          <div className="absolute inset-x-0 bottom-0 bg-black/35" style={{ height: `${(1 - safe.y[1]) * 100}%` }} />
+          <div className="absolute left-0 bg-black/35" style={{ top: `${safe.y[0] * 100}%`, bottom: `${(1 - safe.y[1]) * 100}%`, width: `${safe.x[0] * 100}%` }} />
+          <div className="absolute right-0 bg-black/35" style={{ top: `${safe.y[0] * 100}%`, bottom: `${(1 - safe.y[1]) * 100}%`, width: `${(1 - safe.x[1]) * 100}%` }} />
+        </div>
+      )}
+      {guides.x && <div className="pointer-events-none absolute inset-y-0 left-1/2 w-px bg-brand" aria-hidden />}
+      {guides.y && <div className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-brand" aria-hidden />}
+    </div>
+  );
+}
+
+/** Kontur som i ASS: bredd w åt alla håll. */
+function outline(w: number, color = "#000"): CSSProperties {
+  return { WebkitTextStroke: `${w * 2}px ${color}`, paintOrder: "stroke fill" };
+}
+
+function ScaleHandle({ onPointerDown }: { onPointerDown: (e: React.PointerEvent) => void }) {
+  return (
+    <span
+      aria-hidden
+      onPointerDown={onPointerDown}
+      className="absolute -right-2 -bottom-2 size-3 cursor-nwse-resize rounded-sm border border-white bg-brand"
+    />
+  );
+}
+
+/** Sidan av undertexten som syns vid t, med färgerna som animationen säger. */
+function Captions({
+  track,
+  page,
+  t,
+  H,
+  selected,
+  onPointerDown,
+  onScale,
+}: {
+  track: CaptionTrack;
+  page: CaptionTrack["words"][];
+  t: number;
+  H: number;
+  selected: boolean;
+  onPointerDown: (e: React.PointerEvent) => void;
+  onScale: (e: React.PointerEvent) => void;
+}) {
+  const st = track.style;
+  const size = st.size * H;
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label="Captions"
+      data-caption-preview
+      onPointerDown={onPointerDown}
+      className={cn(
+        "absolute max-w-[92%] cursor-move rounded text-center leading-tight outline-none focus-visible:ring-2 focus-visible:ring-white",
+        selected && "ring-1 ring-brand"
+      )}
+      style={{
+        left: `${track.position.x * 100}%`,
+        top: `${track.position.y * 100}%`,
+        transform: "translate(-50%, -50%)",
+        fontFamily: st.font,
+        fontWeight: 800,
+        textTransform: st.uppercase ? "uppercase" : undefined,
+        textShadow: st.shadow ? `0 ${H * 0.004}px ${H * 0.006}px rgba(0,0,0,0.8)` : undefined,
+      }}
+    >
+      {page.map((line, i) => (
+        <div key={i} className="whitespace-nowrap">
+          {line.map((w, j) => {
+            const color = wordColor(track, w, t);
+            const active = w.start <= t && t < w.end;
+            return (
+              <span key={`${w.start}-${j}`}>
+                <span
+                  className="rounded-[0.12em] px-[0.08em]"
+                  style={{
+                    fontSize: size * (w.style?.scale ?? 1),
+                    color: color ?? "transparent",
+                    visibility: color ? undefined : "hidden",
+                    background: active && st.box ? st.box : undefined,
+                    ...outline(st.stroke_width * H, st.stroke),
+                  }}
+                >
+                  {w.text}
+                </span>{" "}
+              </span>
+            );
+          })}
+        </div>
+      ))}
+      {selected && <ScaleHandle onPointerDown={onScale} />}
+    </div>
+  );
+}
