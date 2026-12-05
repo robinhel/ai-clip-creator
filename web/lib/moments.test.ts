@@ -17,6 +17,7 @@ const base: Moment = {
   source: "auto",
   status: "ny",
   clip_id: null,
+  clip_status: null,
   problem: null,
   has_video: true,
 };

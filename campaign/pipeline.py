@@ -384,6 +384,8 @@ def make_clips(
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format
         if picks and mode == "ogonblick":  # Robin väljer själv i ögonblickslistan; inget klipps här
             found = Moments(settings.data_dir / "klipp.db").add(run_id, vod_id, picks, transcript)
+            run_dir.mkdir(parents=True, exist_ok=True)  # tidslinjen läser valen här, inte i work/<vod>/
+            save_picks(picks, run_dir / "picks.json")
             return cfg, f"{found} moment{'' if found == 1 else 's'} found. Choose the ones to clip."
         if picks:
             report("clip", 85.0, "")

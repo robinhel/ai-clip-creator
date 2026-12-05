@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from . import runinfo, vodfiles
 from .cliplog import ClipLog
 from .config import Settings
+from .moments import TABLE as MOMENTS_TABLE
 
 GB = 1024**3
 OLD_DAYS = 30  # schemalagda poster och dolda scout-förslag äldre än så kan tas bort
@@ -442,6 +443,8 @@ def delete_run(settings: Settings, run_id: int, busy: Busy, session: Session) ->
         ]
         _forget(db, ids)
         db.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
+        db.execute(MOMENTS_TABLE)
+        db.execute("DELETE FROM moments WHERE run_id = ?", (run_id,))
     _delete_clipsmith_runs(session, [run_id])
     freed, removed = _remove(paths, settings)
     _rmdir_empty(_vod_out(meta["vod_id"], settings))

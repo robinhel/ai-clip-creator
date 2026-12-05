@@ -1262,6 +1262,8 @@ export interface Moment {
   source: "auto" | "sok" | "manuell";
   status: MomentStatus;
   clip_id: number | null;
+  /** Klippets status i klipploggen, så att länken går till rätt flik i kön. null utan klipp. */
+  clip_status: CampaignStatus | null;
   /** Varför klippet inte blev av. */
   problem: string | null;
   /** VOD-filen finns kvar, så förhandsvisningen går. */

@@ -1,3 +1,4 @@
+import { SOURCE_COLOR, SOURCE_LABEL } from "./timeline";
 import type { Moment } from "./types";
 
 export type MomentSort = "time" | "score";
@@ -41,16 +42,5 @@ export function hms(s: number): string {
 /** Tiden i VOD:en och längden, som "1:00:00–1:00:45 (45 s)". */
 export const span = (m: Moment) => `${hms(m.start_s)}–${hms(m.end_s)} (${Math.round(m.end_s - m.start_s)} s)`;
 
-// Samma namn och färger som i SignalTimeline, där de inte är exporterade.
-const SIGNAL: Record<string, [label: string, color: string]> = {
-  existing_clip: ["viewer clip", "#f5b83d"],
-  clip_command: ["!clip in chat", "#fb923c"],
-  chat_density: ["chat peak", "#7c5cff"],
-  transcript_hype: ["hype words", "#f472b6"],
-  audio_energy: ["loud audio", "#38bdf8"],
-  scene_change: ["picture cut", "#a3a3a3"],
-  transcript_sample: ["sample", "#525252"],
-};
-
-export const signalLabel = (s: string) => SIGNAL[s]?.[0] ?? s;
-export const signalColor = (s: string) => SIGNAL[s]?.[1] ?? "#a3a3a3";
+export const signalLabel = (s: string) => SOURCE_LABEL[s] ?? s;
+export const signalColor = (s: string) => SOURCE_COLOR[s] ?? "#a3a3a3";

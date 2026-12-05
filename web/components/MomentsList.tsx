@@ -7,6 +7,7 @@ import { Loader2, Play, Scissors } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { scoreTone } from "@/components/ClipResultRow";
 import { api } from "@/lib/api";
+import { stepOf } from "@/lib/steps";
 import { clippable, type MomentSort, shownMoments, signalColor, signalLabel, signalsIn, span } from "@/lib/moments";
 import { cn } from "@/lib/utils";
 import type { Moment, RunMoments } from "@/lib/types";
@@ -42,11 +43,14 @@ function Signals({ signals }: { signals: Record<string, number> }) {
   );
 }
 
+/** Kön visar klippet i fliken för dess status. Nekade ligger under Att granska, postade under Posted. */
+const queueTab = (status: Moment["clip_status"]) => (status ? (stepOf(status) ?? (status === "nekad" ? "granska" : "postade")) : "granska");
+
 /** Ögonblickets läge: avfärda, ångra, länk till klippet eller att det klipps. */
-function RowAction({ moment, onStatus }: { moment: Moment; onStatus: (status: "ny" | "avfardad") => void }) {
+function RowAction({ moment, name, onStatus }: { moment: Moment; name: string; onStatus: (status: "ny" | "avfardad") => void }) {
   if (moment.status === "klippt" && moment.clip_id != null) {
     return (
-      <Link href={`/queue#klipp-${moment.clip_id}`} className="text-sm text-good underline-offset-4 hover:underline">
+      <Link href={`/queue?tab=${queueTab(moment.clip_status)}#klipp-${moment.clip_id}`} className="text-sm text-good underline-offset-4 hover:underline">
         Open the clip
       </Link>
     );
@@ -54,13 +58,13 @@ function RowAction({ moment, onStatus }: { moment: Moment; onStatus: (status: "n
   if (moment.status === "vald") return <span className="text-sm text-muted-foreground">Being clipped</span>;
   if (moment.status === "avfardad") {
     return (
-      <Button variant="outline" size="sm" onClick={() => onStatus("ny")}>
+      <Button variant="outline" size="sm" aria-label={`Undo dismiss of ${name}`} onClick={() => onStatus("ny")}>
         Undo
       </Button>
     );
   }
   return (
-    <Button variant="outline" size="sm" onClick={() => onStatus("avfardad")}>
+    <Button variant="outline" size="sm" aria-label={`Dismiss ${name}`} onClick={() => onStatus("avfardad")}>
       Dismiss
     </Button>
   );
@@ -81,6 +85,7 @@ function MomentRow({
 }) {
   const [preview, setPreview] = useState(false);
   const title = moment.title || "Untitled moment";
+  const name = moment.title || span(moment); // skärmläsarens namn på knapparna: rubriken, annars tiden
   return (
     <li className={cn("flex gap-3 border-b border-line py-3 last:border-b-0", moment.status === "avfardad" && "opacity-60")}>
       <input
@@ -127,11 +132,11 @@ function MomentRow({
           ))}
       </div>
       <div className="flex shrink-0 flex-col items-end gap-2">
-        <Button variant="outline" size="sm" aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
+        <Button variant="outline" size="sm" aria-label={`Preview ${name}`} aria-pressed={preview} onClick={() => setPreview((p) => !p)}>
           <Play aria-hidden />
           Preview
         </Button>
-        <RowAction moment={moment} onStatus={onStatus} />
+        <RowAction moment={moment} name={name} onStatus={onStatus} />
       </div>
     </li>
   );

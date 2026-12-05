@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { api } from "@/lib/api";
-import { hms, timelineLayout, type Timeline } from "@/lib/timeline";
+import { hms, SOURCE_COLOR, SOURCE_LABEL, timelineLayout, type Timeline } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 
 const W = 1000;
@@ -12,25 +12,6 @@ const TOP = 22;
 const MARKS = 14;
 const AXIS = 18;
 const H = TOP + PLOT_H + MARKS + AXIS;
-
-const SOURCE_LABEL: Record<string, string> = {
-  existing_clip: "viewer clip",
-  clip_command: "!clip in chat",
-  chat_density: "chat peak",
-  transcript_hype: "hype words",
-  audio_energy: "loud audio",
-  scene_change: "picture cut",
-  transcript_sample: "sample",
-};
-const SOURCE_COLOR: Record<string, string> = {
-  existing_clip: "#f5b83d",
-  clip_command: "#fb923c",
-  chat_density: "#7c5cff",
-  transcript_hype: "#f472b6",
-  audio_energy: "#38bdf8",
-  scene_change: "#a3a3a3",
-  transcript_sample: "#525252",
-};
 
 function Legend({ audio, chat }: { audio: boolean; chat: boolean }) {
   const items: [string, string, string?][] = [

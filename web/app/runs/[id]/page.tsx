@@ -666,7 +666,7 @@ export default function RunDetailPage() {
       {/* Signalerna finns när projektet är klart; medan det pågår ritas de inte. */}
       {run.status === "done" && <SignalTimeline runId={run.run_id} />}
 
-      {clips && (clips.length > 0 || run.status === "done") && (
+      {clips && (clips.length > 0 || (run.status === "done" && run.mode !== "ogonblick")) && (
         <ClipsSection running={isActive} clips={clips} formats={formats} onUpdate={handleUpdate} onReload={fetchClips} />
       )}
     </main>

@@ -623,7 +623,7 @@ def get_run(run_id: int, db: Session = Depends(get_db),
     out.update(runinfo.steps_and_cost(progress, meta["duration_s"], _berget_price(settings),
                                       runinfo.fast(meta["profile"], settings)))
     out["retry_problem"] = _own_file_missing(meta["vod_id"], settings, meta.get("source_url"))  # varför Kör igen inte går
-    out["moments"] = Moments(log.db_path).count(run_id)
+    out["moments"] = Moments(log.db_path).count(run_id) if meta["mode"] == "ogonblick" else 0
     return out
 
 
@@ -692,6 +692,8 @@ def refinish_run(
     run = db.get(Run, run_id)
     if run is not None and run.status == RunStatus.failed:
         raise HTTPException(400, "The project failed. Press Run again.")
+    if meta["mode"] == "ogonblick":  # finish skulle läsa work/<vod>/picks.json, som är en annan körnings
+        raise HTTPException(400, "This project shows moments and has no clips to finish. Choose moments to clip.")
     with _start_lock:
         if request.app.state.active_run_id is not None:
             raise HTTPException(429, "A project is already getting clips. Wait until it is done.")

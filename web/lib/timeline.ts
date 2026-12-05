@@ -122,3 +122,23 @@ export function timelineLayout(data: Timeline, { width, height }: { width: numbe
     ticks,
   };
 }
+
+/** Signalernas namn och färger, i tidslinjen och i ögonblickslistan. */
+export const SOURCE_LABEL: Record<string, string> = {
+  existing_clip: "viewer clip",
+  clip_command: "!clip in chat",
+  chat_density: "chat peak",
+  transcript_hype: "hype words",
+  audio_energy: "loud audio",
+  scene_change: "picture cut",
+  transcript_sample: "sample",
+};
+export const SOURCE_COLOR: Record<string, string> = {
+  existing_clip: "#f5b83d",
+  clip_command: "#fb923c",
+  chat_density: "#7c5cff",
+  transcript_hype: "#f472b6",
+  audio_energy: "#38bdf8",
+  scene_change: "#a3a3a3",
+  transcript_sample: "#525252",
+};

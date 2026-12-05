@@ -3,6 +3,7 @@ campaign.api.router, som importerar modulen sist. Klippningen går chattens väg
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from fastapi import BackgroundTasks, Depends, HTTPException, Request
@@ -17,11 +18,10 @@ from clipsmith.db.session import get_session
 from . import chat, editor, pipeline
 from .api import _log, _mp4, _profile, _start_lock, get_settings, router
 from .budget import run_scope
-from .config import Settings
+from .chat_api import NO_VIDEO
+from .config import Settings, load_settings
 from .moments import Moments, pick_result, public
 from .profile import load_profile
-
-NO_VIDEO = "The video no longer exists."
 
 
 class MomentChange(BaseModel):
@@ -36,18 +36,29 @@ def _store(settings: Settings) -> Moments:
     return Moments(settings.data_dir / "klipp.db")
 
 
+def start(settings: Settings | None = None) -> None:
+    """Vid serverstart: en klippning dör med servern, så ögonblick som står som vald blir ny igen. Bara här,
+    inte i Moments(), som en pågående klippning också gör. Utan settings: aldrig i tester."""
+    if settings is None and "PYTEST_CURRENT_TEST" in os.environ:
+        return
+    _store(settings or load_settings()).fail_interrupted()
+
+
 @router.get("/runs/{run_id}/moments", summary="The moments a project found, by start")
 def list_moments(run_id: int, settings: Settings = Depends(get_settings)) -> dict:
     meta = _log(settings).run(run_id)
     if meta is None:
         raise HTTPException(404, "The project does not exist.")
     has_video = _mp4(meta["vod_id"], settings).exists()
+    store = _store(settings)
+    rows = store.of_run(run_id)
+    clips = store.clip_statuses([row["clip_id"] for row in rows if row["clip_id"] is not None])
     return {
         "run_id": run_id,
         "vod_id": meta["vod_id"],
         "game": meta["game"],
         "mode": meta["mode"] or "klipp",
-        "moments": [public(row, has_video) for row in _store(settings).of_run(run_id)],
+        "moments": [public(row, has_video, clips.get(row["clip_id"])) for row in rows],
     }
 
 
@@ -164,9 +175,10 @@ def clip_moments(
     app: Any = None,
 ) -> None:
     """Bakgrundsjobb för Klipp dessa. Ett gjort klipp blir klippt med clip_id, annars ny med problem."""
-    store = _store(settings)
-    db = get_session()
-    try:
+    db = None
+    try:  # låset släpps också när databasen inte går att öppna
+        store = _store(settings)
+        db = get_session()
         rows = sorted(
             (row for row in map(store.get, moment_ids) if row), key=lambda row: row["start_s"]
         )
@@ -196,10 +208,14 @@ def clip_moments(
             )
         except BaseException as error:  # SystemExit från kampanjlagret ska också synas i appen
             pipeline._fail(db, run_id, error)
-            store.update(moment_ids, status="ny", problem=f"The clip could not be made: {error}")
+            still = [
+                row["id"] for row in map(store.get, moment_ids) if row and row["status"] == "vald"
+            ]
+            store.update(still, status="ny", problem=f"The clip could not be made: {error}")
             if not isinstance(error, Exception | SystemExit):
                 raise
     finally:
-        db.close()
+        if db is not None:
+            db.close()
         if app is not None:
             app.state.active_run_id = None

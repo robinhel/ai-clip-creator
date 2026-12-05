@@ -293,6 +293,7 @@ def test_k8_the_list_follows_the_contract_sorted_by_start(client, settings) -> N
         "source",
         "status",
         "clip_id",
+        "clip_status",
         "problem",
         "has_video",
     }
@@ -500,7 +501,7 @@ def test_patch_accepts_only_new_and_dismissed(client, settings, status) -> None:
 # ---------- fixrunda 1 ----------
 
 
-def test_b1_restart_puts_chosen_moments_back_but_a_new_store_does_not(settings) -> None:
+def test_b1_restart_puts_chosen_moments_back_but_a_new_store_does_not(client, settings) -> None:  # noqa: F811
     run_id = _moment_run(settings)
     store = Moments(settings.data_dir / "klipp.db")
     roof, outro = store.of_run(run_id)
@@ -519,8 +520,10 @@ def test_b1_restart_puts_chosen_moments_back_but_a_new_store_does_not(settings) 
 
 
 def test_b2_a_failure_keeps_moments_that_were_already_clipped(
-    client, settings, monkeypatch
-) -> None:  # noqa: F811
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+) -> None:
     run_id = _moment_run(settings)
     store = Moments(settings.data_dir / "klipp.db")
     roof, outro = store.of_run(run_id)
@@ -549,6 +552,7 @@ def test_b3_the_lock_is_released_when_the_start_of_the_job_breaks(
 
     monkeypatch.setattr(moments_api_module(), broken, boom)
     app = SimpleNamespace(state=SimpleNamespace(active_run_id=12))
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
     with pytest.raises(RuntimeError):
         moments_api_module().clip_moments(12, VOD, [1], "skiimasktimmy", settings, app)
     assert app.state.active_run_id is None
@@ -572,7 +576,9 @@ def test_b4_moments_mode_saves_the_picks_in_the_run_folder_only(
     own = json.loads((settings.out_dir / VOD / f"run_{run_id}" / "picks.json").read_text())
     assert [p["pick"]["title"] for p in own] == ["Roof jump"]
     assert (settings.work_dir / VOD / "picks.json").read_text() == old
-    timeline = client.get(f"/campaign/runs/{run_id}/timeline").json()
+    from campaign import timeline_api
+
+    timeline = timeline_api.get_timeline(run_id, settings)
     assert [p["title"] for p in timeline["picks"]] == ["Roof jump"]
 
 
@@ -615,8 +621,13 @@ def test_b7_the_memory_skips_empty_titles(client, settings) -> None:  # noqa: F8
     ],
 )
 def test_b8_the_new_routes_need_the_api_key(
-    client, settings, monkeypatch, method, path, body
-) -> None:  # noqa: F811
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+    method,
+    path,
+    body,
+) -> None:
     run_id = _moment_run(settings)
     moment = Moments(settings.data_dir / "klipp.db").of_run(run_id)[0]["id"]
     monkeypatch.setenv("CLIPSMITH_API_KEY", "hemlig")

@@ -38,8 +38,8 @@ def selection_memory(log: ClipLog, profile: str, min_views: int = 2000) -> str:
                 or (c["status"] in POST_STATUSES and c["views"] is None)][:PER_GROUP]
     rejected = [c for c in newest if c["status"] == "nekad"][:PER_GROUP]
     store = Moments(log.db_path)  # ögonblickslistan: Robin valde eller avfärdade själv
-    picked = store.for_profile(profile, ("vald", "klippt"))[:PER_GROUP]
-    dismissed = store.for_profile(profile, ("avfardad",))[:PER_GROUP]
+    picked = [m for m in store.for_profile(profile, ("vald", "klippt")) if (m["title"] or "").strip()][:PER_GROUP]
+    dismissed = [m for m in store.for_profile(profile, ("avfardad",)) if (m["title"] or "").strip()][:PER_GROUP]
 
     parts = []
     if hits:

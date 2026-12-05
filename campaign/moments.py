@@ -20,7 +20,6 @@ TABLE = """CREATE TABLE IF NOT EXISTS moments (
     signals TEXT, subscores TEXT, title TEXT, reason TEXT, quote TEXT, source TEXT, status TEXT,
     clip_id INTEGER, problem TEXT, pick TEXT, updated TEXT)"""
 SUBSCORES = ("hook", "engagement", "value", "shareability")
-STATUSES = ("ny", "vald", "klippt", "avfardad")
 QUOTE_CHARS = 160
 PUBLIC = (
     "id",
@@ -37,6 +36,7 @@ PUBLIC = (
     "clip_id",
     "problem",
 )
+INTERRUPTED = "Interrupted. Try again."
 
 
 def _now() -> str:
@@ -72,10 +72,12 @@ def pick_result(row: dict) -> PickResult:
     )
 
 
-def public(row: dict, has_video: bool) -> dict:
-    """Ett ögonblick som webben läser det (kontraktet i planen för fas 1)."""
+def public(row: dict, has_video: bool, clip_status: str | None = None) -> dict:
+    """Ett ögonblick som webben läser det (kontraktet i planen för fas 1). clip_status: klippets status i
+    klipploggen, så att webben kan länka till rätt flik i kön."""
     return {
         **{key: row[key] for key in PUBLIC},
+        "clip_status": clip_status,
         "signals": json.loads(row["signals"] or "{}"),
         "subscores": json.loads(row["subscores"]) if row["subscores"] else None,
         "has_video": has_video,
@@ -155,6 +157,21 @@ class Moments:
                 f"UPDATE moments SET {names}, updated = ? WHERE id = ?",
                 [(*fields.values(), _now(), moment_id) for moment_id in moment_ids],
             )
+
+    def fail_interrupted(self) -> None:
+        """Vid serverstart: en klippning som dog med servern lämnar ögonblicken som vald. De blir ny igen."""
+        with self._db() as db:
+            db.execute(
+                "UPDATE moments SET status = 'ny', problem = ?, updated = ? WHERE status = 'vald'",
+                (INTERRUPTED, _now()),
+            )
+
+    def clip_statuses(self, clip_ids: list[int]) -> dict[int, str]:
+        """Klippens status i klipploggen. Klipploggens tabell clips finns (ClipLog skapar den)."""
+        marks = ", ".join("?" * len(clip_ids))
+        with self._db() as db:
+            rows = db.execute(f"SELECT id, status FROM clips WHERE id IN ({marks})", clip_ids)
+            return {row["id"]: row["status"] for row in rows}
 
     def for_profile(self, profile: str, statuses: tuple[str, ...]) -> list[dict]:
         """Kampanjens ögonblick med någon av statusarna, senast ändrade först. Kampanjen står på körningen."""
