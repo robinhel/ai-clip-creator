@@ -22,9 +22,13 @@ from .conftest import PAKET, make_clip, make_overlay, needs_ffmpeg
 pytestmark = needs_ffmpeg
 
 RAW = "clip_01_no_way.mp4"
-WORDS = [{"start": 0.5, "end": 0.9, "word": "Bro,"}, {"start": 1.0, "end": 1.5, "word": "no"},
-         {"start": 2.0, "end": 2.6, "word": "wei"}, {"start": 3.0, "end": 3.4, "word": "uh"},
-         {"start": 6.0, "end": 6.5, "word": "wow"}]
+WORDS = [
+    {"start": 0.5, "end": 0.9, "word": "Bro,"},
+    {"start": 1.0, "end": 1.5, "word": "no"},
+    {"start": 2.0, "end": 2.6, "word": "wei"},
+    {"start": 3.0, "end": 3.4, "word": "uh"},
+    {"start": 6.0, "end": 6.5, "word": "wow"},
+]
 
 
 @pytest.fixture
@@ -32,18 +36,40 @@ def setup(settings, monkeypatch):
     """Kampanjen med gränserna 3–12 s, overlay, ett färdigt klipp på 10 s med ordfil (start_s 100 i VOD:en)."""
     monkeypatch.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast"])
     config = (PAKET / "config.timmy.yaml").read_text(encoding="utf-8")
-    config = config.replace("min_seconds: 15", "min_seconds: 3").replace("max_seconds: 45", "max_seconds: 12")
+    config = config.replace("min_seconds: 15", "min_seconds: 3").replace(
+        "max_seconds: 45", "max_seconds: 12"
+    )
     (settings.root / "config.timmy.yaml").write_text(config, encoding="utf-8")
     profile_path = settings.profiles_dir / "skiimasktimmy.yaml"
-    profile_path.write_text(profile_path.read_text(encoding="utf-8").replace("min_seconds: 7 ", "min_seconds: 3 ")
-                            .replace("max_seconds: 60 ", "max_seconds: 12 "), encoding="utf-8")
+    profile_path.write_text(
+        profile_path.read_text(encoding="utf-8")
+        .replace("min_seconds: 7 ", "min_seconds: 3 ")
+        .replace("max_seconds: 60 ", "max_seconds: 12 "),
+        encoding="utf-8",
+    )
     make_overlay(settings.root / "overlays" / "skiimasktimmy.png")
     raw = make_clip(settings.out_dir / "123" / RAW, seconds=10)
-    subtitles.save_words(raw, WORDS, CaptionConfig(enabled=True, style="box"), ReframeConfig(mode="center"), raw)
+    subtitles.save_words(
+        raw, WORDS, CaptionConfig(enabled=True, style="box"), ReframeConfig(mode="center"), raw
+    )
     picks = settings.work_dir / "123" / "picks.json"
     picks.parent.mkdir(parents=True)
-    picks.write_text(json.dumps([{"candidate": {}, "pick": {
-        "start_offset_s": 100, "end_offset_s": 110, "title_es": "No way", "score": 80, "reason": "Hook."}}]))
+    picks.write_text(
+        json.dumps(
+            [
+                {
+                    "candidate": {},
+                    "pick": {
+                        "start_offset_s": 100,
+                        "end_offset_s": 110,
+                        "title_es": "No way",
+                        "score": 80,
+                        "reason": "Hook.",
+                    },
+                }
+            ]
+        )
+    )
     log = ClipLog(settings.data_dir / "klipp.db")
     log.add_run(1, "123", "skiimasktimmy", "Bodycam")
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
@@ -61,10 +87,14 @@ def setup(settings, monkeypatch):
 def _vod(settings) -> None:
     """VOD:en (120 s) och transkriptet, med ord i VOD-tid."""
     make_clip(settings.work_dir / "123" / "123.mp4", size="320x180", seconds=120)
-    words = [Word(98.5, 98.9, "Before", 1.0), *(Word(100 + w["start"], 100 + w["end"], w["word"], 1.0)
-                                                   for w in WORDS)]
+    words = [
+        Word(98.5, 98.9, "Before", 1.0),
+        *(Word(100 + w["start"], 100 + w["end"], w["word"], 1.0) for w in WORDS),
+    ]
     transcript = Transcript("123", "en", [Segment(98.0, 107.0, "x", words)])
-    (settings.work_dir / "123" / "transcript.json").write_text(transcript.to_json(), encoding="utf-8")
+    (settings.work_dir / "123" / "transcript.json").write_text(
+        transcript.to_json(), encoding="utf-8"
+    )
 
 
 def _open(client, clip_id) -> dict:
@@ -74,8 +104,10 @@ def _open(client, clip_id) -> dict:
 
 
 def _put(client, clip_id, r, base=None):
-    return client.put(f"/campaign/clips/{clip_id}/edit",
-                      json={"recipe": r, "base_version": r["version"] if base is None else base})
+    return client.put(
+        f"/campaign/clips/{clip_id}/edit",
+        json={"recipe": r, "base_version": r["version"] if base is None else base},
+    )
 
 
 # ---------- förvalt recept ----------
@@ -86,14 +118,19 @@ def test_the_default_recipe_keeps_the_same_pieces_as_finish(setup, settings, tmp
     client, log, clip_id = setup
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     raw = settings.out_dir / "123" / RAW
-    plan = timemap.prepare(raw, subtitles.load_words(raw, raw), 0.0, 10.0, profile, tmp_path / "x.ass")
+    plan = timemap.prepare(
+        raw, subtitles.load_words(raw, raw), 0.0, 10.0, profile, tmp_path / "x.ass"
+    )
     assert plan is not None and plan["fillers_cut"] == 1
     r = recipe.default_recipe(log.get(clip_id), profile, settings)
     assert recipe.kept_pieces(r) == plan["pieces"]
     assert r["source"]["kind"] == "raw" and r["source"]["offset"] == 100.0
     assert [c["why"] for c in r["cuts"]] == ["utfyllnad"]
     captions = next(t for t in r["tracks"] if t["type"] == "captions")
-    assert captions["preset"] == "box" and [w["text"] for w in captions["words"]][:2] == ["Bro,", "no"]
+    assert captions["preset"] == "box" and [w["text"] for w in captions["words"]][:2] == [
+        "Bro,",
+        "no",
+    ]
     assert {t.get("role") for t in r["tracks"]} >= {"headline", "campaign_text", "campaign_overlay"}
     assert recipe.validate(r) == r
 
@@ -102,9 +139,17 @@ def test_the_default_recipe_with_a_hook_starts_with_it(setup, settings, tmp_path
     _, log, clip_id = setup
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     raw = settings.out_dir / "123" / RAW
-    subtitles.save_words(raw, WORDS, CaptionConfig(enabled=True, style="box"), ReframeConfig(mode="center"), raw,
-                         hook=[4.0, 5.5])
-    plan = timemap.prepare(raw, subtitles.load_words(raw, raw), 0.0, 10.0, profile, tmp_path / "x.ass")
+    subtitles.save_words(
+        raw,
+        WORDS,
+        CaptionConfig(enabled=True, style="box"),
+        ReframeConfig(mode="center"),
+        raw,
+        hook=[4.0, 5.5],
+    )
+    plan = timemap.prepare(
+        raw, subtitles.load_words(raw, raw), 0.0, 10.0, profile, tmp_path / "x.ass"
+    )
     assert plan["cold_open"]
     r = recipe.default_recipe(log.get(clip_id), profile, settings)
     assert r["cold_open"] == [4.0, 5.5]
@@ -114,7 +159,9 @@ def test_the_default_recipe_with_a_hook_starts_with_it(setup, settings, tmp_path
 def test_the_vod_is_the_source_when_it_exists(setup, settings) -> None:
     _, log, clip_id = setup
     _vod(settings)
-    r = recipe.default_recipe(log.get(clip_id), load_profile("skiimasktimmy", settings.profiles_dir), settings)
+    r = recipe.default_recipe(
+        log.get(clip_id), load_profile("skiimasktimmy", settings.profiles_dir), settings
+    )
     s = r["source"]
     assert (s["kind"], s["file"], s["in"], s["offset"]) == ("vod", "work/123/123.mp4", 100.0, 0.0)
     assert s["out"] == pytest.approx(110.0, abs=0.05) and s["max"] == pytest.approx(120.0, abs=0.1)
@@ -155,7 +202,10 @@ def test_a_rejected_clip_cannot_be_opened(setup) -> None:
 def test_put_normalizes_raises_the_version_and_refuses_an_old_base(setup, settings) -> None:
     client, _, clip_id = setup
     r = _open(client, clip_id)["recipe"]
-    r["cuts"] = [{"start": 7.0, "end": 7.5, "why": "hand"}, {"start": 7.5, "end": 8.0, "why": "hand"}]
+    r["cuts"] = [
+        {"start": 7.0, "end": 7.5, "why": "hand"},
+        {"start": 7.5, "end": 8.0, "why": "hand"},
+    ]
     response = _put(client, clip_id, r)
     assert response.status_code == 200, response.text
     saved = response.json()["recipe"]
@@ -179,7 +229,10 @@ def test_put_keeps_the_server_fields(setup, settings) -> None:
             t["src"] = "/etc/passwd"
     saved = _put(client, clip_id, r).json()["recipe"]
     assert saved["source"]["file"] == f"out/123/{RAW}" and saved["clip_id"] == clip_id
-    assert next(t for t in saved["tracks"] if t["type"] == "image")["src"] == "overlays/skiimasktimmy.png"
+    assert (
+        next(t for t in saved["tracks"] if t["type"] == "image")["src"]
+        == "overlays/skiimasktimmy.png"
+    )
 
 
 def test_put_with_a_bad_recipe_gives_400(setup) -> None:
@@ -191,16 +244,27 @@ def test_put_with_a_bad_recipe_gives_400(setup) -> None:
 
 
 def test_moving_in_on_the_vod_fetches_words_and_keeps_edits_in_place(setup, settings) -> None:
+    """Webben flyttar cuts, ord och textlager själv. Servern tar om orden och behåller rättade ord."""
     client, _, clip_id = setup
     _vod(settings)
     r = _open(client, clip_id)["recipe"]
     captions = next(t for t in r["tracks"] if t["type"] == "captions")
+    r["source"]["in"] = 98.0
+    for w in captions["words"]:  # som webben: samma ställe i källan
+        w["start"], w["end"] = w["start"] + 2, w["end"] + 2
     captions["words"][2]["text"] = "way"
     captions["words"][2]["style"] = {"color": "#FF3B30"}
-    r["cuts"] = [{"start": 5.0, "end": 5.5, "why": "hand"}]
-    r["tracks"].append({"id": "t1", "type": "text", "text": "hej", "start": 1.0, "end": 3.0,
-                        "transform": {"x": 0.5, "y": 0.3, "scale": 1, "rotate": 0}})
-    r["source"]["in"] = 98.0
+    r["cuts"] = [{"start": 7.0, "end": 7.5, "why": "hand"}]
+    r["tracks"].append(
+        {
+            "id": "t1",
+            "type": "text",
+            "text": "hej",
+            "start": 3.0,
+            "end": 5.0,
+            "transform": {"x": 0.5, "y": 0.3, "scale": 1, "rotate": 0},
+        }
+    )
     response = _put(client, clip_id, r)
     assert response.status_code == 200, response.text
     saved = response.json()["recipe"]
@@ -208,9 +272,28 @@ def test_moving_in_on_the_vod_fetches_words_and_keeps_edits_in_place(setup, sett
     assert words[0]["text"] == "Before" and words[0]["start"] == pytest.approx(0.5)
     way = next(w for w in words if w["start"] == pytest.approx(4.0))
     assert way["text"] == "way" and way["style"] == {"color": "#FF3B30"}
-    assert [(c["start"], c["end"]) for c in saved["cuts"] if c["why"] == "hand"] == [(7.0, 7.5)]
+    assert saved["cuts"] == [
+        {"start": 7.0, "end": 7.5, "why": "hand"}
+    ]  # inte flyttade en gång till
     t1 = next(t for t in saved["tracks"] if t["id"] == "t1")
     assert (t1["start"], t1["end"]) == (3.0, 5.0)
+
+
+def test_frame_ignores_the_version_parameter(setup, settings, monkeypatch) -> None:
+    client, _, clip_id = setup
+    _open(client, clip_id)
+    seen: list = []
+
+    def frame(r, clip, profile, s, t, out, size):
+        seen.append((t, size))
+        out.write_bytes(b"\x89PNG")
+
+    monkeypatch.setattr(editor_api, "_frame", frame)
+    response = client.get(
+        f"/campaign/clips/{clip_id}/edit/frame", params={"t": 1.5, "w": 540, "h": 960, "v": 3}
+    )
+    assert response.status_code == 200 and response.headers["content-type"] == "image/png"
+    assert seen == [(1.5, (540, 960))]
 
 
 # ---------- Klar ----------
@@ -323,13 +406,22 @@ def test_templates_save_apply_and_delete(setup, settings) -> None:
     saved = client.post("/campaign/edit/templates", json={"name": "Min mall", "part": part})
     assert saved.status_code == 200, saved.text
     template_id = saved.json()["id"]
-    assert [t["name"] for t in client.get("/campaign/edit/templates").json()["templates"]] == ["Min mall"]
-    applied = client.post(f"/campaign/edit/templates/{template_id}/apply", json={"clip_ids": [clip_id]})
+    assert [t["name"] for t in client.get("/campaign/edit/templates").json()["templates"]] == [
+        "Min mall"
+    ]
+    applied = client.post(
+        f"/campaign/edit/templates/{template_id}/apply", json={"clip_ids": [clip_id]}
+    )
     assert applied.status_code == 200, applied.text
     r = recipe.load(clip_id, settings)
     captions = next(t for t in r["tracks"] if t["type"] == "captions")
     assert (captions["preset"], captions["words_per_page"], r["version"]) == ("karaoke", 2, 2)
-    assert client.post("/campaign/edit/templates", json={"name": "x", "part": {"audio": {}}}).status_code == 400
+    assert (
+        client.post(
+            "/campaign/edit/templates", json={"name": "x", "part": {"audio": {}}}
+        ).status_code
+        == 400
+    )
     assert client.delete(f"/campaign/edit/templates/{template_id}").status_code == 200
     assert client.get("/campaign/edit/templates").json()["templates"] == []
 
@@ -337,7 +429,9 @@ def test_templates_save_apply_and_delete(setup, settings) -> None:
 def test_presets_and_fonts(setup) -> None:
     client, _, _ = setup
     body = client.get("/campaign/edit/presets").json()
-    assert {"box", "gul-aktiv", "vit-klassisk", "karaoke", "ord-for-ord"} <= {p["id"] for p in body["presets"]}
+    assert {"box", "gul-aktiv", "vit-klassisk", "karaoke", "ord-for-ord"} <= {
+        p["id"] for p in body["presets"]
+    }
     assert {f["name"] for f in body["fonts"]} == {"Montserrat", "DM Serif Display"}
     font = client.get(body["fonts"][0]["url"])
     assert font.status_code == 200 and len(font.content) > 1000
@@ -358,7 +452,9 @@ class FakeBrain:
 def test_headline_suggestions_are_checked(setup, monkeypatch) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)
-    brain = FakeBrain({"headlines": ["He did not see that coming", "wait for it guys", "Bro said no way"]})
+    brain = FakeBrain(
+        {"headlines": ["He did not see that coming", "wait for it guys", "Bro said no way"]}
+    )
     monkeypatch.setattr(editor_api, "_brain", lambda settings: brain)
     response = client.post(f"/campaign/clips/{clip_id}/edit/headlines")
     assert response.status_code == 200, response.text
@@ -368,7 +464,9 @@ def test_headline_suggestions_are_checked(setup, monkeypatch) -> None:
 def test_keywords_are_word_indices(setup, monkeypatch) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)
-    monkeypatch.setattr(editor_api, "_brain", lambda settings: FakeBrain({"indices": [1, 99, -1, 1]}))
+    monkeypatch.setattr(
+        editor_api, "_brain", lambda settings: FakeBrain({"indices": [1, 99, -1, 1]})
+    )
     response = client.post(f"/campaign/clips/{clip_id}/edit/keywords")
     assert response.status_code == 200 and response.json() == {"indices": [1]}
 
@@ -376,8 +474,20 @@ def test_keywords_are_word_indices(setup, monkeypatch) -> None:
 def test_chat_counts_from_the_vod_chat(setup, settings) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)
-    messages = [{"time_in_seconds": t, "message": "x", "author": "a", "is_clip_command": False,
-                 "hype_emote_count": 0} for t in (100.2, 100.4, 104.0)]
-    (settings.work_dir / "123" / "chat.json").write_text(json.dumps({"video_id": "123", "messages": messages}))
-    body = client.get(f"/campaign/clips/{clip_id}/edit/chat", params={"start": 0, "end": 10, "buckets": 5}).json()
+    messages = [
+        {
+            "time_in_seconds": t,
+            "message": "x",
+            "author": "a",
+            "is_clip_command": False,
+            "hype_emote_count": 0,
+        }
+        for t in (100.2, 100.4, 104.0)
+    ]
+    (settings.work_dir / "123" / "chat.json").write_text(
+        json.dumps({"video_id": "123", "messages": messages})
+    )
+    body = client.get(
+        f"/campaign/clips/{clip_id}/edit/chat", params={"start": 0, "end": 10, "buckets": 5}
+    ).json()
     assert body["counts"] == [2, 0, 1, 0, 0]

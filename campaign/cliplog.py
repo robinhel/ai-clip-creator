@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 STATUSES = [
+    "redigeras",  # i Editing: klippet görs om i editorn (campaign.recipe)
     "renderad",  # klart från verktyget, väntar på ditt ja eller nej
     "underkand",  # regelkontrollen hittade problem
     "godkand",  # du sa ja
