@@ -1,10 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
-
-// Panelens hjälpfunktioner är rena. api-modulen mockas så att inget nätverk rörs.
-vi.mock("@/lib/api", () => ({ api: { campaign: { proxied: (p: string) => p } } }));
+import { describe, expect, it } from "vitest";
 
 import type { MusicTrackInfo, Recipe } from "@/lib/recipe";
-import { LIMITS, nextId, songProblem, withSound } from "./MusicPanel";
+import { LIMITS, nextId, songProblem, withSound } from "./panelMath";
 
 const recipe = (tracks: unknown[] = []) =>
   ({ source: { in: 100, out: 120 }, tracks }) as unknown as Recipe;

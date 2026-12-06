@@ -17,9 +17,15 @@ def test_detail_has_the_defaults(client) -> None:  # noqa: F811
 
 
 def test_settings_save_the_three_fields(client, settings) -> None:  # noqa: F811
-    answer = client.put(f"{URL}/settings", json={"frames": 4, "music": "auto", "music_mood": "calm"})
+    answer = client.put(
+        f"{URL}/settings", json={"frames": 4, "music": "auto", "music_mood": "calm"}
+    )
     assert answer.status_code == 200, answer.text
-    assert (answer.json()["frames"], answer.json()["music"], answer.json()["music_mood"]) == (4, "auto", "calm")
+    assert (answer.json()["frames"], answer.json()["music"], answer.json()["music_mood"]) == (
+        4,
+        "auto",
+        "calm",
+    )
     data = yaml.safe_load((settings.profiles_dir / "skiimasktimmy.yaml").read_text())
     assert (data["frames"], data["music"], data["music_mood"]) == (4, "auto", "calm")
     profile = load_profile("skiimasktimmy", settings.profiles_dir)

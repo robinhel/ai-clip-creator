@@ -1,9 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
-
-vi.mock("@/lib/api", () => ({ api: { campaign: { proxied: (p: string) => p } } }));
+import { describe, expect, it } from "vitest";
 
 import type { MediaFile, Recipe } from "@/lib/recipe";
-import { withMedia } from "./MediaPanel";
+import { withMedia } from "./panelMath";
 
 const recipe = (tracks: unknown[] = []) => ({ source: { in: 100, out: 110 }, tracks }) as unknown as Recipe;
 const image = { src: "editor_media/412/bild.png", kind: "image", width: 100, height: 100, duration_s: null } as unknown as MediaFile;
