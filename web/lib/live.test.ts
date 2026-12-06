@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { channelLogin, channelStateText, newestFirst, peakHref, timeText, watchesOf, withChannel } from "./live";
+import { channelLogin, channelStateText, modeText, newestFirst, peakHref, timeText, watchesOf, withChannel } from "./live";
 import type { LiveWatch, Peak } from "./liveApi";
 
 function peak(over: Partial<Peak> = {}): Peak {
@@ -99,5 +99,13 @@ describe("peakHref", () => {
 
   it("har ingen länk utan körning", () => {
     expect(peakHref(peak())).toBeNull();
+  });
+});
+
+describe("modeText", () => {
+  it("säger vad en topp gör i det valda läget", () => {
+    expect(modeText("klipp")).toMatch(/clip/i);
+    expect(modeText("ogonblick")).toMatch(/moment/i);
+    expect(modeText("ogonblick")).not.toBe(modeText("klipp"));
   });
 });

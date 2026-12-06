@@ -7,6 +7,7 @@ import {
   coverRect,
   duckGain,
   faceXAt,
+  mediaAt,
   moveSpan,
   placeAt,
   relToOutput,
@@ -201,6 +202,38 @@ describe("textAnim", () => {
     expect(textAnim({ in: "pop", out: "none", duration: 0.4 }, 1, 1, 5).scale).toBeLessThan(1);
     expect(textAnim({ in: "none", out: "slide-down", duration: 0.4 }, 5, 1, 5).dy).toBeGreaterThan(0);
     expect(textAnim(undefined, 3, 1, 5)).toEqual({ opacity: 1, scale: 1, dy: 0, chars: 1 });
+  });
+});
+
+describe("textAnim som servern (recipe_ass._animate)", () => {
+  it("pop går från skala 0 till 1 med kurvan out", () => {
+    const pop = { in: "pop", out: "pop", duration: 0.4 };
+    expect(textAnim(pop, 1, 1, 5).scale).toBeCloseTo(0);
+    expect(textAnim(pop, 1.2, 1, 5).scale).toBeCloseTo(0.75);
+    expect(textAnim(pop, 4.8, 1, 5).scale).toBeCloseTo(0.75);
+  });
+  it("slide-up och slide-down glider med kurvan out och tonar in", () => {
+    const up = textAnim({ in: "slide-up", out: "none", duration: 0.4 }, 1.2, 1, 5);
+    expect(up.dy).toBeCloseTo(0.05 * 0.25);
+    expect(up.opacity).toBeCloseTo(0.5);
+    const down = textAnim({ in: "none", out: "slide-down", duration: 0.4 }, 4.8, 1, 5);
+    expect(down.dy).toBeCloseTo(0.05 * 0.25);
+    expect(down.opacity).toBeCloseTo(0.5);
+  });
+  it("duration är högst halva lagrets längd", () => {
+    expect(textAnim({ in: "fade", out: "none", duration: 2 }, 1.25, 1, 2).opacity).toBeCloseTo(0.5);
+  });
+});
+
+describe("mediaAt", () => {
+  const tracks = [
+    { id: "b1", type: "media", kind: "image", src: "a.png", start: 1, end: null, transform: { x: 0.5, y: 0.5, scale: 1, rotate: 0 } },
+    { id: "b2", type: "media", kind: "image", src: "b.png", start: 0, end: 2, transform: { x: 0.5, y: 0.5, scale: 1, rotate: 0 } },
+  ] as unknown as Recipe["tracks"];
+  it("end null betyder till klippets slut, som i Python", () => {
+    expect(mediaAt(tracks, 9.9, 10).map((tr) => tr.id)).toEqual(["b1"]);
+    expect(mediaAt(tracks, 1.5, 10).map((tr) => tr.id)).toEqual(["b1", "b2"]);
+    expect(mediaAt(tracks, 10, 10)).toEqual([]);
   });
 });
 
