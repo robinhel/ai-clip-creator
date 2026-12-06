@@ -542,6 +542,8 @@ def test_wrong_candidates_are_skipped(settings, chain) -> None:
 def test_cr_clips_counts_views_given_as_text() -> None:
     clips = creator.cr_clips(_top(["12,345", "abc", 7, None, " 800 "]))
     assert [clip["view_count"] for clip in clips] == [12_345, 800, 7, 0, 0]
+    clips = creator.cr_clips(_top(["1200.0", "1,200.5", "nan", "inf"]))
+    assert [clip["view_count"] for clip in clips] == [1_200, 1_200, 0, 0]
     assert clips[0] == {
         "url": f"{CDN}clips/0.mp4",
         "title": "Clipper title 0",
@@ -593,6 +595,41 @@ def test_download_cr_fetches_only_from_the_content_rewards_cdn(monkeypatch, tmp_
         with pytest.raises(ValueError):
             creator._download_cr(bad, tmp_path / "1.mp4")
     assert len(calls) == 1
+
+
+def test_download_cr_stops_a_too_big_file_and_removes_it(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(creator.httpx, "stream", lambda method, url, **kw: FakeStream([], url, kw))
+    monkeypatch.setattr(creator, "MAX_CR_BYTES", 2)
+    out = tmp_path / "0.mp4"
+    with pytest.raises(RuntimeError, match="too big"):
+        creator._download_cr(f"{CDN}clips/1.mp4", out)
+    assert not out.exists()
+
+
+def test_download_cr_stops_after_the_time_limit_and_removes_the_file(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(creator.httpx, "stream", lambda method, url, **kw: FakeStream([], url, kw))
+    monkeypatch.setattr(creator, "DOWNLOAD_TIMEOUT_S", -1)  # tiden är redan slut vid första biten
+    out = tmp_path / "0.mp4"
+    with pytest.raises(TimeoutError):
+        creator._download_cr(f"{CDN}clips/1.mp4", out)
+    assert not out.exists()
+
+
+def test_download_cr_does_not_follow_a_redirect(monkeypatch, tmp_path) -> None:
+    import httpx
+
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(302, headers={"location": "https://evil.example/x.mp4"})
+    )
+    monkeypatch.setattr(
+        creator.httpx,
+        "stream",
+        lambda method, url, **kw: httpx.Client(transport=transport).stream(method, url, **kw),
+    )
+    out = tmp_path / "0.mp4"
+    with pytest.raises(httpx.HTTPStatusError):
+        creator._download_cr(f"{CDN}clips/1.mp4", out)
+    assert not out.exists()
 
 
 def test_put_override_for_a_content_rewards_creator(settings, monkeypatch) -> None:

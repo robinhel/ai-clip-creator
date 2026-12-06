@@ -249,7 +249,7 @@ def test_no_details_gives_half_points_and_okant() -> None:
     assert (parts["max_payout"]["points"], parts["max_payout"]["fact"]) == (1.5, "Unknown")
     assert (parts["views"]["points"], parts["views"]["fact"]) == (7.5, "Unknown: no clips to count on yet")  # inte halva
     assert (parts["creator"]["points"], parts["creator"]["fact"]) == (
-        10, "Unknown: no Twitch channel or Content Rewards clips")
+        10, "Unknown: no Twitch channel and under 3 Content Rewards clips")
     assert parts["fresh"]["points"] == 6  # åldern finns i sökträffen
 
 
@@ -1813,7 +1813,7 @@ QUESTIONS = [{"key": "stories", "label": "Tells stories", "points": 4, "max": 5,
 def test_an_unknown_creator_gives_10_of_20() -> None:
     part = _parts(_data())[1]["creator"]
     assert (part["points"], part["max"], part["label"]) == (10, 20, "Creator")
-    assert (part["fact"], part["details"]) == ("Unknown: no Twitch channel or Content Rewards clips", [])
+    assert (part["fact"], part["details"]) == ("Unknown: no Twitch channel and under 3 Content Rewards clips", [])
     part = _parts({**_data(), "twitch_login": "timmy_tv"})[1]["creator"]
     assert (part["points"], part["fact"], part["details"]) == (10, "Unknown: not assessed yet", [])
 
@@ -1857,7 +1857,7 @@ def test_an_unknown_creator_with_content_rewards_clips_is_not_assessed_yet() -> 
     part = _parts({**_data(), "top_clips": _top_clips(3)})[1]["creator"]
     assert (part["points"], part["fact"]) == (10, "Unknown: not assessed yet")
     part = _parts({**_data(), "top_clips": _top_clips(2) + _top_clips(1, "https://evil.example/")})[1]["creator"]
-    assert part["fact"] == "Unknown: no Twitch channel or Content Rewards clips"
+    assert part["fact"] == "Unknown: no Twitch channel and under 3 Content Rewards clips"
 
 
 # ---------- nya fas 1: pålitligheten ----------
@@ -2038,17 +2038,29 @@ def test_the_card_and_the_extras_use_the_content_rewards_key(settings, people, m
              "source": "content_rewards"}
     people.creators = {"cr-known": known}
     _seed_row(settings, "known/streams", 70)  # bedömd tidigare, toppklippen finns inte längre
-    _seed_row(settings, "clips/streams", 70, top_clips=_top_clips(1))
+    _seed_row(settings, "clips/streams", 70, top_clips=_top_clips(3))
+    _seed_row(settings, "few/streams", 70, top_clips=_top_clips(2))  # under 3 klipp: ingen rättelseruta
     _seed_row(settings, "none/streams", 70)
     views = {view["ref"]: view for view in scout.Scout(settings).overview()["campaigns"]}
     assert (views["known/streams"]["creator_login"], views["known/streams"]["creator_override"]) == ("cr-known", 4)
     assert (views["clips/streams"]["creator_login"], views["clips/streams"]["creator_override"]) == ("cr-clips", None)
+    assert (views["few/streams"]["creator_login"], views["few/streams"]["creator_override"]) == (None, None)
     assert (views["none/streams"]["creator_login"], views["none/streams"]["creator_override"]) == (None, None)
     s = scout.Scout(settings)
     with s._db() as db:
         extras = s._extras(db.execute("SELECT ref, data, first_seen FROM scout_campaigns").fetchall())
     assert (extras["known/streams"]["creator"], extras["clips/streams"]["creator"]) == (known, None)
     assert extras["none/streams"]["creator"] is None
+
+
+def test_a_brand_that_is_no_creator_key_gives_no_content_rewards_candidate() -> None:
+    data = {"top_clips": _top_clips(3)}
+    assert scout._candidate("good-brand/streams", data)["key"] == "cr-good-brand"
+    for ref in ("Bad_Brand/streams", "-x/streams", "a" * 101 + "/streams"):
+        assert scout._candidate(ref, data) is None
+        assert scout._creator_key(ref, data, {}) is None
+    assert scout._creator_key("good-brand/streams", {"top_clips": _top_clips(2)}, {}) is None
+    assert scout._creator_key("good-brand/streams", {}, {"cr-good-brand": {}}) == "cr-good-brand"
 
 
 def test_no_assessment_without_candidates(settings, people) -> None:
