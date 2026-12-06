@@ -235,3 +235,117 @@ def test_m10_an_unknown_template_is_404(client, settings) -> None:  # noqa: F811
         json={"moment_ids": [roof["id"]], "edit": True, "template_id": "999"},
     )
     assert answer.status_code == 404
+
+
+# ---------- fixrunda 1 ----------
+
+
+def test_m11_a_failed_save_during_the_choice_does_not_stop_the_run(
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+) -> None:
+    final = [_pick(100, 118, "Roof jump", score=90)]
+    _make_clips_setup(settings, monkeypatch, final)
+    run_id = _run("pending", VOD)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    log.add_run(run_id, VOD, "skiimasktimmy", None, mode="ogonblick")
+
+    def broken_add(*a, **k):
+        raise RuntimeError("database is locked")
+
+    monkeypatch.setattr(Moments, "add", broken_add)
+
+    def select(*a, on_pick=None, **k):
+        on_pick(final[0])
+        return final
+
+    monkeypatch.setattr(pipeline, "select_clips", select)
+    pipeline.run_campaign_vod(run_id, VOD, "skiimasktimmy", None, settings, mode="ogonblick")
+    rows = Moments(log.db_path).of_run(run_id)
+    assert [(r["title"], r["source"]) for r in rows] == [("Roof jump", "auto")]
+
+
+def test_m12_any_error_in_the_editor_step_is_written_per_moment(
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+) -> None:
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    _work(settings)
+    run_id = _moment_run(settings, [_pick(100, 120, "Roof jump"), _pick(300, 320, "Middle")])
+    rows = client.get(f"/campaign/runs/{run_id}/moments").json()["moments"]
+    monkeypatch.setattr(pipeline, "cut_picks", lambda *a, **k: None)
+    monkeypatch.setattr(
+        pipeline,
+        "finish",
+        lambda *a, **k: [
+            {"file": "clip_01_roof.mp4", "id": 41},
+            {"file": "clip_02_middle.mp4", "id": 42},
+        ],
+    )
+
+    def start_editing(clip_id, settings):
+        if clip_id == 41:
+            raise OSError("disk full")
+        return {}
+
+    def apply_template(template_id, body, settings):
+        raise RuntimeError("template broke")
+
+    monkeypatch.setattr(editor_api, "start_editing", start_editing)
+    monkeypatch.setattr(editor_api, "apply_template", apply_template)
+    monkeypatch.setattr(moments_api, "_template_exists", lambda template_id, settings: True)
+    answer = client.post(
+        f"/campaign/runs/{run_id}/moments/clip",
+        json={"moment_ids": [r["id"] for r in rows], "edit": True, "template_id": "7"},
+    )
+    assert answer.status_code == 202, answer.text
+    after = {r["title"]: r for r in Moments(settings.data_dir / "klipp.db").of_run(run_id)}
+    assert after["Roof jump"]["status"] == "klippt" and "disk full" in after["Roof jump"]["problem"]
+    assert after["Middle"]["status"] == "klippt" and "template broke" in after["Middle"]["problem"]
+    db = get_session()
+    assert db.get(Run, run_id).status == RunStatus.done
+    db.close()
+
+
+def test_m13_replace_auto_only_touches_its_own_vod(settings) -> None:
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    store = Moments(settings.data_dir / "klipp.db")
+    store.add(1, VOD, [_pick(100, 120, "this vod")], _transcript())
+    store.add(1, "999", [_pick(100, 120, "other vod")], _transcript())
+    store.replace_auto(1, VOD, [], _transcript())
+    assert [r["title"] for r in store.of_run(1)] == ["other vod"]
+
+
+def test_m14_replace_auto_with_nothing_keeps_own_and_search_rows(settings) -> None:
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    store = Moments(settings.data_dir / "klipp.db")
+    store.add(1, VOD, [_pick(100, 120, "auto")], _transcript())
+    store.add(1, VOD, [_pick(300, 320, "Mine")], None, source="manuell")
+    store.add(1, VOD, [_pick(500, 520, "Found")], None, source="sok")
+    assert store.replace_auto(1, VOD, [], _transcript()) == []
+    assert sorted(r["source"] for r in store.of_run(1)) == ["manuell", "sok"]
+
+
+def test_m15_long_title_and_too_many_ids_are_422(client, settings) -> None:  # noqa: F811
+    run_id = _moment_run(settings)
+    answer = client.post(
+        f"/campaign/runs/{run_id}/moments", json={"start_s": 100, "end_s": 120, "title": "x" * 121}
+    )
+    assert answer.status_code == 422
+    answer = client.post(
+        f"/campaign/runs/{run_id}/moments/clip", json={"moment_ids": list(range(1, 202))}
+    )
+    assert answer.status_code == 422
+
+
+def test_m16_own_moment_and_search_wait_while_claude_chooses(client, settings) -> None:  # noqa: F811
+    _work(settings)
+    run_id = _moment_run(settings)
+    _set_status(run_id, "running")
+    answer = client.post(f"/campaign/runs/{run_id}/moments", json={"start_s": 100, "end_s": 120})
+    assert answer.status_code == 409 and answer.json()["detail"] == moments_api.STILL_CHOOSING
+    answer = client.post(f"/campaign/runs/{run_id}/moments/search", json={"query": "roof"})
+    assert answer.status_code == 409 and answer.json()["detail"] == moments_api.STILL_CHOOSING
+    assert Moments(settings.data_dir / "klipp.db").count(run_id) == 2
