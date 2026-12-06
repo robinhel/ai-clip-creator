@@ -950,6 +950,23 @@ def test_the_time_limit_is_per_source(settings, chain, monkeypatch) -> None:
     assert creator.load(settings)["timmy"]["source"] == "twitch_vod"
 
 
+def test_a_transcription_past_the_time_limit_stops_the_source(settings, chain, monkeypatch) -> None:
+    clock = {"t": 0.0}
+    monkeypatch.setattr(creator, "monotonic", lambda: clock["t"])
+    real, calls = creator._transcribe, []
+
+    def slow(model, path, deadline, language):  # det sista Twitch-klippet går över tiden mitt i
+        calls.append(path)
+        if len(calls) == creator.CLIPS:
+            clock["t"] = deadline + 1
+            raise TimeoutError("the transcription passed the time limit")
+        return real(model, path, deadline, language)
+
+    monkeypatch.setattr(creator, "_transcribe", slow)
+    assert creator.assess_next(settings, _all(), NOW) == "timmy"
+    assert creator.load(settings)["timmy"]["source"] == "twitch_vod"
+
+
 def test_the_language_of_a_moment_goes_to_whisper(settings, chain) -> None:
     chain["clips"] = []
     candidate = _all()

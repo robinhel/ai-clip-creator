@@ -375,6 +375,7 @@ def test_a_missing_language_is_none(language) -> None:
     {"platform": "youtube", "url": "http://www.youtube.com/watch?v=x"},
     {"platform": "youtube", "url": "https://evil.example/watch?v=x"},
     {"platform": "youtube", "url": "https://www.youtube.com.evil.example/x"},
+    {"platform": "youtube", "url": "https://www.youtube.com/watch?list=PL1"},
     {"platform": "youtube", "kind": "channel"},
     {"platform": "twitch", "url": "https://www.twitch.tv/videos/12a"},
     {"platform": "twitch", "url": "https://www.twitch.tv/clix/videos"},

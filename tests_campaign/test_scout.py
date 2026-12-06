@@ -2377,6 +2377,6 @@ def test_the_real_creator_takes_the_candidates_from_the_scout() -> None:
     assert real_creator._valid(candidate) and candidate["key"] == "cr-guy"
     assert [s["source"] for s in candidate["sources"]] == ["youtube", "content_rewards"]
     for moment in moments["youtube"]:
-        assert moment["url"].startswith(real_creator.YOUTUBE_URLS) and real_creator._span(moment) == (5, 65)
-    assert real_creator.VOD_URL.fullmatch(moments["twitch_vod"][0]["url"])
+        assert moment["url"].startswith(real_creator.YOUTUBE_PREFIXES) and real_creator._span(moment) == (5, 65)
+    assert real_creator.TWITCH_VOD_URL.fullmatch(moments["twitch_vod"][0]["url"])
     assert real_creator._span(moments["twitch_vod"][0]) == (671, 712)
