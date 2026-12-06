@@ -326,7 +326,7 @@ def test_a_recipe_without_new_fields_gives_the_same_commands(
     )
     recipe_render.render(recipe, {"id": 1}, profile, settings, settings.root / "d.mp4")
     assert commands == []  # råklippet skärs av editor._trim; inget pass till för zoom eller media
-    assert set(plans[0]) == {"pieces", "cold_open", "silence_cut_s", "fillers_cut", "cold_open_s"}
+    assert set(plans[0]) == {"pieces", "cold_open", "silence_cut_s", "fillers_cut", "cold_open_s", "head_cut_s"}
 
 
 # ---------- A1: musik med ducking ----------
