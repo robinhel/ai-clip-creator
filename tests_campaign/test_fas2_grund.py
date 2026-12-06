@@ -445,3 +445,99 @@ def test_genre_route_gives_the_state(client, env) -> None:
         "updated": None,
     }
     assert client.get("/campaign/genres/golf").status_code == 404
+
+
+# ---------- fixrunda 1 ----------
+
+
+def test_updated_is_not_saved_when_apify_or_haiku_failed(env, monkeypatch) -> None:
+    _viral_clips(env, 50)
+    fetched: list[str] = []
+    monkeypatch.setattr(
+        grund, "fetch", lambda *a: fetched.append("x") or "Apify not fetched: stopped"
+    )
+    grund.refresh(env, "gta", brain=_brain(env, RULES), now=NOW)
+    assert grund.load("gta", env.data_dir)["updated"] is None
+    grund.refresh(env, "gta", brain=_brain(env, error=RuntimeError("nej")), now=NOW)
+    monkeypatch.setattr(grund, "fetch", lambda *a: fetched.append("x") or "Apify: 0 clips")
+    grund.refresh(env, "gta", brain=_brain(env, error=RuntimeError("nej")), now=NOW)
+    assert len(fetched) == 3 and grund.load("gta", env.data_dir)["updated"] is None
+    grund.refresh(env, "gta", brain=_brain(env, RULES), now=NOW)
+    assert grund.load("gta", env.data_dir)["updated"] == NOW.isoformat(timespec="seconds")
+
+
+def test_any_error_in_one_measurement_does_not_stop_the_others(env, downloads, monkeypatch) -> None:
+    con = samling.connect(env.data_dir / "samling.db")
+    for post in _tiktok(2):
+        samling.record(
+            con, {"url": post["webVideoUrl"], "source": samling.GENRE_SOURCE, "genre": "gta"}, NOW
+        )
+    answers = iter([KeyError("x"), dict(TASTE)])
+
+    def measure(video):
+        answer = next(answers)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(taste, "measure", measure)
+    assert grund.measure_new(env, "gta", NOW) == "1 clips measured"
+    assert len(samling.genre_measured(con, "gta")) == 1
+    assert samling.genre_unmeasured(con, "gta", 10) == []
+
+
+def test_the_dead_ideas_list_is_gone() -> None:
+    assert not hasattr(grund, "IDEAS")
+
+
+def test_a_link_with_genre_none_gets_no_genre(env, downloads, monkeypatch) -> None:
+    from campaign import locate
+
+    monkeypatch.setattr(locate, "try_locate", lambda *a, **k: None)
+    _set_genre(env, "gta")
+    profile = load_profile(PROFILE, env.profiles_dir)
+    assert viral.add_link(profile, LINK, genre="")["genre"] is None
+    assert viral.add_link(profile, LINK, genre=None)["genre"] == "gta"
+
+
+def test_link_route_accepts_an_empty_genre(client, env, monkeypatch) -> None:
+    seen: list = []
+    monkeypatch.setattr(
+        viral, "add_link", lambda profile, url, views=None, genre=None: seen.append(genre)
+    )
+    for body in ({"url": LINK, "genre": ""}, {"url": LINK, "genre": None}, {"url": LINK}):
+        answer = client.post(f"/campaign/profiles/{PROFILE}/viral/link", json=body, headers=KEY)
+        assert answer.status_code == 202
+    assert seen == ["", None, None]
+
+
+def test_old_clips_without_genre_count_with_the_campaigns_genre(env) -> None:
+    _set_genre(env, "gta")
+    _viral_clips(env, 3, name=PROFILE)
+    path = env.data_dir / "viral" / f"{PROFILE}.json"
+    clips = json.loads(path.read_text(encoding="utf-8"))
+    for clip in clips:
+        del clip["genre"]
+    path.write_text(json.dumps(clips), encoding="utf-8")
+    _viral_clips(env, 2, genre="fps", name="annan")
+    assert len(grund.measured(env, "gta")) == 3 and len(grund.measured(env, "fps")) == 2
+
+
+def test_suggest_without_campaign_genre_gives_no_guess(env, monkeypatch) -> None:
+    from campaign import link
+
+    monkeypatch.setattr(link, "link_facts", lambda url: {"title": "t"})
+    answer = grund.suggest(LINK, None, _brain(env, error=RuntimeError("nej")))
+    assert answer == {"genre": None, "reason": "No guess."}
+
+
+def test_learning_base_reads_the_list_with_viral_load(env, monkeypatch) -> None:
+    from campaign import larande
+
+    _set_genre(env, "gta")
+    _save_rules(env.data_dir)
+    profile = load_profile(PROFILE, env.profiles_dir)
+    monkeypatch.setattr(viral, "load", lambda p: [{"taste": TASTE}] * 30)
+    assert larande.base(profile, env) is None
+    monkeypatch.setattr(viral, "load", lambda p: [])
+    assert larande.base(profile, env)["genre"] == "gta"
