@@ -12,6 +12,7 @@ med träffar gick inte att se när detta byggdes (gränsen var nådd), så alla 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import logging
 import math
@@ -34,8 +35,8 @@ from . import preferences
 from .config import Settings, load_settings
 from .content_views import (USER_AGENT, campaign_page, channel_from_assets, go_link, resolve_join,
                             twitch_clip_views, twitch_login_from_vod, vod_from_assets)
-from .scout_score import (_days, _first, _time, country_note, country_rates, evaluate, excluded_for_country, facts,
-                          min_views, pay_number)
+from .scout_score import (DEFAULT_SPEND, _days, _first, _time, country_note, country_rates, evaluate,
+                          excluded_for_country, facts, min_views, organizer_flag, pay_number)
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +66,9 @@ NOTIFY_SCORE, NOTIFY_AGE_H = 65, 48
 DEFAULT_MEDIAN_VIEWS = 1260  # medianklippet för ett nytt konto, enligt rapporten
 POSTS_FOR_MEDIAN = 20
 DEFAULT_CPM = 1.05
+ASSESS_FROM = 50  # kreatören bedöms bara för kampanjer med minst så många poäng utan delen Kreatören (B11)
+RULES_HISTORY_MAX = 20  # rader i data["rules_history"] (B18)
+RECURRING_S = 86400  # en annan kampanj från arrangören syntes minst ett dygn tidigare (B5)
 
 TWITCH_MAX_AGE_S = 24 * 3600
 # Kampanjens klipp på Content Rewards för kampanjer som syns: högst 25 sidor per körning, 1 sekund mellan sidorna
@@ -161,6 +165,7 @@ def notify_mac(message: str, url: str | None = None) -> None:
 class Scout:
     def __init__(self, settings: Settings):
         self.settings = settings
+        self._people: dict | None = None  # kreatörer och arrangörer, lästa en gång per Scout (en körning)
         self.db_path = settings.data_dir / "klipp.db"
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._db() as db:
@@ -320,7 +325,7 @@ class Scout:
     def _after_alpha(self, now: datetime, alpha_failed: bool) -> None:
         """Nya klipp och nya betyg. Efter ett fel från ClippingAlpha loggas deras fel och kastas inte, så att de inte
         ersätter det felet."""
-        for step in (self._refresh_clip_views, self._rescore, self._save_general):
+        for step in (self._refresh_clip_views, self._assess_creators, self._rescore, self._save_general):
             try:
                 step(now)
             except Exception:
@@ -355,9 +360,11 @@ class Scout:
             rows = {row["ref"]: row for row in db.execute("SELECT * FROM scout_campaigns")}
         median, cpm = self.median()[0], float(self._get("cpm_median") or DEFAULT_CPM)
         country = preferences.country(self.settings)
-        new = [ref for ref in dict.fromkeys(_ref(item) for item in items)
+        refs = list(dict.fromkeys(_ref(item) for item in items))
+        extras = self._extras(list(rows.values())) if refs else {}
+        new = [ref for ref in refs
                if "detail_at" not in json.loads(rows[ref]["data"])
-               and evaluate(json.loads(rows[ref]["data"]), median, cpm, now, country)[2] is None]
+               and evaluate(json.loads(rows[ref]["data"]), median, cpm, now, country, extras[ref])[2] is None]
         best = [row["ref"] for row in sorted(rows.values(), key=lambda r: -(r["score"] or 0))
                 if row["excluded"] is None and row["score"] is not None][:TOP]
         old = [ref for ref in best if ref not in new and (now - (_time(json.loads(rows[ref]["data"]).get(
@@ -368,6 +375,8 @@ class Scout:
             if self.calls_today() + 2 + assets + go > CALL_LIMIT - reserve(now):
                 return
             fresh = self._fetch(http, ref, assets, now)
+            if "rules" in fresh.get("campaign", {}):
+                fresh["rules_history"] = _rules_history(saved.get("rules_history"), fresh["campaign"], now)
             fresh.update(self._join(http, {**saved, **fresh}, now, answered="campaign" in fresh))
             self._merge(ref, {**fresh, **_content_views({**saved, **fresh}, now), "detail_at": _iso(now)})
 
@@ -462,12 +471,64 @@ class Scout:
         """Nya betyg ur det som är sparat, till exempel när Robin byter land. Inga anrop."""
         self._rescore(_now())
 
+    def _people_now(self) -> dict:
+        """Kreatörerna (creator.load) och arrangörerna (organizer.experience och own_brands), lästa en gång."""
+        if self._people is None:
+            from . import creator, organizer  # här, så att modulerna inte leder tillbaka till scout vid import
+
+            self._people = {"creators": creator.load(self.settings), "organizers": organizer.experience(self.settings),
+                            "own": organizer.own_brands(self.settings)}
+        return self._people
+
+    def _extras(self, rows: list[sqlite3.Row]) -> dict[str, dict]:
+        """extra till evaluate per kampanj: kreatören, erfarenheten av arrangören, återkommande arrangör, egen
+        arrangör och marknadens median för spentPerDayUsd. rows behöver ref, data och first_seen."""
+        people = self._people_now()
+        datas = {row["ref"]: json.loads(row["data"]) for row in rows}
+        seen = {row["ref"]: _time(row["first_seen"]) for row in rows}
+        spend = _spend_median(datas.values())
+        by_brand: dict[str, list[str]] = {}
+        for ref in datas:
+            by_brand.setdefault(_brand(ref), []).append(ref)
+        extras = {}
+        for ref, data in datas.items():
+            brand, login = _brand(ref), data.get("twitch_login")
+            own = brand in people["own"]
+            earlier = seen[ref] and any(
+                other != ref and seen[other] and (seen[ref] - seen[other]).total_seconds() >= RECURRING_S
+                for other in by_brand[brand])
+            extras[ref] = {"creator": people["creators"].get(login) if login else None,
+                           "organizer": people["organizers"].get(brand), "recurring": own or bool(earlier),
+                           "own_brand": own, "spend_median": spend}
+        return extras
+
+    def _assess_creators(self, now: datetime) -> None:
+        """Högst en kreatör bedöms per körning (B11): kampanjer som syns, inte är bortsorterade, har en Twitch-kanal
+        och har minst 50 poäng utan delen Kreatören. Bäst först. creator.assess_next kastar aldrig."""
+        found = []
+        for row in self._shown(now):
+            login = json.loads(row["data"]).get("twitch_login")
+            if row["excluded"] is not None or not login:
+                continue
+            without = sum(part["points"] for part in json.loads(row["parts"] or "[]") if part.get("key") != "creator")
+            if without >= ASSESS_FROM:
+                found.append((without, login))
+        logins = list(dict.fromkeys(login for _, login in sorted(found, key=lambda pair: -pair[0])))
+        if not logins:
+            return
+        from . import creator
+
+        if creator.assess_next(self.settings, logins, now):
+            self._people = None  # den nya bedömningen räknas in direkt i _rescore
+
     def _rescore(self, now: datetime) -> None:
         median, cpm = self.median()[0], float(self._get("cpm_median") or DEFAULT_CPM)
         country = preferences.country(self.settings)
         with self._db() as db:
-            for row in db.execute("SELECT ref, data FROM scout_campaigns").fetchall():
-                score, parts, excluded = evaluate(json.loads(row["data"]), median, cpm, now, country)
+            rows = db.execute("SELECT ref, data, first_seen FROM scout_campaigns").fetchall()
+            extras = self._extras(rows) if rows else {}
+            for row in rows:
+                score, parts, excluded = evaluate(json.loads(row["data"]), median, cpm, now, country, extras[row["ref"]])
                 db.execute("UPDATE scout_campaigns SET score = ?, parts = ?, excluded = ? WHERE ref = ?",
                            (score, json.dumps(parts), excluded, row["ref"]))
 
@@ -480,6 +541,8 @@ class Scout:
         for row in rows:
             f = facts(json.loads(row["data"]))
             if f["launched"] is None or (now - f["launched"]).total_seconds() >= NOTIFY_AGE_H * 3600:
+                continue
+            if organizer_flag(self._people_now()["organizers"].get(_brand(row["ref"]))):  # B16: ingen notis
                 continue
             with self._db() as db:  # först sparat, så att ett fel i notisen aldrig ger samma notis igen
                 db.execute("UPDATE scout_campaigns SET notified_at = ? WHERE ref = ?", (_iso(now), row["ref"]))
@@ -498,7 +561,9 @@ class Scout:
         now = _now()
         median, source = self.median()
         country = preferences.country(self.settings)
-        views = [_view(row, now, country) for row in self._shown(now)]
+        shown = self._shown(now)
+        people = self._people_now() if shown else {"creators": {}, "organizers": {}}
+        views = [_view(row, now, country, people) for row in shown]
         return {
             "enabled": os.environ.get("KLIPP_SCOUT") != "0",
             "updated_at": self._get("updated_at"), "error": self._get("error"),
@@ -606,6 +671,29 @@ def _content_views(data: dict, now: datetime) -> dict:
     return {**_clip_views(data, now), **_twitch(data, now)}
 
 
+def _brand(ref: str) -> str:
+    """Arrangören (brandSlug): första delen av ref."""
+    return ref.split("/")[0]
+
+
+def _spend_median(datas) -> float:
+    """Marknadens median för spentPerDayUsd i alla sparade kampanjer (B4). Reserv 34 dollar per dag."""
+    spent = [value for data in datas
+             if (value := pay_number(((data.get("analytics") or {}).get("runway")), "spentPerDayUsd")) and value > 0]
+    return statistics.median(spent) if spent else DEFAULT_SPEND
+
+
+def _rules_history(history: list | None, campaign: dict, now: datetime) -> list[dict]:
+    """En ny rad {at, hash} när kampanjens regler (checklist) har ändrats sedan förra hämtningen (B18). De senaste
+    RULES_HISTORY_MAX raderna sparas."""
+    checklist = (campaign.get("rules") or {}).get("checklist") or []
+    digest = hashlib.sha256(json.dumps(checklist, sort_keys=True).encode()).hexdigest()[:16]
+    rows = [row for row in history or [] if isinstance(row, dict)]
+    if not rows or rows[-1].get("hash") != digest:
+        rows.append({"at": _iso(now), "hash": digest})
+    return rows[-RULES_HISTORY_MAX:]
+
+
 def _ref(item: dict) -> str | None:
     ref = item.get("ref") or f"{item.get('brandSlug')}/{item.get('seriesSlug')}"
     return ref if REF.fullmatch(str(ref)) else None
@@ -640,9 +728,11 @@ def _prices(f: dict, data: dict, country: str) -> tuple[float | None, float | No
     return f["rate"], _first(f["net"], round(f["rate"] * (1 - f["fee"]), 2) if f["rate"] is not None else None)
 
 
-def _view(row: sqlite3.Row, now: datetime, country: str) -> dict:
+def _view(row: sqlite3.Row, now: datetime, country: str, people: dict) -> dict:
     data = json.loads(row["data"])
     f = facts(data)
+    brand, login = _brand(row["ref"]), data.get("twitch_login")
+    experience = people["organizers"].get(brand) or {}
     age = None if f["launched"] is None else round((now - f["launched"]).total_seconds() / 3600, 1)
     drain = _days(f["drain"], now)
     source = f"{f['title']} {f['about']} {' '.join(text for _, text in f['rules'])}".lower()
@@ -658,6 +748,14 @@ def _view(row: sqlite3.Row, now: datetime, country: str) -> dict:
         "page_url": _safe(f["page_url"]), "join_url": _safe(f["join_url"]), "first_seen": row["first_seen"],
         "is_new": age is not None and age < NOTIFY_AGE_H,
         "country_note": country_note(data, country),
+        "creator_login": login,
+        "creator_override": (people["creators"].get(login) or {}).get("override") if login else None,
+        "organizer": brand,
+        "organizer_experience": {"paid": int(experience.get("paid") or 0),
+                                 "rejected": int(experience.get("rejected") or 0),
+                                 "unpaid": int(experience.get("unpaid") or 0),
+                                 "banned": bool(experience.get("banned"))},
+        "flag": organizer_flag(experience),
     }
 
 
