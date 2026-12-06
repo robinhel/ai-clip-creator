@@ -237,7 +237,9 @@ def twitch_top_clips(login: str, now: datetime) -> list[dict] | None:
     def clips(client: TwitchClient) -> list[dict]:
         try:
             page = _top_clips_page(client, login, now)
-        except LookupError:  # get_user_id: Helix gav tom data för login, så kanalen finns inte
+        except LookupError as error:  # get_user_id: Helix gav tom data för login, så kanalen finns inte
+            if type(error) is not LookupError:  # KeyError och IndexError är ett trasigt svar: None via _helix
+                raise
             return []
         return [{key: clip[key] for key in TOP_CLIP_KEYS} for clip in page]
 
