@@ -309,5 +309,5 @@ def test_a_good_recipe_passes(settings) -> None:
 def test_save_and_load(settings) -> None:
     assert recipe.load(1, settings) is None
     recipe.save(_recipe(), settings)
-    assert recipe.load(1, settings) == _recipe()
+    assert recipe.load(1, settings) == {**_recipe(), "schema": 2}  # fas 5: schema sätts vid sparning
     assert (settings.data_dir / "recept" / "1.json").is_file()
