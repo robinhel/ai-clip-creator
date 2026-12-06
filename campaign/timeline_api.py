@@ -12,7 +12,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from .api import _log, get_settings
+from .api import _log, _mp4, get_settings
 from .config import Settings
 
 router = APIRouter(prefix="/campaign", tags=["campaign"])
@@ -156,6 +156,8 @@ def get_timeline(run_id: int, settings: Settings = Depends(get_settings)) -> dic
         return sorted(c["t_center"] for c in candidates if set(sources) & set(c["sources"]))
 
     return {
+        "vod_id": vod_id,
+        "has_video": _mp4(vod_id, settings).is_file(),
         "duration_s": duration_s,
         "chat_density": _density(chat, duration_s),
         "audio_energy": audio,

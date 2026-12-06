@@ -17,6 +17,10 @@ export interface TimelinePick {
 
 /** GET /campaign/runs/{id}/timeline. Values in chat_density and audio_energy are 0–1. */
 export interface Timeline {
+  /** Optional: the demo data has neither. */
+  vod_id?: string;
+  /** True when the VOD's mp4 is still in work/, so the timeline can play it. */
+  has_video?: boolean;
   duration_s: number;
   chat_density: [number, number][];
   /** Empty when the audio signal was not computed for the VOD. */
@@ -73,6 +77,18 @@ const num = (v: number) => String(Math.round(v * 10) / 10);
 
 function line(points: [number, number][], x: (t: number) => number, height: number): string {
   return points.map(([t, v], i) => `${i ? "L" : "M"}${num(x(t))},${num(height - v * height)}`).join(" ");
+}
+
+/** The second at point `x` in a plot `width` wide, kept inside 0..duration. */
+export function timeAt(x: number, width: number, duration: number): number {
+  if (width <= 0) return 0;
+  return Math.min(Math.max((x / width) * duration, 0), duration);
+}
+
+/** "play" when the VOD can be played, "gone" when its file was deleted, "off" in the demo (no has_video). */
+export function playState(data: Timeline): "play" | "gone" | "off" {
+  if (data.has_video === false) return "gone";
+  return data.has_video && data.vod_id ? "play" : "off";
 }
 
 /** Where everything in the timeline goes, in a plot `width` wide and `height` high. */
