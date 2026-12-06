@@ -113,6 +113,20 @@ def progress(profile: Profile, settings: Settings) -> dict:
     return {"measured": min(most, MIN_CLIPS), "needed": MIN_CLIPS}
 
 
+def base(profile: Profile, settings: Settings) -> dict | None:
+    """Genrens grund för fliken Learning: {genre, label, rules} när kampanjen har färre än MIN_CLIPS egna mätta
+    klipp och genren har regler, annars None."""
+    from . import grund
+
+    path = settings.data_dir / "viral" / f"{profile.name}.json"
+    try:
+        clips = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    except (OSError, ValueError):
+        clips = []
+    own = sum(1 for c in clips if isinstance(c, dict) and c.get("taste"))
+    return grund.base(profile.genre, settings.data_dir) if own < MIN_CLIPS else None
+
+
 # ---------- mönstren ----------
 
 
@@ -255,6 +269,21 @@ def _notify(profile: Profile, count: int, settings: Settings) -> None:
     )  # smak är fliken Learning
 
 
+def _refresh_base(profile: Profile, settings: Settings) -> None:
+    """Veckans kontroll av genrens grund (grund.refresh går bara en gång i veckan per genre)."""
+    from . import grund
+    from .brain import Brain
+    from .budget import budget_from_settings
+
+    if profile.genre not in grund.GENRES:
+        return
+    try:
+        brain = Brain(settings, budget_from_settings(settings))
+        log.info("Viral base: %s", grund.refresh(settings, profile.genre, brain=brain))
+    except Exception as error:  # grunden stoppar inte rundan
+        log.warning("The viral base failed, the round goes on: %s: %s", type(error).__name__, error)
+
+
 def run_round(profile: Profile, settings: Settings) -> list[dict]:
     """En runda. Svarar med ändringarna som gjordes; tom lista när inget mönster höll eller allt redan stod."""
     from fastapi import HTTPException
@@ -270,6 +299,7 @@ def run_round(profile: Profile, settings: Settings) -> list[dict]:
     except SystemExit as error:
         log.warning("The learning round skips %s: %s", profile.name, error)
         return []
+    _refresh_base(profile, settings)
     changes: list[dict] = []
     try:
         for key, value, why in _proposals(profile, settings, _clips(profile, settings)):

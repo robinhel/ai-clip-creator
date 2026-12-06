@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -17,7 +18,7 @@ from campaign.brain import Brain
 from campaign.budget import budget_from_settings
 from campaign.profile import load_profile
 
-from .conftest import FakeClient
+from .conftest import PAKET, FakeClient
 from .test_samling import TIKTOK, TOKEN, FakeApify
 
 
@@ -66,6 +67,7 @@ def env(settings, monkeypatch):
     monkeypatch.setenv("KLIPP_ROOT", str(settings.root))
     monkeypatch.delenv("KLIPP_GRUND", raising=False)
     settings.apify_token = TOKEN
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     return settings
 
 
@@ -181,7 +183,7 @@ def test_fetch_uses_the_genres_hashtags_at_most_30_clips_and_the_budget(env) -> 
     assert sent["hashtags"] == grund.HASHTAGS["gta"]
     con = samling.connect(env.data_dir / "samling.db")
     (n,) = con.execute(
-        "SELECT COUNT(*) FROM posts WHERE genre = 'gta' AND source = ?", (grund.SOURCE,)
+        "SELECT COUNT(*) FROM posts WHERE genre = 'gta' AND source = ?", (samling.GENRE_SOURCE,)
     ).fetchone()
     assert n == 30 and "30" in text
     assert con.execute("SELECT COUNT(*) FROM apify_runs").fetchone()[0] == 1  # reserve
@@ -221,7 +223,7 @@ def test_measure_new_measures_at_most_10_and_deletes_the_videos(env, downloads) 
     con = samling.connect(env.data_dir / "samling.db")
     for post in _tiktok(14):
         samling.record(
-            con, {"url": post["webVideoUrl"], "source": grund.SOURCE, "genre": "gta"}, NOW
+            con, {"url": post["webVideoUrl"], "source": samling.GENRE_SOURCE, "genre": "gta"}, NOW
         )
     grund.measure_new(env, "gta", NOW)
     assert len(downloads) == 10 and not any(v.exists() for v in downloads)
@@ -243,7 +245,7 @@ def test_a_clip_that_fails_to_measure_is_not_tried_again(env, monkeypatch) -> No
         con,
         {
             "url": "https://www.tiktok.com/@x/video/7000000000000000001",
-            "source": grund.SOURCE,
+            "source": samling.GENRE_SOURCE,
             "genre": "gta",
         },
         NOW,

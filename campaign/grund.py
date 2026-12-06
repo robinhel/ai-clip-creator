@@ -21,6 +21,7 @@ from pathlib import Path
 
 import httpx
 
+from . import samling
 from .brain import Brain
 from .config import Settings, load_settings
 from .profile import GENRES
@@ -35,7 +36,6 @@ EVERY_DAYS = 6  # som samlingen: en gång i veckan, även när rundan går lite 
 CLIPS_TO_HAIKU = (
     120  # shortcut: de mest visade per dygn går till Haiku; räcker tills samlingen är mycket större
 )
-SOURCE = "apify_genre"  # källan för genrens Apify-klipp i samling.db
 COMMON = (
     "Hook the viewer within the first second.",
     "No empty pauses: cut dead air and slow build-up.",
@@ -98,14 +98,14 @@ def rules(genre: str | None, data_dir: Path | None = None) -> list[dict]:
     return list(load(genre, data_dir).get("rules") or []) if genre in GENRES else []
 
 
-def prompt_text(profile, data_dir: Path | None = None) -> str:
+def prompt_text(profile: object, data_dir: Path | None = None) -> str:
     """Grunden för urvalets prompt: det gemensamma lagret och genrens regler när de finns. Tom med KLIPP_GRUND=0."""
     if os.environ.get("KLIPP_GRUND") == "0":
         return ""
     lines = ["Viral base for every short clip:", *(f"- {rule}" for rule in COMMON)]
     genre = getattr(profile, "genre", None)
     found = rules(genre, data_dir)
-    if found:
+    if found and genre:
         lines += ["", f"Viral base for {LABELS[genre]} clips:", *(f"- {r['text']}" for r in found)]
     return "\n".join(lines)
 
@@ -119,32 +119,32 @@ def base(genre: str | None, data_dir: Path) -> dict | None:
 # ---------- de mätta klippen ----------
 
 
+def _read_list(path: Path) -> list:
+    """En kampanjs virala lista. Tom när filen är trasig."""
+    try:
+        clips = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    return clips if isinstance(clips, list) else []
+
+
+def _in_genre(clip: object, genre: str) -> bool:
+    return isinstance(clip, dict) and clip.get("genre") == genre and bool(clip.get("taste"))
+
+
 def _viral_clips(data_dir: Path, genre: str) -> list[dict]:
     """Mätta Content Rewards-klipp och länkar i kampanjernas listor, märkta med genren."""
-    out = []
-    for path in sorted((data_dir / "viral").glob("*.json")):
-        if path.stem.startswith("_"):
-            continue
-        try:
-            clips = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        for clip in clips if isinstance(clips, list) else []:
-            if isinstance(clip, dict) and clip.get("genre") == genre and clip.get("taste"):
-                out.append(
-                    {
-                        "source": clip.get("source"),
-                        "views_per_day": clip.get("views_per_day"),
-                        **clip["taste"],
-                    }
-                )
-    return out
+    paths = [p for p in sorted((data_dir / "viral").glob("*.json")) if not p.stem.startswith("_")]
+    return [
+        {"source": c.get("source"), "views_per_day": c.get("views_per_day"), **c["taste"]}
+        for path in paths
+        for c in _read_list(path)
+        if _in_genre(c, genre)
+    ]
 
 
 def measured(settings: Settings, genre: str) -> list[dict]:
     """Genrens mätta klipp: Apify-klippen i samlingen och kampanjernas egna listor."""
-    from . import samling
-
     path = settings.data_dir / "samling.db"
     posts = samling.genre_measured(samling.connect(path), genre) if path.exists() else []
     return posts + _viral_clips(settings.data_dir, genre)
@@ -168,7 +168,7 @@ def status(settings: Settings, genre: str) -> dict:
 
 def fetch(settings: Settings, genre: str, now: datetime, http: httpx.Client | None = None) -> str:
     """Hämta högst FETCH_MAX TikTok-klipp med genrens hashtags, inom Apify-spärren och budgeten."""
-    from . import apify, samling
+    from . import apify
     from .budget import BudgetExceeded, budget_from_settings
 
     if not settings.apify_token:
@@ -190,14 +190,14 @@ def fetch(settings: Settings, genre: str, now: datetime, http: httpx.Client | No
         except (apify.Stopped, BudgetExceeded, httpx.HTTPError) as error:
             return f"Apify not fetched: {error}"
     for post in posts[:FETCH_MAX]:
-        samling.record(con, {**post, "source": SOURCE, "genre": genre}, now)
+        samling.record(con, {**post, "source": samling.GENRE_SOURCE, "genre": genre}, now)
     return f"Apify: {min(len(posts), FETCH_MAX)} clips"
 
 
 def measure_new(settings: Settings, genre: str, now: datetime) -> str:
     """Mät högst MEASURE_MAX omätta klipp i genren: ladda ner, taste.measure, radera videon. Ett klipp som inte
     går att mäta prövas inte igen."""
-    from . import samling, taste, viral
+    from . import taste, viral
 
     con = samling.connect(settings.data_dir / "samling.db")
     done = 0
@@ -216,13 +216,16 @@ def measure_new(settings: Settings, genre: str, now: datetime) -> str:
     return f"{done} clips measured"
 
 
+def _rule(rule: object) -> dict | None:
+    if not isinstance(rule, dict):
+        return None
+    text = " ".join(str(rule.get("text") or "").split())
+    based = [b for b in rule.get("based_on") or [] if isinstance(b, str)]
+    return {"text": text, "based_on": based} if text else None
+
+
 def _clean_rules(answer: dict) -> list[dict]:
-    out = []
-    for rule in answer.get("rules") or []:
-        if isinstance(rule, dict) and str(rule.get("text") or "").strip():
-            based = [str(b) for b in rule.get("based_on") or [] if isinstance(b, str)]
-            out.append({"text": " ".join(str(rule["text"]).split()), "based_on": based})
-    return out[:MAX_RULES]
+    return [r for r in map(_rule, answer.get("rules") or []) if r][:MAX_RULES]
 
 
 def _ask(brain: Brain, genre: str, clips: list[dict]) -> list[dict]:
@@ -262,6 +265,25 @@ def _save(data_dir: Path, data: dict) -> None:
         os.replace(tmp, path)
 
 
+def _recent(saved: dict, now: datetime) -> bool:
+    try:
+        return datetime.fromisoformat(saved["updated"]) > now - timedelta(days=EVERY_DAYS)
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
+def _new_rules(
+    brain: Brain, genre: str, clips: list[dict], old: list[dict]
+) -> tuple[list[dict], str | None]:
+    """Haikus regler vid NEEDED mätta klipp, annars de gamla (tomma före NEEDED). Med ett besked när anropet felade."""
+    if len(clips) < NEEDED:
+        return old, None
+    try:
+        return _ask(brain, genre, clips), None
+    except Exception as error:  # reglerna är en bonus; de gamla gäller tills nästa vecka
+        return old, f"rules not updated: {type(error).__name__}"
+
+
 def refresh(
     settings: Settings,
     genre: str,
@@ -277,20 +299,12 @@ def refresh(
     now = now or datetime.now(UTC)
     with _lock:
         saved = load(genre, settings.data_dir)
-        try:
-            last = datetime.fromisoformat(saved["updated"])
-        except (KeyError, TypeError, ValueError):
-            last = None
-        if last and last > now - timedelta(days=EVERY_DAYS):
+        if _recent(saved, now):
             return f"The {genre} base was updated {saved['updated']}. Skipped."
         lines = [fetch(settings, genre, now, http), measure_new(settings, genre, now)]
         clips = measured(settings, genre)
-        found = list(saved.get("rules") or [])
-        if len(clips) >= NEEDED:
-            try:
-                found = _ask(brain, genre, clips)
-            except Exception as error:  # reglerna är en bonus; de gamla gäller tills nästa vecka
-                lines.append(f"rules not updated: {type(error).__name__}")
+        found, note = _new_rules(brain, genre, clips, list(saved.get("rules") or []))
+        lines += [note] if note else []
         data = {
             "genre": genre,
             "label": LABELS[genre],
