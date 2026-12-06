@@ -336,7 +336,6 @@ describe("A14: ångra nyckelbild och musikspår", () => {
     h = historyReducer(h, { type: "undo" });
     expect(h.present.tracks.some((tr) => tr.type === "music")).toBe(false);
     expect(h.past).toHaveLength(0);
-    });
   });
 });
 
