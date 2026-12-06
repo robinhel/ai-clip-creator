@@ -21,6 +21,7 @@ __all__ = [
     "ClipPick",
     "ClipPicker",
     "LLMUnavailable",
+    "narrative_of",
     "subscores",
     "total",
     "build_candidate_prompt",
@@ -56,28 +57,32 @@ def _grade(value: object, high: int = 25) -> int:
         return 0
 
 
-def _has_story(d: Mapping) -> bool:
-    return any(d.get(key) is not None for key in STORY_PARTS)
+def narrative_of(d: Mapping) -> int | None:
+    """The story grade: the weakest of hook, story and payoff. None when one of them is missing."""
+    values = [d.get(key) for key in ("hook", "story", "payoff")]
+    return None if None in values else min(_grade(v) for v in values)
 
 
 def total(subscores: Mapping) -> int:
-    """The score 0-100 from the part grades. The story (the lowest of hook, story and payoff) counts
-    twice. An answer without the new parts gets the sum of the four old, as before."""
+    """The score 0-100 from the part grades. The story grade (narrative_of) counts twice. Without all
+    four new parts the score is the sum of the four old, as before."""
     g = {key: _grade(subscores.get(key)) for key in (*SUBSCORES, *STORY_PARTS)}
-    if not _has_story(subscores):
+    if any(subscores.get(key) is None for key in STORY_PARTS):
         return sum(g[key] for key in SUBSCORES)
-    narrative = min(g["hook"], g["story"], g["payoff"])
     rest = g["engagement"] + g["value"] + g["shareability"] + g["arc"]
-    return round((2 * narrative + rest) * 100 / 150)
+    return round((2 * (narrative_of(g) or 0) + rest) * 100 / 150)
 
 
 def subscores(d: Mapping) -> dict | None:
-    """The part grades saved in clips.subscores and moments.subscores: the four old, and the new parts
-    with narrative and arc_type when the answer had them. None when there is no grade at all."""
+    """The part grades saved in clips.subscores and moments.subscores: the four old, the new parts the
+    answer had, and narrative when hook, story and payoff are there. None when there is no grade at all."""
     grades: dict = {key: _grade(d.get(key)) for key in SUBSCORES}
-    if _has_story(d):
-        grades |= {key: _grade(d.get(key)) for key in STORY_PARTS}
-        grades["narrative"] = min(grades["hook"], grades["story"], grades["payoff"])
+    story = {key: _grade(d[key]) for key in STORY_PARTS if d.get(key) is not None}
+    if story:
+        grades |= story
+        narrative = narrative_of(d)
+        if narrative is not None:
+            grades["narrative"] = narrative
         grades["arc_type"] = _arc_type(d.get("arc_type"))
     elif not any(grades.values()):
         return None
@@ -129,9 +134,9 @@ class ClipPick:
         self.title = self.title or title_es
 
     @property
-    def narrative(self) -> int:
-        """The story grade: the weakest of hook, story and payoff."""
-        return min(self.hook, self.story or 0, self.payoff or 0)
+    def narrative(self) -> int | None:
+        """The story grade: the weakest of hook, story and payoff. None without story or payoff."""
+        return narrative_of(vars(self))
 
     @property
     def duration_s(self) -> float:

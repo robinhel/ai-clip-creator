@@ -198,7 +198,8 @@ def put_recipe(clip_id: int, body: RecipeBody, settings: Settings = Depends(get_
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
         recipe.save(new, settings)
-    return {"recipe": new, "check": recipe.check(new, clip, profile, settings)}
+    return {"recipe": new, "check": recipe.check(new, clip, profile, settings),
+            "advice": rad.advice(clip, new, profile, settings)}
 
 
 def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: ClipLog) -> str:

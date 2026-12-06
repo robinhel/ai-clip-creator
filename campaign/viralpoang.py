@@ -18,7 +18,8 @@ import argparse
 import json
 from pathlib import Path
 
-from clipsmith.llm.base import ARC_TYPES, STORY_PARTS, subscores, total
+from clipsmith.llm.base import ARC_TYPES, STORY_PARTS, SUBSCORES as PARTS, subscores, total
+from clipsmith.llm.prompts import STORY_GRADES
 
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -29,7 +30,6 @@ from .profile import load_profile
 from .smak import load_taste
 
 MODEL = "claude-haiku-5-5"  # samma Haiku som viral_analys.py och repliker.py
-PARTS = ("hook", "engagement", "value", "shareability")
 NAMES = {"hook": "hook", "engagement": "engagemang", "value": "värde", "shareability": "delbarhet",
          "narrative": "berättelse"}
 NEUTER = {"engagement", "value"}  # ett engagemang, ett värde: starkt, svagt
@@ -49,14 +49,7 @@ Grade each part from 0 to 25:
 - engagement: the clip holds attention to the end with rising tension, a reaction or a payoff.
 - value: the viewer gets something: a laugh, a surprise, a skill, a strong opinion.
 - shareability: someone would send it to a friend or comment on it.
-- story: the setup and the tension. A stranger understands what is going on and wants to see how
-  it ends. Small talk or a moment that needs earlier context gets 10 or less.
-- payoff: the turn, the reaction or the laugh the clip builds up to. No payoff gets 5 or less.
-- arc: a clear before state and after state, such as a quiet moment that explodes or lines that
-  change tone. No change gets 10 or less.
-- opening: only the first 3 seconds. 20 or more ONLY when something happens within 2 seconds.
-  Silence, a greeting or empty talk at the start gets 10 or less.
-- arc_type: the kind of change, or none when there is no clear one.
+""" + STORY_GRADES + """\
 Be strict. Most moments total 40-60. A total of 80 or more is rare.
 Grade only what is said and shown in the text you get. Do not guess at things that are not there."""
 

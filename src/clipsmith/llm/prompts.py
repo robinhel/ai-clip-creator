@@ -100,8 +100,21 @@ HEADLINE_RULES = """\
 - No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". At most 2 emoji, at the end. No hashtags.
 """
 
+# The new parts (nya fas 2), the same text in the selection and in campaign.viralpoang.
+STORY_GRADES = """\
+- story: the setup and the tension. A stranger understands what is going on and wants to see how
+  it ends. Small talk or a moment that needs earlier context gets 10 or less.
+- payoff: the turn, the reaction or the laugh the clip builds up to. No payoff gets 5 or less.
+- arc: a clear before state and after state that you can see and hear, such as a quiet chat that
+  explodes, sound that goes from low to high, or lines that change tone. No change gets 10 or less.
+- opening: only the first 3 seconds. 20 or more ONLY when something happens within 2 seconds.
+  Silence, loading, a greeting or empty talk at the start gets 10 or less.
+- arc_type: the kind of change, or none when there is no clear one.
+"""
+
 # selection_mode "v2": four part grades instead of one score, plus the payoff. Own text, nothing copied.
-_SCORED_HEAD = """\
+_SCORED_HEAD = (
+    """\
 Respond ONLY with a valid JSON object matching this schema (no markdown, no extra text):
 {
   "include": <bool>,           // true = make a clip, false = skip
@@ -133,14 +146,9 @@ Grade each part from 0 to 25:
 - engagement: the clip holds attention to the end with rising tension, a reaction or a payoff.
 - value: the viewer gets something: a laugh, a surprise, a skill, a strong opinion.
 - shareability: someone would send it to a friend or comment on it.
-- story: the setup and the tension. A stranger understands what is going on and wants to see how
-  it ends. Small talk or a moment that needs earlier context gets 10 or less.
-- payoff: the turn, the reaction or the laugh the clip builds up to. No payoff gets 5 or less.
-- arc: a clear before state and after state that you can see and hear, such as a quiet chat that
-  explodes, sound that goes from low to high, or lines that change tone. No change gets 10 or less.
-- opening: only the first 3 seconds. 20 or more ONLY when something happens within 2 seconds.
-  Silence, loading, a greeting or empty talk at the start gets 10 or less.
-- arc_type: the kind of change, or none when there is no clear one.
+"""
+    + STORY_GRADES
+    + """\
 Be strict. Most moments total 40-60. A total of 80 or more is rare.
 The story counts most: a clip is only as strong as the weakest of hook, story and payoff.
 
@@ -155,6 +163,7 @@ Rules:
 - Start early enough that the before state is seen, and end right after the after state.
 - Something must happen within 2 seconds of the start: never start on silence or empty talk.
 """
+)
 
 _HEADLINE_BLOCK = "\nHeadline rules:\n" + HEADLINE_RULES
 

@@ -557,7 +557,9 @@ def _plan_cuts(
         profile.max_seconds,
         cut_fillers=profile.cut_fillers,
         keep=keep,
-        start_s=first_sound(raw, timed, info["has_audio"]) if profile.cut_silence else 0.0,
+        start_s=first_sound(raw, timed, info["has_audio"], info["duration"] - profile.min_seconds)
+        if profile.cut_silence and not keep
+        else 0.0,
     )
     if result is None:
         return [], None

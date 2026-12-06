@@ -171,7 +171,8 @@ def timeline(raw: Raw, words: list[dict], payoff_s: float | None, mall: Mall) ->
     at = None if payoff_s is None else _on_timeline(main, payoff_s)
     return {"pieces": [teaser, *main] if teaser else main, "cold_open": teaser is not None,
             "cold_open_s": round(lead, 3), "payoff_s": None if at is None else round(lead + at, 3),
-            "silence_cut_s": cut["silence_cut_s"] if cut else 0.0, "fillers_cut": cut["fillers_cut"] if cut else 0}
+            "silence_cut_s": cut["silence_cut_s"] if cut else 0.0, "fillers_cut": cut["fillers_cut"] if cut else 0,
+            "head_cut_s": cut["head_cut_s"] if cut else 0.0}
 
 
 # ---------- undertexten ----------
@@ -684,6 +685,7 @@ def render_clip(raw: Path, out: Path, mall: Mall, clip: Clip) -> dict:
         "length_s": round(_length(plan["pieces"]), 3), "payoff_s": plan["payoff_s"], "zoom_applied": zoom is not None,
         "overlay_applied": overlay is not None, "subtitles_applied": bool(chunks),
         "silence_cut_s": plan["silence_cut_s"], "fillers_cut": plan["fillers_cut"], "cold_open_s": plan["cold_open_s"],
+        "head_cut_s": plan["head_cut_s"],
         "text_applied": bool(profile.text), "text": profile.text,
         "hook_text": hook_text(mall, profile, headline) or None, "hook_lines": head.lines,
         "layout": shot.frame, "warnings": shot.warnings,

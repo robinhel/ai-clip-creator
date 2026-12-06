@@ -55,13 +55,16 @@ def silences(src: Path, db: float = SILENCE_DB, d: float = SILENCE_S, start: flo
     return [(start, ends[i] if i < len(ends) else float("inf")) for i, start in enumerate(starts)]
 
 
-def first_sound(src: Path, words: list[dict], has_audio: bool) -> float:
+def first_sound(src: Path, words: list[dict], has_audio: bool, longest: float = math.inf) -> float:
     """När det första händer i källan: ett ord börjar eller ljudet blir högt (över LOUD_DB). inf: inget händer.
-    Ljudet mäts bara när inget ord börjar inom HEAD_S, och bara fram till det första ordet."""
+    Ljudet mäts bara när inget ord börjar inom HEAD_S, och bara fram till det första ordet eller så långt som
+    början kan tas bort (longest: klippets längd minus min_s)."""
     word = min((max(0.0, w["start"]) for w in words if w["end"] > 0), default=math.inf)
     if word <= HEAD_S or not has_audio:
         return word
-    quiet = silences(src, LOUD_DB, HEAD_S, limit=None if word == math.inf else word)
+    # lite förbi longest: tystnad till fönstrets slut ger en början som är för lång, så plan tar ingen
+    limit = min(word, longest + HEAD_PAD_S + MIN_GAP_S)
+    quiet = silences(src, LOUD_DB, HEAD_S, limit=None if limit == math.inf else limit)
     return min(word, next((end for start, end in quiet if start <= 0.05), 0.0))  # tyst från början
 
 
@@ -128,6 +131,8 @@ def plan(duration: float, fps: float, words: list[dict], silences: list[tuple[fl
         first = (_frame(hook[0], fps), _frame(hook[1], fps))
         if length + first[1] - first[0] > max_s:
             first = None
+    if not cut and head:  # för kort med början borttagen: pröva utan, så att tystnad och ehm ändå tas bort
+        return plan(duration, fps, words, silences, hook, min_s, max_s, cut_fillers)
     if not cut and not spans and first is None:
         return None
     return {"pieces": [first, *main] if first else main, "cold_open": first is not None,
@@ -174,9 +179,10 @@ def prepare(src: Path, data: dict, in_s: float, out_s: float, profile: Profile, 
         data = {**data, "words": mask_words(data["words"])}  # bara undertexten; ordfilen ändras inte
     words = [{**w, "start": w["start"] - in_s, "end": w["end"] - in_s} for w in data["words"]]
     found = silences(src) if profile.cut_silence and info["has_audio"] else []
-    start = first_sound(src, words, info["has_audio"]) if profile.cut_silence else 0.0
-    hook = data.get("hook") if profile.cold_open else None
     keep = [(a - in_s, b - in_s) for a, b in data.get("keep") or []]  # efterlikna: förebildens bitar
+    start = (first_sound(src, words, info["has_audio"], info["duration"] - profile.min_seconds)
+             if profile.cut_silence and not keep else 0.0)
+    hook = data.get("hook") if profile.cold_open else None
     result = plan(info["duration"], info["fps"], words, found, hook and [hook[0] - in_s, hook[1] - in_s],
                   profile.min_seconds, profile.max_seconds, cut_fillers=profile.cut_fillers, keep=keep,
                   start_s=start)
