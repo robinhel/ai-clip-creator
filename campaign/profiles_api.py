@@ -12,7 +12,7 @@ import threading
 from contextlib import contextmanager
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from urllib.parse import urlparse
 
 import httpx
@@ -23,12 +23,12 @@ from twitchdl import twitch
 
 from clipsmith.api.deps import verify_api_key
 
-from . import chat, examples, music_library, taste_api
+from . import chat, examples, kampanjguide, music_library, taste_api
 from . import profile_edit as edit
 from .api import _describe_profile, _log, _profile_names, get_settings
 from .config import Settings
 from .media import need, probe, run
-from .profile import HOOK_STYLES, Profile, load_profile
+from .profile import GENRES, HOOK_STYLES, Profile, load_profile
 from .profile_changes import ProfileChanges
 from .tiktok import TikTok
 from .youtube import YouTube
@@ -241,6 +241,13 @@ def _https(value: object) -> str | None:
 # ---------- kampanjen ----------
 
 
+@router.get("/profiles/draft", summary="A draft of the New campaign form from a Content Rewards link (Scout only)")
+def profile_draft(url: str = Query(max_length=500), settings: Settings = Depends(get_settings)) -> dict:
+    # Före /profiles/{profile_id}, annars blir draft ett kampanj-id.
+    with _bad_request():
+        return kampanjguide.draft(settings, url)
+
+
 @router.get("/profiles/{profile_id}", summary="A campaign with overlay, text, caption and payment")
 def get_profile(profile_id: str, settings: Settings = Depends(get_settings)) -> dict:
     return _detail(profile_id, settings)
@@ -423,6 +430,8 @@ def _texts(value: object) -> Iterator[str]:
 
 
 PlatformName = Literal["tiktok", "youtube_shorts", "instagram_reels"]
+Genre = Literal["fps", "gta", "prat", "irl"]
+assert set(get_args(Genre)) == set(GENRES)
 ACCOUNT_LIMIT = 20
 
 
@@ -476,6 +485,7 @@ class NewCampaign(NoControl):
     analytics_form_url: str | None = Field(default=None, max_length=500)
     platforms: list[PlatformName] | None = None
     scout_ref: str | None = Field(default=None, max_length=200)  # kampanjen i Bevakning, så att den visas som inlagd
+    genre: Genre | None = None
 
 
 def _check_channel(login: str) -> str | None:
@@ -569,6 +579,8 @@ def _write_new(profile_id: str, base: str, body: NewCampaign, template: Path, se
                                            channel=base)
         edit.write_atomic(config_path, config_text.encode("utf-8"), check=_check_config())
         profile_text = edit.new_profile_text(profile_id, body.model_dump(), config_name, channel=base)
+        if body.genre:  # ett av GENRES, så raden är alltid giltig YAML
+            profile_text += f"genre: {body.genre}\n"
         edit.check_profile_text(profile_text, profile_id, settings.root)
         edit.write_atomic(settings.profiles_dir / f"{profile_id}.yaml", profile_text.encode("utf-8"))
     except ValueError:

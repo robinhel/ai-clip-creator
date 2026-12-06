@@ -50,7 +50,9 @@ export function ignoreKey(e: KeyboardEvent): boolean {
   const el = e.target as HTMLElement | null;
   return (
     e.metaKey || e.ctrlKey || e.altKey || e.repeat ||
-    !!el?.closest("input, textarea, select, [contenteditable=true]") ||
+    // En kryssruta i kön behåller fokus efter klick. Där gäller tangenterna, utom mellanslag som kryssar.
+    !!el?.closest("input:not([type=checkbox]), textarea, select, [contenteditable=true]") ||
+    (el instanceof HTMLInputElement && el.type === "checkbox" && e.key === " ") ||
     !!document.querySelector('[role="dialog"]')
   );
 }
