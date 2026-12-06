@@ -1275,8 +1275,8 @@ export interface Moment {
   problem: string | null;
   /** VOD-filen finns kvar, så förhandsvisningen går. */
   has_video: boolean;
-  /** Kort text per signal, till exempel "chat ×4". Tom lista om den saknas. */
-  why: string[];
+  /** Kort text per signal, till exempel "chat ×4". Saknas i gamla svar. */
+  why?: string[];
 }
 
 /** POST /campaign/runs/{id}/moments/search. moments är träffarna i rankad ordning. */
@@ -1336,6 +1336,8 @@ export interface RunMoments {
   vod_id: string;
   game: string | null;
   mode: RunMode;
+  /** Kampanjens namn, null utan kampanj. */
+  profile: string | null;
   moments: Moment[];
 }
 

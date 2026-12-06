@@ -13,3 +13,6 @@ export const genreLabel = (genre: Genre | null) => GENRES.find((g) => g.id === g
 /** Grundens läge innan den har regler, som "12 of 50 measured clips". null när reglerna finns. */
 export const baseText = (s: Pick<GenreStatus, "measured" | "needed" | "rules">) =>
   s.rules.length ? null : `${s.measured} of ${s.needed} measured clips`;
+
+/** Genreförslaget gäller bara om fältet fortfarande har länken som frågades. Ett sent svar ignoreras. */
+export const suggestionFits = (askedUrl: string, currentUrl: string) => askedUrl === currentUrl.trim();

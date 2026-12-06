@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { clippable, hitsFirst, hms, listsMoments, mergeHits, queryProblem, shownMoments, signalLabel, signalsIn, span } from "./moments";
+import {
+  clippable,
+  hitsFirst,
+  hms,
+  listsMoments,
+  mergeHits,
+  momentsIntro,
+  queryProblem,
+  shownMoments,
+  signalColor,
+  signalLabel,
+  signalsIn,
+  span,
+} from "./moments";
 import type { Moment } from "./types";
 
 const base: Moment = {
@@ -115,5 +128,19 @@ describe("hitsFirst", () => {
   it("skips hits that the filter hides", () => {
     const shown = shownMoments(list, { sort: "time", signal: null, dismissed: false });
     expect(ids(hitsFirst(shown, [3, 1]))).toEqual([1, 4, 2]);
+  });
+});
+
+describe("momentsIntro", () => {
+  it("fits the search mode", () => {
+    expect(momentsIntro("sok")).toMatch(/^Moments that match your search\./);
+    expect(momentsIntro("ogonblick")).toMatch(/^Claude picked these moments\./);
+  });
+});
+
+describe("search signal", () => {
+  it("has a label and a color of its own", () => {
+    expect(signalLabel("search")).toBe("search match");
+    expect(signalColor("search")).not.toBe("#a3a3a3");
   });
 });

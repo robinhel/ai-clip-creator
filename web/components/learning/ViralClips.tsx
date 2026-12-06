@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
-import { GENRES } from "@/lib/genre";
+import { GENRES, suggestionFits } from "@/lib/genre";
 import type { Genre, ViralClip } from "@/lib/types";
 import { type Busy, CARD, Empty, num, Section, SOURCES } from "./shared";
 
@@ -50,7 +50,8 @@ export function ViralClips({
   busyUrl: string | null;
   /** Kampanjens genre: förvalet för en ny länk. */
   genre: Genre | null;
-  onAdd: (url: string, views: number | undefined, genre: Genre | null) => Promise<boolean>;
+  /** genre "" är None (ingen genre). */
+  onAdd: (url: string, views: number | undefined, genre: Genre | "") => Promise<boolean>;
   onSuggest: (url: string) => Promise<{ genre: Genre | null; reason: string }>;
   onRecreate: (url: string) => void;
 }) {
@@ -82,10 +83,17 @@ function LinkForm({
   busy: Busy;
   blocked: boolean;
   campaignGenre: Genre | null;
-  onAdd: (url: string, views: number | undefined, genre: Genre | null) => Promise<boolean>;
+  /** genre "" är None (ingen genre). */
+  onAdd: (url: string, views: number | undefined, genre: Genre | "") => Promise<boolean>;
   onSuggest: (url: string) => Promise<{ genre: Genre | null; reason: string }>;
 }) {
-  const [url, setUrl] = useState("");
+  const [url, setUrlState] = useState("");
+  // Fältets länk just nu, så att ett sent genreförslag för en äldre länk kan ignoreras.
+  const urlRef = useRef("");
+  const setUrl = (value: string) => {
+    urlRef.current = value;
+    setUrlState(value);
+  };
   const [views, setViews] = useState("");
   const [genre, setGenre] = useState<Genre | "">(campaignGenre ?? "");
   const [picked, setPicked] = useState(false);
@@ -98,6 +106,7 @@ function LinkForm({
     if (!link || suggested?.url === link) return;
     try {
       const s = await onSuggest(link);
+      if (!suggestionFits(link, urlRef.current)) return;
       setSuggested({ url: link, reason: s.reason });
       if (!picked) setGenre(s.genre ?? "");
     } catch {
@@ -106,7 +115,7 @@ function LinkForm({
   }
 
   async function add() {
-    if (await onAdd(url.trim(), viewCount ?? undefined, genre || null)) {
+    if (await onAdd(url.trim(), viewCount ?? undefined, genre)) {
       setUrl("");
       setViews("");
       setGenre(campaignGenre ?? "");

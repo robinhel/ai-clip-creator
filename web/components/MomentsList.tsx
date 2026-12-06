@@ -14,6 +14,7 @@ import {
   hitsFirst,
   mergeHits,
   type MomentSort,
+  momentsIntro,
   queryProblem,
   shownMoments,
   signalColor,
@@ -128,7 +129,7 @@ function MomentRow({
             {SUBSCORES.map(([key, label]) => `${label} ${moment.subscores?.[key]}`).join(" · ")}
           </p>
         )}
-        {moment.why.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Why: {moment.why.join(" · ")}</p>}
+        {(moment.why ?? []).length > 0 && <p className="mt-1 text-xs text-muted-foreground">Why: {moment.why?.join(" · ")}</p>}
         <Signals signals={moment.signals} />
         {moment.problem && <p className="mt-1 text-sm text-warn">{moment.problem}</p>}
         {error && (
@@ -241,7 +242,8 @@ export function MomentsList({ runId }: { runId: number }) {
 
   return (
     <section>
-      <MomentSearchBox runId={runId} game={data.game} onFound={found} onClear={() => setHitIds([])} />
+      <p className="mb-5 text-sm text-muted-foreground">{momentsIntro(data.mode)}</p>
+      <MomentSearchBox runId={runId} profile={data.profile} game={data.game} onFound={found} onClear={() => setHitIds([])} />
       <div className="mb-3 flex flex-wrap items-center gap-3 text-[13px]">
         <span className="text-muted-foreground">Sort:</span>
         <div className="flex overflow-hidden rounded-[9px] border border-line">
@@ -310,11 +312,13 @@ export function MomentsList({ runId }: { runId: number }) {
 /** Sökfältet överst i listan. Förslagen visas när fältet får fokus. 0 träffar visar andra frågor att prova. */
 function MomentSearchBox({
   runId,
+  profile,
   game,
   onFound,
   onClear,
 }: {
   runId: number;
+  profile: string | null;
   game: string | null;
   onFound: (result: MomentSearch) => void;
   onClear: () => void;
@@ -326,19 +330,19 @@ function MomentSearchBox({
   const [ideas, setIdeas] = useState<string[] | null>(null);
   const [focused, setFocused] = useState(false);
 
-  /** Förslagen hämtas första gången fältet får fokus. Körningens kampanj står i körningen. */
+  /** Förslagen hämtas första gången fältet får fokus. */
   async function loadIdeas() {
     if (ideas) return;
     setIdeas([]);
     try {
-      const { profile } = await api.campaign.runs.get(runId);
-      if (profile !== NO_CAMPAIGN) setIdeas((await api.campaign.profile.searchIdeas(profile, game)).ideas);
+      if (profile && profile !== NO_CAMPAIGN) setIdeas((await api.campaign.profile.searchIdeas(profile, game)).ideas);
     } catch {
       // Utan förslag går det ändå att söka.
     }
   }
 
   async function search(q: string) {
+    if (busy) return;
     setQuery(q);
     const problem = queryProblem(q);
     if (problem) return setError(problem);
@@ -399,7 +403,7 @@ function MomentSearchBox({
         <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Search ideas">
           {ideas.map((idea) => (
             // onMouseDown: klicket hinner före blur, som annars döljer förslagen.
-            <button key={idea} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void search(idea)} className={chip}>
+            <button key={idea} type="button" disabled={busy} onMouseDown={(e) => e.preventDefault()} onClick={() => void search(idea)} className={chip}>
               {idea}
             </button>
           ))}
@@ -422,7 +426,7 @@ function MomentSearchBox({
         <div className="mt-2 flex flex-wrap items-center gap-1.5">
           <span className="text-sm text-muted-foreground">Try instead:</span>
           {result.alternatives.map((alt) => (
-            <button key={alt} type="button" onClick={() => void search(alt)} className={chip}>
+            <button key={alt} type="button" disabled={busy} onClick={() => void search(alt)} className={chip}>
               {alt}
             </button>
           ))}

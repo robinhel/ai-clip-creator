@@ -160,7 +160,8 @@ export const api = {
       // Smaken från virala klipp: alla vägar svarar med smaken och klippen.
       taste: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/taste`),
       collectViral: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/viral/collect`, { method: "POST" }),
-      addViralLink: (id: string, url: string, views?: number, genre?: Genre | null) =>
+      /** genre "" är ingen genre. Utan genre (null) gäller kampanjens. */
+      addViralLink: (id: string, url: string, views?: number, genre?: Genre | "" | null) =>
         apiFetch<CampaignTaste>(`/campaign/profiles/${id}/viral/link`, {
           method: "POST",
           body: JSON.stringify({ url, views: views ?? null, genre: genre ?? null }),

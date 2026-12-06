@@ -48,6 +48,12 @@ export const signalColor = (s: string) => SOURCE_COLOR[s] ?? "#a3a3a3";
 /** Lägena som stannar i ögonblickslistan i stället för att klippa. */
 export const listsMoments = (mode: RunMode | undefined) => mode === "ogonblick" || mode === "sok";
 
+/** Ingressen på ögonblickssidan, efter körningens läge. */
+export const momentsIntro = (mode: RunMode | undefined) =>
+  mode === "sok"
+    ? "Moments that match your search. Check the ones you want and press Clip these."
+    : "Claude picked these moments. Check the ones you want and press Clip these.";
+
 export const QUERY_MAX = 200;
 
 /** Varför sökfrågan inte går att skicka, eller null. Samma gräns som servern: 1-200 tecken. */
