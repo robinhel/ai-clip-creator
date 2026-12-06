@@ -80,8 +80,8 @@ def test_blizzard_claude_gets_the_campaigns_instructions_and_four_small_frames(s
         assert block["source"]["media_type"] == "image/jpeg"
         assert cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE).shape[1] == 512
     assert any("t=" in block.get("text", "") and "rame" in block.get("text", "") for block in content)
-    # Budgeten räknar anropet med alla tokens som Anthropic rapporterar, bilderna inräknade.
-    assert provider._budget.summary()["by_purpose"]["valja"]["calls"] == 1
+    # Anrop med bildrutor loggas som "valja+bilder" (B18), med alla tokens, bilderna inräknade.
+    assert provider._budget.summary()["by_purpose"]["valja+bilder"]["calls"] == 1
 
 
 @needs_ffmpeg
