@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Play, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { hms, SOURCE_COLOR, SOURCE_LABEL, timelineLayout, type Timeline } from "@/lib/timeline";
+import { hms, playState, SOURCE_COLOR, SOURCE_LABEL, timeAt, timelineLayout, type Timeline } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 
 const W = 1000;
@@ -41,19 +43,39 @@ function Legend({ audio, chat }: { audio: boolean; chat: boolean }) {
   );
 }
 
+/** Where the player starts, and the text over it. A new object for every click, so the same time plays again. */
+interface PlayAt {
+  t: number;
+  title: string;
+}
+
+/** Plays from a second, given the pick's or the point's title. */
+type OnPlay = (t: number, title: string) => void;
+
 /** The SVG drawing: chat area, audio line, hype dots, viewer clip marks, AI picks and the h:mm axis. */
-export function TimelineChart({ data }: { data: Timeline }) {
+export function TimelineChart({ data, onPlay }: { data: Timeline; onPlay?: OnPlay }) {
   const layout = useMemo(() => timelineLayout(data, { width: W, height: PLOT_H }), [data]);
   const [hover, setHover] = useState<number | null>(null);
+  // The mouse over the drawing, as a share 0..1 of its width. Only when the timeline can play.
+  const [cursor, setCursor] = useState<number | null>(null);
   const shown = hover != null ? layout.picks[hover] : null;
+  // The drawing is stretched (preserveAspectRatio="none"), so the point is read from its box on screen.
+  const share = (e: React.MouseEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    return timeAt(e.clientX - box.left, box.width, 1);
+  };
+  const playPick = (i: number) => onPlay?.(data.picks[i].start_s, data.picks[i].title || "Untitled pick");
   return (
     <div className="relative">
       <svg
         viewBox={`0 0 ${W} ${H}`}
         preserveAspectRatio="none"
-        className="h-[190px] w-full overflow-visible md:h-[210px]"
-        role="img"
-        aria-label={`Signal timeline with ${data.picks.length} AI picks`}
+        className={cn("h-[190px] w-full overflow-visible md:h-[210px]", onPlay && "cursor-pointer")}
+        role={onPlay ? "group" : "img"}
+        aria-label={`Signal timeline with ${data.picks.length} AI picks${onPlay ? ". Click to play the VOD from that time" : ""}`}
+        onClick={onPlay && ((e) => onPlay(share(e) * data.duration_s, "VOD"))}
+        onMouseMove={onPlay && ((e) => setCursor(share(e)))}
+        onMouseLeave={onPlay && (() => setCursor(null))}
       >
         <defs>
           <linearGradient id="chat-fill" x1="0" x2="0" y1="0" y2="1">
@@ -84,7 +106,23 @@ export function TimelineChart({ data }: { data: Timeline }) {
               vectorEffect="non-scaling-stroke"
               className="cursor-pointer"
               tabIndex={0}
-              aria-label={`${p.title}, ${p.time}`}
+              role={onPlay ? "button" : undefined}
+              aria-label={onPlay ? `Play ${p.title || "pick"} from ${p.time}` : `${p.title}, ${p.time}`}
+              onClick={
+                onPlay &&
+                ((e) => {
+                  e.stopPropagation();
+                  playPick(i);
+                })
+              }
+              onKeyDown={
+                onPlay &&
+                ((e) => {
+                  if (e.key !== "Enter" && e.key !== " ") return;
+                  e.preventDefault();
+                  playPick(i);
+                })
+              }
               onMouseEnter={() => setHover(i)}
               onMouseLeave={() => setHover(null)}
               onFocus={() => setHover(i)}
@@ -126,6 +164,13 @@ export function TimelineChart({ data }: { data: Timeline }) {
           </span>
         ))}
       </div>
+      {cursor != null && (
+        <div className="pointer-events-none absolute bottom-[18px] top-[22px] w-px bg-foreground/60" style={{ left: `${cursor * 100}%` }}>
+          <span className="absolute -top-5 left-1 rounded bg-panel px-1 text-[11px] tabular-nums text-foreground">
+            {hms(cursor * data.duration_s)}
+          </span>
+        </div>
+      )}
       {shown && (
         <div
           role="tooltip"
@@ -145,7 +190,7 @@ export function TimelineChart({ data }: { data: Timeline }) {
 }
 
 /** The top candidates and the signals that scored them, as a stacked bar. */
-function Candidates({ data }: { data: Timeline }) {
+function Candidates({ data, onPlay }: { data: Timeline; onPlay?: OnPlay }) {
   const top = [...data.candidates].sort((a, b) => b.score - a.score).slice(0, 5);
   if (!top.length) return null;
   return (
@@ -156,7 +201,20 @@ function Candidates({ data }: { data: Timeline }) {
           const total = Object.values(c.breakdown).reduce((a, b) => a + b, 0) || 1;
           return (
             <li key={i} className="grid grid-cols-[64px_minmax(0,1fr)_40px] items-center gap-3 border-t border-line py-2 text-[13px]">
-              <span className="text-muted-foreground tabular-nums">{hms((c.start_s + c.end_s) / 2)}</span>
+              {onPlay ? (
+                <Button
+                  variant="ghost"
+                  size="xs"
+                  className="justify-start px-1 tabular-nums text-muted-foreground"
+                  aria-label={`Play the VOD from ${hms(c.start_s)}`}
+                  onClick={() => onPlay(c.start_s, "Candidate")}
+                >
+                  <Play aria-hidden />
+                  {hms((c.start_s + c.end_s) / 2)}
+                </Button>
+              ) : (
+                <span className="text-muted-foreground tabular-nums">{hms((c.start_s + c.end_s) / 2)}</span>
+              )}
               <div className="min-w-0">
                 <p className="truncate text-xs text-muted-foreground">
                   {c.sources.map((s) => SOURCE_LABEL[s] ?? s).join(" · ")}
@@ -176,6 +234,48 @@ function Candidates({ data }: { data: Timeline }) {
   );
 }
 
+/** The VOD under the timeline. A new click seeks in the same element instead of making a new player. */
+function Player({ src, at, onClose }: { src: string; at: PlayAt; onClose: () => void }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  useEffect(() => {
+    const video = ref.current;
+    if (!video) return;
+    const seek = () => {
+      video.currentTime = at.t;
+      video.play().catch(() => {}); // the browser may block autoplay; the controls are there
+    };
+    // currentTime set before the metadata has loaded is lost, so wait for it the first time.
+    if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+      seek();
+      return;
+    }
+    video.addEventListener("loadedmetadata", seek, { once: true });
+    return () => video.removeEventListener("loadedmetadata", seek);
+  }, [at]);
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center justify-between gap-2 text-sm">
+        <p className="min-w-0 truncate">
+          <span className="font-semibold">{at.title}</span>
+          <span className="ml-2 text-muted-foreground tabular-nums">{hms(at.t)}</span>
+        </p>
+        <Button variant="outline" size="sm" aria-label="Close player" onClick={onClose}>
+          <X aria-hidden />
+          Close player
+        </Button>
+      </div>
+      <video
+        ref={ref}
+        src={src}
+        controls
+        playsInline
+        aria-label={`The VOD, from ${hms(at.t)}`}
+        className="aspect-video w-full max-w-3xl rounded-xl bg-black"
+      />
+    </div>
+  );
+}
+
 /**
  * The signal timeline for a run. Hidden while it loads and when the run has no saved signals (404), for
  * example a run from before the timeline. Any other error shows a short text.
@@ -183,11 +283,13 @@ function Candidates({ data }: { data: Timeline }) {
 export function SignalTimeline({ runId }: { runId: number }) {
   const [data, setData] = useState<Timeline | null>(null);
   const [missing, setMissing] = useState<string | null>(null);
+  const [playing, setPlaying] = useState<PlayAt | null>(null);
   useEffect(() => {
     // A new run: the last run's timeline goes, and a late answer for it is ignored.
     let alive = true;
     setData(null);
     setMissing(null);
+    setPlaying(null);
     api.campaign.runs
       .timeline(runId)
       .then((t) => alive && setData(t))
@@ -201,6 +303,8 @@ export function SignalTimeline({ runId }: { runId: number }) {
   }, [runId]);
 
   if (!data && !missing) return null;
+  const state = data ? playState(data) : "off";
+  const onPlay: OnPlay | undefined = state === "play" ? (t, title) => setPlaying({ t, title }) : undefined;
   return (
     <section aria-labelledby={`timeline-${runId}`} className="mt-7 rounded-2xl border border-line bg-panel p-4 md:p-5">
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
@@ -211,9 +315,15 @@ export function SignalTimeline({ runId }: { runId: number }) {
       </div>
       {data ? (
         <>
-          <TimelineChart data={data} />
+          <TimelineChart data={data} onPlay={onPlay} />
+          {state === "gone" && (
+            <p className="mt-2 text-xs text-muted-foreground">The video file is gone, so the timeline cannot play.</p>
+          )}
+          {playing && data.vod_id && (
+            <Player src={api.campaign.materialVideoUrl(data.vod_id)} at={playing} onClose={() => setPlaying(null)} />
+          )}
           <Legend audio={data.audio_energy.length > 0} chat={data.chat_density.length > 0} />
-          <Candidates data={data} />
+          <Candidates data={data} onPlay={onPlay} />
         </>
       ) : (
         <p className="rounded-xl border border-dashed border-line px-4 py-6 text-center text-sm text-muted-foreground">{missing}</p>
