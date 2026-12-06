@@ -41,7 +41,7 @@ describe("costRows", () => {
   });
 
   it("has an English label for every purpose the app logs", () => {
-    const purposes = ["efterlikna", "förebild", "repliker", "variant_cut", "version_hook", "viralpoang", "apify", "apify general", "apify views", "viral-analys", "hook-stil"];
+    const purposes = ["efterlikna", "förebild", "repliker", "variant_cut", "version_hook", "viralpoang", "apify", "apify general", "apify views", "viral-analys", "hook-stil", "valja+bilder"];
     const rows = costRows(Object.fromEntries(purposes.map((p) => [p, { calls: 1, usd: 1 }]))).rows;
     for (const row of rows) expect(row.label, row.purpose).not.toBe(row.purpose);
     expect(new Set(rows.map((r) => r.label)).size).toBe(rows.length);
