@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from campaign import schedule
+from campaign import api, schedule  # noqa: F401  (api först: annars en cirkulär import)
 from campaign.kanalpaket import Packs
 
 from .conftest import set_profile

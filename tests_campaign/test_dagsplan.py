@@ -8,8 +8,9 @@ from datetime import timedelta
 
 import pytest
 
-from campaign import dagsplan
+from campaign import api, dagsplan  # noqa: F401  (api först: annars en cirkulär import)
 from campaign.cliplog import ClipLog
+from campaign.instagram import Instagram
 from campaign.kanalpaket import Packs
 from campaign.schedule import Schedule
 from campaign.tiktok import TikTok
@@ -32,6 +33,7 @@ def now(monkeypatch):
 
     monkeypatch.setattr(YouTube, "upload", never)
     monkeypatch.setattr(TikTok, "upload", never)
+    monkeypatch.setattr(Instagram, "upload", never)
     return NOW
 
 
@@ -164,13 +166,15 @@ def test_schedule_chosen_clips_without_packs_skips_them(settings, packs):
     assert dagsplan.schedule_plan(settings, P, clip_ids=[a])["skipped"][0]["reason"].startswith("No free slot")
 
 
-def test_instagram_is_planned_after_youtube(settings, packs):
-    """Schemats stöd för Instagram byggs av en annan arbetare. Här provas bara planens beräkning."""
+def test_instagram_is_planned_after_youtube_and_scheduled(settings, packs):
     packs.create(P, {"name": "One", "youtube": "UC1", "instagram": "ig1", "instagram_start": "2026-11-01"})
-    add_clip(settings, "a", 90)
+    clip = add_clip(settings, "a", 90)
     posts = _slots(settings)["One"]["posts"]
     assert [(p["platform"], p["account"], p["label"]) for p in posts] == [
         ("youtube", "UC1", "Timmy Clips"), ("instagram", "ig1", "timmyig")]
+    answer = dagsplan.schedule_plan(settings, P)
+    assert answer["skipped"] == []
+    assert [(s["clip_id"], s["platform"]) for s in answer["scheduled"]] == [(clip, "youtube"), (clip, "instagram")]
 
 
 def test_today_collects_goal_review_submit_warming_and_winners(settings, packs):
@@ -213,6 +217,6 @@ def test_unknown_campaign_and_past_date_are_refused(settings, packs):
     with pytest.raises(ValueError, match="campaign"):
         dagsplan.plan(settings, "finnsinte")
     with pytest.raises(ValueError, match="date"):
-        dagsplan.schedule_plan(settings, P, date="2026-12-05")
+        dagsplan.schedule_plan(settings, P, day="2026-12-05")
     with pytest.raises(ValueError, match="date"):
-        dagsplan.plan(settings, P, date="igår")
+        dagsplan.plan(settings, P, day="igår")
