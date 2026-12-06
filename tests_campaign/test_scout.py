@@ -153,14 +153,14 @@ def test_a_fresh_twitch_campaign_with_everything_scores_high() -> None:
     assert list(parts) == KEYS
     cap = 10 * math.log(500 / 100) / math.log(1000 / 100) * SCALE["max_payout"]  # 2,1: taket är 500 dollar
     points = {
-        "views": 7.5, "creator": 5, "fresh": 6, "minimum": 6, "source": 8,
+        "views": 7.5, "creator": 10, "fresh": 6, "minimum": 6, "source": 8,
         "budget": pytest.approx(8 * math.log(11) / math.log(22), abs=0.05),  # 10 dagar kvar
         "budget_size": pytest.approx(4 * math.log(6) / math.log(10), abs=0.05),  # 6 000 dollar totalt
         "pay": 5, "max_payout": pytest.approx(cap, abs=0.05),
         "proof": pytest.approx((2 + 2 + 1 + 0 + 2) * SCALE["proof"]),  # verifierad, betalat, rör sig, inget briefGrade, inga ändringar
         "hassle": 2}
     assert {key: parts[key]["points"] for key in parts} == points
-    assert total == round(sum(part["points"] for part in parts.values())) == 57
+    assert total == round(sum(part["points"] for part in parts.values())) == 62
     assert all(part["label"] and part["fact"] for part in parts.values())
 
 
@@ -248,7 +248,7 @@ def test_no_details_gives_half_points_and_okant() -> None:
     assert (parts["proof"]["points"], parts["proof"]["fact"]) == (4, "Unknown")
     assert (parts["max_payout"]["points"], parts["max_payout"]["fact"]) == (1.5, "Unknown")
     assert (parts["views"]["points"], parts["views"]["fact"]) == (7.5, "Unknown: no clips to count on yet")  # inte halva
-    assert (parts["creator"]["points"], parts["creator"]["fact"]) == (5, "Unknown: no Twitch channel")
+    assert (parts["creator"]["points"], parts["creator"]["fact"]) == (10, "Unknown: no Twitch channel")
     assert parts["fresh"]["points"] == 6  # åldern finns i sökträffen
 
 
@@ -745,9 +745,10 @@ def test_a_new_good_campaign_is_notified_once(settings, fake, notes, monkeypatch
     fake.add("old/streams", age_h=50)
     fake.add("bad/trailer", title="Movie trailer", about="Cut it.", niche="film-and-tv",
              organizerVerified=False, whereToJoin=[])
-    fake.newest[2].update(title="Movie trailer", niche="film-and-tv", openJoin=False)
+    fake.newest[2].update(title="Movie trailer", niche="film-and-tv", openJoin=False,
+                          budgetTotalUsd=500)  # liten budget: okänd kreatör ger 10, så betyget måste ner mer
     fake.details["bad/trailer"][1]["alpha"]["adjustments"] = []
-    fake.details["bad/trailer"][1]["pay"]["minPayoutUsd"] = 10  # 5 000 visningar: lågt betyg
+    fake.details["bad/trailer"][1]["pay"]["minPayoutUsd"] = 20  # 10 000 visningar: lågt betyg
     fake.clip_views = [1_000_000] * 10  # full poäng på Visningar: timmy/streams når 65
     scout.Scout(settings).run_once()
     _later(monkeypatch, minutes=10)
@@ -1808,12 +1809,12 @@ QUESTIONS = [{"key": "stories", "label": "Tells stories", "points": 4, "max": 5,
              {"key": "attention", "label": "Holds attention", "points": 3, "max": 5, "why": "Fast talk."}]
 
 
-def test_an_unknown_creator_gives_5_of_20() -> None:
+def test_an_unknown_creator_gives_10_of_20() -> None:
     part = _parts(_data())[1]["creator"]
-    assert (part["points"], part["max"], part["label"]) == (5, 20, "Creator")
+    assert (part["points"], part["max"], part["label"]) == (10, 20, "Creator")
     assert (part["fact"], part["details"]) == ("Unknown: no Twitch channel", [])
     part = _parts({**_data(), "twitch_login": "timmy_tv"})[1]["creator"]
-    assert (part["points"], part["fact"], part["details"]) == (5, "Unknown: not assessed yet", [])
+    assert (part["points"], part["fact"], part["details"]) == (10, "Unknown: not assessed yet", [])
 
 
 def test_an_assessed_creator_gives_claudes_points_and_the_questions() -> None:

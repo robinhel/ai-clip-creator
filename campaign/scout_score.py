@@ -36,7 +36,7 @@ MAX_PAYOUT, PAYOUT_MAX = (100, 1_000), 10  # dollar per klipp: 0 poäng vid 100 
 PART_MAX = {"views": VIEWS_MAX, "creator": 20, "budget": 8, "budget_size": 4, "proof": 8, "source": 8,
             "minimum": 6, "fresh": 6, "pay": 5, "max_payout": 3, "hassle": 2}
 
-CREATOR_UNKNOWN = 5  # en fjärdedel av 20, samma regel som för Visningar (B8)
+CREATOR_UNKNOWN = 10  # Robins val 2026-12-06: halva, tills Content Rewards-bedömningen finns överallt
 BUDGET_FULL_DAYS = 21  # full poäng för budgetens längd vid 21 dagar kvar (B2)
 MIN_BUDGET_DAYS = 3  # färre dagar kvar: bortsorterad, om Robin inte redan har en profil för arrangören (B3)
 DEFAULT_SPEND = 34.0  # dollar per dag: medianen av spentPerDayUsd i klipp.db 2026-12-06 (B4)
@@ -389,7 +389,7 @@ def _assessed(moment: datetime | None, now: datetime) -> str:
 
 
 def _creator_part(data: dict, creator: dict | None, now: datetime) -> dict:
-    """Kreatören (B8, B13): Robins rättelse vinner, annars Claudes bedömning, annars okänt med en fjärdedel."""
+    """Kreatören (B8, B13): Robins rättelse vinner, annars Claudes bedömning, annars okänt med halva."""
     most = PART_MAX["creator"]
     creator = creator or {}
     details: list[dict]
