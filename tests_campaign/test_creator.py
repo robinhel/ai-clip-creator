@@ -20,6 +20,7 @@ from campaign.budget import BudgetExceeded
 from .test_content_views import helix  # noqa: F401  (fixture)
 
 NOW = datetime(2026, 12, 6, 12, 0, tzinfo=UTC)
+REAL_TOP_CLIPS = content_views.twitch_top_clips  # innan chain byter ut den
 KEYS = ["stories", "experiences", "emotions", "attention"]
 
 
@@ -428,8 +429,7 @@ def test_twitch_top_clips_gives_the_fields(helix) -> None:  # noqa: F811
     assert clips.url.params["first"] == "10"
 
 
-def test_twitch_top_clips_gives_none_for_an_unknown_channel_or_a_wrong_answer(helix) -> None:  # noqa: F811
-    assert content_views.twitch_top_clips("nobody_here", NOW) is None
+def test_twitch_top_clips_gives_none_for_a_wrong_answer(helix) -> None:  # noqa: F811
     helix.clips = [{"id": "Slug"}]
     assert content_views.twitch_top_clips("irubyana", NOW) is None
 
@@ -524,6 +524,20 @@ def test_a_content_rewards_creator_is_assessed_from_the_top_clips(
     assert "Clipper title 3" in call["content"] and "Views: 7000" in call["content"]
     saved = creator.load(settings)["cr-timmy-brand"]
     assert (saved["points"], saved["clips"], saved["source"]) == (14.0, 5, "content_rewards")
+
+
+def test_a_twitch_channel_that_does_not_exist_goes_on_to_content_rewards(
+    settings,
+    chain,
+    helix,  # noqa: F811
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(content_views, "twitch_top_clips", REAL_TOP_CLIPS)  # Helix svarar via helix
+    sources = [{"source": "twitch", "login": "nobody_here"}, *_cr()[0]["sources"]]
+    candidate = {"key": "cr-timmy-brand", "sources": sources}
+    assert creator.assess_next(settings, [candidate], NOW) == "cr-timmy-brand"
+    saved = creator.load(settings)["cr-timmy-brand"]
+    assert (saved["source"], saved["clips"]) == ("content_rewards", 3)
 
 
 def test_a_twitch_assessment_keeps_the_twitch_prompt(settings, chain) -> None:

@@ -231,11 +231,17 @@ TOP_CLIP_KEYS = ("id", "url", "title", "view_count", "duration")
 
 def twitch_top_clips(login: str, now: datetime) -> list[dict] | None:
     """Kanalens högst tio bästa klipp de senaste 30 dagarna, med id, url, title, view_count och duration, för
-    delen Kreatören (campaign/creator.py). En tom lista när kanalen inte har några. None utan nycklar, när kanalen
-    inte finns och vid fel."""
+    delen Kreatören (campaign/creator.py). En tom lista när kanalen inte har några och när Twitch säger att kanalen
+    inte finns (B33: då provar Kreatören nästa källa direkt). None utan nycklar och vid fel, som avbrott."""
 
     def clips(client: TwitchClient) -> list[dict]:
-        return [{key: clip[key] for key in TOP_CLIP_KEYS} for clip in _top_clips_page(client, login, now)]
+        try:
+            page = _top_clips_page(client, login, now)
+        except LookupError as error:  # get_user_id: Helix gav tom data för login, så kanalen finns inte
+            if type(error) is not LookupError:  # KeyError och IndexError är ett trasigt svar: None via _helix
+                raise
+            return []
+        return [{key: clip[key] for key in TOP_CLIP_KEYS} for clip in page]
 
     return _helix(clips, f"the Twitch clips are not read for {login}")
 

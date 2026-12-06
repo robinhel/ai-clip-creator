@@ -327,8 +327,9 @@ def _twitch_keys() -> bool:
 
 
 def _top(spec: object, now: datetime) -> list[dict]:
-    """Källans klipp, bäst först. En tom lista när källan är okänd eller Twitch-nycklarna saknas. RuntimeError när
-    nycklarna finns men Helix inte svarar: då sparas ett fel och Twitch provas igen nästa dygn."""
+    """Källans klipp, bäst först. En tom lista när källan är okänd, Twitch-nycklarna saknas eller Twitch-kanalen inte
+    finns. RuntimeError när nycklarna finns men Helix inte svarar: då sparas ett fel och Twitch provas igen nästa
+    dygn."""
     if not isinstance(spec, dict):
         return []
     source = spec.get("source")
