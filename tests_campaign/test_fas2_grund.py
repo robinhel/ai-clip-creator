@@ -9,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -177,7 +178,7 @@ def test_an_old_samling_db_gets_the_genre_column(tmp_path) -> None:
 
 def test_fetch_uses_the_genres_hashtags_at_most_30_clips_and_the_budget(env) -> None:
     fake = FakeApify(0.0, _tiktok(45), cost=0.2)
-    text = grund.fetch(env, "gta", NOW, http=fake.client())
+    text, ok = grund.fetch(env, "gta", NOW, http=fake.client())
     (run,) = fake.runs(apify.TIKTOK)
     sent = json.loads(run.content)
     assert sent["hashtags"] == grund.HASHTAGS["gta"]
@@ -185,7 +186,7 @@ def test_fetch_uses_the_genres_hashtags_at_most_30_clips_and_the_budget(env) -> 
     (n,) = con.execute(
         "SELECT COUNT(*) FROM posts WHERE genre = 'gta' AND source = ?", (samling.GENRE_SOURCE,)
     ).fetchone()
-    assert n == 30 and "30" in text
+    assert n == 30 and "30" in text and ok
     assert con.execute("SELECT COUNT(*) FROM apify_runs").fetchone()[0] == 1  # reserve
     spent = budget_from_settings(env).summary()["by_purpose"]
     assert spent["apify genre gta"]["calls"] == 1  # record_apify
@@ -454,12 +455,12 @@ def test_updated_is_not_saved_when_apify_or_haiku_failed(env, monkeypatch) -> No
     _viral_clips(env, 50)
     fetched: list[str] = []
     monkeypatch.setattr(
-        grund, "fetch", lambda *a: fetched.append("x") or "Apify not fetched: stopped"
+        grund, "fetch", lambda *a: fetched.append("x") or ("Apify not fetched: stopped", False)
     )
     grund.refresh(env, "gta", brain=_brain(env, RULES), now=NOW)
     assert grund.load("gta", env.data_dir)["updated"] is None
     grund.refresh(env, "gta", brain=_brain(env, error=RuntimeError("nej")), now=NOW)
-    monkeypatch.setattr(grund, "fetch", lambda *a: fetched.append("x") or "Apify: 0 clips")
+    monkeypatch.setattr(grund, "fetch", lambda *a: fetched.append("x") or ("Apify: 0 clips", True))
     grund.refresh(env, "gta", brain=_brain(env, error=RuntimeError("nej")), now=NOW)
     assert len(fetched) == 3 and grund.load("gta", env.data_dir)["updated"] is None
     grund.refresh(env, "gta", brain=_brain(env, RULES), now=NOW)
@@ -541,3 +542,20 @@ def test_learning_base_reads_the_list_with_viral_load(env, monkeypatch) -> None:
     assert larande.base(profile, env) is None
     monkeypatch.setattr(viral, "load", lambda p: [])
     assert larande.base(profile, env)["genre"] == "gta"
+
+
+# ---------- fixrunda 2 ----------
+
+
+def test_a_failed_fetch_flags_the_error_and_refresh_keeps_updated_whatever_the_text(
+    env, monkeypatch
+) -> None:
+    def broken(*a, **k):
+        raise httpx.ConnectError("nere")
+
+    monkeypatch.setattr(samling, "_run", broken)
+    assert grund.fetch(env, "gta", NOW, http=httpx.Client())[1] is False
+    _viral_clips(env, 50)
+    monkeypatch.setattr(grund, "fetch", lambda *a: ("any text", False))
+    grund.refresh(env, "gta", brain=_brain(env, RULES), now=NOW)
+    assert grund.load("gta", env.data_dir)["updated"] is None

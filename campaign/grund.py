@@ -172,13 +172,16 @@ def status(settings: Settings, genre: str) -> dict:
 # ---------- veckans uppdatering ----------
 
 
-def fetch(settings: Settings, genre: str, now: datetime, http: httpx.Client | None = None) -> str:
-    """Hämta högst FETCH_MAX TikTok-klipp med genrens hashtags, inom Apify-spärren och budgeten."""
+def fetch(
+    settings: Settings, genre: str, now: datetime, http: httpx.Client | None = None
+) -> tuple[str, bool]:
+    """Hämta högst FETCH_MAX TikTok-klipp med genrens hashtags, inom Apify-spärren och budgeten. Ger texten och
+    False om hämtningen felade."""
     from . import apify
     from .budget import BudgetExceeded, budget_from_settings
 
     if not settings.apify_token:
-        return "Apify skipped: APIFY_TOKEN is not set."
+        return "Apify skipped: APIFY_TOKEN is not set.", True
     con = samling.connect(settings.data_dir / "samling.db")
     tags = HASHTAGS[genre]
     run_input = {"hashtags": tags, "resultsPerPage": math.ceil(FETCH_MAX / len(tags))}
@@ -194,10 +197,10 @@ def fetch(settings: Settings, genre: str, now: datetime, http: httpx.Client | No
                 purpose=f"apify genre {genre}",
             )
         except (apify.Stopped, BudgetExceeded, httpx.HTTPError) as error:
-            return f"Apify not fetched: {error}"
+            return f"Apify not fetched: {error}", False
     for post in posts[:FETCH_MAX]:
         samling.record(con, {**post, "source": samling.GENRE_SOURCE, "genre": genre}, now)
-    return f"Apify: {min(len(posts), FETCH_MAX)} clips"
+    return f"Apify: {min(len(posts), FETCH_MAX)} clips", True
 
 
 def measure_new(settings: Settings, genre: str, now: datetime) -> str:
@@ -299,7 +302,8 @@ def refresh(
     now: datetime | None = None,
 ) -> str:
     """Veckans uppdatering av genrens grund: hämta, mät och vid NEEDED mätta klipp nya regler. Högst en gång per
-    EVERY_DAYS dagar. Ett fel i Haiku-anropet behåller de gamla reglerna; BudgetExceeded försöks inte om."""
+    EVERY_DAYS dagar. Ett fel i Haiku-anropet behåller de gamla reglerna. Ett fel, även BudgetExceeded, försöks inte
+    om i samma runda; updated sparas inte, så nästa runda försöker igen."""
     if genre not in GENRES:
         raise ValueError(f"Unknown genre: {genre}")
     now = now or datetime.now(UTC)
@@ -307,11 +311,12 @@ def refresh(
         saved = load(genre, settings.data_dir)
         if _recent(saved, now):
             return f"The {genre} base was updated {saved['updated']}. Skipped."
-        lines = [fetch(settings, genre, now, http), measure_new(settings, genre, now)]
+        fetched, fetch_ok = fetch(settings, genre, now, http)
+        lines = [fetched, measure_new(settings, genre, now)]
         clips = measured(settings, genre)
         found, note = _new_rules(brain, genre, clips, list(saved.get("rules") or []))
         lines += [note] if note else []
-        failed = note is not None or lines[0].startswith("Apify not fetched")
+        failed = note is not None or not fetch_ok
         data = {
             "genre": genre,
             "label": LABELS[genre],
