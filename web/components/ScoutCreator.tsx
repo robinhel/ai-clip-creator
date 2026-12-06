@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
-import { experienceText, parseCreatorPoints } from "@/lib/scoutTrust";
+import { creatorName, experienceText, parseCreatorPoints } from "@/lib/scoutTrust";
 import type { OrganizerExperience, ScoutCampaign, ScoutCreatorQuestion } from "@/lib/types";
 
 const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -59,7 +59,7 @@ export function CreatorOverride({ login, override, onChanged }: {
   return (
     <div data-creator-override className="mt-2 flex flex-wrap items-center gap-2 text-[13px] sm:col-span-2">
       <label htmlFor={`creator-${login}`} className="text-muted-foreground">
-        Your points for {login} (0–20)
+        Your points for {creatorName(login)} (0–20)
       </label>
       <Input
         id={`creator-${login}`}
