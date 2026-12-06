@@ -93,8 +93,10 @@ def _moment_source(video: dict) -> tuple[str, str] | None:
         return None
     if video.get("platform") == "youtube" and url.startswith(YOUTUBE_PREFIXES):
         parsed = urlparse(url)
-        v = parse_qs(parsed.query).get("v") if parsed.path == "/watch" else None
-        return "youtube", parsed._replace(query=urlencode({"v": v[0]}) if v else "", fragment="").geturl()
+        if parsed.path != "/watch":
+            return "youtube", parsed._replace(query="", fragment="").geturl()
+        v = parse_qs(parsed.query).get("v")
+        return ("youtube", parsed._replace(query=urlencode({"v": v[0]}), fragment="").geturl()) if v else None
     bare = url.split("?")[0].split("#")[0]
     return ("twitch_vod", bare) if video.get("platform") == "twitch" and TWITCH_VOD_URL.fullmatch(bare) else None
 

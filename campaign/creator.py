@@ -438,6 +438,8 @@ def _texts(
                 text = _transcribe(model, path, deadline, _language(clip.get("language")))
                 texts.append(text if text and text.strip() else None)
             except Exception as error:  # ett trasigt klipp fäller inte hela bedömningen
+                if isinstance(error, TimeoutError) and monotonic() > deadline:
+                    raise  # källans tid är slut; en långsam nedladdning före deadline hoppar bara över klippet
                 log.warning(
                     "Kreatören: clip %d of %s was skipped (%s): %s",
                     n + 1,
