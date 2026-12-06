@@ -155,9 +155,17 @@ export function ScoutCard({ campaign: c, onDismiss, busy, existing, onChanged }:
                 <p className="text-[13px] text-muted-foreground">{p.fact}</p>
                 {p.key === "creator" && <CreatorQuestions questions={p.details ?? []} />}
                 {p.key === "creator" && c.creator_login && (
-                  <CreatorOverride login={c.creator_login} override={c.creator_override ?? null} onChanged={onChanged} />
+                  // key: nya värden från servern bygger om kontrollen, så att den inte visar ett gammalt state
+                  <CreatorOverride
+                    key={String(c.creator_override)}
+                    login={c.creator_login}
+                    override={c.creator_override ?? null}
+                    onChanged={onChanged}
+                  />
                 )}
-                {p.key === "proof" && <OrganizerControls campaign={c} onChanged={onChanged} />}
+                {p.key === "proof" && (
+                  <OrganizerControls key={JSON.stringify(c.organizer_experience ?? null)} campaign={c} onChanged={onChanged} />
+                )}
               </li>
             ))}
           </ul>
