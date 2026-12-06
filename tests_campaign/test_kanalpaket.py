@@ -152,7 +152,7 @@ def test_an_account_that_needs_login_is_refused(packs):
         {"youtube": "UC1", "tiktok": "tt2"},
         {"youtube": "UC1", "instagram": "ig2"},
     ):
-        with pytest.raises(ValueError, match="log in again"):
+        with pytest.raises(ValueError, match="Log in again"):
             packs.create("skiimasktimmy", {"name": "A", **data})
 
 
@@ -165,7 +165,7 @@ def test_patch_only_checks_the_accounts_that_changed(packs, settings):
     )
     path.write_text(json.dumps(accounts))
     assert packs.update(pack["id"], {"name": "Renamed"})["name"] == "Renamed"
-    with pytest.raises(ValueError, match="log in again"):
+    with pytest.raises(ValueError, match="Log in again"):
         packs.update(pack["id"], {"youtube": "UC3"})
 
 

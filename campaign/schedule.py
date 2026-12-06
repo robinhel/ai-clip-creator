@@ -295,9 +295,7 @@ class Schedule:
             check_cover(post, duration_s)
         except TikTokError as error:
             raise ScheduleError(str(error)) from error
-        if account and TikTok(self.settings).can_publish(account) and not post.get("privacy_level"):
-            raise ScheduleError("Choose who can see the clip.")
-        return post
+        return post  # utan privacy_level blir TikTok-posten en påminnelse (_reminds), och Robin väljer själv
 
     # ---------- spärrarna för konton ----------
 

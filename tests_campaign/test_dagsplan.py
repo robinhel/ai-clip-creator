@@ -300,7 +300,7 @@ def test_schedule_creates_waiting_posts_and_uploads_nothing(settings, packs):
     assert rows == [(clip, "youtube", "UC1", "waiting"), (clip, "tiktok", "tt1", "waiting")]
     tiktok = [p for p in Schedule(settings).list() if p["platform"] == "tiktok"][0]
     assert tiktok["reminder"] is True  # N1: Robin väljer själv vem som får se det på TikTok
-    assert "privacy_level" not in tiktok["fields"]
+    assert not tiktok["fields"]["privacy_level"]
 
     slots = _slots(settings)
     assert slots["One"]["state"] == "scheduled" and slots["One"]["clip_id"] == clip

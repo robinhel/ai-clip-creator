@@ -57,7 +57,7 @@ class Profile:
     # Saknas plattformen får alla kopplade konton användas.
     accounts: dict[str, list[str]] = field(default_factory=dict)
     max_posts_per_day: int = 3  # per konto och svensk dag
-    channel_max_per_day: int = 1  # klipp per YouTube-kanal och dag i postningsplanen
+    channel_max_per_day: int = 1  # klipp per kanalpaket (en YouTube-kanal) och dag i postningsplanen
     min_gap_minutes: int = 120  # schemat varnar när två inlägg på samma konto ligger närmare
     # finish: ta bort tystnad och utfyllnadsord, och visa hooken först (bara klipp med ordfil)
     cut_silence: bool = True
