@@ -14,8 +14,11 @@ import { useInstagramStatus } from "@/components/InstagramSend";
 import { freePlatforms, type Posting, PublishFor, type PublishRequest } from "@/components/PublishDialog";
 import { RemoveFromQueue } from "@/components/RemoveFromQueue";
 import { ScheduledList } from "@/components/ScheduledList";
+import { type BulkAction, BulkBar } from "@/components/BulkBar";
 import { api } from "@/lib/api";
 import { overviewApi } from "@/lib/overviewApi";
+import { type BulkResult, oneByOne, scheduleResults, submitLinks, summary, toggle } from "@/lib/bulk";
+import { guideApi } from "@/lib/guideApi";
 import { hasCampaign } from "@/lib/campaignName";
 import { pollWhileVisible } from "@/lib/poll";
 import { newlyPosted } from "@/lib/posted";
@@ -282,6 +285,10 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   const [request, setRequest] = useState<PublishRequest | null>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
+  // Massåtgärder: valda klipp i listan som visas, och resultatet per klipp efter senaste åtgärden.
+  const [selected, setSelected] = useState<number[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkResult, setBulkResult] = useState<{ text: string; rows: BulkResult[] } | null>(null);
 
   const loadSchedule = useCallback(() => {
     api.campaign.schedule
@@ -507,6 +514,11 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   const sortBy = shownList === "postade" ? "newest" : sort?.list === shownList ? sort.by : SORTS[shownList][0];
   // Alla vägar som byter lista (flikar, Rejected, länkar, schemat) går via shownList.
   useEffect(() => setSort(null), [shownList]);
+  // Urvalet och resultatet hör till listan. De töms när fliken byts.
+  useEffect(() => {
+    setSelected([]);
+    setBulkResult(null);
+  }, [shownList]);
   // Posted och Editing har egna listor.
   const visible = tab === "postade" || tab === "redigera" ? [] : sortClips(shownList === "nekad" ? rejected : list(tab), sortBy, now);
   // Postade och inskickade klipp som saknar en av kampanjens plattformar. Hopfällda under Att posta.
@@ -545,6 +557,69 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   const postedInfo = postedDetail && { streamer: postedDetail.streamer, analyticsForm: postedDetail.links?.analytics_form ?? null };
 
   const minutesLeft = deadline != null ? Math.ceil((deadline - now) / 60_000) : null;
+
+  // Bara klipp som syns räknas, så att ett klipp som lämnat listan inte får åtgärden.
+  const chosen = visible.filter((c) => selected.includes(c.id));
+  const titleOf = (id: number) => clips?.find((c) => c.id === id)?.title || `Clip ${id}`;
+  async function bulk(done: string, act: () => Promise<BulkResult[]>) {
+    setBulkBusy(true);
+    try {
+      const rows = await act();
+      setBulkResult({ text: summary(rows, done), rows });
+      setSelected(rows.filter((r) => !r.ok).map((r) => r.id)); // de misslyckade står kvar valda
+    } catch (err) {
+      setBulkResult({ text: err instanceof Error ? err.message : "Something went wrong. Try again.", rows: [] });
+    } finally {
+      setBulkBusy(false);
+      await load();
+      window.dispatchEvent(new Event(SUMMARY_CHANGED));
+    }
+  }
+  const chosenIds = () => chosen.map((c) => c.id);
+  // Ett anrop per klipp till samma endpoint som knapparna. Godkänn publicerar inget.
+  const setStatus = (status: CampaignClip["status"], done: string) => () =>
+    bulk(done, () => oneByOne(chosenIds(), (id) => api.campaign.clips.patch(id, { status })));
+  // Som knappen Submitted: varje inlägg som väntar, eller klippet när servern inte har inlägg.
+  const markSubmitted = () =>
+    bulk("submitted", () =>
+      oneByOne(chosenIds(), async (id) => {
+        const clip = chosen.find((c) => c.id === id)!;
+        const posts = clip.posts?.filter((p) => p.status === "postad") ?? [];
+        if (!clip.posts?.length) return api.campaign.clips.patch(id, { status: "inskickad" });
+        for (const post of posts) await api.campaign.posts.patch(post.id, { status: "inskickad" });
+      })
+    );
+  async function copyLinks() {
+    const text = submitLinks(chosen);
+    const n = text ? text.split("\n").length : 0;
+    try {
+      await navigator.clipboard.writeText(text);
+      setBulkResult({ text: `Copied ${n} link${n === 1 ? "" : "s"}, one per line.`, rows: [] });
+    } catch {
+      setBulkResult({ text: "Could not copy the links. Copy them from each clip.", rows: [] });
+    }
+  }
+  const n = chosen.length;
+  const bulkActions: BulkAction[] | null =
+    tab === "granska" && !showRejected
+      ? [
+          { label: `Approve ${n}`, run: setStatus("godkand", "approved"), variant: "default" },
+          { label: `Reject ${n}`, run: setStatus("nekad", "rejected") },
+        ]
+      : tab === "posta" && hasCampaign(profile)
+        ? [
+            {
+              label: `Schedule ${n}`,
+              variant: "default",
+              run: () => bulk("scheduled", async () => scheduleResults(chosenIds(), await guideApi.schedule(profile, chosenIds()))),
+            },
+          ]
+        : tab === "skicka-in"
+          ? [
+              { label: `Mark ${n} as submitted`, run: markSubmitted, variant: "default" },
+              { label: `Copy ${n} links`, run: () => void copyLinks() },
+            ]
+          : null;
   const row = (clip: CampaignClip) => {
     const pending = pendingFor(clip);
     return (
@@ -724,7 +799,36 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
       {clips &&
         (visible.length > 0 ? (
           <section aria-label={showRejected ? "Rejected" : TABS[tab].label} className="mt-2">
-            {visible.map(row)}
+            {bulkActions && (
+              <BulkBar
+                selected={n}
+                total={visible.length}
+                actions={bulkActions}
+                busy={bulkBusy}
+                result={bulkResult}
+                titleOf={titleOf}
+                onSelectAll={() => setSelected(visible.map((c) => c.id))}
+                onClear={() => setSelected([])}
+                onCloseResult={() => setBulkResult(null)}
+              />
+            )}
+            {bulkActions
+              ? visible.map((clip) => (
+                  <div key={clip.id}>
+                    <label className="mt-3 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(clip.id)}
+                        onChange={() => setSelected((s) => toggle(s, clip.id))}
+                        className="size-4 accent-[var(--brand,#7c5cff)]"
+                        aria-label={`Select ${clip.title || `clip ${clip.id}`}`}
+                      />
+                      Select
+                    </label>
+                    {row(clip)}
+                  </div>
+                ))
+              : visible.map(row)}
           </section>
         ) : tab === "granska" ? (
           empty(

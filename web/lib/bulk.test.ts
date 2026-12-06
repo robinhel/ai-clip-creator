@@ -86,7 +86,7 @@ describe("scheduleResults", () => {
       skipped: [{ clip_id: 2, reason: "No free slot in 14 days." }],
     };
     expect(scheduleResults([1, 2, 3], res)).toEqual([
-      { id: 1, ok: true },
+      { id: 1, ok: true, note: "youtube 6 Dec, 11:00, tiktok 6 Dec, 11:00" },
       { id: 2, ok: false, error: "No free slot in 14 days." },
       { id: 3, ok: false, error: "The server did not schedule the clip." },
     ]);
