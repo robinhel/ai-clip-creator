@@ -9,11 +9,11 @@ export interface ShownSubscore {
 }
 
 const ARCS: Record<string, string> = {
-  underdog_comeback: "Underdog comeback",
-  cocky_fail: "Cocky fail",
+  underdog_comeback: "Underdog to comeback",
+  cocky_fail: "Cocky to fail",
   calm_chaos: "Calm to chaos",
   frustration_breakthrough: "Frustration to breakthrough",
-  expectation_shock: "Expectation shock",
+  expectation_shock: "Expectation to shock",
 };
 
 /** Bågens namn i klartext. null för none, saknad eller okänd båge. */

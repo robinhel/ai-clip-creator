@@ -7,6 +7,7 @@ import { ArrowLeft, Camera, CheckCircle2, Loader2, Pause, Play, Redo2, Undo2, X,
 import { Button } from "@/components/ui/button";
 import { api, editFrameUrl, editSourceUrl, finishRecipe, getEdit, saveRecipe } from "@/lib/api";
 import {
+  adviceAfterSave,
   clipDuration,
   cutWords,
   historyReducer,
@@ -107,6 +108,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     try {
       const res = await saveRecipe(id, sent, sent.version);
       setCheck(res.check);
+      setAdvice((shown) => adviceAfterSave(shown, res));
       setError(null);
       const now = present.current;
       if (now === sent) take(res.recipe);
