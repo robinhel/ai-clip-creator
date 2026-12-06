@@ -60,7 +60,8 @@ const queueTab = (status: Moment["clip_status"]) => (status ? (stepOf(status) ??
 
 /** Ögonblickets läge: avfärda, ångra, länk till klippet eller att det klipps. */
 function RowAction({ moment, name, onStatus }: { moment: Moment; name: string; onStatus: (status: "ny" | "avfardad") => void }) {
-  if (moment.clip_status === "redigeras" && moment.clip_id != null && !DEMO) {
+  const inEditor = moment.clip_status === "redigeras" && !DEMO;
+  if (inEditor && moment.clip_id != null) {
     return (
       <Link href={`/edit/${moment.clip_id}`} className="text-sm text-good underline-offset-4 hover:underline">
         Open in editor
@@ -177,20 +178,15 @@ function MomentRow({
 
 /** Ögonblicken i en körning: välj de som ska klippas, avfärda resten. */
 export function MomentsList({ runId }: { runId: number }) {
-  const router = useRouter();
   const [data, setData] = useState<RunMoments | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sort, setSort] = useState<MomentSort>("time");
   const [signal, setSignal] = useState<string | null>(null);
   const [dismissed, setDismissed] = useState(false);
   const [checked, setChecked] = useState<Set<number>>(new Set());
-  const [clipping, setClipping] = useState(false);
-  const [clipError, setClipError] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [hitIds, setHitIds] = useState<number[]>([]);
   const [adding, setAdding] = useState(false);
-  /** Mallarna för "Open in editor with template". null: listan är stängd. */
-  const [templates, setTemplates] = useState<EditTemplate[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -253,39 +249,7 @@ export function MomentsList({ runId }: { runId: number }) {
     }
   }
 
-  async function clipThese(opts: { edit?: boolean; templateId?: string | null } = {}) {
-    setClipping(true);
-    setClipError(null);
-    try {
-      const { run_id } = await api.campaign.runs.clipMoments(runId, toClip, opts);
-      router.push(`/runs/${run_id}`);
-    } catch (err) {
-      setClipError(errorText(err, "Could not start the clipping. Try again."));
-      setClipping(false);
-    }
-  }
-
   const signals = signalsIn(moments);
-
-  async function pickTemplate() {
-    if (templates) return setTemplates(null);
-    setClipError(null);
-    try {
-      setTemplates(await listTemplates());
-    } catch (err) {
-      setClipError(errorText(err, "Could not load the templates. Try again."));
-    }
-  }
-
-  const actions = [
-    { label: "Clip these", variant: "default" as const, run: () => void clipThese() },
-    ...(DEMO
-      ? []
-      : [
-          { label: "Open in editor", run: () => void clipThese({ edit: true }) },
-          { label: "Open in editor with template", run: () => void pickTemplate() },
-        ]),
-  ];
 
   function found(result: MomentSearch) {
     setData((d) => d && { ...d, moments: mergeHits(d.moments, result.moments) });
@@ -355,39 +319,13 @@ export function MomentsList({ runId }: { runId: number }) {
         )}
       </div>
       {!running && (
-        <BulkBar
-          selected={toClip.length}
-          total={selectable.length}
-          actions={actions}
-          busy={clipping}
-          result={null}
+        <MomentsBulk
+          runId={runId}
+          toClip={toClip}
+          selectable={selectable}
           titleOf={(id) => moments.find((m) => m.id === id)?.title || "Untitled moment"}
-          onSelectAll={() => setChecked(new Set(selectable))}
-          onClear={() => setChecked(new Set())}
-          onCloseResult={() => {}}
+          onSelect={(ids) => setChecked(new Set(ids))}
         />
-      )}
-      {templates && (
-        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm" aria-label="Templates">
-          <span className="text-muted-foreground">Template:</span>
-          {templates.length === 0 && <span className="text-muted-foreground">No templates yet. Save one in the editor.</span>}
-          {templates.map((t) => (
-            <Button
-              key={t.id}
-              size="sm"
-              variant="outline"
-              disabled={clipping || toClip.length === 0}
-              onClick={() => void clipThese({ edit: true, templateId: String(t.id) })}
-            >
-              {t.name}
-            </Button>
-          ))}
-        </div>
-      )}
-      {clipError && (
-        <p role="alert" className="mt-2 text-sm text-bad">
-          {clipError}
-        </p>
       )}
       {shown.length === 0 ? (
         <p className="mt-3 rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted-foreground">
@@ -410,6 +348,99 @@ export function MomentsList({ runId }: { runId: number }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** Raden för valda ögonblick: Clip these, Open in editor och Open in editor with template. */
+function MomentsBulk({
+  runId,
+  toClip,
+  selectable,
+  titleOf,
+  onSelect,
+}: {
+  runId: number;
+  /** De valda som går att klippa. */
+  toClip: number[];
+  /** Raderna som Select all väljer: de som syns och har status ny. */
+  selectable: number[];
+  titleOf: (id: number) => string;
+  onSelect: (ids: number[]) => void;
+}) {
+  const router = useRouter();
+  const [clipping, setClipping] = useState(false);
+  const [clipError, setClipError] = useState<string | null>(null);
+  /** Mallarna för "Open in editor with template". null: listan är stängd. */
+  const [templates, setTemplates] = useState<EditTemplate[] | null>(null);
+
+  async function clipThese(opts: { edit?: boolean; templateId?: string | null } = {}) {
+    setClipping(true);
+    setClipError(null);
+    try {
+      const { run_id } = await api.campaign.runs.clipMoments(runId, toClip, opts);
+      router.push(`/runs/${run_id}`);
+    } catch (err) {
+      setClipError(errorText(err, "Could not start the clipping. Try again."));
+      setClipping(false);
+    }
+  }
+
+  async function pickTemplate() {
+    if (templates) return setTemplates(null);
+    setClipError(null);
+    try {
+      setTemplates(await listTemplates());
+    } catch (err) {
+      setClipError(errorText(err, "Could not load the templates. Try again."));
+    }
+  }
+
+  const actions = [
+    { label: "Clip these", variant: "default" as const, run: () => void clipThese() },
+    ...(DEMO
+      ? []
+      : [
+          { label: "Open in editor", run: () => void clipThese({ edit: true }) },
+          { label: "Open in editor with template", run: () => void pickTemplate() },
+        ]),
+  ];
+
+  return (
+    <>
+      <BulkBar
+        selected={toClip.length}
+        total={selectable.length}
+        actions={actions}
+        busy={clipping}
+        result={null}
+        titleOf={titleOf}
+        onSelectAll={() => onSelect(selectable)}
+        onClear={() => onSelect([])}
+        onCloseResult={() => {}}
+      />
+      {templates && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm" aria-label="Templates">
+          <span className="text-muted-foreground">Template:</span>
+          {templates.length === 0 && <span className="text-muted-foreground">No templates yet. Save one in the editor.</span>}
+          {templates.map((t) => (
+            <Button
+              key={t.id}
+              size="sm"
+              variant="outline"
+              disabled={clipping || toClip.length === 0}
+              onClick={() => void clipThese({ edit: true, templateId: String(t.id) })}
+            >
+              {t.name}
+            </Button>
+          ))}
+        </div>
+      )}
+      {clipError && (
+        <p role="alert" className="mt-2 text-sm text-bad">
+          {clipError}
+        </p>
+      )}
+    </>
   );
 }
 
