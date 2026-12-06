@@ -352,6 +352,8 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
                     "warnings": warnings, "file": str(done), "status": "underkand" if problems else "renderad"}
     if trimmed and state["start_s"] is not None:
         fields.update(start_s=round(state["start_s"] + new_in, 3), end_s=round(state["start_s"] + new_out, 3))
+    if rendered:  # för vinnare.hook_type; utan ny rendering gäller det gamla värdet
+        fields["cold_open"] = int((rendered.get("cold_open_s") or 0) > 0)
     log.update(clip["id"], **fields)
 
 

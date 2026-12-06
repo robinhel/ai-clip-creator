@@ -8,18 +8,20 @@ en punkt med 0 visningar. Kvoten räknas med samling._compare, mot inlägg i sam
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from .cliplog import ClipLog
+from .cliplog import STOCKHOLM, ClipLog
 from .config import Settings
 from .samling import MIN_GAP_H, _compare
-from .scout import STOCKHOLM
+from .visningar import _created
 
 log = logging.getLogger(__name__)
 
 WINNER_RATIO = 2.0  # minst dubbelt så snabb som kampanjens median
-WINDOW_H = (1.0, 4.0)  # åldern vid sista mätningen då ett inlägg kan bli vinnare
+# shortcut: ett inlägg utan mätning inom WINDOW_H timmar (Macen sov) bedöms aldrig; spara den tidiga punkten om det blir vanligt
+WINDOW_H = 4.0  # bara mätningar så här tidigt räknas, för alla inlägg: tidig fart mot tidig fart
 MIN_TRAITS = 30  # egna inlägg med dom innan traits räknar andelar
+MIN_PER_VALUE = 3  # ett värde med färre inlägg visas inte i traits (2 av 2 hamnar annars överst)
 DAILY_VARIANTS = (
     3  # vinnare per dygn (Stockholm) som får automatiska varianter, alla kampanjer tillsammans
 )
@@ -32,35 +34,32 @@ HOURS = (
 )  # timme i Stockholm; senare blir "evening"
 
 
-def _time(value: str | None) -> datetime | None:
-    try:
-        moment = datetime.fromisoformat(value or "")
-    except ValueError:
-        return None
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
-
-
 def _speed(
     created: datetime | None, history: list, now: datetime
 ) -> tuple[float | None, float | None]:
     """(fart i visningar per timme, ålder i timmar vid sista mätningen) med samling._speeds-regeln: senaste
-    mätningen mot den senaste minst MIN_GAP_H timmar före. None utan två sådana punkter."""
-    series = [(created, 0)] if created else []
-    series += [(at, views) for views, at in ((v, _time(a)) for v, a in history) if at and at <= now]
-    if not series:
+    mätningen mot den senaste minst MIN_GAP_H timmar före. Bara mätningar högst WINDOW_H timmar efter
+    publiceringen. None utan två sådana punkter."""
+    if created is None:
         return None, None
+    limit = min(now, created + timedelta(hours=WINDOW_H))
+    series = [(created, 0)] + [
+        (at, views)
+        for views, at in ((v, datetime.fromisoformat(a)) for v, a in history)
+        if at <= limit
+    ]
     last_at, last_views = series[-1]
     earlier = [m for m in series[:-1] if (last_at - m[0]).total_seconds() >= MIN_GAP_H * 3600]
     if not earlier:
         return None, None
     first_at, first_views = earlier[-1]
     speed = (last_views - first_views) / ((last_at - first_at).total_seconds() / 3600)
-    return speed, (last_at - created).total_seconds() / 3600 if created else None
+    return speed, (last_at - created).total_seconds() / 3600
 
 
 def measure(clips: ClipLog, profile: str | None = None, now: datetime | None = None) -> list[dict]:
-    """Ett objekt per inlägg (i kampanjen profile, annars alla) med fart, kvot och om det är en vinnare. ratio är
-    None när det är för få att jämföra med i samma kampanj."""
+    """Ett objekt per inlägg (i kampanjen profile, annars alla) med tidig fart, kvot och om det är en vinnare.
+    ratio är None när inlägget saknar tidiga mätningar eller det är för få att jämföra med i samma kampanj."""
     now = now or datetime.now(UTC)
     profiles: dict[int, str] = {}
     rows = []
@@ -73,7 +72,7 @@ def measure(clips: ClipLog, profile: str | None = None, now: datetime | None = N
                 continue
         if profile is not None and profiles[clip_id] != profile:
             continue
-        speed, age = _speed(_time(post["created"]), clips.views_history(post["id"]), now)
+        speed, age = _speed(_created(post), clips.views_history(post["id"]), now)
         rows.append(
             {
                 "post_id": post["id"],
@@ -95,11 +94,7 @@ def measure(clips: ClipLog, profile: str | None = None, now: datetime | None = N
         # _compare jämför med is not: row finns själv i peers
         peers = [r for r in rows if r["speed"] is not None and r["profile"] == row["profile"]]
         row["ratio"], row["against"] = _compare(row, peers)
-        row["winner"] = (
-            row["ratio"] is not None
-            and row["ratio"] >= WINNER_RATIO
-            and WINDOW_H[0] <= row["age"] <= WINDOW_H[1]
-        )
+        row["winner"] = row["ratio"] is not None and row["ratio"] >= WINNER_RATIO
     for row in rows:
         row["account"] = row["account"] or None
         row["age_h"] = row.pop("age")
@@ -107,35 +102,51 @@ def measure(clips: ClipLog, profile: str | None = None, now: datetime | None = N
 
 
 def check(settings: Settings, now: datetime | None = None) -> str:
-    """Spara nya vinnare i fast_winners och gör VARIANTS varianter av högst DAILY_VARIANTS nya vinnare per dygn
-    (Stockholm). Ett fel i en variant loggas och stoppar inte nästa. Svarar med ett kort besked."""
-    from . import editor, versions  # cirkelimporten schedule -> editor -> drafts -> versions
+    """Spara nya vinnare i fast_winners, fyll i features för gamla inlägg och gör VARIANTS varianter av högst
+    DAILY_VARIANTS vinnare per dygn (Stockholm): vinnare från de senaste 24 timmarna utan varianter, högst kvot
+    först. En plats räknas när minst en variant lyckades. Körs ett projekt eller en redigering väntar
+    varianterna till nästa varv. Ett fel i en variant loggas och stoppar inte nästa. Svarar med ett kort besked."""
+    # cirkelimporten schedule -> editor -> drafts -> versions
+    from . import aterskapa, editor, versions
 
-    now = now or datetime.now(UTC)
-    at = now.astimezone(UTC).isoformat(timespec="seconds")
+    now = (now or datetime.now(UTC)).astimezone(UTC)  # at jämförs som text: alltid UTC
+    at = now.isoformat(timespec="seconds")
     clips = ClipLog(settings.data_dir / "klipp.db")
+    clips.fill_features()
     new = [
         row for row in measure(clips, now=now) if row["winner"] and clips.add_fast_winner(row, at)
     ]
     day = now.astimezone(STOCKHOLM).replace(hour=0, minute=0, second=0, microsecond=0)
-    started = clips.variants_started_since(day.astimezone(UTC).isoformat(timespec="seconds"))
+    places = DAILY_VARIANTS - clips.variants_started_since(int(day.timestamp()))
+    waiting = clips.winners_without_variants(
+        (now - timedelta(hours=24)).isoformat(timespec="seconds")
+    )
     made = 0
-    for row in new:
-        if started >= DAILY_VARIANTS:
+    for clip_id in waiting:
+        if places <= 0 or aterskapa._busy():
             break
-        clips.start_variants(row["clip_id"])
-        started += 1
+        done, busy = 0, False
         for _ in range(VARIANTS):
+            if not editor.lock.acquire(blocking=False):
+                busy = True
+                break
             try:
-                with editor.lock:
-                    editor.editing = row["clip_id"]
-                    try:
-                        versions.variant(settings, clips, row["clip_id"])
-                    finally:
-                        editor.editing = None
-                made += 1
+                editor.editing = clip_id
+                versions.variant(settings, clips, clip_id)
+                done += 1
             except (Exception, SystemExit) as error:  # noqa: BLE001  Haiku, rendering eller ett borttaget klipp
-                log.warning("Ingen variant av vinnaren %s: %s", row["clip_id"], error)
+                log.warning("Ingen variant av vinnaren %s: %s", clip_id, error)
+            finally:
+                editor.editing = None
+                editor.lock.release()
+        if done:
+            clips.start_variants(clip_id, int(now.timestamp()))
+            places -= 1
+            made += done
+        elif busy:  # editorn var upptagen: samma vinnare nästa varv, utan att platsen gick åt
+            break
+        else:  # alla varianter föll: ingen plats, och inget nytt försök
+            clips.start_variants(clip_id, -1)
     return f"{len(new)} nya vinnare, {made} varianter"
 
 
@@ -175,7 +186,7 @@ def traits(clips: ClipLog, profile: str) -> dict:
     saved = {w["clip_id"] for w in clips.fast_winners(profile)}
     counts: dict[tuple[str, str], list[int]] = {}
     for row in judged:
-        f = clips.post_features(row["post_id"]) or {}
+        f = clips.post_features(row["post_id"]) or {}  # läser bara: check fyller i gamla inlägg
         values = {
             "genre": f.get("genre"),
             "game": f.get("game"),
@@ -204,5 +215,6 @@ def traits(clips: ClipLog, profile: str) -> dict:
         for (feature, value), (won, total) in sorted(
             counts.items(), key=lambda kv: (kv[0][0], -kv[1][0] / kv[1][1])
         )
+        if total >= MIN_PER_VALUE
     ]
     return result

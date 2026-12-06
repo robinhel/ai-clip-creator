@@ -249,7 +249,7 @@ def claim_early(settings: Settings, now: datetime | None = None) -> bool:
     return True
 
 
-def _early_due(post: dict, history: list, now: datetime) -> bool:
+def _early_due(post: dict, clips: ClipLog, now: datetime) -> bool:
     """YouTube eller TikTok, mellan 1 och 4 timmar gammalt, och ingen sparad mätning efter dess senaste gräns."""
     created = _created(post)
     if not _wanted(post, now) or not post["url"].startswith("https://") or created is None:
@@ -258,7 +258,7 @@ def _early_due(post: dict, history: list, now: datetime) -> bool:
     if not EARLY_MARKS[0] <= age <= EARLY_MAX:
         return False
     mark = created + max(m for m in EARLY_MARKS if m <= age)
-    return not any(datetime.fromisoformat(at).astimezone(UTC) >= mark for _, at in history)
+    return not any(datetime.fromisoformat(at) >= mark for _, at in clips.views_history(post["id"]))
 
 
 def fetch_early(settings: Settings, now: datetime | None = None) -> str:
@@ -269,7 +269,7 @@ def fetch_early(settings: Settings, now: datetime | None = None) -> str:
     clips = ClipLog(settings.data_dir / "klipp.db")
     tried = saved = 0
     for post in clips.posts():
-        if not _early_due(post, clips.views_history(post["id"]), now):
+        if not _early_due(post, clips, now):
             continue
         tried += 1
         try:

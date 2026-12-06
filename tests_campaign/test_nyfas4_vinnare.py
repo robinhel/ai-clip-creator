@@ -489,6 +489,7 @@ def test_add_post_saves_features(settings):
     log.update(clip_id, subscores={"arc_type": "build_payoff"}, cold_open=1)
     with sqlite3.connect(log.db_path) as db:  # features räknas när inlägget läggs till: räkna om
         db.execute("UPDATE posts SET features = NULL")
+    log.save_features(post_id)
     features = log.post_features(post_id)
     assert features == {
         "genre": None,
@@ -547,6 +548,11 @@ def test_length_s_is_the_files_length(settings, monkeypatch):
     monkeypatch.setattr(metrics, "clip_seconds", lambda clip, path: 27.5)
     log = _log(settings)
     post_id = _post(log)
+    assert log.post_features(post_id)["length_s"] == 30.0  # filen saknas: loggens tider
+    film = settings.root / "klar.mp4"
+    film.write_bytes(b"")
+    log.update(log.get_post(post_id)["clip_id"], file=str(film))
+    log.save_features(post_id)
     assert log.post_features(post_id)["length_s"] == 27.5
 
 

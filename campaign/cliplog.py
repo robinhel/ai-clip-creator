@@ -47,7 +47,8 @@ METRIC_KEYS = ("avg_watch_s", "full_pct", "fyp_pct", "saves", "countries_pct")
 POST_VIEWS_TABLE = """CREATE TABLE IF NOT EXISTS post_views (
     id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER, views INTEGER, at TEXT)"""
 # Egna inlägg som gick minst vinnare.WINNER_RATIO gånger så fort som kampanjens median de första timmarna.
-# En rad per klipp. variants_started: 1 när automatiska varianter startades (högst vinnare.DAILY_VARIANTS per dygn).
+# En rad per klipp. variants_started: 0 utan automatiska varianter, unixtiden när minst en lyckades (högst
+# vinnare.DAILY_VARIANTS per dygn), -1 när alla föll (inget nytt försök).
 FAST_WINNERS_TABLE = """CREATE TABLE IF NOT EXISTS fast_winners (
     clip_id INTEGER PRIMARY KEY, post_id INTEGER, profile TEXT, ratio REAL, speed REAL, at TEXT,
     variants_started INTEGER NOT NULL DEFAULT 0)"""
@@ -494,47 +495,63 @@ class ClipLog:
             )
             post_id = int(cursor.lastrowid)
         self._sync(clip_id)
-        self.post_features(post_id)
+        self.save_features(post_id)
         return post_id
 
     def post_features(self, post_id: int) -> dict | None:
-        """Inläggets egenskaper (se _features). Räknas och sparas första gången, också för gamla inlägg. Ett fel
-        loggas och ger None: det får aldrig stoppa den som lade till inlägget."""
+        """Inläggets sparade egenskaper (se _features), None när de inte är ifyllda. Läser bara."""
         with self._db() as db:
             row = db.execute("SELECT features FROM posts WHERE id = ?", (post_id,)).fetchone()
-        if row is None:
-            return None
-        if row["features"]:
-            return json.loads(row["features"])
+        return json.loads(row["features"]) if row and row["features"] else None
+
+    def save_features(self, post_id: int) -> None:
+        """Räkna och spara inläggets egenskaper. Kastar aldrig: det får inte stoppa den som lade till inlägget.
+        Ett inlägg vars klipp är borttaget får {}, så att det inte räknas om. Ett annat fel loggas och sparar inget."""
         try:
             features = self._features(post_id)
-        except Exception:  # noqa: BLE001  en trasig rad eller profil: inga egenskaper
+        except LookupError as gone:
+            logger.info("Inga egenskaper för inlägg %s: %s", post_id, gone)
+            features = {}
+        except (Exception, SystemExit):  # noqa: BLE001  en trasig rad eller profil: inga egenskaper
             logger.warning("Egenskaperna för inlägg %s gick inte att räkna", post_id, exc_info=True)
-            return None
+            return
+        try:
+            with self._db() as db:
+                db.execute("UPDATE posts SET features = ? WHERE id = ?", (json.dumps(features), post_id))
+        except sqlite3.Error:
+            logger.warning("Egenskaperna för inlägg %s gick inte att spara", post_id, exc_info=True)
+
+    def fill_features(self) -> None:
+        """Egenskaperna för inlägg som saknar dem (gamla inlägg). vinnare.check kör den, aldrig en GET."""
         with self._db() as db:
-            db.execute("UPDATE posts SET features = ? WHERE id = ?", (json.dumps(features), post_id))
-        return features
+            ids = [row[0] for row in db.execute("SELECT id FROM posts WHERE features IS NULL")]
+        for post_id in ids:
+            self.save_features(post_id)
 
     def _features(self, post_id: int) -> dict:
         """genre (kampanjens), game (körningens), arc, hook_type, length_s, cold_open, hour och weekday i
         Stockholmstid (0 = måndag), account och platform. Ett värde som saknas blir None."""
-        from . import vinnare  # vinnare importerar cliplog
+        from . import metrics, vinnare  # båda importerar cliplog
         from .profile import load_profile
 
         with self._db() as db:
             row = db.execute(
-                "SELECT p.platform, p.account, p.created, c.profile, c.vod_id, c.title, c.headline, c.subscores, "
-                "c.length_s, c.start_s, c.end_s, c.cold_open FROM posts p JOIN clips c ON c.id = p.clip_id "
+                "SELECT p.platform, p.account, p.created, p.clip_id, c.profile, c.vod_id, c.title, c.headline, "
+                "c.subscores, c.cold_open FROM posts p JOIN clips c ON c.id = p.clip_id "
                 "WHERE p.id = ?", (post_id,)).fetchone()
+            if row is None:
+                raise LookupError("the clip is deleted")
             game = db.execute("SELECT game FROM runs WHERE vod_id = ? AND profile = ? ORDER BY run_id DESC LIMIT 1",
                               (row["vod_id"], row["profile"])).fetchone()
         try:  # klipp.db ligger i <rot>/klippdata och kampanjerna i <rot>/profiles (Settings)
             genre = load_profile(row["profile"] or "", self.db_path.parent.parent / "profiles").genre
         except (Exception, SystemExit):  # noqa: BLE001  kampanjen finns inte längre
             genre = None
-        length = row["length_s"]
-        if length is None and None not in (row["start_s"], row["end_s"]):
-            length = row["end_s"] - row["start_s"]
+        clip = self.get(row["clip_id"])
+        if clip["file"] and Path(clip["file"]).is_file():  # filens längd, som Statistik
+            length = metrics.clip_length(self, clip)
+        else:  # filen saknas: loggens tider, och ingen ffprobe
+            length = None if None in (clip["start_s"], clip["end_s"]) else clip["end_s"] - clip["start_s"]
         cold_open = None if row["cold_open"] is None else bool(row["cold_open"])
         created = datetime.fromisoformat(row["created"])
         local = (created if created.tzinfo else created.replace(tzinfo=timezone.utc)).astimezone(STOCKHOLM)
@@ -561,21 +578,31 @@ class ClipLog:
                 (row["clip_id"], row["post_id"], row["profile"], row["ratio"], row["speed"], at))
             return cursor.rowcount == 1
 
-    def start_variants(self, clip_id: int) -> None:
+    def start_variants(self, clip_id: int, value: int) -> None:
+        """value: unixtiden när minst en variant lyckades, -1 när alla föll (se FAST_WINNERS_TABLE)."""
         with self._db() as db:
-            db.execute("UPDATE fast_winners SET variants_started = 1 WHERE clip_id = ?", (clip_id,))
+            db.execute("UPDATE fast_winners SET variants_started = ? WHERE clip_id = ?", (value, clip_id))
 
-    def variants_started_since(self, since: str) -> int:
-        """Vinnare sparade från since (UTC, samma form som at) som fick automatiska varianter."""
+    def variants_started_since(self, since: int) -> int:
+        """Vinnare som fick automatiska varianter från unixtiden since: dygnets tagna platser."""
         with self._db() as db:
-            return int(db.execute("SELECT COUNT(*) FROM fast_winners WHERE variants_started = 1 AND at >= ?",
+            return int(db.execute("SELECT COUNT(*) FROM fast_winners WHERE variants_started >= ?",
                                   (since,)).fetchone()[0])
+
+    def winners_without_variants(self, since: str) -> builtins.list[int]:
+        """Klippen för vinnare sparade från since (UTC, samma form som at) utan automatiska varianter, högst kvot
+        först."""
+        with self._db() as db:
+            rows = db.execute("SELECT clip_id FROM fast_winners WHERE variants_started = 0 AND at >= ? "
+                              "ORDER BY ratio DESC, clip_id", (since,))
+            return [row[0] for row in rows]
 
     def fast_winners(self, profile: str | None = None) -> builtins.list[dict]:
         """Snabba vinnare, nyast först, med klippets titel, inläggets konto, plattform och länk, och antalet
-        varianter (klipp med version_of = vinnarens klipp)."""
+        varianter: klipp med originalet i version_of (versions.variant sätter roten), utom vinnaren själv."""
         query = ("SELECT w.clip_id, w.profile, c.title, p.account, p.platform, p.url, w.ratio, w.speed, w.at, "
-                 "(SELECT COUNT(*) FROM clips v WHERE v.version_of = w.clip_id) AS variants FROM fast_winners w "
+                 "(SELECT COUNT(*) FROM clips v WHERE v.version_of = COALESCE(c.version_of, w.clip_id) "
+                 "AND v.id != w.clip_id) AS variants FROM fast_winners w "
                  "LEFT JOIN clips c ON c.id = w.clip_id LEFT JOIN posts p ON p.id = w.post_id")
         args: tuple = ()
         if profile is not None:

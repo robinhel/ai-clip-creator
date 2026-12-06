@@ -621,14 +621,22 @@ def _loop(settings: Settings) -> None:
         time.sleep(STEP_S)
 
 
+_early_lock = threading.Lock()  # en tidig mätning åt gången: en lång mätning får inte få sällskap var 10:e minut
+
+
 def _early(settings: Settings) -> None:
     from . import vinnare  # vinnare -> samling -> viral leder tillbaka till schedule
 
-    for job in (visningar.fetch_early, vinnare.check):
-        try:
-            log.info("%s", job(settings))
-        except Exception:  # tråden får aldrig dö med ett fel som ingen ser; check körs ändå
-            log.exception("Tidig mätning")
+    if not _early_lock.acquire(blocking=False):  # förra tråden lever: den här gör inget
+        return
+    try:
+        for job in (visningar.fetch_early, vinnare.check):
+            try:
+                log.info("%s", job(settings))
+            except Exception:  # tråden får aldrig dö med ett fel som ingen ser; check körs ändå
+                log.exception("Tidig mätning")
+    finally:
+        _early_lock.release()
 
 
 def _recreate(settings: Settings) -> None:

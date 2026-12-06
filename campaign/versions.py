@@ -471,7 +471,7 @@ def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: fl
             path.unlink(missing_ok=True)
     out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
     problems, warnings = check_clip(probe(out), manifest, profile, caption, root["format"], root["review"])
-    return log.add(
+    clip_id = log.add(
         vod_id=root["vod_id"], profile=root["profile"], file=str(out),
         title=own_title or root["title"] or "", caption=caption, headline=shown,
         status="underkand" if problems else "renderad",
@@ -482,3 +482,5 @@ def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: fl
         warnings=[*warnings, *_own_warnings(log, ready, shown, new_start)],
         review=root["review"], score=root["score"], reason=root["reason"] or "", subscores=root["subscores"],
         version_of=root["id"], viral_format=root["viral_format"])
+    log.update(clip_id, cold_open=int((manifest.get("cold_open_s") or 0) > 0))  # för vinnare.hook_type
+    return clip_id

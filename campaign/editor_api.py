@@ -227,7 +227,8 @@ def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: Clip
     done.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
     head = next((t["text"] for t in r["tracks"] if t.get("role") == "headline"), clip["headline"])
     fields: dict = {"file": str(done), "headline": hook_clean(head or ""), "caption": caption, "problems": problems,
-                    "warnings": warnings, "status": "underkand" if problems else "renderad"}
+                    "warnings": warnings, "status": "underkand" if problems else "renderad",
+                    "cold_open": int((rendered.get("cold_open_s") or 0) > 0)}  # för vinnare.hook_type
     source = r["source"]
     if source["offset"] is not None:  # VOD-tid
         fields.update(start_s=round(source["offset"] + source["in"], 3),
