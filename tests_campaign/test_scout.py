@@ -2300,6 +2300,20 @@ def test_old_campaigns_get_the_moments_a_few_per_run_best_first(settings, fake, 
     assert all("moments_at" not in _saved(settings, ref) for ref in ("hidden/c", "excluded/c", "gone/c", "never/c"))
 
 
+def test_empty_moments_are_fetched_again_after_seven_days(settings, fake) -> None:
+    old, fresh = scout._iso(NOW - timedelta(days=8)), scout._iso(NOW - timedelta(days=6))
+    empty = {"youtube": [], "twitch_vod": []}
+    found = {"youtube": [{"url": "u"}], "twitch_vod": []}
+    for ref, moments, at in (("empty/old", empty, old), ("empty/fresh", empty, fresh), ("found/old", found, old)):
+        _seed(settings, ref, 90, detail_at=scout._iso(NOW), join_checked_at=scout._iso(NOW),
+              assets_at=scout._iso(NOW - timedelta(days=9)), creator_moments=moments, moments_at=at)
+    fake.assets["empty/old"] = GUY
+    scout.Scout(settings).run_once()
+    assert _fetched(fake) == ["empty/old"]
+    data = _saved(settings, "empty/old")
+    assert (len(data["creator_moments"]["youtube"]), data["moments_at"]) == (3, scout._iso(NOW))
+
+
 @pytest.mark.parametrize(("left", "fetched"), [(0, 0), (1, 1)])  # anrop kvar ovanför marginalen efter sökningarna
 def test_the_moments_leave_room_for_the_rest_of_the_day(settings, fake, left, fetched) -> None:
     _seed_old_assets(settings, 3)

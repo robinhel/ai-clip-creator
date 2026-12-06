@@ -296,7 +296,7 @@ def test_an_unexpected_videos_answer_gives_none(helix, data) -> None:
 
 
 def _video(platform: str, url: str, title: str, views: int | None, *moments: tuple) -> dict:
-    return {"kind": "video", "platform": platform, "url": url, "title": title, "views": views,
+    return {"kind": "video", "platform": platform, "url": url, "title": title, "views": views, "language": "English",
             "moments": [{"startSec": start, "endSec": end, "label": label, "url": f"{url}&t={int(start)}s",
                          "score": score} for start, end, label, score in moments]}
 
@@ -331,7 +331,7 @@ def test_one_moment_per_video_with_the_highest_score_first_when_there_are_three_
     assert moments["youtube"][0] == {"url": YT1, "start": 333.48, "end": 398.52,
                                      "title": "LP Realizes Amaranth Owns 65%",
                                      "video_title": "How One Man Blew Up a $10B Hedge Fund", "views": 3820,
-                                     "score": 93}
+                                     "score": 93, "language": "English"}
     # bara en VOD: flera moment från samma video, högst score först
     assert [(m["url"], m["start"]) for m in moments["twitch_vod"]] == [(VOD1, 671.98), (VOD1, 770.11), (VOD1, 635.98)]
 
@@ -353,13 +353,30 @@ def test_a_long_moment_is_cut_to_90_seconds_and_a_missing_label_takes_the_video_
     assert content_views.MOMENT_MAX_S == 90
 
 
+@pytest.mark.parametrize(("platform", "url", "clean"), [
+    ("youtube", f"{YT1}&list=PL1&t=333s&index=2", YT1),
+    ("youtube", "https://www.youtube.com/watch?list=PL1&v=MVu2xViOmBw#x", YT1),
+    ("youtube", "https://youtu.be/MVu2xViOmBw?t=12&si=abc", "https://youtu.be/MVu2xViOmBw"),
+    ("twitch", f"{VOD1}?t=1h2m3s", VOD1),
+])
+def test_the_url_keeps_only_the_video(platform, url, clean) -> None:
+    (moment,) = content_views.creator_moments({"videos": [_video(platform, url, "T", 1, (0, 30, "M", 80))]})[
+        "youtube" if platform == "youtube" else "twitch_vod"]
+    assert moment["url"] == clean
+
+
+@pytest.mark.parametrize("language", [None, 3, ""])
+def test_a_missing_language_is_none(language) -> None:
+    video = _video("youtube", YT1, "T", 1, (0, 30, "M", 80)) | {"language": language}
+    assert content_views.creator_moments({"videos": [video]})["youtube"][0]["language"] is None
+
+
 @pytest.mark.parametrize("video", [
     {"platform": "youtube", "url": "http://www.youtube.com/watch?v=x"},
     {"platform": "youtube", "url": "https://evil.example/watch?v=x"},
     {"platform": "youtube", "url": "https://www.youtube.com.evil.example/x"},
     {"platform": "youtube", "kind": "channel"},
     {"platform": "twitch", "url": "https://www.twitch.tv/videos/12a"},
-    {"platform": "twitch", "url": "https://www.twitch.tv/videos/123?t=1s"},
     {"platform": "twitch", "url": "https://www.twitch.tv/clix/videos"},
     {"platform": "tiktok", "url": YT1},
     {"url": None},
