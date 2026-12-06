@@ -57,4 +57,24 @@ describe("pollWhileVisible", () => {
     doc.dispatchEvent(new Event("visibilitychange"));
     expect(run).toHaveBeenCalledTimes(1);
   });
+  it("startar timern igen när fliken döljs och syns inom 2 s efter en läsning", () => {
+    const run = vi.fn();
+    const doc = fakeDocument("visible");
+    pollWhileVisible(run, 3_000, doc, new EventTarget());
+    vi.advanceTimersByTime(3_000);
+    expect(run).toHaveBeenCalledTimes(1);
+
+    vi.advanceTimersByTime(100);
+    doc.visibilityState = "hidden";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    vi.advanceTimersByTime(300);
+    doc.visibilityState = "visible";
+    doc.dispatchEvent(new Event("visibilitychange"));
+    expect(run).toHaveBeenCalledTimes(1); // ingen extra läsning inom 2 s
+
+    vi.advanceTimersByTime(3_000);
+    expect(run).toHaveBeenCalledTimes(2);
+    vi.advanceTimersByTime(3_000);
+    expect(run).toHaveBeenCalledTimes(3);
+  });
 });
