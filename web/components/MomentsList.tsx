@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { scoreTone } from "@/components/ClipResultRow";
 import { api } from "@/lib/api";
 import { stepOf } from "@/lib/steps";
+import { scoreTitle, shownSubscores } from "@/lib/subscores";
 import { NO_CAMPAIGN } from "@/lib/campaignName";
 import {
   clippable,
@@ -26,13 +27,6 @@ import { cn } from "@/lib/utils";
 import type { Moment, MomentSearch, RunMoments } from "@/lib/types";
 
 const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
-
-const SUBSCORES = [
-  ["hook", "Hook"],
-  ["engagement", "Engagement"],
-  ["value", "Value"],
-  ["shareability", "Shareability"],
-] as const;
 
 const pressed = "px-3 py-1.5 whitespace-nowrap text-muted-foreground hover:text-foreground aria-pressed:bg-panel aria-pressed:text-foreground";
 
@@ -125,8 +119,10 @@ function MomentRow({
         </div>
         {moment.quote && <p className="mt-1 text-sm text-muted-foreground italic">“{moment.quote}”</p>}
         {moment.subscores && (
-          <p className="mt-1 text-xs text-muted-foreground tabular-nums">
-            {SUBSCORES.map(([key, label]) => `${label} ${moment.subscores?.[key]}`).join(" · ")}
+          <p className="mt-1 text-xs text-muted-foreground tabular-nums" title={scoreTitle(moment.subscores)}>
+            {shownSubscores(moment.subscores)
+              .map(({ label, points, hint }) => `${label} ${points}${hint ? ` (${hint})` : ""}`)
+              .join(" · ")}
           </p>
         )}
         {(moment.why ?? []).length > 0 && <p className="mt-1 text-xs text-muted-foreground">Why: {moment.why?.join(" · ")}</p>}
