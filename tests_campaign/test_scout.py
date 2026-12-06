@@ -29,6 +29,8 @@ CR = "https://contentrewards.com/c/campaigns/a1cefc3b-4533-438f-8e70-a7299550f1c
 LIMIT_BODY = {"jsonrpc": "2.0", "error": {"code": -32001, "message": "Sign in to ClippingAlpha to go on: signed out, "
                                                                      "one network gets 500 calls a day."}, "id": None}
 
+NO_SOURCE = "Unknown: no Twitch clips, creator videos or Content Rewards clips"
+
 
 def _iso(moment: datetime) -> str:
     return moment.isoformat().replace("+00:00", "Z")
@@ -248,8 +250,7 @@ def test_no_details_gives_half_points_and_okant() -> None:
     assert (parts["proof"]["points"], parts["proof"]["fact"]) == (4, "Unknown")
     assert (parts["max_payout"]["points"], parts["max_payout"]["fact"]) == (1.5, "Unknown")
     assert (parts["views"]["points"], parts["views"]["fact"]) == (7.5, "Unknown: no clips to count on yet")  # inte halva
-    assert (parts["creator"]["points"], parts["creator"]["fact"]) == (
-        10, "Unknown: no Twitch channel and under 3 Content Rewards clips")
+    assert (parts["creator"]["points"], parts["creator"]["fact"]) == (10, NO_SOURCE)
     assert parts["fresh"]["points"] == 6  # åldern finns i sökträffen
 
 
@@ -1813,7 +1814,7 @@ QUESTIONS = [{"key": "stories", "label": "Tells stories", "points": 4, "max": 5,
 def test_an_unknown_creator_gives_10_of_20() -> None:
     part = _parts(_data())[1]["creator"]
     assert (part["points"], part["max"], part["label"]) == (10, 20, "Creator")
-    assert (part["fact"], part["details"]) == ("Unknown: no Twitch channel and under 3 Content Rewards clips", [])
+    assert (part["fact"], part["details"]) == (NO_SOURCE, [])
     part = _parts({**_data(), "twitch_login": "timmy_tv"})[1]["creator"]
     assert (part["points"], part["fact"], part["details"]) == (10, "Unknown: not assessed yet", [])
 
@@ -1857,7 +1858,7 @@ def test_an_unknown_creator_with_content_rewards_clips_is_not_assessed_yet() -> 
     part = _parts({**_data(), "top_clips": _top_clips(3)})[1]["creator"]
     assert (part["points"], part["fact"]) == (10, "Unknown: not assessed yet")
     part = _parts({**_data(), "top_clips": _top_clips(2) + _top_clips(1, "https://evil.example/")})[1]["creator"]
-    assert part["fact"] == "Unknown: no Twitch channel and under 3 Content Rewards clips"
+    assert part["fact"] == NO_SOURCE
 
 
 # ---------- nya fas 1: pålitligheten ----------
@@ -2015,10 +2016,14 @@ def test_creators_are_assessed_for_good_shown_campaigns_best_first(settings, peo
 
 
 def _tw(login: str) -> dict:
-    return {"key": login, "source": "twitch", "clips": []}
+    return {"key": login, "sources": [{"source": "twitch", "login": login}]}
 
 
-def test_content_rewards_creators_are_assessed_after_twitch(settings, people, monkeypatch) -> None:
+def _cr(n: int) -> dict:
+    return {"source": "content_rewards", "clips": _top_clips(n)}
+
+
+def test_creators_are_assessed_best_first_whatever_the_source(settings, people, monkeypatch) -> None:
     monkeypatch.setattr(scout, "_now", lambda: NOW)
     _seed_row(settings, "a/streams", 90, _creator_parts(55), twitch_login="aaa")
     _seed_row(settings, "cr1/streams", 99, _creator_parts(80), top_clips=_top_clips(3))
@@ -2028,8 +2033,9 @@ def test_content_rewards_creators_are_assessed_after_twitch(settings, people, mo
     _seed_row(settings, "cr3/streams", 99, _creator_parts(40), top_clips=_top_clips(5))  # under 50
     _seed_row(settings, "both/streams", 70, _creator_parts(60), twitch_login="ttt", top_clips=_top_clips(5))
     scout.Scout(settings)._assess_creators(NOW)
-    assert people.assessed == [[_tw("ttt"), _tw("aaa"),
-                                {"key": "cr-cr1", "source": "content_rewards", "clips": _top_clips(4)}]]
+    assert people.assessed == [[{"key": "cr-cr1", "sources": [_cr(4)]},
+                                {"key": "ttt", "sources": [{"source": "twitch", "login": "ttt"}, _cr(5)]},
+                                _tw("aaa")]]
 
 
 def test_the_card_and_the_extras_use_the_content_rewards_key(settings, people, monkeypatch) -> None:
@@ -2197,3 +2203,150 @@ def test_the_scout_works_with_the_real_creator_and_organizer(settings, monkeypat
     assert (view["creator_login"], view["creator_override"], view["organizer"]) == ("timmy_tv", 15, "timmy")
     assert view["organizer_experience"] == {"paid": 0, "rejected": 1, "unpaid": 0, "banned": False}
     assert view["flag"] == "1 rejected and 0 unpaid posts with this organizer."
+
+
+# ---------- ny fas 1c: källorna för kreatören ----------
+
+
+def _moment(i: int, url: str = "https://www.youtube.com/watch?v=abc") -> dict:
+    return {"url": url, "start": 10.0 * i, "end": 10.0 * i + 60, "title": f"M{i}", "video_title": "V", "views": 5,
+            "score": 90 - i}
+
+
+def _moments(youtube: int = 0, vod: int = 0) -> dict:
+    return {"youtube": [_moment(i) for i in range(youtube)],
+            "twitch_vod": [_moment(i, "https://www.twitch.tv/videos/123") for i in range(vod)]}
+
+
+def test_the_candidate_has_the_sources_in_robins_order() -> None:
+    moments = _moments(youtube=3, vod=4)
+    data = {"top_clips": _top_clips(3), "creator_moments": moments, "twitch_login": "ttt"}
+    assert scout._candidate("b/streams", data) == {"key": "ttt", "sources": [
+        {"source": "twitch", "login": "ttt"}, {"source": "twitch_vod", "clips": moments["twitch_vod"]},
+        {"source": "youtube", "clips": moments["youtube"]}, _cr(3)]}
+
+
+def test_a_source_needs_three_clips_and_the_key_is_cr_without_twitch() -> None:
+    few = {"creator_moments": _moments(youtube=2, vod=2), "top_clips": _top_clips(2)}
+    assert scout._candidate("b/streams", few) is None
+    assert scout._creator_key("b/streams", few, {}) is None
+    youtube = {**few, "creator_moments": _moments(youtube=3, vod=2)}
+    assert scout._candidate("b/streams", youtube) == {"key": "cr-b",
+                                                      "sources": [{"source": "youtube", "clips": _moments(3)["youtube"]}]}
+    assert scout._creator_key("b/streams", youtube, {}) == "cr-b"
+    assert scout._candidate("Bad_Brand/streams", youtube) is None  # ingen giltig nyckel
+
+
+def test_a_creator_with_only_moments_is_assessed(settings, people, monkeypatch) -> None:
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    _seed_row(settings, "vod/streams", 90, _creator_parts(70), creator_moments=_moments(vod=3))
+    scout.Scout(settings)._assess_creators(NOW)
+    assert people.assessed == [[{"key": "cr-vod",
+                                 "sources": [{"source": "twitch_vod", "clips": _moments(vod=3)["twitch_vod"]}]}]]
+
+
+GUY = {"videos": [{"kind": "video", "platform": "youtube", "url": f"https://www.youtube.com/watch?v=v{i}",
+                   "title": f"Video {i}", "views": 100 * i,
+                   "moments": [{"startSec": 5, "endSec": 65, "label": f"Moment {i}", "score": 80 + i}]}
+                  for i in range(3)]}
+
+
+def test_the_moments_are_saved_when_get_assets_is_fetched(settings, fake) -> None:
+    fake.add("timmy/streams")
+    fake.assets["timmy/streams"] = {"videos": CHANNEL["videos"] + GUY["videos"]}
+    scout.Scout(settings).run_once()
+    data = _saved(settings)
+    assert (data["twitch_login"], data["moments_at"], data["assets_at"]) == ("timmy_tv", scout._iso(NOW),
+                                                                            scout._iso(NOW))
+    assert [m["title"] for m in data["creator_moments"]["youtube"]] == ["Moment 2", "Moment 1", "Moment 0"]
+    assert data["creator_moments"]["twitch_vod"] == []
+    assert len(fake.calls("tools/call", "get_assets")) == 1  # ingen ny hämtning för momenten
+
+
+def _seed_old_assets(settings, count: int, **row) -> list[str]:
+    """Kampanjer som hämtade get_assets innan momenten sparades. Detaljerna och /go/ är färska."""
+    refs = [f"old/c{i}" for i in range(count)]
+    for i, ref in enumerate(refs):
+        _seed(settings, ref, 90 - i, detail_at=scout._iso(NOW), join_checked_at=scout._iso(NOW),
+              assets_at=scout._iso(NOW - timedelta(days=3)), twitch_login="old_login", **row)
+    return refs
+
+
+def _fetched(fake: FakeAlpha) -> list[str]:
+    return [c["params"]["arguments"]["campaign"] for c in fake.calls("tools/call", "get_assets")]
+
+
+def test_old_campaigns_get_the_moments_a_few_per_run_best_first(settings, fake, monkeypatch) -> None:
+    refs = _seed_old_assets(settings, 7)
+    _seed(settings, "hidden/c", 99, dismissed=1, assets_at=scout._iso(NOW))
+    _seed(settings, "excluded/c", 99, excluded="Members only.", assets_at=scout._iso(NOW))
+    _seed(settings, "gone/c", 99, assets_at=scout._iso(NOW), updated=scout._iso(NOW - timedelta(hours=73)))
+    _seed(settings, "never/c", 99, detail_at=scout._iso(NOW), join_checked_at=scout._iso(NOW))  # ingen get_assets än
+    fake.assets["old/c0"] = GUY
+    scout.Scout(settings).run_once()
+    assert _fetched(fake) == refs[:scout.MOMENTS_PER_RUN] and scout.MOMENTS_PER_RUN == 5
+    assert scout.Scout(settings).calls_today() == 4 + 5
+    data = _saved(settings, "old/c0")
+    assert (len(data["creator_moments"]["youtube"]), data["moments_at"]) == (3, scout._iso(NOW))
+    assert data["twitch_login"] == "old_login"  # bara momenten sparas, kanalen behålls
+    assert _saved(settings, "old/c1")["creator_moments"] == {"youtube": [], "twitch_vod": []}
+
+    _later(monkeypatch, minutes=10)
+    scout.Scout(settings).run_once()
+    _later(monkeypatch, minutes=20)
+    scout.Scout(settings).run_once()
+    assert _fetched(fake) == refs  # en gång per kampanj
+    assert all("moments_at" not in _saved(settings, ref) for ref in ("hidden/c", "excluded/c", "gone/c", "never/c"))
+
+
+@pytest.mark.parametrize(("left", "fetched"), [(0, 0), (1, 1)])  # anrop kvar ovanför marginalen efter sökningarna
+def test_the_moments_leave_room_for_the_rest_of_the_day(settings, fake, left, fetched) -> None:
+    _seed_old_assets(settings, 3)
+    scout.Scout(settings)._count(scout.CALL_LIMIT - scout.reserve(NOW) - scout.JOIN_SLACK - 4 - left)
+    scout.Scout(settings).run_once()
+    assert len(_fetched(fake)) == fetched
+
+
+def test_the_first_error_in_the_moments_stops_the_round_and_is_tried_again(settings, fake, monkeypatch) -> None:
+    refs = _seed_old_assets(settings, 3)
+    fake.broken_assets = {refs[0]}
+    scout.Scout(settings).run_once()
+    assert _fetched(fake) == refs[:1] and "moments_at" not in _saved(settings, refs[0])
+    assert "moments_at" not in _saved(settings, refs[1])
+
+    fake.broken_assets = set()
+    _later(monkeypatch, minutes=10)
+    scout.Scout(settings).run_once()
+    assert _fetched(fake) == refs[:1] + refs
+    assert all("moments_at" in _saved(settings, ref) for ref in refs)
+
+
+def test_the_limit_in_the_moments_stops_the_run(settings, fake) -> None:
+    _seed_old_assets(settings, 2)
+    fake.limit_at = "get_assets"
+    scout.Scout(settings).run_once()
+    assert len(_fetched(fake)) == 1 and scout.Scout(settings)._blocked_until() is not None
+
+
+@pytest.mark.parametrize(("source", "clips", "fact"), [
+    ("twitch", 5, "From 5 Twitch clips, assessed today"),
+    ("twitch_vod", 3, "From 3 Twitch VOD moments, assessed today"),
+    ("youtube", 4, "From 4 YouTube moments, assessed today"),
+    ("content_rewards", 3, "From 3 Content Rewards clips, assessed today"),
+    (None, 5, "From 5 Twitch clips, assessed today")])  # en rad från före kolumnen source
+def test_the_fact_names_each_source(source, clips, fact) -> None:
+    creator = {"points": 12, "questions": QUESTIONS, "clips": clips, "assessed_at": scout._iso(NOW),
+               "override": None, "source": source}
+    assert _parts(_data(), creator=creator)[1]["creator"]["fact"] == fact
+
+
+@pytest.mark.parametrize(("data", "fact"), [
+    ({"twitch_login": "ttt"}, "Unknown: not assessed yet"),
+    ({"creator_moments": _moments(youtube=3)}, "Unknown: not assessed yet"),
+    ({"creator_moments": _moments(vod=3)}, "Unknown: not assessed yet"),
+    ({"top_clips": _top_clips(3)}, "Unknown: not assessed yet"),
+    ({"creator_moments": _moments(youtube=2, vod=2), "top_clips": _top_clips(2)}, NO_SOURCE),
+    ({}, NO_SOURCE)])
+def test_an_unknown_creator_says_if_there_is_a_source(data, fact) -> None:
+    part = _parts({**_data(), **data})[1]["creator"]
+    assert (part["points"], part["fact"]) == (10, fact)
