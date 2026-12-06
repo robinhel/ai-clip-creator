@@ -1,0 +1,456 @@
+"""Renderingen ur receptet (campaign.recipe_render) och ljudövertoningen i finish. Testvideor görs med
+ffmpeg lavfi i tmp_path."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+from campaign import finish, recipe_render
+from campaign.media import probe
+from campaign.profile import Profile
+
+from .conftest import make_overlay, needs_ffmpeg, needs_subtitles
+
+pytestmark = needs_ffmpeg
+FPS = 30
+
+
+@pytest.fixture(autouse=True)
+def _fast(monkeypatch):
+    monkeypatch.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast"])
+    monkeypatch.setitem(
+        finish.MELLANFIL_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12"]
+    )
+
+
+def _video(path: Path, size: str, seconds: float, source: str = "testsrc2") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    picture = (
+        f"{source}=size={size}:rate={FPS}"
+        if source == "testsrc2"
+        else f"color=c={source}:s={size}:r={FPS}"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            picture,
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000",
+            "-t",
+            str(seconds),
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(path),
+        ],
+        check=True,
+    )
+    return path
+
+
+def _recipe(
+    file: str,
+    kind: str = "raw",
+    in_s: float = 0.0,
+    out_s: float = 4.0,
+    size=(1080, 1920),
+    words: list[dict] | None = None,
+) -> dict:
+    return {
+        "version": 7,
+        "rendered_version": None,
+        "clip_id": 1,
+        "source": {
+            "kind": kind,
+            "file": file,
+            "in": in_s,
+            "out": out_s,
+            "min": 0.0,
+            "max": 100.0,
+            "offset": 0.0,
+            "width": size[0],
+            "height": size[1],
+            "fps": FPS,
+        },
+        "format": {"width": 1080, "height": 1920, "fps": FPS},
+        "layout": {"mode": "center", "webcam": None, "game": None, "split": 0.4},
+        "cuts": [],
+        "cold_open": None,
+        "tracks": [
+            {
+                "id": "captions",
+                "type": "captions",
+                "enabled": True,
+                "preset": "box",
+                "words_per_page": 3,
+                "max_lines": 2,
+                "animation": "word-highlight",
+                "position": {"x": 0.5, "y": 0.5},
+                "style": {
+                    "font": "Montserrat",
+                    "size": 0.08,
+                    "spoken": "#FFFFFF",
+                    "active": "#FFFFFF",
+                    "upcoming": "#FFFFFF",
+                    "stroke": "#000000",
+                    "stroke_width": 0.002,
+                    "shadow": False,
+                    "box": None,
+                    "uppercase": True,
+                },
+                "words": words or [],
+            },
+            {"id": "rubrik", "type": "text", "role": "headline", "text": "Hej"},
+            {"id": "kampanjtext", "type": "text", "role": "campaign_text", "text": "#ad"},
+            {"id": "overlay", "type": "image", "role": "campaign_overlay", "src": "overlays/o.png"},
+        ],
+    }
+
+
+@pytest.fixture
+def profile(settings) -> Profile:
+    make_overlay(settings.root / "overlays" / "o.png")
+    return Profile(
+        name="x",
+        streamer="y",
+        text="#ad",
+        overlay_file="overlays/o.png",
+        min_seconds=1,
+        max_seconds=60,
+    )
+
+
+def _rgb(path: Path, t: float | None = None) -> tuple[bytes, int, int]:
+    info = probe(path)
+    seek = ["-ss", f"{t:.3f}"] if t is not None else []
+    data = subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            *seek,
+            "-i",
+            str(path),
+            "-frames:v",
+            "1",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+    return data, info["width"], info["height"]
+
+
+# ---------- render ----------
+
+
+def test_render_a_raw_clip_with_cuts_gives_the_kept_length_atomically(settings, profile) -> None:
+    _video(settings.root / "out" / "1" / "clip_01.mp4", "1080x1920", 4)
+    recipe = _recipe("out/1/clip_01.mp4", words=[{"text": "hej", "start": 0.2, "end": 0.6}])
+    recipe["cuts"] = [{"start": 1.0, "end": 2.0, "why": "paus"}]
+    out = settings.root / "out" / "1" / "klara" / "clip_01.mp4"
+    manifest = recipe_render.render(recipe, {"id": 1}, profile, settings, out)
+    assert abs(probe(out)["duration"] - 3.0) <= 1 / FPS + 0.03
+    assert (probe(out)["width"], probe(out)["height"]) == (1080, 1920)
+    assert manifest["recipe_version"] == 7 and manifest["subtitles_applied"]
+    assert (
+        manifest["overlay_applied"] and manifest["text_applied"] and manifest["hook_text"] == "Hej"
+    )
+    assert manifest["silence_cut_s"] == 1.0
+    assert sorted(p.name for p in out.parent.iterdir()) == ["clip_01.mp4"]  # inga tmp-filer kvar
+    assert sorted(p.name for p in (settings.root / "out" / "1").iterdir()) == [
+        "clip_01.mp4",
+        "klara",
+    ]
+
+
+def test_render_shows_the_cut_start_as_head_cut_s(settings, profile) -> None:
+    """En borttagen början (cut från 0, tystnad) visas som head_cut_s, inte som silence_cut_s."""
+    _video(settings.root / "out" / "1" / "clip_01.mp4", "1080x1920", 4)
+    recipe = _recipe("out/1/clip_01.mp4", words=[{"text": "hej", "start": 1.2, "end": 1.6}])
+    recipe["cuts"] = [
+        {"start": 0.0, "end": 1.0, "why": "tystnad"},
+        {"start": 2.0, "end": 2.5, "why": "tystnad"},
+    ]
+    out = settings.root / "out" / "1" / "klara" / "clip_01.mp4"
+    manifest = recipe_render.render(recipe, {"id": 1}, profile, settings, out)
+    assert (manifest["head_cut_s"], manifest["silence_cut_s"]) == (1.0, 0.5)
+
+
+def test_a_removed_campaign_text_and_overlay_are_not_drawn(settings, profile) -> None:
+    _video(settings.root / "raw.mp4", "1080x1920", 2)
+    recipe = _recipe("raw.mp4", out_s=2.0)
+    recipe["tracks"] = [
+        t for t in recipe["tracks"] if t.get("role") not in ("campaign_text", "campaign_overlay")
+    ]
+    manifest = recipe_render.render(
+        recipe, {"id": 1}, profile, settings, settings.root / "done.mp4"
+    )
+    assert not manifest["overlay_applied"] and not manifest["text_applied"]
+    assert (
+        profile.text == "#ad" and profile.overlay_file == "overlays/o.png"
+    )  # profilen ändras inte
+
+
+def test_render_from_the_vod_cuts_the_source_with_the_layout(settings, profile) -> None:
+    _video(settings.work_dir / "123" / "123.mp4", "640x360", 6)
+    recipe = _recipe("work/123/123.mp4", kind="vod", in_s=2.0, out_s=4.5, size=(640, 360))
+    recipe["layout"] = {
+        "mode": "stacked",
+        "webcam": [0.0, 0.0, 0.25, 0.25],
+        "game": [0.25, 0.0, 0.5, 1.0],
+        "split": 0.4,
+    }
+    out = settings.root / "done.mp4"
+    recipe_render.render(recipe, {"id": 1}, profile, settings, out)
+    info = probe(out)
+    assert (info["width"], info["height"]) == (1080, 1920)
+    assert abs(info["duration"] - 2.5) <= 1 / FPS + 0.03 and info["has_audio"]
+
+
+def test_reframe_turns_shares_into_pixels_of_the_source() -> None:
+    recipe = _recipe("x.mp4", kind="vod", size=(1920, 1080))
+    recipe["layout"] = {
+        "mode": "stacked",
+        "webcam": [0.5, 0.0, 0.25, 0.5],
+        "game": None,
+        "split": 0.35,
+    }
+    reframe = recipe_render._reframe(recipe, "libx264")
+    assert reframe.mode == "stacked" and reframe.webcam_rect == [960, 0, 480, 540]
+    assert reframe.gameplay_rect is None and reframe.split_ratio == 0.35
+    assert reframe.video_args == finish.mellanfil_args("libx264")
+
+
+def test_a_failed_render_leaves_nothing(settings, profile, monkeypatch) -> None:
+    _video(settings.root / "raw.mp4", "1080x1920", 2)
+    out = settings.root / "done.mp4"
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("ffmpeg failed")
+
+    monkeypatch.setattr(recipe_render, "finish_clip", broken)
+    with pytest.raises(RuntimeError):
+        recipe_render.render(_recipe("raw.mp4", out_s=2.0), {"id": 1}, profile, settings, out)
+    assert not out.exists()
+    assert not any(p.name.startswith(".recipe") for p in settings.root.iterdir())
+
+
+# ---------- A6: egen färg i bildrutan ----------
+
+
+def _red_pixels(data: bytes, width: int, box: tuple[float, float, float, float]) -> int:
+    x0, y0, x1, y1 = box
+    height = len(data) // 3 // width
+    count = 0
+    for y in range(int(y0 * height), int(y1 * height)):
+        for x in range(int(x0 * width), int(x1 * width)):
+            r, g, b = data[3 * (y * width + x) : 3 * (y * width + x) + 3]
+            count += r > 200 and g < 70 and b < 70
+    return count
+
+
+@needs_subtitles
+def test_a_word_with_its_own_colour_has_that_colour_in_the_frame(
+    settings, profile, tmp_path
+) -> None:
+    _video(settings.root / "raw.mp4", "1080x1920", 3, source="gray")
+    words = [{"text": "NEJ", "start": 0.5, "end": 1.5, "style": {"color": "#FF0000", "scale": 1.5}}]
+    recipe = _recipe("raw.mp4", out_s=3.0, words=words)
+    recipe["tracks"] = [t for t in recipe["tracks"] if t.get("role") != "campaign_overlay"]
+    png = tmp_path / "f.png"
+    recipe_render.frame(recipe, {"id": 1}, profile, settings, 1.0, png)
+    data, width, _ = _rgb(png)
+    assert _red_pixels(data, width, (0.25, 0.4, 0.75, 0.6)) > 500
+    recipe["tracks"][0]["words"] = [{"text": "NEJ", "start": 0.5, "end": 1.5}]
+    recipe_render.frame(recipe, {"id": 1}, profile, settings, 1.0, png)
+    data, width, _ = _rgb(png)
+    assert _red_pixels(data, width, (0.25, 0.4, 0.75, 0.6)) < 20
+
+
+# ---------- frame och peaks ----------
+
+
+def test_frame_gives_a_png_in_the_recipe_format_or_the_given_size(
+    settings, profile, tmp_path
+) -> None:
+    _video(settings.root / "raw.mp4", "1080x1920", 3)
+    recipe = _recipe("raw.mp4", out_s=3.0)
+    png = tmp_path / "f.png"
+    recipe_render.frame(recipe, {"id": 1}, profile, settings, 1.0, png)
+    assert png.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    assert (probe(png)["width"], probe(png)["height"]) == (1080, 1920)
+    recipe_render.frame(
+        recipe, {"id": 1}, profile, settings, 99.0, png, size=(270, 480)
+    )  # efter slutet: sista rutan
+    assert (probe(png)["width"], probe(png)["height"]) == (270, 480)
+    assert not any(p.name.startswith(".recipe") for p in settings.root.iterdir())
+
+
+def test_frame_is_the_same_picture_as_the_full_render_at_that_time(
+    settings, profile, tmp_path
+) -> None:
+    _video(settings.root / "raw.mp4", "1080x1920", 4)
+    recipe = _recipe("raw.mp4", words=[{"text": "hej", "start": 2.2, "end": 2.8}])
+    recipe["cuts"] = [{"start": 0.5, "end": 1.5, "why": "hand"}]
+    full = settings.root / "full.mp4"
+    recipe_render.render(recipe, {"id": 1}, profile, settings, full)
+    png = tmp_path / "f.png"
+    t = 1.5  # källans 2,5 s: ordet syns
+    recipe_render.frame(recipe, {"id": 1}, profile, settings, t, png)
+    a, _, _ = _rgb(png)
+    b, _, _ = _rgb(full, t)
+    diff = sum(abs(x - y) for x, y in zip(a[::97], b[::97])) / len(a[::97])
+    assert diff < 6, diff
+
+
+def test_peaks_are_between_0_and_1_and_as_many_as_buckets(settings) -> None:
+    video = _video(settings.root / "raw.mp4", "320x240", 3)
+    peaks = recipe_render.peaks(video, 0.5, 2.5, 50)
+    assert len(peaks) == 50 and all(0.0 <= p <= 1.0 for p in peaks) and max(peaks) > 0.05
+
+
+def test_peaks_of_a_file_without_sound_are_zero(settings) -> None:
+    path = settings.root / "tyst.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc2=size=160x120:rate=10",
+            "-t",
+            "1",
+            str(path),
+        ],
+        check=True,
+    )
+    assert recipe_render.peaks(path, 0, 1, 10) == [0.0] * 10
+
+
+@pytest.mark.parametrize("args", [(1.0, 1.0, 10), (0.0, 1.0, 0)])
+def test_peaks_refuse_a_bad_range(settings, args) -> None:
+    with pytest.raises(ValueError):
+        recipe_render.peaks(settings.root / "x.mp4", *args)
+
+
+@needs_subtitles
+def test_how_long_frame_takes_for_a_60_s_clip(settings, profile, tmp_path, capsys) -> None:
+    """Mätning, inget krav: skrivs ut med -s."""
+    _video(settings.root / "raw.mp4", "1080x1920", 60)
+    recipe = _recipe(
+        "raw.mp4",
+        out_s=60.0,
+        words=[{"text": "ord", "start": t, "end": t + 0.4} for t in range(0, 60)],
+    )
+    started = time.monotonic()
+    recipe_render.frame(recipe, {"id": 1}, profile, settings, 45.0, tmp_path / "f.png")
+    print(json.dumps({"frame_60s_seconds": round(time.monotonic() - started, 2)}))
+
+
+# ---------- A1: dagens väg och förvalt recept ger samma längd ----------
+
+
+def test_the_default_recipe_gives_the_same_length_as_todays_finish(settings, profile) -> None:
+    from campaign import recipe as recipe_mod
+    from campaign.timemap import prepare
+
+    raw = _video(settings.out_dir / "123" / "clip_01_x.mp4", "1080x1920", 6)
+    words = [
+        {"start": 0.2, "end": 0.5, "word": "hej"},
+        {"start": 0.6, "end": 0.8, "word": "um"},
+        {"start": 4.0, "end": 4.4, "word": "då"},
+    ]
+    from clipsmith.settings import CaptionConfig, ReframeConfig
+
+    from campaign.subtitles import save_words
+
+    save_words(raw, words, CaptionConfig(), ReframeConfig(mode="center"))
+    data = json.loads(raw.with_suffix(".words.json").read_text(encoding="utf-8"))
+    today = settings.root / "today.mp4"
+    ass = settings.root / "today.ass"
+    plan = prepare(raw, data, 0.0, 6.0, profile, ass)
+    finish.finish_clip(
+        raw, today, profile, settings.root, title="Hej", subtitles=ass, plan=plan, frame="center"
+    )
+    clip = {
+        "id": 1,
+        "vod_id": "123",
+        "start_s": None,
+        "end_s": None,
+        "file": str(raw),
+        "title": "Hej",
+        "headline": None,
+        "status": "renderad",
+        "profile": "x",
+    }
+    recipe = recipe_mod.default_recipe(clip, profile, settings)
+    out = settings.root / "new.mp4"
+    recipe_render.render(recipe, clip, profile, settings, out)
+    assert abs(probe(out)["duration"] - probe(today)["duration"]) <= 1 / FPS + 0.03
+
+
+# ---------- ljudövertoningen i finish ----------
+
+
+def test_each_piece_fades_its_sound_in_and_out_when_the_clip_has_several_pieces() -> None:
+    profile = Profile(name="x", streamer="y", hook_text=False)
+    graph = finish.build_filter(profile, False, True, None, pieces=[(0.0, 2.0), (2.4, 5.0)])
+    assert (
+        "atrim=start=0.000000:end=2.000000,asetpts=PTS-STARTPTS,afade=t=in:d=0.005,"
+        "afade=t=out:st=1.995000:d=0.005[a0]" in graph
+    )
+    assert "afade=t=out:st=2.595000:d=0.005[a1]" in graph
+    one = finish.build_filter(profile, False, True, None, pieces=[(0.0, 2.0)])
+    assert "afade" not in one
+
+
+def test_the_subtitles_find_the_fonts_in_the_fonts_folder() -> None:
+    graph = finish.build_filter(
+        Profile(name="x", streamer="y"), False, True, None, subtitles=Path("/tmp/a.ass")
+    )
+    assert f"subtitles=filename='/tmp/a.ass':fontsdir='{finish._esc(str(finish.FONTS))}'" in graph
+
+
+def test_an_empty_headline_draws_the_clip_title(settings, profile, monkeypatch) -> None:
+    """Samma text som regelpanelen kollar (recipe.headline): tom rubrik ger klippets titel."""
+    _video(settings.root / "raw.mp4", "1080x1920", 2)
+    seen: list = []
+
+    def fake(*args, **kwargs):
+        seen.append(kwargs["title"])
+        raise RuntimeError("stop")
+
+    monkeypatch.setattr(recipe_render, "finish_clip", fake)
+    r = _recipe("raw.mp4", out_s=2.0)
+    next(t for t in r["tracks"] if t.get("role") == "headline")["text"] = " "
+    with pytest.raises(RuntimeError):
+        recipe_render.render(
+            r, {"id": 1, "title": "No way"}, profile, settings, settings.root / "d.mp4"
+        )
+    assert seen == ["No way"]

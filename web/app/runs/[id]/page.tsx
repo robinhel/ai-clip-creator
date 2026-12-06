@@ -3,18 +3,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Bell, Check, FolderOpen, Loader2, RotateCcw, Sparkles, Square, X } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Bell, Check, FolderOpen, ListChecks, Loader2, RotateCcw, Sparkles, Square, X } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DeleteVod } from "@/components/DeleteVod";
 import { ClipsSection } from "@/components/ProjectClient";
 import { SignalTimeline } from "@/components/SignalTimeline";
 import { api, cancelRun } from "@/lib/api";
 import { campaignLabel } from "@/lib/campaignName";
 import { countClips, latestAttempt } from "@/lib/projects";
+import { listsMoments } from "@/lib/moments";
 import { rejectedFix } from "@/lib/steps";
-import { costParts, FREE_TRANSCRIPTION } from "@/lib/transcription";
+import { costParts, FREE_TRANSCRIPTION, measuredCost } from "@/lib/transcription";
 import { clock, cn, duration, serverTime, usd } from "@/lib/utils";
-import type { CampaignClip, CampaignProfile, CampaignRunDetail, Run, RunStep } from "@/lib/types";
+import type { CampaignClip, CampaignProfile, CampaignRunCost, CampaignRunDetail, Run, RunStep } from "@/lib/types";
 
 const POLL_INTERVAL_MS = 3000;
 const day = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" });
@@ -132,12 +133,33 @@ function runPart(run: CampaignRunDetail): string | null {
 function costText(run: CampaignRunDetail): string {
   const cost = run.cost_estimate;
   if (run.fast && cost) {
-    const transcription = cost.berget_usd === 0 ? FREE_TRANSCRIPTION : `Costs about ${usd.format(cost.berget_usd)} at Berget.`;
+    const transcription = cost.berget_usd === 0 ? FREE_TRANSCRIPTION : `Estimated cost: about ${usd.format(cost.berget_usd)} at Berget.`;
     return `${transcription} The signals choose, without Claude. `;
   }
   if (run.cost_estimate_usd == null) return "";
   const parts = cost ? ` (${costParts(cost)})` : "";
-  return `Costs about ${usd.format(run.cost_estimate_usd)}${parts}. `;
+  return `Estimated cost: about ${usd.format(run.cost_estimate_usd)}${parts}. `;
+}
+
+/** "Cost: $0.14, 4 calls via the subscription, 2 via the API." Uppmätt i budget.db. Hämtas igen när körningen går
+ * vidare. Ett sent svar skriver inte över ett nyare, och vid fel står det senaste värdet kvar. */
+function RunCost({ run }: { run: CampaignRunDetail }) {
+  const [cost, setCost] = useState<CampaignRunCost | null>(null);
+  useEffect(() => {
+    let stale = false;
+    api.campaign.runs
+      .cost(run.run_id)
+      .then((next) => {
+        if (!stale) setCost(next);
+      })
+      .catch(() => {}); // behåll det senaste värdet
+    return () => {
+      stale = true;
+    };
+  }, [run.run_id, run.status, run.message]);
+  const text = cost && measuredCost(cost);
+  if (!text) return null;
+  return <p className="text-sm text-muted-foreground tabular-nums">{text}</p>;
 }
 
 function RunHeader({ run, clips }: { run: CampaignRunDetail; clips: CampaignClip[] | null }) {
@@ -154,6 +176,8 @@ function RunHeader({ run, clips }: { run: CampaignRunDetail; clips: CampaignClip
       </p>
       {part && <p className="text-sm text-muted-foreground tabular-nums">Part of the VOD: {part}</p>}
       {run.focus && <p className="mt-1 text-sm text-muted-foreground">Looked for: {run.focus}</p>}
+      {run.query && <p className="mt-1 text-sm text-muted-foreground">Searched for: {run.query}</p>}
+      <RunCost run={run} />
     </div>
   );
 }
@@ -595,6 +619,9 @@ export default function RunDetailPage() {
   // rättas inte av den: de rättas på raden, eller så trycker Robin Nej (rejectedFix).
   const canRedo = (clips ?? []).some((c) => rejectedFix(c)?.kind === "projekt");
   const formats = profiles.find((p) => p.name === run.profile)?.formats ?? [];
+  // I läget ogonblick fylls listan på medan körningen pågår, så länken syns redan då.
+  // Efter Avbryt (failed) ligger sparade val kvar och ska gå att klippa.
+  const moments = listsMoments(run.mode) && (run.status === "done" || (run.mode === "ogonblick" && run.status === "running") || (run.status === "failed" && (run.moments ?? 0) > 0));
 
   return (
     <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">
@@ -608,8 +635,15 @@ export default function RunDetailPage() {
         <RunHeader run={run} clips={clips} />
         <div className="flex flex-wrap items-start gap-2">
           {/* Bara när knappen kan rätta något. Ett misslyckat projekt har inga klipp att göra om; servern svarar 400. */}
-          {run.status !== "failed" && (canRedo || finish.running) && (
-            <FinishButton running={finish.running} disabled={isActive} onClick={finish.start} />
+          {/* Ögonblicksläget gör inga klipp här. Robin väljer ögonblicken på listan. */}
+          {moments ? (
+            <Link href={`/runs/${run.run_id}/moments`} className={buttonVariants({ className: "h-9" })}>
+              <ListChecks aria-hidden />
+              Show moments ({run.moments ?? 0})
+            </Link>
+          ) : (
+            run.status !== "failed" &&
+            (canRedo || finish.running) && <FinishButton running={finish.running} disabled={isActive} onClick={finish.start} />
           )}
           <DeleteVod run={run} onDeleted={fetchRun} />
         </div>
@@ -636,7 +670,7 @@ export default function RunDetailPage() {
       {/* Signalerna finns när projektet är klart; medan det pågår ritas de inte. */}
       {run.status === "done" && <SignalTimeline runId={run.run_id} />}
 
-      {clips && (clips.length > 0 || run.status === "done") && (
+      {clips && (clips.length > 0 || (run.status === "done" && !listsMoments(run.mode))) && (
         <ClipsSection running={isActive} clips={clips} formats={formats} onUpdate={handleUpdate} onReload={fetchClips} />
       )}
     </main>

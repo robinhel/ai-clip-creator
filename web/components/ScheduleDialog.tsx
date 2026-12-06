@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 import type { ScheduledPost, SchedulePlatform } from "@/lib/types";
 
 const TZ = "Europe/Stockholm";
-export const PLATFORM_NAME: Record<SchedulePlatform, string> = { youtube: "YouTube", tiktok: "TikTok" };
+export const PLATFORM_NAME: Record<SchedulePlatform, string> = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram" };
 
 const short = new Intl.DateTimeFormat("en-US", { timeZone: TZ, day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const long = new Intl.DateTimeFormat("en-US", { timeZone: TZ, dateStyle: "full", timeStyle: "short" });

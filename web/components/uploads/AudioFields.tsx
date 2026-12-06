@@ -48,8 +48,12 @@ function AudioChoice({ choices, set, busy }: Pick<Props, "choices" | "set" | "bu
 
 type Added = (uploaded: UploadedMusic) => void;
 
+/** Stämningarna i editorns musik (music_library.MOODS). */
+const MOODS = ["hype", "chaos", "calm", "sfx"];
+type MusicInfo = { mood: string; bpm: string; license: string };
+
 /** Uppladdningen av en låt. Fel filtyp nekas innan uppladdningen. percent null: ingen uppladdning pågår. */
-function useMusicUpload(profile: string, onAdded: Added) {
+function useMusicUpload(profile: string, info: MusicInfo, onAdded: Added) {
   const [percent, setPercent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -59,7 +63,7 @@ function useMusicUpload(profile: string, onAdded: Added) {
     setError(problem);
     if (problem) return;
     setPercent(0);
-    uploadMusic({ file, profile }, setPercent)
+    uploadMusic({ file, profile, ...info }, setPercent)
       .done.then((music) => onAdded({ to: profile, music }))
       .catch((err) => setError(errorText(err, "The music could not be uploaded.")))
       .finally(() => setPercent(null));
@@ -70,10 +74,32 @@ function useMusicUpload(profile: string, onAdded: Added) {
 
 /** Knappen Lägg till musik, med förloppet i procent. */
 function AddMusic({ profile, busy, onAdded }: { profile: string; busy: boolean; onAdded: Added }) {
-  const { percent, error, pick } = useMusicUpload(profile, onAdded);
+  const [info, setInfo] = useState<MusicInfo>({ mood: MOODS[0], bpm: "", license: "" });
+  const { percent, error, pick } = useMusicUpload(profile, info, onAdded);
   const uploading = percent != null;
+  const set = (patch: Partial<MusicInfo>) => setInfo((i) => ({ ...i, ...patch }));
   return (
     <div>
+      <div className="mb-2 grid grid-cols-3 gap-2">
+        <div className="col-span-3">
+          {label("License (optional, needed in the editor)", "upload-music-license")}
+          <input id="upload-music-license" type="text" value={info.license} onChange={(e) => set({ license: e.target.value })} disabled={busy || uploading} className={field} />
+        </div>
+        <div className="col-span-2">
+          {label("Mood", "upload-music-mood")}
+          <select id="upload-music-mood" value={info.mood} onChange={(e) => set({ mood: e.target.value })} disabled={busy || uploading} className={field}>
+            {MOODS.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          {label("BPM", "upload-music-bpm")}
+          <input id="upload-music-bpm" type="text" inputMode="decimal" value={info.bpm} onChange={(e) => set({ bpm: e.target.value })} disabled={busy || uploading} className={field} />
+        </div>
+      </div>
       <label
         className={cn(
           "inline-flex h-9 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 text-sm font-medium hover:bg-white/5",

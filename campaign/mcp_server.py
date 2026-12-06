@@ -241,6 +241,61 @@ def edit_clip(clip_id: int, in_s: float | None = None, out_s: float | None = Non
                  {"in_s": in_s, "out_s": out_s, "title": title, "headline": headline})
 
 
+# ---------- editorn (receptet) ----------
+
+
+@server.tool(annotations=READ)
+def get_recipe(clip_id: int) -> str:
+    """The clip's editor recipe and its rule panel (check). The recipe is null when the clip is not in Editing:
+    use start_editing first. Read it before save_recipe; its version is the base_version to send."""
+    return _send("GET", f"/campaign/clips/{clip_id}/edit")
+
+
+@server.tool(annotations=WRITE)
+def start_editing(clip_id: int) -> str:
+    """Move a clip from To review or Ready to post to Editing. Makes the recipe if it is missing."""
+    return _send("POST", f"/campaign/clips/{clip_id}/editing")
+
+
+@server.tool(annotations=WRITE)
+def save_recipe(clip_id: int, recipe: dict, base_version: int) -> str:
+    """Save a changed recipe. Send the whole recipe from get_recipe with your change, and base_version = its
+    version (409 if it was changed elsewhere: read it again). The app answers with the saved recipe and the rules.
+    The recipe is JSON. Times are seconds from source.in; positions and sizes are shares 0-1 of the picture.
+    - cuts: [{start, end, why, transition: none|fade|flash}] are removed parts.
+    - tracks: captions (the subtitles: style.active/spoken/upcoming/stroke are colours like #FFD400, so a yellow
+      subtitle sets spoken, upcoming and active to "#FFD400"; position {x, y}; words [{text, start, end,
+      style}]; cutting a word = a cut over its start-end), text (free text
+      with transform {x, y, scale, rotate, opacity}, start, end, animation {in, out, duration}), music and sfx
+      (src = a song id from list_music, start, volume, duck), media (pictures or video uploaded to the clip).
+    - keyframes on text, captions, media and layout: [{t, x, y, scale, rotate, opacity, zoom, ease}] with ease
+      linear|in|out|in-out.
+    - layout.mode: stacked, center, webcam, fit, zoom or face.
+    The headline, campaign text and campaign overlay keep their place; the campaign text must not change."""
+    return _send("PUT", f"/campaign/clips/{clip_id}/edit", {"recipe": recipe, "base_version": base_version})
+
+
+@server.tool(annotations=WRITE)
+def auto_cuts(clip_id: int, kind: Literal["fillers", "pauses"], base_version: int) -> str:
+    """Cut all filler words (um, uh) or shorten long pauses, as one new recipe version. base_version as in
+    save_recipe."""
+    return _send("POST", f"/campaign/clips/{clip_id}/edit/auto-cuts", {"kind": kind, "base_version": base_version})
+
+
+@server.tool(annotations=WRITE)
+def finish_editing(clip_id: int) -> str:
+    """Done in the editor: renders the recipe. With green rules the clip moves to Ready to post, which approves
+    it, so ask Robin first. Refused while the rule panel has red rules."""
+    return _send("POST", f"/campaign/clips/{clip_id}/edit/done")
+
+
+@server.tool(annotations=READ)
+def list_music(clip_id: int) -> str:
+    """The clip's campaign music (musik/<campaign>/): songs with id, title, mood, bpm and license. Use the id as
+    src in a music or sfx track. Only songs with a license may be used."""
+    return _send("GET", "/campaign/music", params={"clip_id": clip_id})
+
+
 # ---------- kampanjer ----------
 
 

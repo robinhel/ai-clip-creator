@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { channelLogin, channelStateText, newestFirst, timeText, watchesOf, withChannel } from "./live";
+import { channelLogin, channelStateText, modeText, newestFirst, peakHref, timeText, watchesOf, withChannel } from "./live";
 import type { LiveWatch, Peak } from "./liveApi";
 
 function peak(over: Partial<Peak> = {}): Peak {
-  return { n: 1, at: "2026-11-18T19:05:00Z", vod_s: 3600, status: "vantar", run_id: null, reason: null, ...over };
+  return { n: 1, at: "2026-11-18T19:05:00Z", vod_s: 3600, status: "vantar", run_id: null, reason: null, mode: "klipp", ...over };
 }
 
 function watch(over: Partial<LiveWatch> = {}): LiveWatch {
-  return { profile: null, channel: "ishowspeed", watching: true, live: false, vod_id: null, error: null, peaks: [], ...over };
+  return { profile: null, channel: "ishowspeed", watching: true, live: false, vod_id: null, error: null, peaks: [], mode: "klipp", ...over };
 }
 
 describe("channelLogin", () => {
@@ -88,5 +88,24 @@ describe("newestFirst", () => {
     const peaks = [peak({ n: 1 }), peak({ n: 3 }), peak({ n: 2 })];
     expect(newestFirst(peaks).map((p) => p.n)).toEqual([3, 2, 1]);
     expect(peaks.map((p) => p.n)).toEqual([1, 3, 2]);
+  });
+});
+
+describe("peakHref", () => {
+  it("går till körningen, eller till ögonblickslistan för en ögonblickskörning", () => {
+    expect(peakHref(peak({ run_id: 12 }))).toBe("/runs/12");
+    expect(peakHref(peak({ run_id: 12, mode: "ogonblick" }))).toBe("/runs/12/moments");
+  });
+
+  it("har ingen länk utan körning", () => {
+    expect(peakHref(peak())).toBeNull();
+  });
+});
+
+describe("modeText", () => {
+  it("säger vad en topp gör i det valda läget", () => {
+    expect(modeText("klipp")).toMatch(/clip/i);
+    expect(modeText("ogonblick")).toMatch(/moment/i);
+    expect(modeText("ogonblick")).not.toBe(modeText("klipp"));
   });
 });

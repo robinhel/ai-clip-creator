@@ -2,7 +2,8 @@
 
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { AlertTriangle, ArrowRight, CheckCircle2, Download, ExternalLink, Layers, Loader2, MoreHorizontal, Pencil, Scissors, Send, ThumbsDown, ThumbsUp, XCircle } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, ArrowRight, CheckCircle2, Clapperboard, Download, ExternalLink, Layers, Loader2, MoreHorizontal, Pencil, Scissors, Send, ThumbsDown, ThumbsUp, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -14,12 +15,13 @@ import { ClipEditor } from "@/components/ClipEditor";
 import { ClipPosts } from "@/components/ClipPosts";
 import { CopyButton } from "@/components/CopyButton";
 import { CampaignRules, type Posting, PublishButton } from "@/components/PublishDialog";
-import { api } from "@/lib/api";
+import { api, startEditing } from "@/lib/api";
 import { HEADLINE_MAX, textEdit } from "@/lib/headline";
 import { VersionButton } from "@/components/VersionDialog";
 import { englishProblem } from "@/lib/oldProblems";
 import { fixHint, rejectedFix } from "@/lib/steps";
 import { clock, cn, SUMMARY_CHANGED } from "@/lib/utils";
+import { scoreTitle, shownSubscores } from "@/lib/subscores";
 import type { CampaignClip, CampaignClipPatch, CampaignFormat, ClipEditInfo, ClipSubscores, ClipTranscript, Platform } from "@/lib/types";
 
 // Längsta caption på TikTok och Instagram. Rubriken får vara högst 120 tecken (redigeraren).
@@ -34,13 +36,6 @@ const EDITABLE: CampaignClip["status"][] = ["renderad", "underkand", "godkand"];
 // Klippet får laddas ner och captionen kopieras först när Robin har sagt ja.
 const CAN_POST: CampaignClip["status"][] = ["godkand", "postad", "inskickad", "analytics_inskickad", "betald"];
 const POSTED: CampaignClip["status"][] = ["postad", "inskickad", "analytics_inskickad", "betald"];
-// Hook först: de första sekunderna avgör om någon tittar vidare.
-const SUBSCORES: [keyof ClipSubscores, string][] = [
-  ["hook", "Hook"],
-  ["engagement", "Engagement"],
-  ["value", "Value"],
-  ["shareability", "Shareability"],
-];
 
 /** Färg efter betyg, som i skissen: grönt från 80, gult från 60. */
 export function scoreTone(score: number | null): string {
@@ -55,7 +50,9 @@ export function ignoreKey(e: KeyboardEvent): boolean {
   const el = e.target as HTMLElement | null;
   return (
     e.metaKey || e.ctrlKey || e.altKey || e.repeat ||
-    !!el?.closest("input, textarea, select, [contenteditable=true]") ||
+    // En kryssruta i kön behåller fokus efter klick. Där gäller tangenterna, utom mellanslag som kryssar.
+    !!el?.closest("input:not([type=checkbox]), textarea, select, [contenteditable=true]") ||
+    (el instanceof HTMLInputElement && el.type === "checkbox" && e.key === " ") ||
     !!document.querySelector('[role="dialog"]')
   );
 }
@@ -192,17 +189,15 @@ interface Props {
 /** Claudes delpoäng under motiveringen. */
 function Subscores({ subscores }: { subscores: ClipSubscores }) {
   return (
-    <dl
-      aria-label="Claude's subscores"
-      title="The score is the sum of the subscores, adjusted against the other clips in the same video."
-      className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4"
-    >
-      {SUBSCORES.map(([key, label]) => {
-        const points = subscores[key];
-        const hook = key === "hook";
+    <dl aria-label="Claude's subscores" title={scoreTitle(subscores)} className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+      {shownSubscores(subscores).map(({ label, points, hint, title }) => {
+        const hook = label === "Hook";
         return (
-          <div key={key} className="min-w-0">
-            <dt className={cn("text-[12px]", hook ? "font-medium text-foreground" : "text-muted-foreground")}>{label}</dt>
+          <div key={label} className="min-w-0" title={title}>
+            <dt className={cn("text-[12px]", hook ? "font-medium text-foreground" : "text-muted-foreground")}>
+              {label}
+              {hint && <span className="ml-1 text-muted-foreground">· {hint}</span>}
+            </dt>
             <dd className="text-[13px] font-semibold tabular-nums">
               {points}
               <span className="font-normal text-muted-foreground">/25</span>
@@ -498,6 +493,21 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
   }, [clip.caption, clip.title, clip.headline, editing]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const router = useRouter();
+
+  /** Flytta klippet till Editing och öppna editorn. */
+  async function openInEditor() {
+    setBusy(true);
+    setError(null);
+    try {
+      await startEditing(clip.id);
+      window.dispatchEvent(new Event(SUMMARY_CHANGED));
+      router.push(`/edit/${clip.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not open the editor");
+      setBusy(false);
+    }
+  }
 
   const captionDirty = caption !== (clip.caption ?? "");
   const textBody = textEdit(title, clip.title ?? "", headline, clip.headline);
@@ -863,6 +873,13 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
             </Button>
             {editInfo && (
               <ClipEditor clip={clip} info={editInfo} open onOpenChange={(o) => !o && setEditInfo(null)} onSaved={handleEdited} />
+            )}
+            {/* Servern nekar versioner och klipp i ett viralt format. */}
+            {!clip.version_of && !clip.viral_format?.trim() && (
+              <Button className="h-9 justify-start" variant="outline" disabled={busy} onClick={openInEditor}>
+                <Clapperboard aria-hidden />
+                Open in editor
+              </Button>
             )}
           </>
         )}

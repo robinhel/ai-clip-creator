@@ -179,7 +179,9 @@ def test_select_clips_keeps_the_clip_inside_the_video(mode: str) -> None:
     # under the campaign's minimum. The end stays inside the file and the start moves back instead.
     class _PastTheEnd:
         def pick(self, tw: str, c: CandidateMoment, sc: str) -> ClipPick:
-            return ClipPick(include=True, start_offset_s=7.1, end_offset_s=18.1, title_es="Fin", reason="test")
+            return ClipPick(
+                include=True, start_offset_s=7.1, end_offset_s=18.1, title_es="Fin", reason="test"
+            )
 
     picks = select_clips(
         [_candidate(10.0)],
@@ -191,7 +193,9 @@ def test_select_clips_keeps_the_clip_inside_the_video(mode: str) -> None:
     )
     assert len(picks) == 1
     assert picks[0].pick.end_offset_s == pytest.approx(15.0)
-    assert 11.0 <= picks[0].pick.duration_s  # v2 may snap the start back to a sentence, legacy to 4.0
+    assert (
+        11.0 <= picks[0].pick.duration_s
+    )  # v2 may snap the start back to a sentence, legacy to 4.0
     assert picks[0].pick.start_offset_s <= 4.0
 
 
@@ -421,15 +425,25 @@ class _NeverAsk:
 
 def test_signals_mode_picks_the_top_n_spread_candidates_without_the_llm() -> None:
     cfg = _cfg(select="signals", signals_top_n=2, min_clip_gap_s=60, preroll_s=20, postroll_s=8)
-    candidates = [_candidate(300.0, 90.0), _candidate(320.0, 80.0), _candidate(900.0, 70.0), _candidate(5.0, 60.0)]
+    candidates = [
+        _candidate(300.0, 90.0),
+        _candidate(320.0, 80.0),
+        _candidate(900.0, 70.0),
+        _candidate(5.0, 60.0),
+    ]
     picks = select_clips(candidates, _transcript(), _NeverAsk(), "ctx", cfg)  # type: ignore[arg-type]
     assert [p.candidate.t_center for p in picks] == [300.0, 900.0]  # 320 is too close to 300
     first = picks[0].pick
     assert (first.start_offset_s, first.end_offset_s) == (280.0, 308.0)  # 20 s before, 8 s after
     assert first.include and first.title_es == "Moment 0:05:00"
     assert first.reason.startswith(SIGNALS_REASON) and "chat_density" in first.reason
-    short = select_clips([_candidate(5.0)], _transcript(), _NeverAsk(), "ctx", _cfg(select="signals"))  # type: ignore[arg-type]
-    assert (short[0].pick.start_offset_s, short[0].pick.end_offset_s) == (0.0, 15.0)  # min length holds
+    short = select_clips(
+        [_candidate(5.0)], _transcript(), _NeverAsk(), "ctx", _cfg(select="signals")
+    )  # type: ignore[arg-type]
+    assert (short[0].pick.start_offset_s, short[0].pick.end_offset_s) == (
+        0.0,
+        15.0,
+    )  # min length holds
     assert ClipConfig().select == "llm"
 
 
@@ -441,55 +455,214 @@ class _Quoted:
         self.start, self.end, self.start_quote, self.end_quote = start, end, start_quote, end_quote
 
     def pick(self, tw: str, c: CandidateMoment, sc: str) -> ClipPick:
-        return ClipPick(include=True, start_offset_s=self.start, end_offset_s=self.end, title="T",
-                        reason="r", score=50, start_quote=self.start_quote, end_quote=self.end_quote)
+        return ClipPick(
+            include=True,
+            start_offset_s=self.start,
+            end_offset_s=self.end,
+            title="T",
+            reason="r",
+            score=50,
+            start_quote=self.start_quote,
+            end_quote=self.end_quote,
+        )
 
 
 def _twice() -> object:
     """_sentences plus "No way." said a second time at 135-137."""
     first = _sentences()
-    return _transcript(*first.segments,
-                       _seg(135.0, 137.0, " No way.", [_word(135.0, 136.0, "No"), _word(136.0, 137.0, "way.")]))
+    return _transcript(
+        *first.segments,
+        _seg(135.0, 137.0, " No way.", [_word(135.0, 136.0, "No"), _word(136.0, 137.0, "way.")]),
+    )
 
 
 def test_v2_quotes_give_the_times_even_when_the_seconds_are_wrong() -> None:
     # the seconds are off by 10 s; the quotes are exact. No snap: the start stays on "the", not on "So" (100.0)
-    picks = select_clips([_candidate(110.0)], _sentences(), _Quoted(90.0, 140.0, "the boss is here", "No way."),
-                         "ctx", _cfg(min_seconds=10, max_seconds=40))  # type: ignore[arg-type]
+    picks = select_clips(
+        [_candidate(110.0)],
+        _sentences(),
+        _Quoted(90.0, 140.0, "the boss is here", "No way."),
+        "ctx",
+        _cfg(min_seconds=10, max_seconds=40),
+    )  # type: ignore[arg-type]
     assert picks[0].pick.start_offset_s == pytest.approx(100.5)
     assert picks[0].pick.end_offset_s == pytest.approx(130.0)
 
 
 def test_v2_quotes_ignore_case_and_punctuation() -> None:
-    picks = select_clips([_candidate(110.0)], _sentences(), _Quoted(100.0, 120.0, "WATCH THIS I am", "no way"),
-                         "ctx", _cfg(min_seconds=10, max_seconds=40))  # type: ignore[arg-type]
+    picks = select_clips(
+        [_candidate(110.0)],
+        _sentences(),
+        _Quoted(100.0, 120.0, "WATCH THIS I am", "no way"),
+        "ctx",
+        _cfg(min_seconds=10, max_seconds=40),
+    )  # type: ignore[arg-type]
     assert picks[0].pick.start_offset_s == pytest.approx(105.0)
     assert picks[0].pick.end_offset_s == pytest.approx(130.0)
 
 
 def test_v2_a_quote_said_twice_takes_the_one_nearest_the_seconds() -> None:
-    picks = select_clips([_candidate(110.0)], _twice(), _Quoted(105.0, 138.0, "Watch this", "No way."),
-                         "ctx", _cfg(min_seconds=10, max_seconds=40))  # type: ignore[arg-type]
+    picks = select_clips(
+        [_candidate(110.0)],
+        _twice(),
+        _Quoted(105.0, 138.0, "Watch this", "No way."),
+        "ctx",
+        _cfg(min_seconds=10, max_seconds=40),
+    )  # type: ignore[arg-type]
     assert picks[0].pick.end_offset_s == pytest.approx(137.0)
 
 
 def test_v2_the_end_quote_is_never_before_the_start_quote() -> None:
     # the start is the second "No way." (135); the end seconds point at the first one (119-130), before the start
-    picks = select_clips([_candidate(110.0)], _twice(), _Quoted(136.0, 120.0, "No way.", "No way."),
-                         "ctx", _cfg(min_seconds=1, max_seconds=40))  # type: ignore[arg-type]
+    picks = select_clips(
+        [_candidate(110.0)],
+        _twice(),
+        _Quoted(136.0, 120.0, "No way.", "No way."),
+        "ctx",
+        _cfg(min_seconds=1, max_seconds=40),
+    )  # type: ignore[arg-type]
     assert picks[0].pick.start_offset_s == pytest.approx(135.0)
     assert picks[0].pick.end_offset_s == pytest.approx(137.0)
 
 
 def test_v2_a_quote_not_in_the_transcript_falls_back_to_the_seconds() -> None:
-    picks = select_clips([_candidate(110.0)], _sentences(), _Quoted(106.5, 127.0, "never said this", "No way."),
-                         "ctx", _cfg(min_seconds=10, max_seconds=30))  # type: ignore[arg-type]
+    picks = select_clips(
+        [_candidate(110.0)],
+        _sentences(),
+        _Quoted(106.5, 127.0, "never said this", "No way."),
+        "ctx",
+        _cfg(min_seconds=10, max_seconds=30),
+    )  # type: ignore[arg-type]
     assert picks[0].pick.start_offset_s == pytest.approx(105.0)  # snapped as before
     assert picks[0].pick.end_offset_s == pytest.approx(130.0)
 
 
 def test_v2_quoted_times_are_still_clamped_to_the_length() -> None:
-    picks = select_clips([_candidate(110.0)], _sentences(), _Quoted(100.0, 130.0, "So the boss", "No way."),
-                         "ctx", _cfg(min_seconds=10, max_seconds=20))  # type: ignore[arg-type]
+    picks = select_clips(
+        [_candidate(110.0)],
+        _sentences(),
+        _Quoted(100.0, 130.0, "So the boss", "No way."),
+        "ctx",
+        _cfg(min_seconds=10, max_seconds=20),
+    )  # type: ignore[arg-type]
     assert picks[0].pick.start_offset_s == pytest.approx(100.0)
     assert picks[0].pick.duration_s == pytest.approx(20.0)
+
+
+# ── parallel_picks: several LLM calls at the same time ───────────────────────
+
+
+def _many(n: int = 6) -> tuple[list[CandidateMoment], object]:
+    """n candidates 200 s apart, each with its own speech, highest score first."""
+    candidates = [_candidate(float(200 + i * 200), float(100 - i)) for i in range(n)]
+    transcript = _transcript(
+        *[_seg(c.t_center, c.t_center + 4, f" line {i}") for i, c in enumerate(candidates)]
+    )
+    return candidates, transcript
+
+
+class _PerCandidate:
+    """Accepts every second candidate; the answer depends only on the candidate."""
+
+    def pick(self, tw: str, c: CandidateMoment, sc: str) -> ClipPick:
+        return ClipPick(
+            include=int(c.t_center) % 400 == 200,
+            start_offset_s=c.t_center - 5,
+            end_offset_s=c.t_center + 15,
+            title_es=f"t{c.t_center:.0f}",
+            reason="test",
+        )
+
+
+def test_parallel_picks_give_the_same_picks_in_the_same_order() -> None:
+    candidates, transcript = _many()
+    one = select_clips(candidates, transcript, _PerCandidate(), "ctx", _cfg(), max_candidates=10)  # type: ignore[arg-type]
+    three = select_clips(
+        candidates, transcript, _PerCandidate(), "ctx", _cfg(parallel_picks=3), max_candidates=10
+    )  # type: ignore[arg-type]
+    assert [r.pick.to_dict() for r in three] == [r.pick.to_dict() for r in one]
+    assert [r.candidate.t_center for r in three] == [200.0, 600.0, 1000.0]
+
+
+def test_parallel_picks_run_the_calls_at_the_same_time() -> None:
+    import threading
+
+    barrier = threading.Barrier(3, timeout=5)
+
+    class _Waits(_PerCandidate):
+        def pick(self, tw: str, c: CandidateMoment, sc: str) -> ClipPick:
+            barrier.wait()  # BrokenBarrierError unless three calls run at once
+            return super().pick(tw, c, sc)
+
+    candidates, transcript = _many(3)
+    picks = select_clips(candidates, transcript, _Waits(), "ctx", _cfg(parallel_picks=3))  # type: ignore[arg-type]
+    assert len(picks) == 2
+
+
+def test_an_error_in_one_call_is_raised_and_stops_the_calls_not_started() -> None:
+    import threading
+
+    class _Stop(Exception):
+        pass
+
+    calls: list[float] = []
+    lock = threading.Lock()
+
+    class _FailsFirst(_PerCandidate):
+        def pick(self, tw: str, c: CandidateMoment, sc: str) -> ClipPick:
+            with lock:
+                calls.append(c.t_center)
+            if c.t_center == 200.0:
+                raise _Stop("Avbryt")
+            return super().pick(tw, c, sc)
+
+    candidates, transcript = _many(20)
+    with pytest.raises(_Stop):
+        select_clips(
+            candidates, transcript, _FailsFirst(), "ctx", _cfg(parallel_picks=3), max_candidates=20
+        )  # type: ignore[arg-type]
+    assert len(calls) < 20
+
+
+def test_on_pick_is_called_once_per_accepted_pick() -> None:
+    candidates, transcript = _many()
+    seen: list[float] = []
+    picks = select_clips(
+        candidates,
+        transcript,
+        _PerCandidate(),
+        "ctx",
+        _cfg(parallel_picks=3),
+        max_candidates=10,
+        on_pick=lambda r: seen.append(r.candidate.t_center),
+    )  # type: ignore[arg-type]
+    assert seen == [r.candidate.t_center for r in picks] == [200.0, 600.0, 1000.0]
+
+
+def test_a_context_var_is_seen_in_every_call() -> None:
+    import contextvars
+
+    run_id: contextvars.ContextVar[int | None] = contextvars.ContextVar("run_id", default=None)
+    seen: list[int | None] = []
+
+    class _Reads(_PerCandidate):
+        def pick(self, tw: str, c: CandidateMoment, sc: str) -> ClipPick:
+            seen.append(run_id.get())
+            return super().pick(tw, c, sc)
+
+    candidates, transcript = _many()
+    token = run_id.set(7)
+    try:
+        select_clips(
+            candidates, transcript, _Reads(), "ctx", _cfg(parallel_picks=3), max_candidates=10
+        )  # type: ignore[arg-type]
+    finally:
+        run_id.reset(token)
+    assert seen == [7] * 6
+
+
+def test_parallel_picks_must_be_1_to_8() -> None:
+    with pytest.raises(ValueError):
+        _cfg(parallel_picks=0)
+    with pytest.raises(ValueError):
+        _cfg(parallel_picks=9)

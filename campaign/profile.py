@@ -10,7 +10,10 @@ import yaml
 from .smak import check_style
 
 PLATFORMS = ("tiktok", "youtube_shorts", "instagram_reels")
+MUSIC_MODES = ("off", "auto", "forbidden")
+FRAMES_MAX = 8
 HOOK_STYLES = ("sans", "serif")
+GENRES = ("fps", "gta", "prat", "irl")  # viral-grundens genrer (campaign/grund.py)
 
 
 @dataclass
@@ -54,6 +57,7 @@ class Profile:
     # Saknas plattformen får alla kopplade konton användas.
     accounts: dict[str, list[str]] = field(default_factory=dict)
     max_posts_per_day: int = 3  # per konto och svensk dag
+    channel_max_per_day: int = 1  # klipp per kanalpaket (en YouTube-kanal) och dag i postningsplanen
     min_gap_minutes: int = 120  # schemat varnar när två inlägg på samma konto ligger närmare
     # finish: ta bort tystnad och utfyllnadsord, och visa hooken först (bara klipp med ordfil)
     cut_silence: bool = True
@@ -66,7 +70,11 @@ class Profile:
     search_default_scope: str = "latest"  # chatten letar i: latest = senaste materialet, all = allt
     style: str = ""  # smakfilen smak/<style>.md som går in i Claudes val; tom = ingen
     max_candidates: int = 20  # så många kandidater som Claude får se (clip.max_candidates, 10-60; under 10 får replikerna inga platser)
+    genre: str | None = None  # fps | gta | prat | irl: viral-grunden i urvalet; None = bara det gemensamma lagret
     window_before_s: float = 60  # sekunder transkript före kandidatens mitt till Claude (clip.window_before_s, 30-120)
+    frames: int = 0  # bildrutor per kandidat i urvalet (0-8); 0 = av
+    music: str = "off"  # off | auto (editorn lägger en låt ur biblioteket) | forbidden
+    music_mood: str = "hype"  # vilken stämning music auto väljer i biblioteket
     raw: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -130,8 +138,12 @@ class Profile:
             found.append("clip.min_seconds must be less than clip.max_seconds.")
         if self.max_posts_per_day < 1 or self.min_gap_minutes < 0:
             found.append("posting.max_per_day must be at least 1, and posting.min_gap_minutes cannot be negative.")
+        if self.channel_max_per_day < 1:
+            found.append("posting.channel_max_per_day must be at least 1.")
         if self.style and not (Path(root) / "smak" / f"{self.style}.md").is_file():
             found.append(f"The taste file is missing: smak/{self.style}.md. Create the file or change style in the campaign.")
+        if self.genre is not None and self.genre not in GENRES:
+            found.append(f"genre must be fps, gta, prat or irl, not {self.genre!r}.")
         return found
 
 
@@ -219,6 +231,24 @@ def _forbidden_words(data: dict) -> list[str]:
     return [word.strip() for word in value if word.strip()]
 
 
+def _frames(data: dict) -> int:
+    value = data.get("frames", 0)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= FRAMES_MAX:
+        raise SystemExit(f"frames must be a whole number from 0 to {FRAMES_MAX}, not {value!r}.")
+    return value
+
+
+def _music(data: dict) -> tuple[str, str]:
+    mode = data.get("music", "off")
+    mode = "off" if mode is False or mode is None else mode  # YAML läser off som false
+    if mode not in MUSIC_MODES:
+        raise SystemExit(f"music must be off, auto or forbidden, not {mode!r}.")
+    mood = data.get("music_mood") or "hype"
+    if not isinstance(mood, str):
+        raise SystemExit(f"music_mood must be a word like hype or calm, not {mood!r}.")
+    return mode, mood.strip() or "hype"
+
+
 def _style(data: dict) -> str:
     try:
         return check_style(str(data.get("style") or "").strip().lower())
@@ -242,6 +272,7 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
     overlay = data.get("overlay") or {}
     safe = data.get("safe_zone") or {}
     caption = data.get("caption") or {}
+    music, music_mood = _music(data)
     return Profile(
         name=path.stem,  # filnamnet är kampanjens id; data["name"] är bara en etikett
         streamer=data["streamer"],
@@ -283,10 +314,16 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         accounts=_accounts(data),
         max_posts_per_day=_number(data.get("posting") or {}, "max_per_day", 3, "posting.max_per_day", int),
         min_gap_minutes=_number(data.get("posting") or {}, "min_gap_minutes", 120, "posting.min_gap_minutes", int),
+        channel_max_per_day=_number(data.get("posting") or {}, "channel_max_per_day", 1,
+                                    "posting.channel_max_per_day", int),
         **_edit(data),
         mask_swears=_mask_swears(data),
         accounts_style=_accounts_style(data),
         search_default_scope=_search_scope(data),
         style=_style(data),
+        frames=_frames(data),
+        music=music,
+        music_mood=music_mood,
+        genre=None if data.get("genre") in (None, "") else str(data["genre"]),
         raw=data,
     )

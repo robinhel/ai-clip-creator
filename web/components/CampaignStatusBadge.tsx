@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import type { CampaignStatus, Platform } from "@/lib/types";
 
 export const STATUS_LABEL: Record<CampaignStatus, string> = {
+  redigeras: "Editing",
   renderad: "To review",
   underkand: "Failed check",
   godkand: "Approved",
@@ -15,6 +16,7 @@ export const STATUS_LABEL: Record<CampaignStatus, string> = {
 };
 
 export const STATUS_ORDER: CampaignStatus[] = [
+  "redigeras",
   "renderad",
   "underkand",
   "godkand",
@@ -33,6 +35,7 @@ export const PLATFORM_LABEL: Record<Platform, string> = {
 };
 
 const STATUS_CLASS: Record<CampaignStatus, string> = {
+  redigeras: "bg-orange-100 text-orange-900 dark:bg-orange-500/20 dark:text-orange-200",
   renderad: "bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-200",
   underkand: "bg-destructive/10 text-destructive",
   godkand: "bg-sky-100 text-sky-900 dark:bg-sky-500/20 dark:text-sky-200",

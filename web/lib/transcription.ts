@@ -1,6 +1,6 @@
 // Settings > Transcription: Berget i molnet eller en lokal Whisper-modell. Rena funktioner, testas i transcription.test.ts.
 import { usd } from "./utils";
-import type { CostParts, TranscribeEngine, TranscriptionSetting } from "./types";
+import type { CampaignRunCost, CostParts, TranscribeEngine, TranscriptionSetting } from "./types";
 
 export const ENGINES: { id: TranscribeEngine; label: string; hint: string }[] = [
   { id: "berget", label: "Berget", hint: "cloud, fast, needs a key" },
@@ -49,4 +49,12 @@ export function finishCost(costUsd: number | null, cost: CostParts | null | unde
   }
   const total = costUsd != null ? ` and ${usd.format(costUsd)}` : ", unknown cost,";
   return `${total} to finish${cost ? ` (${costParts(cost)})` : ""}`;
+}
+
+/** The run page's measured cost: "Cost: $0.14, 4 calls via the subscription, 2 via the API." Calls are Claude
+ * calls only; the dollars also count transcription and Apify. Null when the run has used nothing yet. */
+export function measuredCost(cost: CampaignRunCost): string | null {
+  const { api, abonnemang } = cost.calls;
+  if (cost.usd === 0 && api + abonnemang === 0) return null;
+  return `Cost: ${usd.format(cost.usd)}, ${abonnemang} ${abonnemang === 1 ? "call" : "calls"} via the subscription, ${api} via the API.`;
 }

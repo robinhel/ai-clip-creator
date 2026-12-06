@@ -357,9 +357,9 @@ def test_general_overlay_must_be_1080x1920(client, general, size) -> None:
 
 
 def test_general_overlay_over_the_size_limit_is_refused(client, general, monkeypatch) -> None:
-    from campaign import general_api
+    from campaign import profiles_api
 
-    monkeypatch.setattr(general_api, "OVERLAY_MAX", 100)
+    monkeypatch.setattr(profiles_api, "OVERLAY_MAX", 100)  # general_api läser den i funktionen
     answer = client.post("/campaign/general/overlay",
                          files={"file": ("o.png", _png(1080, 1920) + b"\x00" * 200, "image/png")}, headers=KEY)
     assert answer.status_code == 400

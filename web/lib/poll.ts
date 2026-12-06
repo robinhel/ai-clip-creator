@@ -28,7 +28,9 @@ export function pollWhileVisible(
     timer = null;
   };
   const now = () => {
-    if (doc.visibilityState !== "visible" || Date.now() - last < SAME_MOMENT_MS) return;
+    if (doc.visibilityState !== "visible") return;
+    // Nyss läst: ingen extra läsning, men timern ska gå igen efter att fliken varit dold.
+    if (Date.now() - last < SAME_MOMENT_MS) return start();
     // Nästa läsning kommer en hel period efter den här.
     stop();
     tick();

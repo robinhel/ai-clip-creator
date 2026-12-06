@@ -9,11 +9,12 @@ ClippingAlphas /go/-länk.
 from __future__ import annotations
 
 import logging
+import math
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TypeVar
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
@@ -74,6 +75,75 @@ def channel_from_assets(assets: dict) -> str | None:
 def vod_from_assets(assets: dict) -> str | None:
     """Video-id för den första Twitch-VOD:en i get_assets, så att kanalen kan slås upp när kanalposten saknas."""
     return next((vod for vod in (_vod_in_url(v.get("url")) for v in _twitch_videos(assets)) if vod), None)
+
+
+YOUTUBE_PREFIXES = ("https://www.youtube.com/", "https://youtu.be/")
+TWITCH_VOD_URL = re.compile(r"https://www\.twitch\.tv/videos/\d+")
+MOMENT_MAX_S = 90  # ett moment laddas ner som ett avsnitt på högst så många sekunder (B25)
+MOMENTS_MAX = 5
+VIDEOS_FOR_SPREAD = 3  # från så många videor med moment tas bara det bästa momentet per video
+
+
+def _moment_source(video: dict) -> tuple[str, str] | None:
+    """("youtube" eller "twitch_vod", url) för en av kreatörens egna videor med en url som går att ladda ner, annars
+    None. Url:en blir utan tid och spellista: en YouTube watch-url behåller bara v=, youtu.be och Twitch-VOD blir
+    utan query."""
+    url = video.get("url")
+    if video.get("kind") != "video" or not isinstance(url, str):
+        return None
+    if video.get("platform") == "youtube" and url.startswith(YOUTUBE_PREFIXES):
+        parsed = urlparse(url)
+        if parsed.path != "/watch":
+            return "youtube", parsed._replace(query="", fragment="").geturl()
+        v = parse_qs(parsed.query).get("v")
+        return ("youtube", parsed._replace(query=urlencode({"v": v[0]}), fragment="").geturl()) if v else None
+    bare = url.split("?")[0].split("#")[0]
+    return ("twitch_vod", bare) if video.get("platform") == "twitch" and TWITCH_VOD_URL.fullmatch(bare) else None
+
+
+def _seconds(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
+
+
+def _moment(video: dict, moment: object) -> dict | None:
+    """Ett moment i kontraktets form, kapat till MOMENT_MAX_S. None när tiderna eller score saknas eller är fel."""
+    if not isinstance(moment, dict):
+        return None
+    start, end, score = (_seconds(moment.get(key)) for key in ("startSec", "endSec", "score"))
+    if start is None or end is None or score is None or end <= start:
+        return None
+    title = video.get("title") if isinstance(video.get("title"), str) else ""
+    label = moment.get("label")
+    views = video.get("views")
+    language = video.get("language")
+    return {"url": video["url"], "start": start, "end": min(end, start + MOMENT_MAX_S),
+            "title": label if isinstance(label, str) and label else title, "video_title": title,
+            "views": views if isinstance(views, int) and not isinstance(views, bool) else None, "score": score,
+            "language": language if isinstance(language, str) and language else None}
+
+
+def creator_moments(assets: dict) -> dict[str, list[dict]]:
+    """Moment ur kreatörens egna videor i get_assets, för delen Kreatören (B25): {"youtube": [...],
+    "twitch_vod": [...]}. Högst MOMENTS_MAX per nyckel, högst score först, och bara det bästa per video när minst
+    VIDEOS_FOR_SPREAD videor har moment. Tomma listor när inget finns."""
+    by_video: dict[str, dict[str, list[dict]]] = {"youtube": {}, "twitch_vod": {}}
+    videos = assets.get("videos")
+    for video in videos if isinstance(videos, list) else []:
+        found_source = _moment_source(video) if isinstance(video, dict) else None
+        moments = video.get("moments") if found_source else None
+        if not (found_source and isinstance(moments, list)):
+            continue
+        source, url = found_source
+        for found in filter(None, (_moment({**video, "url": url}, moment) for moment in moments)):
+            by_video[source].setdefault(found["url"], []).append(found)
+    picked = {}
+    for source, videos_found in by_video.items():
+        best = [sorted(found, key=lambda m: -m["score"]) for found in videos_found.values()]
+        pool = [found[0] for found in best] if len(best) >= VIDEOS_FOR_SPREAD else [m for found in best for m in found]
+        picked[source] = sorted(pool, key=lambda m: -m["score"])[:MOMENTS_MAX]
+    return picked
 
 
 def go_link(url: object) -> str | None:
@@ -138,18 +208,42 @@ def _helix(request: Callable[[TwitchClient], T], what: str) -> T | None:
         return None
 
 
+def _top_clips_page(client: TwitchClient, login: str, now: datetime) -> list[dict]:
+    """En sida med kanalens högst tio bästa klipp de senaste 30 dagarna, som Helix ger dem. get_clips bläddrar upp
+    till tio sidor, och de bästa klippen ligger redan på den första."""
+    window = {"started_at": _rfc3339(now - timedelta(days=TWITCH_DAYS)), "ended_at": _rfc3339(now)}
+    user_id = client.get_user_id(login)
+    return client._get("/clips", {"broadcaster_id": user_id, "first": TOP_CLIPS, **window}).get("data") or []
+
+
 def twitch_clip_views(login: str, now: datetime) -> list[int] | None:
     """Visningarna för kanalens högst tio bästa klipp de senaste 30 dagarna. En tom lista när kanalen inte har några.
     None utan nycklar, när kanalen inte finns och vid fel."""
-    window = {"started_at": _rfc3339(now - timedelta(days=TWITCH_DAYS)), "ended_at": _rfc3339(now)}
 
     def clips(client: TwitchClient) -> list[int]:
-        # En sida. get_clips bläddrar upp till tio sidor, och de bästa klippen ligger redan på den första.
-        user_id = client.get_user_id(login)
-        body = client._get("/clips", {"broadcaster_id": user_id, "first": TOP_CLIPS, **window})
-        return [int(clip.get("view_count") or 0) for clip in body.get("data") or []]
+        return [int(clip.get("view_count") or 0) for clip in _top_clips_page(client, login, now)]
 
     return _helix(clips, f"the Twitch views are not counted for {login}")
+
+
+TOP_CLIP_KEYS = ("id", "url", "title", "view_count", "duration")
+
+
+def twitch_top_clips(login: str, now: datetime) -> list[dict] | None:
+    """Kanalens högst tio bästa klipp de senaste 30 dagarna, med id, url, title, view_count och duration, för
+    delen Kreatören (campaign/creator.py). En tom lista när kanalen inte har några och när Twitch säger att kanalen
+    inte finns (B33: då provar Kreatören nästa källa direkt). None utan nycklar och vid fel, som avbrott."""
+
+    def clips(client: TwitchClient) -> list[dict]:
+        try:
+            page = _top_clips_page(client, login, now)
+        except LookupError as error:  # get_user_id: Helix gav tom data för login, så kanalen finns inte
+            if type(error) is not LookupError:  # KeyError och IndexError är ett trasigt svar: None via _helix
+                raise
+            return []
+        return [{key: clip[key] for key in TOP_CLIP_KEYS} for clip in page]
+
+    return _helix(clips, f"the Twitch clips are not read for {login}")
 
 
 def twitch_login_from_vod(video_id: str) -> str | None:

@@ -113,13 +113,16 @@ def _transcript() -> Transcript:
 
 
 class FakePicker:
-    def __init__(self, answers: list):
-        self.answers = answers
+    """Svarar per kandidat, så att svaren hamnar rätt också när valen körs samtidigt (clip.parallel_picks).
+    answers hör till kandidaterna i ts, i ordning: vod-fixturens 100 och 400."""
+
+    def __init__(self, answers: list, ts: tuple[float, ...] = (100.0, 400.0)):
+        self.answers = dict(zip(ts, answers))
         self.contexts: list[str] = []
 
     def pick(self, window, candidate, stream_context):
         self.contexts.append(stream_context)
-        return self.answers.pop(0)
+        return self.answers.pop(candidate.t_center)
 
 
 def test_when_every_answer_fails_the_selection_stops_instead_of_giving_no_clips() -> None:

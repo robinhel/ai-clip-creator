@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import builtins
 import json
+import logging
 import re
 import sqlite3
 from collections.abc import Callable, Hashable
 from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
+STOCKHOLM = ZoneInfo("Europe/Stockholm")  # samma som scout.STOCKHOLM; scout drar in mycket mer
 
 STATUSES = [
+    "redigeras",  # i Editing: klippet görs om i editorn (campaign.recipe)
     "renderad",  # klart från verktyget, väntar på ditt ja eller nej
     "underkand",  # regelkontrollen hittade problem
     "godkand",  # du sa ja
@@ -40,6 +46,12 @@ METRIC_KEYS = ("avg_watch_s", "full_pct", "fyp_pct", "saves", "countries_pct")
 # Varje sparat antal visningar med sin tid, så att appen ser om inlägget nådde gränsen inom 7 dagar.
 POST_VIEWS_TABLE = """CREATE TABLE IF NOT EXISTS post_views (
     id INTEGER PRIMARY KEY AUTOINCREMENT, post_id INTEGER, views INTEGER, at TEXT)"""
+# Egna inlägg som gick minst vinnare.WINNER_RATIO gånger så fort som kampanjens median de första timmarna.
+# En rad per klipp. variants_started: 0 utan automatiska varianter, unixtiden när minst en lyckades (högst
+# vinnare.DAILY_VARIANTS per dygn), -1 när alla föll (inget nytt försök).
+FAST_WINNERS_TABLE = """CREATE TABLE IF NOT EXISTS fast_winners (
+    clip_id INTEGER PRIMARY KEY, post_id INTEGER, profile TEXT, ratio REAL, speed REAL, at TEXT,
+    variants_started INTEGER NOT NULL DEFAULT 0)"""
 
 COLUMNS = (
     "id, vod_id, profile, start_s, end_s, title, format, signals, file, caption, status, "
@@ -71,17 +83,21 @@ NEW_COLUMNS = {
               # Namnet på formatmallen klippet gjordes i (format/<namn>.yaml), NULL eller tomt utan mall.
               # Inte kampanjens format: det står i kolumnen format.
               "viral_format": "TEXT",
-              "reject_reason": "TEXT"},  # Robins orsak till Nej (REJECT_REASONS), NULL utan orsak
+              "reject_reason": "TEXT",  # Robins orsak till Nej (REJECT_REASONS), NULL utan orsak
+              "cold_open": "INTEGER"},  # 1 när det färdiga klippet börjar med en cold open, 0 utan, NULL okänt
     "runs": {"focus": "TEXT", "min_s": "INTEGER", "max_s": "INTEGER", "title": "TEXT",
              "channel_name": "TEXT", "thumbnail_url": "TEXT", "duration_s": "INTEGER", "created": "TEXT",
              "start_s": "REAL", "end_s": "REAL",
-             "source_url": "TEXT"},  # länken som en körning från en länk hämtade videon från, annars NULL
+             "source_url": "TEXT",  # länken som en körning från en länk hämtade videon från, annars NULL
+             "mode": "TEXT DEFAULT 'klipp'",  # klipp, ogonblick (stannar efter urvalet) eller sok
+             "query": "TEXT"},  # det läget sok söker efter, annars NULL
     "posts": {"prev_status": "TEXT",  # statusen före den senaste, så att Ångra på Betald går tillbaka dit
               # Fler mått: genomsnittlig tittartid i sekunder, andel som ser klart, andel från För dig,
               # sparningar, andel visningar från kampanjens länder. Här och inte i POSTS_TABLE:
               # _add_accounts bygger om posts med POSTS_TABLE innan de här kolumnerna läggs till.
               "avg_watch_s": "REAL", "full_pct": "REAL", "fyp_pct": "REAL", "saves": "INTEGER",
-              "countries_pct": "REAL"},
+              "countries_pct": "REAL",
+              "features": "TEXT"},  # egenskaperna när inlägget lades till (JSON), se ClipLog._features
 }
 # Kampanjens enda projekt för egna filer: filerna från python -m campaign local och uppladdningarna.
 # Tabellen och körningarnas kolumner kommer i _add_projects, efter kopian av klipploggen.
@@ -187,6 +203,10 @@ class UploadRunning(Exception):
     """Ett godkänt klipp laddas upp just nu. Det får inte lämna godkänt förrän uppladdningen är klar. Ger 409."""
 
 
+class _ClipGone(Exception):
+    """Inläggets klipp är borttaget (_features). Bara det felet ger {} i save_features."""
+
+
 # Felet på en Instagram-uppladdning som avbryts för att klippet lämnade godkänt (instagram.py visar det).
 INSTAGRAM_CANCELLED = "The clip was changed or rejected before Instagram was ready. Nothing was posted."
 
@@ -257,6 +277,7 @@ class ClipLog:
             db.execute(POSTS_TABLE.format(name="posts"))
             db.execute(POST_VIEWS_TABLE)
             db.execute("CREATE INDEX IF NOT EXISTS post_views_post ON post_views (post_id)")
+            db.execute(FAST_WINNERS_TABLE)
             if "account" in {row["name"] for row in db.execute("PRAGMA table_info(posts)")}:
                 db.execute(POSTS_UNIQUE)
             # Klipp från före inläggen: klippets länk blir ett inlägg. Bara en gång (user_version 0 -> 1),
@@ -421,7 +442,7 @@ class ClipLog:
             raise ValueError(f"Unknown status: {fields['status']}")
         allowed = {"status", "platform", "url", "views", "likes", "comments", "shares",
                    "note", "format", "title", "caption", "problems", "warnings", "review", "file",
-                   "start_s", "end_s", "score", "reason", "subscores", "headline", "reject_reason"}
+                   "start_s", "end_s", "score", "reason", "subscores", "headline", "reject_reason", "cold_open"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Fields that cannot be changed: {sorted(unknown)}")
@@ -448,7 +469,7 @@ class ClipLog:
 
     # ---------- inlägg ----------
 
-    def posts(self, clip_id: int | None = None) -> list[dict]:
+    def posts(self, clip_id: int | None = None) -> builtins.list[dict]:
         """Inläggen för ett klipp, eller alla inlägg, i den ordning de lades till."""
         query, args = f"SELECT {POST_COLUMNS} FROM posts", ()
         if clip_id is not None:
@@ -478,7 +499,120 @@ class ClipLog:
             )
             post_id = int(cursor.lastrowid)
         self._sync(clip_id)
+        self.save_features(post_id)
         return post_id
+
+    def post_features(self, post_id: int) -> dict | None:
+        """Inläggets sparade egenskaper (se _features), None när de inte är ifyllda. Läser bara."""
+        with self._db() as db:
+            row = db.execute("SELECT features FROM posts WHERE id = ?", (post_id,)).fetchone()
+        return json.loads(row["features"]) if row and row["features"] else None
+
+    def save_features(self, post_id: int) -> None:
+        """Räkna och spara inläggets egenskaper. Kastar aldrig: det får inte stoppa den som lade till inlägget.
+        Ett inlägg vars klipp är borttaget får {}, så att det inte räknas om. Ett annat fel loggas och sparar inget."""
+        try:
+            features = self._features(post_id)
+        except _ClipGone as gone:
+            logger.info("Inga egenskaper för inlägg %s: %s", post_id, gone)
+            features = {}
+        except (Exception, SystemExit):  # noqa: BLE001  en trasig rad eller profil: inga egenskaper
+            logger.warning("Egenskaperna för inlägg %s gick inte att räkna", post_id, exc_info=True)
+            return
+        try:
+            with self._db() as db:
+                db.execute("UPDATE posts SET features = ? WHERE id = ?", (json.dumps(features), post_id))
+        except sqlite3.Error:
+            logger.warning("Egenskaperna för inlägg %s gick inte att spara", post_id, exc_info=True)
+
+    def fill_features(self) -> None:
+        """Egenskaperna för inlägg som saknar dem (gamla inlägg). vinnare.check kör den, aldrig en GET."""
+        with self._db() as db:
+            ids = [row[0] for row in db.execute("SELECT id FROM posts WHERE features IS NULL")]
+        for post_id in ids:
+            self.save_features(post_id)
+
+    def _features(self, post_id: int) -> dict:
+        """genre (kampanjens), game (körningens), arc, hook_type, length_s, cold_open, hour och weekday i
+        Stockholmstid (0 = måndag), account och platform. Ett värde som saknas blir None."""
+        from . import metrics, vinnare  # båda importerar cliplog
+        from .profile import load_profile
+
+        with self._db() as db:
+            row = db.execute(
+                "SELECT p.platform, p.account, p.created, p.clip_id, c.profile, c.vod_id, c.title, c.headline, "
+                "c.subscores, c.cold_open FROM posts p JOIN clips c ON c.id = p.clip_id "
+                "WHERE p.id = ?", (post_id,)).fetchone()
+            if row is None:
+                raise _ClipGone("the clip is deleted")
+            game = db.execute("SELECT game FROM runs WHERE vod_id = ? AND profile = ? ORDER BY run_id DESC LIMIT 1",
+                              (row["vod_id"], row["profile"])).fetchone()
+        try:  # klipp.db ligger i <rot>/klippdata och kampanjerna i <rot>/profiles (Settings)
+            genre = load_profile(row["profile"] or "", self.db_path.parent.parent / "profiles").genre
+        except (Exception, SystemExit):  # noqa: BLE001  kampanjen finns inte längre
+            genre = None
+        clip = self.get(row["clip_id"])
+        if clip["file"] and Path(clip["file"]).is_file():  # filens längd, som Statistik
+            length = metrics.clip_length(self, clip)
+        else:  # filen saknas: loggens tider, och ingen ffprobe
+            length = None if None in (clip["start_s"], clip["end_s"]) else clip["end_s"] - clip["start_s"]
+        cold_open = None if row["cold_open"] is None else bool(row["cold_open"])
+        created = datetime.fromisoformat(row["created"])
+        local = (created if created.tzinfo else created.replace(tzinfo=timezone.utc)).astimezone(STOCKHOLM)
+        return {
+            "genre": genre,
+            "game": game["game"] if game else None,
+            "arc": (json.loads(row["subscores"]) if row["subscores"] else {}).get("arc_type"),
+            "hook_type": vinnare.hook_type(row["headline"] or row["title"], cold_open),
+            "length_s": None if length is None else round(length, 1),
+            "cold_open": cold_open,
+            "hour": local.hour,
+            "weekday": local.weekday(),
+            "account": row["account"],
+            "platform": row["platform"],
+        }
+
+    # ---------- snabba vinnare (campaign.vinnare) ----------
+
+    def add_fast_winner(self, row: dict, at: str) -> bool:
+        """Spara en vinnare från vinnare.measure. Sant när den är ny: ett klipp sparas en gång."""
+        with self._db() as db:
+            cursor = db.execute(
+                "INSERT OR IGNORE INTO fast_winners (clip_id, post_id, profile, ratio, speed, at) VALUES (?,?,?,?,?,?)",
+                (row["clip_id"], row["post_id"], row["profile"], row["ratio"], row["speed"], at))
+            return cursor.rowcount == 1
+
+    def start_variants(self, clip_id: int, value: int) -> None:
+        """value: unixtiden när minst en variant lyckades, -1 när alla föll (se FAST_WINNERS_TABLE)."""
+        with self._db() as db:
+            db.execute("UPDATE fast_winners SET variants_started = ? WHERE clip_id = ?", (value, clip_id))
+
+    def variants_started_since(self, since: int) -> int:
+        """Vinnare som fick automatiska varianter från unixtiden since: dygnets tagna platser."""
+        with self._db() as db:
+            return int(db.execute("SELECT COUNT(*) FROM fast_winners WHERE variants_started >= ?",
+                                  (since,)).fetchone()[0])
+
+    def winners_without_variants(self, since: str) -> builtins.list[int]:
+        """Klippen för vinnare sparade från since (UTC, samma form som at) utan automatiska varianter, högst kvot
+        först."""
+        with self._db() as db:
+            rows = db.execute("SELECT clip_id FROM fast_winners WHERE variants_started = 0 AND at >= ? "
+                              "ORDER BY ratio DESC, clip_id", (since,))
+            return [row[0] for row in rows]
+
+    def fast_winners(self, profile: str | None = None) -> builtins.list[dict]:
+        """Snabba vinnare, nyast först, med klippets titel, inläggets konto, plattform och länk, och antalet
+        varianter: klipp med originalet i version_of (versions.variant sätter roten), utom vinnaren själv."""
+        query = ("SELECT w.clip_id, w.profile, c.title, p.account, p.platform, p.url, w.ratio, w.speed, w.at, "
+                 "(SELECT COUNT(*) FROM clips v WHERE v.version_of = COALESCE(c.version_of, w.clip_id) "
+                 "AND v.id != w.clip_id) AS variants FROM fast_winners w "
+                 "LEFT JOIN clips c ON c.id = w.clip_id LEFT JOIN posts p ON p.id = w.post_id")
+        args: tuple = ()
+        if profile is not None:
+            query, args = query + " WHERE w.profile = ?", (profile,)
+        with self._db() as db:
+            return [dict(r) for r in db.execute(query + " ORDER BY w.at DESC, w.clip_id DESC", args)]
 
     @staticmethod
     def _check_post_fields(fields: dict) -> None:
@@ -601,7 +735,7 @@ class ClipLog:
                 title: str | None = None, channel_name: str | None = None,
                 thumbnail_url: str | None = None, duration_s: int | None = None,
                 start_s: float = 0.0, end_s: float = 0.0, origin: str | None = None,
-                source_url: str | None = None) -> None:
+                source_url: str | None = None, mode: str = "klipp", query: str | None = None) -> None:
         """Spara vilken kampanj en körning i appen hör till, och fakta om VOD:en. En egen fil hamnar i
         kampanjens projekt för egna filer, med streamerns namn (channel_name) i titeln. origin: "chat" när
         kampanjens chatt gör körningen. source_url: länken till videon, när körningen hämtar den från en länk."""
@@ -615,10 +749,10 @@ class ClipLog:
             db.execute(
                 """INSERT OR REPLACE INTO runs (run_id, vod_id, profile, game, focus, min_s, max_s,
                    title, channel_name, thumbnail_url, duration_s, created, start_s, end_s, project_id, origin,
-                   source_url)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   source_url, mode, query)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (run_id, vod_id, profile, game, focus, min_s, max_s, title, channel_name,
-                 thumbnail_url, duration_s, _now(), start_s, end_s, project_id, origin, source_url))
+                 thumbnail_url, duration_s, _now(), start_s, end_s, project_id, origin, source_url, mode, query))
 
     def set_run_facts(self, run_id: int, *, title: str, channel_name: str, thumbnail_url: str | None,
                       duration_s: int) -> None:

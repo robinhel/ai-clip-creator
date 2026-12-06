@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import editor, estimate, link, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
+from . import cleanup, editor, estimate, link, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
@@ -30,6 +30,7 @@ from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_
 from .config import BERGET_MISSING, Settings, load_settings
 from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
+from .moments import Moments
 from .pipeline import finish_run, run_campaign_vod
 from .profile import PLATFORMS, Profile, load_profile
 from .rules import NO_FORMAT, OLD_NO_FORMAT, approval_problems, current_problems, is_general
@@ -52,6 +53,7 @@ NEXT_STATUS: dict[str, set[str]] = {
     "inskickad": {"analytics_inskickad", "betald", "postad"},
     "analytics_inskickad": {"betald", "inskickad"},
     "betald": {"inskickad", "analytics_inskickad"},
+    "redigeras": set(),  # i Editing: bara editorns vägar flyttar klippet
 }
 
 # Postlänkens domän per plattform.
@@ -111,7 +113,8 @@ def _turned_off(settings: Settings) -> set[str]:
 # webben kan visa dem en gång i stället för på varje kampanj.
 # Berget-nyckeln behövs bara när Berget är valt för transkriberingen (Settings > Transcription).
 KEY_PROBLEMS = (("berget_api_key", BERGET_MISSING),
-                ("anthropic_api_key", "Claude key (ANTHROPIC_API_KEY) is missing. Add it under Settings."))
+                # med abonnemanget och claude -p behövs ingen nyckel (Settings.claude_ready)
+                ("claude_ready", "Claude key (ANTHROPIC_API_KEY) is missing. Add it under Settings."))
 # Profilens problem som gör varje klipp underkänt i regelkontrollen (campaign/rules.py).
 FAILS_CLIPS = ("The overlay image is missing", "on_screen_text.text is empty")
 
@@ -383,6 +386,15 @@ class CampaignRunCreate(BaseModel):
     focus: str = Field(default="", max_length=300)
     min_s: int | None = None
     max_s: int | None = None
+    mode: Literal["klipp", "ogonblick", "sok"] = "klipp"  # ogonblick: stannar efter urvalet, Robin väljer själv
+    query: str | None = Field(default=None, max_length=200)  # det läget sok söker efter
+
+    @model_validator(mode="after")
+    def _query_for_sok(self) -> CampaignRunCreate:
+        self.query = ((self.query or "").strip() or None) if self.mode == "sok" else None
+        if self.mode == "sok" and not self.query:
+            raise ValueError("Write what to search for.")
+        return self
 
     @model_validator(mode="after")
     def _vod_or_url(self) -> CampaignRunCreate:
@@ -498,7 +510,7 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
                                min_s=min_s, max_s=max_s, title=facts["title"],
                                channel_name=facts["channel_name"], thumbnail_url=facts["thumbnail_url"],
                                duration_s=facts["duration_s"], start_s=body.start_s, end_s=body.end_s,
-                               source_url=source_url)
+                               source_url=source_url, mode=body.mode, query=body.query)
     except Exception:  # annars står körningen som pågående, och appen säger 429 tills servern startas om
         run.status, run.error = RunStatus.failed, "The project could not be saved in the clip log. Try again."
         db.commit()
@@ -507,7 +519,9 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
     background_tasks.add_task(run_campaign_vod, run.id, vod_id, profile.name, game, settings,
                               start_s=body.start_s, end_s=body.end_s, focus=focus, min_s=min_s,
                               max_s=max_s, local=own_file is not None,
-                              url="" if own_file is not None else (source_url or ""), app=request.app)
+                              url="" if own_file is not None else (source_url or ""), mode=body.mode,
+                              query=body.query or "",
+                              app=request.app)
     return run.to_dict()
 
 
@@ -538,7 +552,8 @@ def retry_run(
         raise HTTPException(400, "Only a project that failed or was cancelled can run again.")
     values = dict(profile=meta["profile"], vod_id=meta["vod_id"], game=meta["game"],
                   start_s=meta.get("start_s") or 0.0, end_s=meta.get("end_s") or 0.0,
-                  focus=meta["focus"] or "", min_s=meta["min_s"], max_s=meta["max_s"])
+                  focus=meta["focus"] or "", min_s=meta["min_s"], max_s=meta["max_s"], mode=meta["mode"] or "klipp",
+                  query=meta.get("query"))
     if meta["vod_id"].isdigit():
         return _create_run(CampaignRunCreate(**values), request, background_tasks, db, settings)
     # En egen fil: VOD-id är filens namn och klarar inte kontrollen för Twitch-id. En länk körs från filen
@@ -619,7 +634,15 @@ def get_run(run_id: int, db: Session = Depends(get_db),
     out.update(runinfo.steps_and_cost(progress, meta["duration_s"], _berget_price(settings),
                                       runinfo.fast(meta["profile"], settings)))
     out["retry_problem"] = _own_file_missing(meta["vod_id"], settings, meta.get("source_url"))  # varför Kör igen inte går
+    out["moments"] = Moments(log.db_path).count(run_id) if meta["mode"] in ("ogonblick", "sok") else 0
     return out
+
+
+@router.get("/runs/{run_id}/cost", summary="What a project cost: dollars and calls per AI engine")
+def get_run_cost(run_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    if _log(settings).run(run_id) is None:
+        raise HTTPException(404, "The project does not exist.")
+    return budget_from_settings(settings).run_cost(run_id)
 
 
 @router.post("/runs/{run_id}/cancel", status_code=202, summary="Cancel a running project",
@@ -658,6 +681,8 @@ def delete_run_vod(run_id: int, request: Request, db: Session = Depends(get_db),
     with _start_lock:  # ingen körning startar medan filerna tas bort
         if _vod_in_use(meta["vod_id"], run_id, request, db):
             raise HTTPException(409, "The project is using the VOD file right now. Wait until it is done.")
+        if cleanup._in_editing(meta["vod_id"], settings):
+            raise HTTPException(409, cleanup.EDITING)
         try:
             freed = vodfiles.remove(meta["vod_id"], settings)
         except vodfiles.UnsafeVod as error:
@@ -680,6 +705,8 @@ def refinish_run(
     run = db.get(Run, run_id)
     if run is not None and run.status == RunStatus.failed:
         raise HTTPException(400, "The project failed. Press Run again.")
+    if meta["mode"] in ("ogonblick", "sok"):  # finish skulle läsa work/<vod>/picks.json, som är en annan körnings
+        raise HTTPException(400, "This project shows moments and has no clips to finish. Choose moments to clip.")
     with _start_lock:
         if request.app.state.active_run_id is not None:
             raise HTTPException(429, "A project is already getting clips. Wait until it is done.")
@@ -1137,4 +1164,4 @@ def _earnings(clips: list[dict], settings: Settings, posts: list[dict]) -> dict:
 
 
 # Vägarna för inlägg ligger i posts_api.py och registreras på samma router.
-from . import chat_api, general_api, posts_api, uploads_api, versions_api  # noqa: E402, F401
+from . import chat_api, general_api, moments_api, posts_api, uploads_api, versions_api  # noqa: E402, F401

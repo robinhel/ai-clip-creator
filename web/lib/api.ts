@@ -10,6 +10,7 @@ import type {
   CampaignProfileCreate,
   CampaignProfileDetail,
   CampaignRunCreate,
+  CampaignRunCost,
   CampaignRunDetail,
   CampaignProject,
   CampaignRunInfo,
@@ -37,6 +38,7 @@ import type {
   Run,
   ScheduleCreate,
   ScheduledPost,
+  OrganizerExperience,
   ScoutStatus,
   StreamInfo,
   TikTokCreatorInfo,
@@ -50,6 +52,8 @@ import type {
 } from "./types";
 // Kampanjen som nav (kontrakt-chatt.md).
 import type { CampaignChat, ChatSummary, MaterialItem, OtherWinner } from "./types";
+// Vinnar-läget (ny fas 4).
+import type { FastWinner } from "./types";
 // Ställ in och konton (flode-kampanjer).
 import type { CampaignSettingsBody, ConnectedAccounts } from "./types";
 // Ta bort VOD-filen på ett projekt (projekt-ta-bort).
@@ -58,6 +62,12 @@ import type { FreedSpace } from "./types";
 import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUpload } from "./types";
 // Videolänk var som helst (valfri-lank).
 import type { LinkInfo } from "./types";
+// Editorn (fas 3).
+import type { EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
+// Ögonblickslistan (fas 1).
+import type { Moment, RunMoments } from "./types";
+// Sökningen och genren (fas 2).
+import type { Genre, GenreStatus, MomentSearch } from "./types";
 import type { Timeline } from "./timeline";
 // Demoläget (NEXT_PUBLIC_DEMO=1): påhittad data ur lib/demo i stället för API:t. Växlas bara här och i de andra fetch-hjälparna.
 import { DEMO, DEMO_OFF, demoFetch, picture } from "./demo";
@@ -126,6 +136,9 @@ export const api = {
     get: (id: number) => apiFetch<Run>(`/runs/${id}`),
   },
   campaign: {
+    /** Ny fas 4: egna inlägg som gick minst dubbelt så fort som kampanjens median, nyast först. Utan profile: alla. */
+    fastWinners: (profile?: string) =>
+      apiFetch<FastWinner[]>(`/campaign/fast-winners${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`),
     profiles: () => apiFetch<CampaignProfile[]>("/campaign/profiles"),
     profile: {
       get: (id: string) => apiFetch<CampaignProfileDetail>(`/campaign/profiles/${id}`),
@@ -153,11 +166,21 @@ export const api = {
       // Smaken från virala klipp: alla vägar svarar med smaken och klippen.
       taste: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/taste`),
       collectViral: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/viral/collect`, { method: "POST" }),
-      addViralLink: (id: string, url: string, views?: number) =>
+      /** genre "" är ingen genre. Utan genre (null) gäller kampanjens. */
+      addViralLink: (id: string, url: string, views?: number, genre?: Genre | "" | null) =>
         apiFetch<CampaignTaste>(`/campaign/profiles/${id}/viral/link`, {
           method: "POST",
-          body: JSON.stringify({ url, views: views ?? null }),
+          body: JSON.stringify({ url, views: views ?? null, genre: genre ?? null }),
         }),
+      /** Haikus förslag på genre för en länk. Kampanjens genre om AI:n inte svarar. */
+      suggestGenre: (id: string, url: string) =>
+        apiFetch<{ genre: Genre | null; reason: string }>(`/campaign/profiles/${id}/viral/link/genre`, {
+          method: "POST",
+          body: JSON.stringify({ url }),
+        }),
+      /** Förslag på sökningar, högst 8, utan AI. */
+      searchIdeas: (id: string, game?: string | null) =>
+        apiFetch<{ ideas: string[] }>(`/campaign/profiles/${id}/search-ideas${game ? `?game=${encodeURIComponent(game)}` : ""}`),
       learning: (id: string) => apiFetch<CampaignLearning>(`/campaign/profiles/${id}/learning`),
       /** 202: toppklippet återskapas i bakgrunden. */
       recreate: (id: string, url: string) =>
@@ -180,6 +203,8 @@ export const api = {
         DEMO ? picture(0, "Sample frame") : `${PROXY}/campaign/profiles/${id}/frame${vodId ? `?vod_id=${vodId}` : ""}`,
     },
     vod: (vodId: string) => apiFetch<VodInfo>(`/campaign/vod/${vodId}`),
+    /** Genrens grund: mätta klipp och reglerna. 404 för en okänd genre. */
+    genre: (genre: Genre) => apiFetch<GenreStatus>(`/campaign/genres/${genre}`),
     // En video från en länk var som helst. 400 med texten när länken inte är en video, 502 när sidan inte svarar.
     link: (url: string) => apiFetch<LinkInfo>(`/campaign/link?url=${encodeURIComponent(url)}`),
     streams: () => apiFetch<StreamInfo[]>("/campaign/streams"),
@@ -191,6 +216,7 @@ export const api = {
     runs: {
       list: () => apiFetch<CampaignRunInfo[]>("/campaign/runs"),
       get: (runId: number) => apiFetch<CampaignRunDetail>(`/campaign/runs/${runId}`),
+      cost: (runId: number) => apiFetch<CampaignRunCost>(`/campaign/runs/${runId}/cost`),
       create: (body: CampaignRunCreate) =>
         apiFetch<{ id: number }>("/campaign/runs", { method: "POST", body: JSON.stringify(body) }),
       /** Ny körning med samma val. 201 med det nya id:t, 400 om körningen inte misslyckades, 429 om en körning pågår. */
@@ -200,6 +226,27 @@ export const api = {
         apiFetch<{ started: boolean }>(`/campaign/runs/${runId}/finish`, { method: "POST" }),
       /** Signalerna i VOD:en och AI:ns val. 404 med text när kandidaterna inte är sparade än. */
       timeline: (runId: number) => apiFetch<Timeline>(`/campaign/runs/${runId}/timeline`),
+      moments: (runId: number) => apiFetch<RunMoments>(`/campaign/runs/${runId}/moments`),
+      /** Sök i en färdig körning. 404 utan körning, 409 utan transkript, 422 för en tom eller för lång fråga. */
+      searchMoments: (runId: number, query: string) =>
+        apiFetch<MomentSearch>(`/campaign/runs/${runId}/moments/search`, { method: "POST", body: JSON.stringify({ query }) }),
+      /**
+       * Klipper de valda ögonblicken i en ny körning. 202 med den nya körningen, 400 eller 409 med text.
+       * edit: klippen flyttas till Editing när de är klippta. templateId: mallen läggs på efter klippningen.
+       */
+      clipMoments: (runId: number, momentIds: number[], opts: { edit?: boolean; templateId?: string | null } = {}) =>
+        apiFetch<{ run_id: number }>(`/campaign/runs/${runId}/moments/clip`, {
+          method: "POST",
+          body: JSON.stringify({ moment_ids: momentIds, ...(opts.edit && { edit: true, template_id: opts.templateId ?? null }) }),
+        }),
+      /** Eget ögonblick (källa "manuell"). 201 med ögonblicket, 400 eller 404 med text. */
+      addMoment: (runId: number, body: { start_s: number; end_s: number; title?: string }) =>
+        apiFetch<Moment>(`/campaign/runs/${runId}/moments`, { method: "POST", body: JSON.stringify(body) }),
+    },
+    moments: {
+      /** Avfärda ("avfardad") eller ångra ("ny"). 400 för valda och klippta. */
+      update: (id: number, status: "ny" | "avfardad") =>
+        apiFetch<Moment>(`/campaign/moments/${id}`, { method: "PATCH", body: JSON.stringify({ status }) }),
     },
     // Inlägg per plattform. Svaret är hela klippet med alla dess inlägg.
     posts: {
@@ -323,6 +370,18 @@ export const api = {
         apiFetch<unknown>(`/campaign/scout/${ref.split("/").map(encodeURIComponent).join("/")}/${dismissed ? "dismiss" : "undismiss"}`, {
           method: "POST",
         }),
+      /** Robins egna poäng för kreatören, 0–20. null tar bort rättelsen. Servern räknar om betygen. */
+      setCreator: (login: string, points: number | null) =>
+        apiFetch<{ login: string; points: number | null }>(`/campaign/scout/creator/${encodeURIComponent(login)}`, {
+          method: "PUT",
+          body: JSON.stringify({ points }),
+        }),
+      /** Avstängd och antal nekade hos arrangören. Det som saknas ändras inte. */
+      setOrganizer: (brand: string, body: { banned?: boolean; rejected?: number }) =>
+        apiFetch<OrganizerExperience>(`/campaign/scout/organizer/${encodeURIComponent(brand)}`, {
+          method: "PUT",
+          body: JSON.stringify(body),
+        }),
     },
     setup: () => apiFetch<{ checks: SetupCheck[] }>("/campaign/setup"),
     transcription: {
@@ -411,3 +470,119 @@ export function uploadWithProgress(form: FormData, onProgress: (percent: number)
 /** Ta bort projektets VOD-fil och delar. Klippen och klipploggen finns kvar. 409 medan projektet pågår. */
 export const deleteRunVod = (runId: number) =>
   apiFetch<FreedSpace>(`/campaign/runs/${runId}/vod`, { method: "DELETE" });
+
+// --- Editorn och fliken Editing (fas 3, blueprint-editing-fliken.md) ---
+
+/** GET /edit: som förut, plus receptet och regelpanelen. */
+export const getEdit = (id: number) => api.campaign.clips.edit(id);
+
+/** Flytta klippet till Editing. Servern gör ett förvalt recept om det saknas. */
+export const startEditing = (id: number) =>
+  apiFetch<RecipeResponse>(`/campaign/clips/${id}/editing`, { method: "POST" });
+
+/** Tillbaka till To review. Receptet tas bort. */
+export const stopEditing = (id: number) => apiFetch<unknown>(`/campaign/clips/${id}/editing`, { method: "DELETE" });
+
+/** Spara receptet. 409 (err.status) när base_version inte är den sparade versionen. */
+export const saveRecipe = (id: number, recipe: Recipe, baseVersion: number) =>
+  apiFetch<RecipeResponse>(`/campaign/clips/${id}/edit`, {
+    method: "PUT",
+    body: JSON.stringify({ recipe, base_version: baseVersion }),
+  });
+
+/** Klar: renderar och kör regelkontrollen. 400 när regelpanelen har rött, 409 när något annat pågår. */
+export const finishRecipe = (id: number) =>
+  apiFetch<CampaignClip & { moved_to: "posta" | "granska" }>(`/campaign/clips/${id}/edit/done`, { method: "POST" });
+
+export const getPresets = () => apiFetch<PresetList>("/campaign/edit/presets");
+
+/** Ljudvågen för källans tid start-end, toppar 0-1. */
+export const getWaveform = (id: number, start: number, end: number, buckets = 400) =>
+  apiFetch<{ start: number; end: number; peaks: number[] }>(
+    `/campaign/clips/${id}/edit/waveform?start=${start}&end=${end}&buckets=${buckets}`
+  );
+
+/** Chattens antal meddelanden per del. Tom lista när chatten saknas. */
+export const getChat = (id: number, start: number, end: number, buckets = 200) =>
+  apiFetch<{ start: number; end: number; counts: number[] }>(
+    `/campaign/clips/${id}/edit/chat?start=${start}&end=${end}&buckets=${buckets}`
+  );
+
+/** Tre rubriker från Claude (kostar lite budget). */
+export const suggestHeadlines = (id: number) =>
+  apiFetch<{ suggestions: string[] }>(`/campaign/clips/${id}/edit/headlines`, { method: "POST" });
+
+/** Index för nyckelorden i undertexten, från Claude Haiku (kostar lite budget). */
+export const suggestKeywords = (id: number) =>
+  apiFetch<{ indices: number[] }>(`/campaign/clips/${id}/edit/keywords`, { method: "POST" });
+
+/** Servern svarar {"templates": [...]}. */
+export const listTemplates = async () =>
+  (await apiFetch<{ templates: EditTemplate[] }>("/campaign/edit/templates")).templates;
+
+export const saveTemplate = (name: string, part: EditTemplate["part"]) =>
+  apiFetch<EditTemplate>("/campaign/edit/templates", { method: "POST", body: JSON.stringify({ name, part }) });
+
+export const deleteTemplate = (templateId: number) =>
+  apiFetch<unknown>(`/campaign/edit/templates/${encodeURIComponent(templateId)}`, { method: "DELETE" });
+
+/** skipped: klipp som inte är i Editing, renderas eller inte tål mallen, med skälet. */
+export const applyTemplate = (templateId: number, clipIds: number[]) =>
+  apiFetch<{ applied: number[]; skipped: { clip_id: number; reason: string }[] }>(`/campaign/edit/templates/${encodeURIComponent(templateId)}/apply`, {
+    method: "POST",
+    body: JSON.stringify({ clip_ids: clipIds }),
+  });
+
+/** Klippen i Editing. profile: bara den kampanjens. */
+export const listEditing = (profile?: string) =>
+  apiFetch<EditingItem[]>(`/campaign/editing${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`);
+
+/** Källfilen med Range, för videon i spelaren. */
+export const editSourceUrl = (id: number) => `${PROXY}/campaign/clips/${id}/edit/source`;
+
+/** En exakt bildruta (PNG) ur det sparade receptet vid tiden t på det färdiga klippet. */
+export const editFrameUrl = (id: number, t: number, w?: number, h?: number) =>
+  `${PROXY}/campaign/clips/${id}/edit/frame?t=${t}${w ? `&w=${w}` : ""}${h ? `&h=${h}` : ""}`;
+
+/** Typsnittsfilen ur campaign/fonts/. url från getPresets är redan en sökväg på servern: använd api.campaign.proxied. */
+export const fontUrl = (file: string) => `${PROXY}/campaign/edit/fonts/${encodeURIComponent(file)}`;
+
+// --- Editorn version 2 (fas 5): musikbiblioteket, media, automatiska klipp och face ---
+
+/** Låtarna i klippets kampanjmapp musik/<kampanj>/ och stämningarna. */
+export const listMusic = (clipId: number) => apiFetch<MusicLibrary>(`/campaign/music?clip_id=${clipId}`);
+
+/** Lägg till en låt i klippets kampanjmapp. form: file, clip_id, title, mood, bpm (valfri), license, source_url (valfri). 400 utan licens. */
+export const addMusic = (form: FormData) => apiFetch<MusicTrackInfo>("/campaign/music", { method: "POST", body: form });
+
+/** id "<kampanj>/<fil>": varje del kodas för sig, snedstrecket behålls. */
+const musicPath = (id: string) => id.split("/").map(encodeURIComponent).join("/");
+
+/** Spara licens, stämning och BPM för en låt som redan ligger i mappen. 400 utan licens. */
+export const updateMusic = (id: string, info: { title?: string | null; mood: string; bpm?: number | null; license: string; source_url?: string | null }) =>
+  apiFetch<MusicTrackInfo>(`/campaign/music/${musicPath(id)}`, { method: "PUT", body: JSON.stringify(info) });
+
+/** Låtens ljudfil med Range, för förhandslyssning och spelaren. */
+export const musicFileUrl = (id: string) => `${PROXY}/campaign/music/${musicPath(id)}/file`;
+
+/** Claude Haikus låtförslag för klippet (kostar lite budget). 400 när biblioteket är tomt. */
+export const suggestMusic = (clipId: number) =>
+  apiFetch<{ track_id: string; why: string }>(`/campaign/clips/${clipId}/edit/music-suggest`, { method: "POST" });
+
+/** Klippets uppladdade bilder och videor. Servern svarar {"files": [...]}. */
+export const listMedia = async (clipId: number) =>
+  (await apiFetch<{ files: MediaFile[] }>(`/campaign/clips/${clipId}/edit/media`)).files;
+
+/** Ladda upp en bild eller video (png, jpg, webp, mp4, mov, webm, högst 200 MB). */
+export const uploadMedia = (clipId: number, file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return apiFetch<MediaFile>(`/campaign/clips/${clipId}/edit/media`, { method: "POST", body: form });
+};
+
+/** Mediafilen i receptet (editor_media/<clip_id>/<fil>) som en adress via proxyn. */
+export const mediaUrl = (src: string) => `${PROXY}/campaign/edit/media/${src.replace(/^\/*editor_media\//, "")}`;
+
+/** Ansiktets mitt över källans tid start-end: t i källans tid, x andel av källans bredd. Tom lista utan ansikte. */
+export const getFaceTrack = async (clipId: number, start: number, end: number) =>
+  (await apiFetch<{ points: { t: number; x: number }[] }>(`/campaign/clips/${clipId}/edit/face?start=${start}&end=${end}`)).points;

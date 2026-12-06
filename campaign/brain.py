@@ -1,11 +1,15 @@
-"""Tunt lager runt Claude API som alltid går via budgetspärren."""
+"""Tunt lager runt Claude: claude -p med abonnemanget först (KLIPP_AI_ENGINE), annars API:t via budgetspärren."""
 
 from __future__ import annotations
 
 import json
+import logging
 
+from . import ai_engine
 from .budget import Budget
 from .config import Settings
+
+log = logging.getLogger(__name__)
 
 
 class Brain:
@@ -19,7 +23,7 @@ class Brain:
 
     @property
     def available(self) -> bool:
-        return self._client is not None or bool(self.settings.anthropic_api_key)
+        return self._client is not None or self.settings.claude_ready
 
     def _get_client(self):
         if self._client is None:
@@ -27,6 +31,23 @@ class Brain:
 
             self._client = anthropic.Anthropic(api_key=self.settings.anthropic_api_key)
         return self._client
+
+    def _ask_cli(self, purpose: str, call: dict) -> dict | None:
+        """claude -p med abonnemanget (och utan injicerad client). `call` har model, system, content
+        och schema. None när motorn är API:t, eller när claude -p misslyckas och API:t kan ta över."""
+        if self._client is not None or self.settings.ai_engine != "abonnemang":
+            return None
+        try:
+            data = ai_engine.run_claude(**call)
+        except ai_engine.CliFailed as exc:
+            if not self.settings.anthropic_api_key:
+                raise  # ingen nyckel: API:t kan inte ta över
+            log.warning("claude -p misslyckades (%s), frågan går till API:t: %s", purpose, exc)
+            return None
+        tokens = ai_engine.usage_tokens(data)
+        self.budget.record(call["model"], purpose, **tokens, engine="abonnemang")
+        self.last_usd = 0.0
+        return dict(data["structured_output"])
 
     def ask(
         self,
@@ -43,8 +64,14 @@ class Brain:
 
         force_tool=False låter modellen välja verktyget själv (tool_choice auto), för modeller som inte tar ett
         tvingat verktyg, som Sonnet 5.5. Svarar den med text läses det första JSON-objektet i texten.
-        Kastar BudgetExceeded före anropet om ett tak är nått.
+        Med abonnemang (och utan injicerad client) provas claude -p först. Taket gäller bara API:t.
+        Kastar BudgetExceeded före API-anropet om ett tak är nått, och CliFailed när claude -p
+        misslyckas och nyckeln saknas.
         """
+        call = {"model": model, "system": system, "content": content, "schema": schema}
+        answer = self._ask_cli(purpose, call)
+        if answer is not None:
+            return answer
         self.budget.check()
         response = self._get_client().messages.create(
             model=model,
@@ -75,7 +102,7 @@ class Brain:
         text = "".join(getattr(block, "text", "") for block in response.content)
         if not force_tool and "{" in text:
             try:
-                return dict(json.JSONDecoder().raw_decode(text[text.index("{"):])[0])
+                return dict(json.JSONDecoder().raw_decode(text[text.index("{") :])[0])
             except ValueError:
                 pass
         raise RuntimeError("Claude svarade utan strukturerat svar.")

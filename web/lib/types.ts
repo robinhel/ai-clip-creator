@@ -15,7 +15,10 @@ export interface Run {
 
 // Kampanjlagret (campaign/api.py)
 
+import type { Recipe, RuleCheck } from "./recipe";
+
 export type CampaignStatus =
+  | "redigeras"
   | "renderad"
   | "underkand"
   | "godkand"
@@ -62,7 +65,14 @@ export interface CampaignRunCreate {
   focus?: string;
   min_s?: number;
   max_s?: number;
+  /** "klipp" gör klippen (förval). "ogonblick" stannar efter urvalet och visar ögonblicken. "sok" söker efter query. */
+  mode?: RunMode;
+  /** Sökfrågan, 1-200 tecken. Krävs när mode är "sok", annars ignoreras den. */
+  query?: string;
 }
+
+/** Körningens läge. */
+export type RunMode = "klipp" | "ogonblick" | "sok";
 
 /** GET /campaign/vod/{id}: fakta om en Twitch-VOD innan körningen. */
 export interface VodInfo {
@@ -176,6 +186,12 @@ export interface StreamInfo {
   /** Kort svensk text om signalerna som gav poäng. */
   reason?: string;
   recommended?: boolean;
+}
+
+/** Uppmätt kostnad för en körning ur budget.db. Abonnemangets anrop kostar 0 dollar. */
+export interface CampaignRunCost {
+  usd: number;
+  calls: { api: number; abonnemang: number };
 }
 
 export interface CampaignRunDetail extends CampaignRunInfo {
@@ -361,6 +377,15 @@ export interface ClipSubscores {
   engagement: number;
   value: number;
   shareability: number;
+  /** Nya fas 2, 0-25. Saknas hos gamla klipp. */
+  story?: number;
+  payoff?: number;
+  arc?: number;
+  opening?: number;
+  /** Berättelsebetyget: det lägsta av hook, story och payoff. */
+  narrative?: number;
+  /** Förändringsbågen, till exempel "cocky_fail". "none" när klippet saknar båge. */
+  arc_type?: string;
 }
 
 export type PostStatus = "postad" | "inskickad" | "analytics_inskickad" | "betald";
@@ -658,10 +683,10 @@ export interface InstagramUpload {
   message?: string;
 }
 
-export type SchedulePlatform = "youtube" | "tiktok";
+export type SchedulePlatform = "youtube" | "tiktok" | "instagram";
 export type ScheduleStatus = "waiting" | "running" | "done" | "reminded" | "failed" | "cancelled";
 
-/** En schemalagd uppladdning. at är UTC; account är channel_id eller open_id. */
+/** En schemalagd uppladdning. at är UTC; account är channel_id, open_id eller ig_user_id. */
 export interface ScheduledPost {
   id: number;
   clip_id: number;
@@ -696,6 +721,25 @@ export interface ScoutPart {
   points: number;
   max: number;
   fact: string;
+  /** Bara delen creator: Claudes fyra frågor om kreatören. Tom när den är okänd eller rättad av Robin. */
+  details?: ScoutCreatorQuestion[];
+}
+
+/** En av fyra frågor om kreatören, 0–5 poäng med en kort motivering. */
+export interface ScoutCreatorQuestion {
+  key: string;
+  label: string;
+  points: number;
+  max: number;
+  why: string;
+}
+
+/** Robins erfarenhet av en arrangör. banned och rejected skriver han själv i scoutens lista. */
+export interface OrganizerExperience {
+  paid: number;
+  rejected: number;
+  unpaid: number;
+  banned: boolean;
 }
 
 /** En kampanj från ClippingAlpha med betyg 0–100. excluded: varför den sorterades bort, annars null. */
@@ -714,6 +758,8 @@ export interface ScoutCampaign {
   min_views: number | null;
   max_payout_usd: number | null;
   drain_days: number | null;
+  // Sant när drain_days är räknat ur dollar kvar och marknadens takt, utan prognos.
+  drain_estimated?: boolean;
   platforms: string[];
   mentions_twitch: boolean;
   open_join: boolean | null;
@@ -721,6 +767,16 @@ export interface ScoutCampaign {
   join_url: string | null;
   first_seen: string;
   is_new: boolean;
+  // Nya fält, valfria eftersom en äldre server saknar dem.
+  /** Kreatörens Twitch-login, null när kanalen är okänd. */
+  creator_login?: string | null;
+  /** Robins egna poäng för kreatören (0–20), null utan rättelse. */
+  creator_override?: number | null;
+  /** Arrangören (brandSlug), första delen av ref. */
+  organizer?: string;
+  organizer_experience?: OrganizerExperience;
+  /** Varning om arrangören, till exempel att Robin är avstängd. */
+  flag?: string | null;
 }
 
 /** GET /campaign/scout. Kampanjerna är sorterade på betyg och utan dolda. */
@@ -893,6 +949,10 @@ export interface CampaignLearning {
   }[];
   /** Återskapade toppklipp: gjorda, godkända och nekade. Saknas hos äldre servrar. */
   recreated?: { made: number; yes: number; rejected: number };
+  /** Ny fas 4: kampanjens snabba vinnare. Saknas hos äldre servrar. */
+  own_winners?: FastWinner[];
+  /** Ny fas 4: vad vinnarna har gemensamt. Saknas hos äldre servrar. */
+  winner_traits?: WinnerTraits;
 }
 
 /** GET /campaign/profiles/{id}/winners: andra kampanjers toppklipp, flest visningar först. */
@@ -1176,6 +1236,19 @@ export interface CampaignSettingsBody {
   formats?: { id?: string; name: string; description: string }[];
   platforms?: Platform[];
   accounts?: Partial<Record<AccountPlatform, string[]>>;
+  frames?: number;
+  music?: MusicMode;
+  music_mood?: string;
+}
+
+/** Editorns musik per kampanj (fas 5): av, automatiskt spår eller förbjuden. */
+export type MusicMode = "off" | "auto" | "forbidden";
+
+// Läggs ihop med CampaignProfileDetail ovan. Fas 5: bildrutor i urvalet och musiken i editorn.
+export interface CampaignProfileDetail {
+  frames?: number;
+  music?: MusicMode;
+  music_mood?: string;
 }
 
 // Läggs ihop med CampaignProfileCreate ovan.
@@ -1187,6 +1260,8 @@ export interface CampaignProfileCreate {
   analytics_form_url?: string;
   platforms?: Platform[];
   scout_ref?: string;
+  /** Kampanjens genre. null eller saknas: bara de gemensamma reglerna. */
+  genre?: Genre | null;
 }
 
 // Läggs ihop med SetupCheck ovan: länken till stället där raden rättas.
@@ -1221,6 +1296,110 @@ export interface CampaignRunInfo {
 export interface CampaignRunDetail {
   /** Snabbläget: signalerna väljer klippen, utan Claude. */
   fast?: boolean;
+  /** Läget. Äldre servrar saknar det, och då är det "klipp". */
+  mode?: RunMode;
+  /** Antal ögonblick i körningen. */
+  moments?: number;
+  /** Sökfrågan i läget "sok", annars null. */
+  query?: string | null;
+}
+
+// --- Ögonblickslistan (fas 1). ---
+
+export type MomentStatus = "ny" | "vald" | "klippt" | "avfardad";
+
+/** Ett ögonblick som Claude valde. Tiderna är sekunder i hela VOD:en. */
+export interface Moment {
+  id: number;
+  run_id: number;
+  vod_id: string;
+  start_s: number;
+  end_s: number;
+  /** Claudes poäng 0-100. */
+  score: number;
+  /** Andel per signal 0-1, till exempel {"chatt": 0.3, "twitch_clip": 0.7}. */
+  signals: Record<string, number>;
+  /** Claudes delbetyg 0-25 var, eller null. */
+  subscores: ClipSubscores | null;
+  title: string;
+  reason: string;
+  /** En rad ur transkriptet. */
+  quote: string;
+  source: "auto" | "sok" | "manuell";
+  status: MomentStatus;
+  clip_id: number | null;
+  /** Klippets status i klipploggen, så att länken går till rätt flik i kön. null utan klipp. */
+  clip_status: CampaignStatus | null;
+  /** Varför klippet inte blev av. */
+  problem: string | null;
+  /** VOD-filen finns kvar, så förhandsvisningen går. */
+  has_video: boolean;
+  /** Kort text per signal, till exempel "chat ×4". Saknas i gamla svar. */
+  why?: string[];
+}
+
+/** POST /campaign/runs/{id}/moments/search. moments är träffarna i rankad ordning. */
+export interface MomentSearch {
+  query: string;
+  terms: string[];
+  moments: Moment[];
+  /** Antal nya ögonblick i listan. */
+  added: number;
+  /** Andra frågor att prova, när sökningen gav få eller inga träffar. */
+  alternatives: string[];
+  /** false när AI-rankningen hoppades över och textsökets ordning gäller. */
+  ranked: boolean;
+}
+
+// --- Genre och viral-grunden (fas 2). ---
+
+export type Genre = "fps" | "gta" | "prat" | "irl";
+
+export interface GenreRule {
+  text: string;
+  /** Måtten som regeln bygger på. */
+  based_on: string[];
+}
+
+/** GET /campaign/genres/{genre}. rules är tom före needed mätta klipp. */
+export interface GenreStatus {
+  genre: Genre;
+  label: string;
+  measured: number;
+  needed: number;
+  rules: GenreRule[];
+  updated: string | null;
+}
+
+/** Grunden som lärorundan gav: genrens regler när kampanjen har få egna mätta klipp. */
+export interface GenreBase {
+  genre: Genre;
+  label: string;
+  rules: GenreRule[];
+}
+
+export interface CampaignProfileDetail {
+  genre?: Genre | null;
+}
+export interface CampaignSettingsBody {
+  genre?: Genre | null;
+}
+/** GET /campaign/profiles/{id}/changes: lärorundans grund. Saknas hos äldre servrar. */
+export interface ProfileChanges {
+  base?: GenreBase | null;
+}
+
+/** GET /campaign/runs/{id}/moments. */
+export interface RunMoments {
+  run_id: number;
+  vod_id: string;
+  game: string | null;
+  mode: RunMode;
+  /** Kampanjens namn, null utan kampanj. */
+  profile: string | null;
+  moments: Moment[];
+  /** true medan körningen pågår: listan fylls på och går bara att läsa. Saknas hos äldre servrar. */
+  running?: boolean;
 }
 
 export interface VodInfo {
@@ -1309,6 +1488,14 @@ export interface UploadOptions {
 export interface ClipEditInfo {
   /** Så mycket längre klippet blir än (ut − in) / speed: 0 eller 0,1 s. Saknas hos äldre servrar. */
   length_extra_s?: number;
+  /** Receptet i editorn (klippdata/recept/<id>.json). null: klippet har inget recept. Saknas hos äldre servrar. */
+  recipe?: Recipe | null;
+  /** Regelpanelen när receptet finns. */
+  check?: RuleCheck;
+  /** Gula råd på engelska. De stoppar aldrig Done. Saknas hos äldre servrar. */
+  advice?: string[];
+  /** false: kampanjen har ingen hook_text, så rubriken ritas inte i bilden. Saknas hos äldre servrar. */
+  headline_shown?: boolean;
 }
 
 // --- Videolänk var som helst, inte bara Twitch (valfri-lank) ---
@@ -1331,4 +1518,28 @@ export interface LinkInfo {
   campaigns: string[];
   fast_campaigns: string[];
   problems: string[];
+}
+
+/** Ny fas 4. GET /campaign/fast-winners: ett eget inlägg som gick minst dubbelt så fort som kampanjens median. */
+export interface FastWinner {
+  clip_id: number;
+  profile: string;
+  title: string | null;
+  account: string | null;
+  platform: string;
+  url: string | null;
+  /** Farten delad med kampanjens median. */
+  ratio: number;
+  speed: number;
+  at: string;
+  /** Antal varianter av klippet. */
+  variants: number;
+}
+
+/** Ny fas 4. Andel vinnare per egenskap. traits är tom när n < needed. */
+export interface WinnerTraits {
+  n: number;
+  needed: number;
+  /** share: winners/total som 0-1. */
+  traits: { feature: string; value: string; winners: number; total: number; share: number }[];
 }

@@ -9,6 +9,12 @@ from helpers import _seg, _transcript, _word  # noqa: F401  (re-export for legac
 __all__ = ["_word", "_seg", "_transcript"]
 
 
+@pytest.fixture(autouse=True)
+def _ai_engine_api(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts a real claude -p (campaign.ai_engine); get_provider reads KLIPP_AI_ENGINE."""
+    monkeypatch.setenv("KLIPP_AI_ENGINE", "api")
+
+
 # ── E2E gate ──────────────────────────────────────────────────────────────────
 
 

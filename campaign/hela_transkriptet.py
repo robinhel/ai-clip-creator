@@ -85,7 +85,7 @@ def _pick(item: object, words: list[dict], config: ClipConfig, video_end_s: floa
     if not isinstance(item, dict) or item.get("include") is False:  # Claude kan lista ett nej
         return None
     try:
-        pick = ClipPick.from_dict({**item, "include": True, "score": None})  # score: delbetygen summerade
+        pick = ClipPick.from_dict({**item, "include": True, "score": None})  # score: räknas med total()
     except (TypeError, ValueError):
         return None
     if not _valid(pick.start_offset_s, pick.end_offset_s, video_end_s):

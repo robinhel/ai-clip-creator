@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import aterskapa, chat, editor
+from . import ai_engine, aterskapa, chat, editor
 from .api import _log, _profile, _start_lock, get_settings, router
 from .budget import BudgetExceeded
 from .cliplog import ClipLog
@@ -106,6 +106,9 @@ def _send(request: Request, settings: Settings, profile: str, **kwargs) -> int:
         raise HTTPException(402, f"{error} Nothing was saved.") from error
     except anthropic.APIError as error:  # nere, överbelastad eller fel i anropet: inget sparas
         raise HTTPException(502, f"Claude is not answering right now ({type(error).__name__}). Nothing was saved. "
+                                 "Try again in a while.") from error
+    except ai_engine.CliFailed as error:  # claude -p utan nyckel att falla tillbaka på: inget sparas
+        raise HTTPException(502, "Claude is not answering right now (claude -p failed). Nothing was saved. "
                                  "Try again in a while.") from error
     except chat.ChatError as error:
         raise HTTPException(error.status, error.text) from error

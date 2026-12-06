@@ -30,9 +30,9 @@ from clipsmith.selection import selector
 from clipsmith.selection.selector import PickResult, select_clips
 from clipsmith.twitch.client import TwitchClient
 
-from . import repliker
+from . import berattelse, explain, repliker
 from .brain import Brain
-from .budget import budget_from_settings
+from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog
 from .config import BERGET_MISSING, Settings
 from .download import download_vod
@@ -41,6 +41,7 @@ from .link import download_link
 from .local_whisper import loading_message, transcribe_local
 from .media import probe
 from .memory import selection_memory
+from .moments import Moments
 from .profile import Profile, load_profile
 from .prompts import examples_block
 from .rules import is_general
@@ -55,6 +56,7 @@ Emit = Callable[[str, float, str], None]
 log = logging.getLogger(__name__)
 
 CANCELLED = "Du avbröt."  # projektsidan visar "Avbruten", inte ett fel
+WINS = "When the campaign's own taste below disagrees with the viral base above, follow the campaign's taste."
 DOWNLOAD_STEP_BYTES = 50_000_000  # okänd storlek: en händelse per 50 MB som hämtas
 # Körningar i den här processen som går att avbryta, med en flagga som Avbryt sätter. Körningen läser
 # flaggan mellan stegen, före varje anrop till Claude och före varje klipp, och stoppar där.
@@ -111,7 +113,12 @@ def clipsmith_config(profile: Profile, settings: Settings):
     path = settings.root / profile.clipsmith_config
     if not path.exists():
         raise ValueError(f"The campaign {profile.name} points to {profile.clipsmith_config}, which is missing.")
-    return load_config(path)
+    cfg = load_config(path)
+    # bildrutor i urvalet per kampanj; 0 behåller configens värde
+    frames = profile.frames
+    if frames > 0:
+        cfg.llm.frames = frames
+    return cfg
 
 
 def signals_mode(profile: Profile, settings: Settings) -> bool:
@@ -197,17 +204,25 @@ def _channel(cfg, profile: Profile, meta: dict, vod_id: str = "") -> str:
 
 
 def _with_memory(focus: str, profile: Profile, settings: Settings) -> str:
-    """Körningens focus, minnet om kampanjens tidigare klipp (campaign/memory.py), smaken från virala klipp
-    (campaign/taste.py) och sist smakfilen (campaign/smak.py)."""
+    """Körningens focus, viral-grunden (campaign/grund.py), smaken från virala klipp (campaign/taste.py),
+    smakfilen (campaign/smak.py) och sist minnet om kampanjens tidigare klipp (campaign/memory.py).
+    Kampanjens smak vinner när den säger emot grunden (beslut 20 i planen för fas 2)."""
+    from . import grund
     from .taste import taste_text
 
+    base = grund.prompt_text(profile, settings.data_dir)
+    style = load_taste(profile.style, settings.root)
+    taste = taste_text(profile, settings.data_dir)
     memory = selection_memory(ClipLog(settings.data_dir / "klipp.db"), profile.name, profile.min_views or 2000)
-    text = ", and ".join(part for part in (focus.strip(), memory, taste_text(profile, settings.data_dir)) if part)
-    taste = load_taste(profile.style, settings.root)
-    if not taste:
-        return text
-    head = f"{text}\n\n" if text else ""
-    return f"{head}What makes clips in this style spread:\n{taste}"
+    parts = (
+        focus.strip(),
+        base,
+        WINS if base and (taste or style) else "",  # bara när det finns en smak som kan säga emot
+        taste,
+        f"What makes clips in this style spread:\n{style}" if style else "",
+        memory,
+    )
+    return "\n\n".join(part for part in parts if part)
 
 
 def make_clips(
@@ -225,8 +240,12 @@ def make_clips(
     run_id: int | None = None,
     local: bool = False,
     url: str = "",
+    mode: str = "klipp",
+    query: str = "",
 ):
-    """Hela kedjan för en VOD. local: en egen fil som redan ligger i work/<id>/, utan Twitch. url: en länk till
+    """Hela kedjan för en VOD. mode ogonblick: stannar efter Claudes urval och sparar valen som ögonblick
+    (campaign/moments.py), utan att klippa. mode sok: söker efter query (campaign/search.py) i stället för
+    urvalet, utan repliker och utan att klippa. local: en egen fil som redan ligger i work/<id>/, utan Twitch. url: en länk till
     en video var som helst; den hämtas till work/<id>/ och går sedan samma väg som en egen fil. Returnerar clipsmiths inställningar, som behövs efteråt, och en förklaring
     när körningen inte gav några nya klipp (annars None).
 
@@ -327,6 +346,14 @@ def make_clips(
         # work/<vod>/candidates.json skrivs över av nästa körning; tidslinjen läser körningens kopia.
         run_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy(mp4.parent / "candidates.json", run_dir / "candidates.json")
+    if mode == "sok":  # före `if candidates:`: sökningen hittar också utan kandidater
+        from . import search  # här: search importerar chat, som importerar pipeline
+
+        assert run_id is not None  # läget sok startas bara från appen, med en körning
+
+        report("select", 60.0, f"Searching for {query!r}")
+        found = len(search.search_run(settings, run_id, query)["rows"])
+        return cfg, f"{found} moment{'' if found == 1 else 's'} found for {query!r}. Choose the ones to clip."
     picks: list[PickResult] = []
     asked = 0
     if candidates:
@@ -344,10 +371,13 @@ def make_clips(
         # alla kandidater efter replikerna, med poängen; Claude ser topp max_candidates
         save_candidates(candidates, mp4.parent / "candidates.valda.json")
 
+        asked_lock = threading.Lock()  # select_clips kör clip.parallel_picks anrop samtidigt
+
         def ask(*args):
             nonlocal asked
             stop()  # inget nytt anrop till Claude efter Avbryt
-            asked += 1
+            with asked_lock:
+                asked += 1
             return picker.pick(*args)
 
         def rank(*args):
@@ -361,6 +391,25 @@ def make_clips(
         # Filens längd: Claudes slut efter filens slut gav ett för kort klipp. Egen fil: exakt från ffprobe.
         video_end_s = probe(mp4)["duration"] if own else float(meta.get("duration_s") or 0)
         stop()  # inget anrop till Claude efter Avbryt
+        on_pick: Callable[[PickResult], None] | None = None
+        if mode == "ogonblick":  # varje godkänt val syns i ögonblickslistan direkt, medan Claude väljer vidare
+            store = Moments(settings.data_dir / "klipp.db")
+            chat_log = explain.load_chat(mp4.parent)
+            rate = explain.chat_rate(chat_log)  # en gång per VOD
+
+            def why(result: PickResult) -> list[str]:
+                return explain.why(result.candidate, result.pick.start_offset_s, result.pick.end_offset_s,
+                                   chat_log, rate=rate)
+
+            # Avbryts körningen ligger de sparade valen kvar: de är riktiga val som Robin kan klippa ändå.
+            def save_now(result: PickResult) -> None:
+                try:  # ett fel här får inte fälla valet: replace_auto sparar slutlistan ändå
+                    store.add(run_id, vod_id, [result], transcript, whys=[why(result)])
+                except Exception:
+                    log.exception("Could not save a moment during the choice for run %s", run_id)
+
+            on_pick = save_now
+
         whole = _whole_transcript(settings, cfg, profile, transcript, candidates, context, video_end_s)
         if whole is not None:
             picks, asked = whole, len(candidates)
@@ -373,12 +422,21 @@ def make_clips(
                 picks = select_clips(candidates, transcript,
                                      SimpleNamespace(pick=ask, rank=rank if getattr(picker, "rank", None) else None),
                                      context, cfg.clip, max_candidates=profile.max_candidates,
-                                     video_end_s=video_end_s)
+                                     video_end_s=video_end_s, on_pick=on_pick)
             finally:
                 selector.WINDOW_PRE_S = window_pre_s
+        berattelse.weak_start(picks, profile.cold_open)  # efter kalibreringen, för båda sätten att välja
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format
+        if not picks and mode == "ogonblick":
+            store.replace_auto(run_id, vod_id, [], transcript)  # ett val under valet som föll bort efteråt
+        if picks and mode == "ogonblick":  # Robin väljer själv i ögonblickslistan; inget klipps här
+            # de slutliga valen, efter kalibreringen, i stället för de som sparades under valet
+            found = len(store.replace_auto(run_id, vod_id, picks, transcript, [why(r) for r in picks]))
+            run_dir.mkdir(parents=True, exist_ok=True)  # tidslinjen läser valen här, inte i work/<vod>/
+            save_picks(picks, run_dir / "picks.json")
+            return cfg, f"{found} moment{'' if found == 1 else 's'} found. Choose the ones to clip."
         if picks:
             report("clip", 85.0, "")
             cut_picks(mp4, transcript, picks, run_dir, cfg, settings.encoder)
@@ -441,6 +499,12 @@ def start_taste_refresh(profile: Profile, settings: Settings) -> threading.Threa
             _learning_round(profile, settings)
         finally:
             taste.release(profile)
+        try:  # efter smakens lås: grunden har ett eget lås per genre
+            from . import larande
+
+            larande.refresh_base(profile, settings)
+        except Exception as error:
+            log.warning("Grunden för %s uppdaterades inte: %s: %s", profile.name, type(error).__name__, error)
 
     thread = threading.Thread(target=work, name=f"smak-{profile.name}", daemon=True)
     try:
@@ -484,6 +548,8 @@ def run_campaign_vod(
     app: Any = None,
     local: bool = False,
     url: str = "",
+    mode: str = "klipp",
+    query: str = "",
 ) -> None:
     """Bakgrundsjobb för POST /campaign/runs, och för python -m campaign local. Skriver förloppet som clipsmiths händelser."""
     db = get_session()
@@ -494,10 +560,13 @@ def run_campaign_vod(
             start_taste_refresh(profile, settings)
         except Exception:
             log.exception("Smaken för %s kunde inte börja uppdateras", profile_name)
-        cfg, why_none = make_clips(vod_id, profile, settings, game=game, start_s=start_s, end_s=end_s,
-                                   focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local, url=url,
-                                   emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
-        _harvest_clips(db, run_id, vod_id, cfg)
+        with run_scope(run_id):  # kostnaden per körning; smaken ovan hör till kampanjen
+            cfg, why_none = make_clips(vod_id, profile, settings, game=game, start_s=start_s, end_s=end_s,
+                                       focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local,
+                                       url=url, mode=mode, query=query,
+                                       emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
+        if mode not in ("ogonblick", "sok"):  # work/<vod>/picks.json är då förra körningens
+            _harvest_clips(db, run_id, vod_id, cfg)
         _emit(db, run_id, "done", 100.0, why_none or "Klart", status=RunStatus.done)
     except BaseException as error:  # SystemExit från kampanjlagret ska också synas i appen
         _fail(db, run_id, error)
@@ -541,8 +610,9 @@ def finish_run(run_id: int, vod_id: str, profile_name: str, game: str | None, se
     _track(run_id)
     try:
         _emit(db, run_id, "finish", 90.0, "Making the clips campaign-ready again")
-        results = finish(vod_id, load_profile(profile_name, settings.profiles_dir), settings, game, run_id,
-                         lambda: _stop_if_cancelled(run_id))
+        with run_scope(run_id):
+            results = finish(vod_id, load_profile(profile_name, settings.profiles_dir), settings, game, run_id,
+                             lambda: _stop_if_cancelled(run_id))
         _emit(db, run_id, "done", 100.0, finish_summary(results), status=RunStatus.done)
     except RunCancelled:  # klippen som hann göras om är hela och sparade; projektet är fortfarande klart
         _emit(db, run_id, "done", 100.0, "You cancelled. The clips that were redone in time are saved.", status=RunStatus.done)

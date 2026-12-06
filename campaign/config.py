@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ENGINES = ("berget", "local")
 # Hur Claude väljer klipp: candidates = ett anrop per kandidat (förval), full = ett anrop med hela transkriptet.
 SELECTIONS = ("candidates", "full")
+# Vem som svarar: abonnemang = claude -p med Robins abonnemang (förval, API:t vid fel), api = bara API:t.
+AI_ENGINES = ("abonnemang", "api")
 # faster-whisper-modellerna som går att välja, med ungefärlig storlek i GB (Hugging Face, Systran/faster-whisper-*).
 LOCAL_MODELS = {"small": 0.5, "medium": 1.5, "large-v3": 3.0}
 # Samma text överallt där Berget är valt men nyckeln saknas. Webben känner igen början "Berget key".
@@ -49,6 +51,18 @@ class Settings:
     instagram_redirect_uri: str = "http://localhost:8000/campaign/instagram/callback/"
     web_url: str = "http://localhost:3000"  # dit TikTok- och YouTube-inloggningen leder tillbaka
     apify_token: str = ""  # för samla mat; tom: Apify hoppas över
+    # Läses när Settings byggs, efter load_dotenv. Då gäller KLIPP_AI_ENGINE också i tester som bygger Settings direkt.
+    ai_engine: str = field(default_factory=lambda: _choice("KLIPP_AI_ENGINE", AI_ENGINES, "abonnemang"))
+
+    @property
+    def claude_ready(self) -> bool:
+        """Claude kan svara: API-nyckeln finns, eller abonnemanget är valt och claude -p finns.
+        Abonnemanget är förval, så nyckeln är bara reserv."""
+        if self.anthropic_api_key:
+            return True
+        from .ai_engine import claude_bin
+
+        return self.ai_engine == "abonnemang" and claude_bin() is not None
 
     @property
     def engine(self) -> str:

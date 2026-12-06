@@ -2,17 +2,18 @@ import { englishProblem, isOldCaptionProblem } from "./oldProblems";
 import type { CampaignClip, CampaignStatus } from "./types";
 
 /** Flikarna i Klippen, som de står i adressen (?tab=). */
-export type ClipStep = "granska" | "posta" | "skicka-in";
+export type ClipStep = "redigera" | "granska" | "posta" | "skicka-in";
 
 /** Klippens status per flik. Underkända klipp ligger under Att granska: de ska rättas eller nekas. */
 export const STEP_STATUSES: Record<ClipStep, CampaignStatus[]> = {
+  redigera: ["redigeras"],
   granska: ["renderad", "underkand"],
   posta: ["godkand"],
   "skicka-in": ["postad"],
 };
 
 export const isStep = (value: string | null | undefined): value is ClipStep =>
-  value === "granska" || value === "posta" || value === "skicka-in";
+  value === "redigera" || value === "granska" || value === "posta" || value === "skicka-in";
 
 export function stepOf(status: CampaignStatus): ClipStep | null {
   return (Object.keys(STEP_STATUSES) as ClipStep[]).find((step) => STEP_STATUSES[step].includes(status)) ?? null;
@@ -29,14 +30,17 @@ export function countByStatus(clips: CampaignClip[]): Partial<Record<CampaignSta
   return counts;
 }
 
-/** Skicka in först när något väntar på att skickas in: det har bara 30 minuter. */
+/** Editing står alltid först. Sedan Skicka in när något väntar på att skickas in: det har bara 30 minuter. */
 export function stepOrder(counts: Partial<Record<CampaignStatus, number>>): ClipStep[] {
-  return stepCount(counts, "skicka-in") > 0 ? ["skicka-in", "granska", "posta"] : ["granska", "posta", "skicka-in"];
+  return stepCount(counts, "skicka-in") > 0
+    ? ["redigera", "skicka-in", "granska", "posta"]
+    : ["redigera", "granska", "posta", "skicka-in"];
 }
 
-/** Fliken utan ?tab: den första i ordningen som har klipp, annars Att granska. order: General har ingen Skicka in. */
+/** Fliken utan ?tab: den första i ordningen som har klipp, annars Att granska. Editing öppnas bara med ?tab=redigera,
+ * så att kön öppnas som förut. order: General har ingen Skicka in. */
 export function defaultStep(counts: Partial<Record<CampaignStatus, number>>, order = stepOrder(counts)): ClipStep {
-  return order.find((step) => stepCount(counts, step) > 0) ?? "granska";
+  return order.find((step) => step !== "redigera" && stepCount(counts, step) > 0) ?? "granska";
 }
 
 /** Content Rewards tar bara emot ett inlägg inom 30 minuter. Appen räknar från att länken sparades. */
@@ -75,6 +79,7 @@ export const SORT_LABELS: Record<ClipSort, string> = {
 
 /** Valen per lista. Det första är listans vanliga ordning. nekad: Rejected under Att granska. */
 export const SORTS: Record<ClipStep | "nekad", ClipSort[]> = {
+  redigera: ["score"], // Editing har en egen lista, EditingList, utan val
   granska: ["score", "newest"],
   posta: ["score", "newest"],
   nekad: ["rejected", "newest", "score"],

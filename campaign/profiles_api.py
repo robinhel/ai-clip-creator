@@ -12,23 +12,23 @@ import threading
 from contextlib import contextmanager
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from urllib.parse import urlparse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from twitchdl import twitch
 
 from clipsmith.api.deps import verify_api_key
 
-from . import chat, examples, taste_api
+from . import chat, examples, kampanjguide, music_library, taste_api
 from . import profile_edit as edit
 from .api import _describe_profile, _log, _profile_names, get_settings
 from .config import Settings
 from .media import need, probe, run
-from .profile import HOOK_STYLES, Profile, load_profile
+from .profile import GENRES, HOOK_STYLES, Profile, load_profile
 from .profile_changes import ProfileChanges
 from .tiktok import TikTok
 from .youtube import YouTube
@@ -160,6 +160,7 @@ def _detail(profile_id: str, settings: Settings) -> dict:
         payment={key: profile.payment.get(key) for key in ("cpm_usd", "min_views", "max_payout_per_clip_usd")},
         clipsmith_config=profile.clipsmith_config,
         search_default_scope=profile.search_default_scope,
+        genre=profile.genre,
         rules=_only_texts(profile.raw.get("other_rules")),
         approval=_as_text(profile.raw.get("approval")),
         links={key: _https(links.get(key)) for key in ("content_rewards", "analytics_form")},
@@ -169,6 +170,9 @@ def _detail(profile_id: str, settings: Settings) -> dict:
                   for platform in ACCOUNT_PLATFORMS},
         posting={"max_per_day": profile.max_posts_per_day, "min_gap_minutes": profile.min_gap_minutes},
         engagement=profile.engagement,
+        frames=profile.frames,
+        music=profile.music,
+        music_mood=profile.music_mood,
         # Samma kontroll som chatten gör före anropet till Claude.
         chat_problem=chat.blocker(chat.brain(settings).available, chat.material(profile_id, settings, _log(settings)),
                                   out["source"] == "twitch"),
@@ -235,6 +239,13 @@ def _https(value: object) -> str | None:
 
 
 # ---------- kampanjen ----------
+
+
+@router.get("/profiles/draft", summary="A draft of the New campaign form from a Content Rewards link (Scout only)")
+def profile_draft(url: str = Query(max_length=500), settings: Settings = Depends(get_settings)) -> dict:
+    # Före /profiles/{profile_id}, annars blir draft ett kampanj-id.
+    with _bad_request():
+        return kampanjguide.draft(settings, url)
 
 
 @router.get("/profiles/{profile_id}", summary="A campaign with overlay, text, caption and payment")
@@ -419,6 +430,8 @@ def _texts(value: object) -> Iterator[str]:
 
 
 PlatformName = Literal["tiktok", "youtube_shorts", "instagram_reels"]
+Genre = Literal["fps", "gta", "prat", "irl"]
+assert set(get_args(Genre)) == set(GENRES)
 ACCOUNT_LIMIT = 20
 
 
@@ -472,6 +485,7 @@ class NewCampaign(NoControl):
     analytics_form_url: str | None = Field(default=None, max_length=500)
     platforms: list[PlatformName] | None = None
     scout_ref: str | None = Field(default=None, max_length=200)  # kampanjen i Bevakning, så att den visas som inlagd
+    genre: Genre | None = None
 
 
 def _check_channel(login: str) -> str | None:
@@ -565,6 +579,8 @@ def _write_new(profile_id: str, base: str, body: NewCampaign, template: Path, se
                                            channel=base)
         edit.write_atomic(config_path, config_text.encode("utf-8"), check=_check_config())
         profile_text = edit.new_profile_text(profile_id, body.model_dump(), config_name, channel=base)
+        if body.genre:  # ett av GENRES, så raden är alltid giltig YAML
+            profile_text += f"genre: {body.genre}\n"
         edit.check_profile_text(profile_text, profile_id, settings.root)
         edit.write_atomic(settings.profiles_dir / f"{profile_id}.yaml", profile_text.encode("utf-8"))
     except ValueError:
@@ -623,13 +639,26 @@ class CampaignSettings(NoControl):
     formats: list[SettingsFormat] | None = None
     platforms: list[PlatformName] | None = None
     accounts: dict[Literal["tiktok", "youtube_shorts"], list[str]] | None = None
+    frames: int | None = Field(default=None, ge=0, le=8)  # bildrutor per ögonblick till Claude
+    music: Literal["off", "auto", "forbidden"] | None = None
+    music_mood: str | None = Field(default=None, min_length=1, max_length=40)
+    genre: Literal["fps", "gta", "prat", "irl"] | None = None  # viral-grunden; null tar bort genren
+
+    @field_validator("music_mood")
+    @classmethod
+    def _known_mood(cls, mood: str | None) -> str | None:
+        """music auto hittar bara låtar med bibliotekets stämningar; ett annat ord ger tyst ingen musik."""
+        if mood is not None and mood not in music_library.MOODS:
+            raise ValueError(f"music_mood must be one of {', '.join(music_library.MOODS)}.")
+        return mood
 
 
 _TEXT_FIELDS = ("streamer", "campaign", "language")
 _PLAIN_FIELDS = (("caption_template", "caption.template"), ("hashtags", "caption.hashtags"),
                  ("must_include", "caption.must_include"), ("on_screen_text", "on_screen_text.text"),
                  ("text_position", "on_screen_text.position"), ("hook_style", "on_screen_text.hook_style"),
-                 ("allowed_min_s", "clip.min_seconds"), ("allowed_max_s", "clip.max_seconds"))
+                 ("allowed_min_s", "clip.min_seconds"), ("allowed_max_s", "clip.max_seconds"),
+                 ("frames", "frames"), ("music", "music"), ("music_mood", "music_mood"))
 _PAYMENT_FIELDS = ("cpm_usd", "min_views", "max_payout_per_clip_usd")
 
 
@@ -664,6 +693,8 @@ def _field_changes(body: CampaignSettings, sent: set[str]) -> dict[str, object]:
         wanted["formats"] = edit.format_ids([f.model_dump() for f in body.formats])
     if body.platforms is not None:
         wanted["platforms"] = list(dict.fromkeys(body.platforms))
+    if "genre" in sent:
+        wanted["genre"] = body.genre or edit.DELETE
     return wanted
 
 
@@ -896,7 +927,8 @@ def get_changes(profile_id: str, settings: Settings = Depends(get_settings)) -> 
     from . import larande
 
     profile = _load(profile_id, settings)
-    return {"progress": larande.progress(profile, settings), "changes": _change_log(settings).list(profile_id)}
+    return {"progress": larande.progress(profile, settings), "changes": _change_log(settings).list(profile_id),
+            "base": larande.base(profile, settings)}
 
 
 @router.post("/profiles/{profile_id}/changes/{change_id}/undo", summary="Undo one of the app's own changes",

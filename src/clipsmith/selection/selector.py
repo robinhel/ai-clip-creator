@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import re
 import time
+from collections.abc import Callable, Generator
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, dataclass
 
 from ..llm.base import ClipPick, ClipPicker, LLMUnavailable
@@ -69,6 +73,7 @@ def select_clips(
     max_candidates: int = 20,
     min_picks: int | None = None,
     video_end_s: float = 0.0,
+    on_pick: Callable[[PickResult], None] | None = None,
 ) -> list[PickResult]:
     """Run the LLM over the top candidates and return accepted picks.
 
@@ -76,6 +81,8 @@ def select_clips(
     If the LLM accepts fewer than min_picks, the top-scored remaining candidates
     are force-accepted. min_picks defaults to config.min_picks (0 = never force).
     video_end_s: the video's length; a clip that ends after it moves back inside (0 = unknown).
+    config.parallel_picks LLM calls run at the same time; the answers are handled in candidate order.
+    on_pick: called for each accepted pick as soon as it is handled, before calibration.
     """
     if config.select == "signals":
         return _inside_video(_signal_picks(candidates, config), video_end_s, config)
@@ -93,6 +100,39 @@ def select_clips(
     picked_centers: set[float] = set()
     asked = failed = 0
 
+    jobs = _jobs(top, transcript, config)
+    with closing(_ask_all(picker, jobs, stream_context, config.parallel_picks)) as answers:
+        for candidate, pick, elapsed_ms in answers:
+            asked += 1
+            if pick is None:
+                failed += 1
+                log.warning("picker returned None for t=%.1f — skipping", candidate.t_center)
+                continue
+            result = _accept(candidate, pick, elapsed_ms, transcript, borders, config)
+            if result is None:
+                continue
+            picks.append(result)
+            picked_centers.add(candidate.t_center)
+            if on_pick is not None:
+                on_pick(result)
+
+    if asked and failed == asked:  # no answer at all is an error, not "the LLM chose no clips"
+        raise LLMUnavailable(
+            f"Claude did not answer: none of {asked} answers could be read. Run again when it works."
+        )
+    if v2:
+        _calibrate(picks, transcript, picker, stream_context)
+
+    _force_accept(picks, top, picked_centers, min_picks, config)
+    return _inside_video(picks, video_end_s, config)
+
+
+def _jobs(
+    top: list[CandidateMoment], transcript: Transcript, config: ClipConfig
+) -> list[tuple[CandidateMoment, str]]:
+    """Each candidate to ask about with its transcript window. Built here, in the calling thread:
+    _extract_transcript_window reads the module's WINDOW_PRE_S, which the campaign sets during selection."""
+    jobs: list[tuple[CandidateMoment, str]] = []
     for i, candidate in enumerate(top, 1):
         log.info(
             "LLM candidate %d/%d  t=%.1f  score=%.1f  signals=%s",
@@ -106,55 +146,93 @@ def select_clips(
         if window.startswith("(no transcript") and not config.ask_without_speech:
             log.warning("no transcript for t=%.1f — skipping LLM call", candidate.t_center)
             continue
-        t0 = time.monotonic()
-        pick = picker.pick(window, candidate, stream_context)
-        elapsed_ms = round((time.monotonic() - t0) * 1000)
-        asked += 1
-        if pick is None:
-            failed += 1
-            log.warning("picker returned None for t=%.1f — skipping", candidate.t_center)
-            continue
-        log.info(
-            "llm_pick",
-            extra={
-                "candidate_id": f"{candidate.t_center:.1f}",
-                "include": pick.include,
-                "score": round(candidate.score, 2),
-                "elapsed_ms": elapsed_ms,
-            },
-        )
-        if not pick.include:
-            log.debug("LLM rejected t=%.1f: %s", candidate.t_center, pick.reason)
-            continue
-
-        if v2 and _times_from_quotes(pick, transcript, candidate.t_center):
-            pick = _clamp_duration(pick, config)  # Claude's own words decide the cut: no snap
-        elif v2:
-            pick = _snap_to_sentences(pick, borders, config)
-        else:
-            pick = _clamp_duration(pick, config)
-        log.info(
-            "  accepted: [%.1f-%.1f] (%.1fs) - %s",
-            pick.start_offset_s,
-            pick.end_offset_s,
-            pick.duration_s,
-            pick.title.encode("ascii", "replace").decode("ascii"),
-        )
-        picks.append(PickResult(candidate=candidate, pick=pick))
-        picked_centers.add(candidate.t_center)
-
-    if asked and failed == asked:  # no answer at all is an error, not "the LLM chose no clips"
-        raise LLMUnavailable(
-            f"Claude did not answer: none of {asked} answers could be read. Run again when it works."
-        )
-    if v2:
-        _calibrate(picks, transcript, picker, stream_context)
-
-    _force_accept(picks, top, picked_centers, min_picks, config)
-    return _inside_video(picks, video_end_s, config)
+        jobs.append((candidate, window))
+    return jobs
 
 
-def _inside_video(picks: list[PickResult], video_end_s: float, config: ClipConfig) -> list[PickResult]:
+def _timed_pick(
+    picker: ClipPicker, window: str, candidate: CandidateMoment, stream_context: str
+) -> tuple[ClipPick | None, int]:
+    t0 = time.monotonic()
+    pick = picker.pick(window, candidate, stream_context)
+    return pick, round((time.monotonic() - t0) * 1000)
+
+
+def _ask_all(
+    picker: ClipPicker,
+    jobs: list[tuple[CandidateMoment, str]],
+    stream_context: str,
+    workers: int,
+) -> Generator[tuple[CandidateMoment, ClipPick | None, int], None, None]:
+    """The LLM's answer per candidate, in the candidates' order. workers calls run at the same time.
+    An error in a call is raised here; the calls that have not started are cancelled."""
+    if workers <= 1:
+        for candidate, window in jobs:
+            yield candidate, *_timed_pick(picker, window, candidate, stream_context)
+        return
+    pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pick")
+    try:
+        # each call in a copy of the context: campaign.budget's current_run_id must reach the usage log
+        futures = [
+            pool.submit(
+                contextvars.copy_context().run,
+                _timed_pick,
+                picker,
+                window,
+                candidate,
+                stream_context,
+            )
+            for candidate, window in jobs
+        ]
+        # shortcut: svaren behandlas i kandidaternas ordning, ett långsamt anrop håller upp on_pick;
+        # byt till as_completed om listan känns seg
+        for (candidate, _), future in zip(jobs, futures, strict=True):
+            yield candidate, *future.result()
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+
+
+def _accept(
+    candidate: CandidateMoment,
+    pick: ClipPick,
+    elapsed_ms: int,
+    transcript: Transcript,
+    borders: tuple[list[float], list[float]],
+    config: ClipConfig,
+) -> PickResult | None:
+    """The accepted pick with its cut, or None when the LLM said no."""
+    log.info(
+        "llm_pick",
+        extra={
+            "candidate_id": f"{candidate.t_center:.1f}",
+            "include": pick.include,
+            "score": round(candidate.score, 2),
+            "elapsed_ms": elapsed_ms,
+        },
+    )
+    if not pick.include:
+        log.debug("LLM rejected t=%.1f: %s", candidate.t_center, pick.reason)
+        return None
+    v2 = config.selection_mode == "v2"
+    if v2 and _times_from_quotes(pick, transcript, candidate.t_center):
+        pick = _clamp_duration(pick, config)  # Claude's own words decide the cut: no snap
+    elif v2:
+        pick = _snap_to_sentences(pick, borders, config)
+    else:
+        pick = _clamp_duration(pick, config)
+    log.info(
+        "  accepted: [%.1f-%.1f] (%.1fs) - %s",
+        pick.start_offset_s,
+        pick.end_offset_s,
+        pick.duration_s,
+        pick.title.encode("ascii", "replace").decode("ascii"),
+    )
+    return PickResult(candidate=candidate, pick=pick)
+
+
+def _inside_video(
+    picks: list[PickResult], video_end_s: float, config: ClipConfig
+) -> list[PickResult]:
     """End each clip at the video's end at the latest. The start moves back so the clip keeps
     min_seconds, otherwise the cut stops at the file's end and the clip is too short."""
     if video_end_s <= 0:
@@ -364,9 +442,14 @@ def _calibrate(
             for seg in transcript.segments
             if seg.start < p.end_offset_s and seg.end > p.start_offset_s
         )
+        story = "".join(
+            f", {name} {grade}"
+            for name, grade in (("narrative", p.narrative), ("arc", p.arc), ("opening", p.opening))
+            if grade is not None
+        )
         lines.append(
             f"{p.title} | hook {p.hook}, engagement {p.engagement}, value {p.value}, "
-            f"shareability {p.shareability}, total {p.score} | starts: {said[:300]}"
+            f"shareability {p.shareability}{story}, total {p.score} | starts: {said[:300]}"
         )
     scores = rank(lines, stream_context)
     if scores is None:

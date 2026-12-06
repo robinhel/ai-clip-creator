@@ -15,6 +15,7 @@ import type {
   StreamInfo,
 } from "../types";
 import type { Timeline, TimelineCandidate } from "../timeline";
+import type { ChannelPack, PackAccount, PackPlatform, PlanSlot, TodayResponse } from "../todayApi";
 
 const DAY = "2026-11-";
 /** "Today" in the sample data: the clips and the budget are from this month. */
@@ -534,3 +535,83 @@ export const SETUP: SetupCheck[] = [
   { id: "profile", label: "Campaigns", ok: true, detail: "Sample: 2 campaigns can be read." },
   { id: "disk", label: "Disk", ok: true, detail: "Sample: 312 GB free." },
 ];
+
+// --- Kanalpaket, dagens plan och "Idag" (nya fas 3). Bara läsning: att ändra paket och schemalägga är av i demon. ---
+
+const packAccount = (platform: PackPlatform, account: string, label: string, start: string, days: number): PackAccount => {
+  const ready_on = new Date(Date.parse(`${start}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
+  return { platform, account, label, start, ready_on, ready: ready_on <= DEMO_NOW.slice(0, 10) };
+};
+
+/** Två paket för nova_plays: ett som är redo och ett där Instagram fortfarande värms upp. lumen_quest har inga. */
+export const PACKS: ChannelPack[] = [
+  {
+    id: 1, profile: "nova_plays", name: "Main channels", post_time: "11:00",
+    youtube: "demo-youtube", tiktok: "demo-tiktok", instagram: null,
+    youtube_start: "2026-11-01", tiktok_start: "2026-11-01", instagram_start: null,
+    accounts: [
+      packAccount("youtube", "demo-youtube", "Nova Clips", "2026-11-01", 0),
+      packAccount("tiktok", "demo-tiktok", "Sample TikTok account", "2026-11-01", 1),
+    ],
+  },
+  {
+    id: 2, profile: "nova_plays", name: "Second channel", post_time: "14:00",
+    youtube: "demo-youtube-2", tiktok: null, instagram: "demo-instagram",
+    youtube_start: "2026-11-22", tiktok_start: null, instagram_start: "2026-11-22",
+    accounts: [
+      packAccount("youtube", "demo-youtube-2", "Nova Highlights", "2026-11-22", 0),
+      packAccount("instagram", "demo-instagram", "nova_plays", "2026-11-22", 5),
+    ],
+  },
+];
+
+const HOURS_AFTER: Record<PackPlatform, number> = { youtube: 0, tiktok: 3, instagram: 5 };
+
+/** Dagens plan: det bästa godkända klippet utan inlägg till första paketet, och så vidare. */
+export function makePlan(profile: string, clips: CampaignClip[]): PlanSlot[] {
+  const free = clips
+    .filter((c) => c.profile === profile && c.status === "godkand" && !c.posts?.length)
+    .sort((a, b) => (b.score ?? 0) - (a.score ?? 0));
+  return PACKS.filter((p) => p.profile === profile).map((pack, i) => {
+    const clip = free[i];
+    const [h, m] = pack.post_time.split(":").map(Number);
+    // DEMO_NOW är vinter, så svensk tid är UTC+1.
+    const at = (platform: PackPlatform) =>
+      new Date(Date.parse(`${DEMO_NOW.slice(0, 10)}T00:00:00Z`) + ((h - 1 + HOURS_AFTER[platform]) * 60 + m) * 60_000).toISOString();
+    return {
+      pack_id: pack.id,
+      pack_name: pack.name,
+      state: clip ? "proposed" : "no_clip",
+      clip_id: clip?.id ?? null,
+      title: clip?.title ?? null,
+      score: clip?.score ?? null,
+      reason: null,
+      // Ett förslag har inget privacy_level, så TikTok blir en påminnelse som i schemat.
+      posts: clip
+        ? pack.accounts.filter((a) => a.ready).map((a) => ({ platform: a.platform, account: a.account, label: a.label, at: at(a.platform), status: null, post_id: null, reminder: a.platform === "tiktok" }))
+        : [],
+    };
+  });
+}
+
+export function makeToday(profile: string, clips: CampaignClip[]): TodayResponse {
+  const own = clips.filter((c) => c.profile === profile);
+  const plan = makePlan(profile, clips);
+  const posts = own.flatMap((c) => (c.posts ?? []).map((p) => ({ ...p, title: c.title })));
+  return {
+    date: DEMO_NOW.slice(0, 10),
+    goal: { planned: plan.reduce((n, s) => n + s.posts.length, 0), posted: 0 },
+    plan,
+    to_review: own.filter((c) => c.status === "renderad").length,
+    to_submit: posts
+      .filter((p) => p.status === "postad")
+      .map((p) => ({ post_id: p.id, clip_id: p.clip_id, platform: p.platform, url: p.url, deadline: new Date(Date.parse(p.created) + 7 * 86_400_000).toISOString() })),
+    warming: PACKS.filter((p) => p.profile === profile).flatMap((pack) =>
+      pack.accounts.filter((a) => !a.ready).map((a) => ({ platform: a.platform, account: a.account, label: a.label, pack_name: pack.name, ready_on: a.ready_on }))
+    ),
+    winners: posts
+      .sort((a, b) => (b.views ?? 0) - (a.views ?? 0))
+      .slice(0, 3)
+      .map((p) => ({ clip_id: p.clip_id, title: p.title, views: p.views ?? 0, url: p.url })),
+  };
+}

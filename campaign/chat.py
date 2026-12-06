@@ -30,7 +30,7 @@ from clipsmith.selection.selector import PickResult, _matches, _token
 
 from . import download, locate, pipeline
 from .brain import Brain
-from .budget import budget_from_settings
+from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog, card_runs
 from .config import Settings
 from .profile import Profile, load_profile
@@ -588,22 +588,20 @@ def _shift(transcript: Transcript, offset: float) -> Transcript:
         for s in transcript.segments])
 
 
-def _clip_vod(db, run_id: int, vod_id: str, hits: list[dict], game: str | None, profile: Profile,
-              settings: Settings, store: Chats) -> None:
+def clip_picks(db, run_id: int, vod_id: str, picks: list[PickResult], game: str | None, profile: Profile,
+               settings: Settings) -> list[dict | None]:
+    """Klipp picks med tider i hela VOD:en och gör dem kampanjklara. Saknas VOD-filen hämtas bara delen med
+    picks. Ger finish-resultatet per pick, i samma ordning, eller None när inget klipp blev av. Används av
+    chattens träffar och av ögonblickslistan (moments_api.py)."""
     cfg = pipeline.clipsmith_config(profile, settings)
     folder = settings.work_dir / vod_id
     mp4, offset, part = folder / f"{vod_id}.mp4", 0, None
     transcript = _transcript(settings, vod_id)
     if not mp4.exists():  # bara Twitch: en egen fil utan video stoppas innan körningen startar
         _emit(db, run_id, "download", 5.0, "Downloading the part of the VOD")
-        offset = max(0, int(min(h["start_s"] for h in hits)) - MARGIN_S)
-        end = math.ceil(max(h["end_s"] for h in hits)) + MARGIN_S
+        offset = max(0, int(min(p.pick.start_offset_s for p in picks)) - MARGIN_S)
+        end = math.ceil(max(p.pick.end_offset_s for p in picks)) + MARGIN_S
         part = download.download_part(vod_id, offset, end, folder / f"del_{offset}_{end}.mp4")
-    picks = [PickResult(candidate=CandidateMoment(t_center=(h["start_s"] + h["end_s"]) / 2, score=0.0,
-                                                  sources=["chatt"], reasons=[]),
-                        pick=ClipPick(include=True, start_offset_s=h["start_s"], end_offset_s=h["end_s"],
-                                      title=h["title"], reason=h["reason"], score=(h["grade"] or 0) * 10))
-             for h in hits]
     run_dir = settings.out_dir / vod_id / f"run_{run_id}"
     _emit(db, run_id, "clip", 40.0, "Cutting the clips")
     try:
@@ -621,22 +619,34 @@ def _clip_vod(db, run_id: int, vod_id: str, hits: list[dict], game: str | None, 
         save_picks(picks, path)
     _emit(db, run_id, "finish", 90.0, "Adding overlay, text and caption and checking the rules")
     results = pipeline.finish(vod_id, profile, settings, game, run_id)
-    done = 0
-    left = {h["id"] for h in hits}
+    found: list[dict | None] = [None] * len(picks)
     for result in results:
         index = int(re.match(r"clip_(\d+)", result["file"]).group(1))  # type: ignore[union-attr]
-        if not 0 < index <= len(hits):
-            continue
-        hit = hits[index - 1]
-        left.discard(hit["id"])
-        if "id" in result:
+        if 0 < index <= len(picks):
+            found[index - 1] = result
+    _harvest_clips(db, run_id, vod_id, cfg)
+    return found
+
+
+def _clip_vod(db, run_id: int, vod_id: str, hits: list[dict], game: str | None, profile: Profile,
+              settings: Settings, store: Chats) -> None:
+    picks = [PickResult(candidate=CandidateMoment(t_center=(h["start_s"] + h["end_s"]) / 2, score=0.0,
+                                                  sources=["chatt"], reasons=[]),
+                        pick=ClipPick(include=True, start_offset_s=h["start_s"], end_offset_s=h["end_s"],
+                                      title=h["title"], reason=h["reason"], score=(h["grade"] or 0) * 10))
+             for h in hits]
+    done = 0
+    left = []
+    for hit, result in zip(hits, clip_picks(db, run_id, vod_id, picks, game, profile, settings), strict=True):
+        if result is None:
+            left.append(hit["id"])
+        elif "id" in result:
             store.set_hits([hit["id"]], status="gjord", clip_id=result["id"], problem=None)
             done += 1
         else:
             store.set_hits([hit["id"]], status="ny", problem=f"No clip: {result['skipped']}.")
     if left:
         store.set_hits(sorted(left), status="ny", problem="The clip was not made.")
-    _harvest_clips(db, run_id, vod_id, cfg)
     _emit(db, run_id, "done", 100.0, f"{done} clip{'' if done == 1 else 's'} from the chat.", status=RunStatus.done)
 
 
@@ -653,7 +663,8 @@ def make_clips(chat_id: int, jobs: list[tuple[int, str, list[int]]], profile_nam
             try:
                 profile = load_profile(profile_name, settings.profiles_dir)
                 game = (clip_log.run(run_id) or {}).get("game")
-                _clip_vod(db, run_id, vod_id, hits, game, profile, settings, store)
+                with run_scope(run_id):  # kostnaden per körning
+                    _clip_vod(db, run_id, vod_id, hits, game, profile, settings, store)
             except BaseException as error:  # SystemExit från kampanjlagret ska också synas i appen
                 pipeline._fail(db, run_id, error)
                 store.set_hits(hit_ids, status="ny", problem=f"The clip could not be made: {error}")

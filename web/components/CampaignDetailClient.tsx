@@ -15,6 +15,7 @@ import { CampaignRules } from "@/components/CampaignRules";
 import { CampaignSettingsForm } from "@/components/CampaignSettingsForm";
 import { CampaignTaste } from "@/components/CampaignTaste";
 import { CampaignYaml } from "@/components/CampaignYaml";
+import { ChannelPacks } from "@/components/ChannelPacks";
 import { NewClipBox } from "@/components/NewClipBox";
 import { MissingKeys, ProblemFix, ReadyBadge, keyProblems, lengthText, ownProblems, sourceText } from "@/components/CampaignsClient";
 import { api } from "@/lib/api";
@@ -35,6 +36,7 @@ const PARTS = [
   { id: "oversikt", label: "Overview" },
   { id: "overlay", label: "Overlay" },
   { id: "facecam", label: "Facecam" },
+  { id: "paket", label: "Channel packs" },
   { id: "profil", label: "Advanced (YAML)" },
 ] as const;
 type Part = (typeof PARTS)[number]["id"];
@@ -250,7 +252,7 @@ export function CampaignDetailClient({ id, section: tab, part: partParam, chat, 
           <CampaignChat profile={profile} material={material} chatId={chat} onOpen={openChat} />
         </>
       )}
-      {tab === "smak" && <CampaignTaste key={profile.name} id={profile.name} />}
+      {tab === "smak" && <CampaignTaste key={profile.name} id={profile.name} genre={profile.genre ?? null} />}
       {tab === "material" && (
         <>
           <CampaignMaterial profile={profile} material={material} error={materialError} />
@@ -296,6 +298,7 @@ export function CampaignDetailClient({ id, section: tab, part: partParam, chat, 
             ) : (
               <p className="text-sm text-muted-foreground">The campaign has no camera. The clips only show the picture from the video.</p>
             ))}
+          {part === "paket" && <ChannelPacks profile={profile.name} />}
           {part === "profil" && <CampaignYaml id={profile.name} onUpdate={setProfile} onDirty={setDirty} />}
         </>
       )}

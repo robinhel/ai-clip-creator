@@ -46,6 +46,7 @@ const APP_LINKS = [
 
 // Stegen i Klippen, med samma färger som statusen i klippraden. Posted har ingen siffra.
 const STEPS: { step: ClipStep | "postade"; label: string; tone: string }[] = [
+  { step: "redigera", label: "Editing", tone: "bg-emerald-500/20 text-emerald-200" },
   { step: "granska", label: "To review", tone: "bg-amber-500/20 text-amber-200" },
   { step: "posta", label: "Ready to post", tone: "bg-sky-500/20 text-sky-200" },
   { step: "skicka-in", label: "Submit", tone: "bg-violet-500/25 text-violet-200" },

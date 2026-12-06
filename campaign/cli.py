@@ -82,9 +82,11 @@ def cmd_check_setup(args, settings: Settings) -> int:
         found = shutil.which(tool)
         print(f"{'OK ' if found else 'FAIL'} {tool}")
         ok = ok and bool(found)
-    has_key = bool(settings.anthropic_api_key)
-    print(f"{'OK ' if has_key else 'FAIL'} ANTHROPIC_API_KEY in .env")
-    ok = ok and has_key
+    has_claude = settings.claude_ready  # abonnemanget med claude -p räcker; nyckeln är reserv
+    subscription = has_claude and not settings.anthropic_api_key
+    print(f"{'OK ' if has_claude else 'FAIL'} "
+          f"{'Claude via the subscription (claude -p)' if subscription else 'ANTHROPIC_API_KEY in .env'}")
+    ok = ok and has_claude
     if settings.engine == "local":  # den lokala modellen behöver ingen nyckel
         print(f"OK  transcription: local Whisper {settings.local_whisper_model}")
     else:
@@ -503,7 +505,7 @@ def cmd_repliker(args, settings: Settings) -> int:
     path = settings.work_dir / args.vod_id / "transcript.json"
     if not path.exists():
         raise SystemExit(f"Transkriptet saknas: {path}")
-    if not settings.anthropic_api_key:
+    if not settings.claude_ready:
         raise SystemExit("Fyll i ANTHROPIC_API_KEY i .env först.")
     segments = [s for s in Transcript.from_json(path.read_text(encoding="utf-8")).segments
                 if s.start >= args.from_s and (args.to_s is None or s.start <= args.to_s)]

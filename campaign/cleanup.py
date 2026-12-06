@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from . import runinfo, vodfiles
 from .cliplog import ClipLog
 from .config import Settings
+from .moments import TABLE as MOMENTS_TABLE
 
 GB = 1024**3
 OLD_DAYS = 30  # schemalagda poster och dolda scout-förslag äldre än så kan tas bort
@@ -211,7 +212,24 @@ def _rmdir_empty(folder: Path) -> None:
         pass
 
 
+EDITING = "A clip from the VOD is in Editing. Finish or close it first."
+
+
+def _in_editing(vod_id: str, settings: Settings) -> bool:
+    """Ett klipp i Editing kan ha VOD:en som källa (campaign.recipe), så VOD:en får inte tas bort då."""
+    return any(
+        c["vod_id"] == vod_id for c in ClipLog(settings.data_dir / "klipp.db").list("redigeras")
+    )
+
+
+def _recipes(clip_ids: Iterable[int], settings: Settings) -> list[Path]:
+    """Klippens recept i klippdata/recept/ (campaign.recipe)."""
+    return [settings.data_dir / "recept" / f"{int(i)}.json" for i in clip_ids]
+
+
 def _remove_vod(vod_id: str, settings: Settings) -> int:
+    if _in_editing(vod_id, settings):
+        return 0
     try:
         return vodfiles.remove(vod_id, settings)
     except vodfiles.UnsafeVod:
@@ -386,7 +404,7 @@ def delete_clip(settings: Settings, clip_id: int) -> dict:
         if reasons:
             raise Blocked("The clip cannot be deleted.", reasons, posts)
         taken = _taken(c for i, c in clips.items() if i != clip_id)
-        paths = _clip_files(clips[clip_id], settings, taken)
+        paths = [*_clip_files(clips[clip_id], settings, taken), *_recipes([clip_id], settings)]
         _forget(db, [clip_id])
     return {"clip_id": clip_id, **_done(*_remove(paths, settings), settings)}
 
@@ -439,9 +457,12 @@ def delete_run(settings: Settings, run_id: int, busy: Busy, session: Session) ->
         paths = [
             run_dir,
             *_loose_files((c for c in clips if c["id"] in ids), [run_dir], settings, taken),
+            *_recipes(ids, settings),
         ]
         _forget(db, ids)
         db.execute("DELETE FROM runs WHERE run_id = ?", (run_id,))
+        db.execute(MOMENTS_TABLE)
+        db.execute("DELETE FROM moments WHERE run_id = ?", (run_id,))
     _delete_clipsmith_runs(session, [run_id])
     freed, removed = _remove(paths, settings)
     _rmdir_empty(_vod_out(meta["vod_id"], settings))
@@ -618,7 +639,15 @@ def delete_campaign(
     _stop_watching(profile_id, settings)
     learned = [settings.data_dir / folder / f"{profile_id}.json" for folder in ("viral", "smak")]
     freed, removed = _remove(
-        [*run_dirs, *files, path, *_config_files(profile_id, raw, settings), *learned], settings
+        [
+            *run_dirs,
+            *files,
+            path,
+            *_config_files(profile_id, raw, settings),
+            *learned,
+            *_recipes(ids - kept, settings),
+        ],
+        settings,
     )
     for vod_id in {r["vod_id"] for r in own_runs}:
         _rmdir_empty(_vod_out(vod_id, settings))
@@ -831,6 +860,8 @@ def remove_vods(settings: Settings, profile_id: str, force: bool, busy: Busy) ->
             skipped.append(
                 {"vod_id": vod["vod_id"], "reason": "A project is using the VOD file right now."}
             )
+        elif _in_editing(vod["vod_id"], settings):
+            skipped.append({"vod_id": vod["vod_id"], "reason": EDITING})
         elif vod["other_campaigns"]:
             others = ", ".join(vod["other_campaigns"])
             reason = f"The campaign {others} also uses the VOD file. Delete it from there."

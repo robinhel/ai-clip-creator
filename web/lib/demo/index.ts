@@ -5,14 +5,17 @@ import type { GeneralSettings, GeneralSettingsBody } from "../generalApi";
 import {
   DEMO_NOW,
   KEY_GROUPS,
+  PACKS,
   PROFILES,
   SCOUT,
   SETUP,
   STREAMS,
   makeClips,
+  makePlan,
   makeProjects,
   makeRuns,
   makeTimeline,
+  makeToday,
   picture,
   profileDetail,
   runDetail,
@@ -219,6 +222,10 @@ type Handler = (match: string[], query: URLSearchParams, body: unknown) => unkno
 
 const GET: [RegExp, Handler][] = [
   [/^\/campaign\/summary$/, (_, query) => summary(query.get("profile"))],
+  // Nya fas 3: bara läsning. POST, PATCH och DELETE mot paket och plan svarar DEMO_OFF, som postningen.
+  [/^\/campaign\/today$/, (_, query) => makeToday(query.get("profile") ?? "", state().clips)],
+  [/^\/campaign\/packs$/, (_, query) => ({ packs: PACKS.filter((p) => p.profile === query.get("profile")) })],
+  [/^\/campaign\/plan$/, (_, query) => ({ date: DEMO_NOW.slice(0, 10), slots: makePlan(query.get("profile") ?? "", state().clips) })],
   [/^\/campaign\/deleted$/, () => ({ campaigns: [{ id: "ember_old", name: "Ember (old campaign)", earned: 18.4, paid: 12 }] })],
   [/^\/campaign\/cleanup$/, () => ({
     campaigns: state().profiles.map((p) => ({

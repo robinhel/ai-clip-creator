@@ -66,7 +66,16 @@ CREATE TABLE IF NOT EXISTS measurements (url TEXT NOT NULL, at TEXT NOT NULL, vi
 CREATE TABLE IF NOT EXISTS apify_runs (at TEXT NOT NULL, cost_usd REAL NOT NULL, done INTEGER NOT NULL DEFAULT 1);
 CREATE TABLE IF NOT EXISTS general_tries (at TEXT NOT NULL);
 """
-NEW_COLUMNS = {"length_s": "REAL", "hashtags": "TEXT"}  # etapp 3: hashtags är en JSON-lista
+# etapp 3: hashtags är en JSON-lista. Fas 2: genre och viral-grundens mätning (taste är JSON, measured_at sätts
+# också när mätningen felade)
+NEW_COLUMNS = {
+    "length_s": "REAL",
+    "hashtags": "TEXT",
+    "genre": "TEXT",
+    "taste": "TEXT",
+    "measured_at": "TEXT",
+}
+GENRE_SOURCE = "apify_genre"  # viral-grundens Apify-klipp (campaign/grund.py), skilda från Robins samling
 
 
 def connect(path: Path) -> sqlite3.Connection:
@@ -122,12 +131,12 @@ def record(con: sqlite3.Connection, post: dict, now: datetime) -> None:
     created = post.get("created") or tiktok_created(url)
     tags = post.get("hashtags")
     con.execute(
-        """INSERT INTO posts (url, platform, account, created, title, source, length_s, hashtags)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        """INSERT INTO posts (url, platform, account, created, title, source, length_s, hashtags, genre)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT(url) DO UPDATE SET platform = COALESCE(NULLIF(excluded.platform, ''), platform),
              account = COALESCE(NULLIF(excluded.account, ''), account), created = COALESCE(excluded.created, created),
              title = COALESCE(NULLIF(excluded.title, ''), title), length_s = COALESCE(excluded.length_s, length_s),
-             hashtags = COALESCE(excluded.hashtags, hashtags)""",
+             hashtags = COALESCE(excluded.hashtags, hashtags), genre = COALESCE(excluded.genre, genre)""",
         (
             url,
             post.get("platform") or "",
@@ -137,6 +146,7 @@ def record(con: sqlite3.Connection, post: dict, now: datetime) -> None:
             post.get("source") or "",
             post.get("length_s"),
             None if tags is None else json.dumps(tags),
+            post.get("genre"),
         ),
     )
     if post.get("views") is not None:
@@ -423,8 +433,8 @@ def _speeds(con, now: datetime) -> tuple[list[dict], list[datetime]]:
     measured: dict[str, list[tuple[datetime, int]]] = {}
     rows = con.execute(
         "SELECT m.url, m.at, m.views FROM measurements m JOIN posts p ON p.url = m.url"
-        " WHERE p.source IS NOT ? ORDER BY m.at",
-        (GENERAL,),
+        " WHERE COALESCE(p.source, '') NOT IN (?, ?) ORDER BY m.at",
+        (GENERAL, GENRE_SOURCE),
     )
     for url, at, views in rows:
         measured.setdefault(url, []).append((_time(at), views))
@@ -731,3 +741,43 @@ def apify_views(
     if not views:
         raise apify.Stopped("Apify gave no views for the post.")
     return views[0]
+
+
+# ---------- viral-grunden: klipp per genre (campaign/grund.py) ----------
+
+
+def genre_unmeasured(con: sqlite3.Connection, genre: str, limit: int) -> list[str]:
+    """Genrens klipp som inte har mätts eller försökts mätas, i den ordning de hämtades."""
+    rows = con.execute(
+        "SELECT url FROM posts WHERE genre = ? AND measured_at IS NULL ORDER BY rowid LIMIT ?",
+        (genre, limit),
+    )
+    return [url for (url,) in rows]
+
+
+def set_taste(con: sqlite3.Connection, url: str, taste: dict | None, now: datetime) -> None:
+    """Spara mätningen. None: mätningen felade, och klippet försöks inte igen."""
+    con.execute(
+        "UPDATE posts SET taste = ?, measured_at = ? WHERE url = ?",
+        (None if taste is None else json.dumps(taste), _iso(now), url),
+    )
+
+
+def genre_measured(con: sqlite3.Connection, genre: str) -> list[dict]:
+    """Genrens mätta klipp: källa, plattform, visningar per dygn (farten ur samlingens mätningar) och måtten."""
+    rows = con.execute(
+        """SELECT p.platform, p.created, p.taste,
+                  (SELECT views FROM measurements m WHERE m.url = p.url ORDER BY m.at DESC LIMIT 1),
+                  (SELECT MAX(at) FROM measurements m WHERE m.url = p.url)
+           FROM posts p WHERE p.genre = ? AND p.taste IS NOT NULL ORDER BY p.rowid""",
+        (genre,),
+    ).fetchall()
+    return [
+        {
+            "source": "apify",
+            "platform": platform,
+            "views_per_day": _per_day(views, created, seen),
+            **json.loads(taste),
+        }
+        for platform, created, taste, views, seen in rows
+    ]

@@ -2,6 +2,9 @@ import { DEMO, demoFetch } from "./demo";
 
 // Live-bevakningen per kampanj och för fria kanaler (/campaign/live). Egen liten fetch mot proxyn, som apiFetch i api.ts.
 
+/** klipp: Make clips. ogonblick: Show moments, varje topp blir en ögonblickslista. */
+export type LiveMode = "klipp" | "ogonblick";
+
 export type PeakStatus = "vantar" | "hamtar" | "ko" | "kor" | "klar" | "fel" | "hoppad";
 
 /** En topp i chatten under en live-stream. */
@@ -14,6 +17,8 @@ export type Peak = {
   status: PeakStatus;
   run_id: number | null;
   reason: string | null;
+  /** Körningens läge. */
+  mode: LiveMode;
 };
 
 /** Bevakningen för en kampanj som har en kanal, eller för en fri kanal utan kampanj (profile null). */
@@ -27,6 +32,7 @@ export type LiveWatch = {
   vod_id: string | null;
   error: string | null;
   peaks: Peak[];
+  mode: LiveMode;
 };
 
 async function liveFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -48,15 +54,16 @@ async function liveFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const liveApi = {
   list: () => liveFetch<LiveWatch[]>("/campaign/live"),
-  setWatching: (profile: string, watching: boolean) =>
+  /** mode: utan den behålls valet. */
+  setWatching: (profile: string, watching: boolean, mode?: LiveMode) =>
     liveFetch<LiveWatch>(`/campaign/live/${encodeURIComponent(profile)}`, {
       method: "PUT",
-      body: JSON.stringify({ watching }),
+      body: JSON.stringify({ watching, mode }),
     }),
   /** Slår på eller av bevakningen av en fri kanal. login: kanalens login med små bokstäver. */
-  setChannelWatching: (login: string, watching: boolean) =>
+  setChannelWatching: (login: string, watching: boolean, mode?: LiveMode) =>
     liveFetch<LiveWatch>(`/campaign/live/channel/${encodeURIComponent(login)}`, {
       method: "PUT",
-      body: JSON.stringify({ watching }),
+      body: JSON.stringify({ watching, mode }),
     }),
 };

@@ -20,9 +20,9 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
 class ScheduleBody(BaseModel):
-    platform: Literal["youtube", "tiktok"]
+    platform: Literal["youtube", "tiktok", "instagram"]
     at: datetime  # ISO-tid med tidszon; sparas som UTC
-    account: str | None = None  # YouTubes channel_id eller TikToks open_id
+    account: str | None = None  # YouTubes channel_id, TikToks open_id eller Instagrams ig_user_id
     fields: dict = {}
 
 
@@ -41,7 +41,7 @@ def schedule_clip(clip_id: int, body: ScheduleBody, settings: SettingsDep) -> di
 
 
 @router.get("/clips/{clip_id}/accounts", summary="The campaign's accounts for the clip: posted, scheduled or free")
-def clip_accounts(clip_id: int, platform: Literal["tiktok", "youtube"], settings: SettingsDep) -> dict:
+def clip_accounts(clip_id: int, platform: Literal["tiktok", "youtube", "instagram"], settings: SettingsDep) -> dict:
     schedule = Schedule(settings)
     try:
         clip = schedule.clips.get(clip_id)

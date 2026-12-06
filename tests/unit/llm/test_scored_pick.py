@@ -96,7 +96,7 @@ def test_get_provider_passes_the_selection_mode(monkeypatch) -> None:
     from clipsmith.llm import get_provider
     from clipsmith.settings import AppConfig
 
-    monkeypatch.setattr("campaign.config.load_settings", lambda: SimpleNamespace())
+    monkeypatch.setattr("campaign.config.load_settings", lambda: SimpleNamespace(ai_engine="api"))
     monkeypatch.setattr("campaign.budget.budget_from_settings", lambda s: None)
     cfg = AppConfig()
     cfg.clip.selection_mode = "legacy"

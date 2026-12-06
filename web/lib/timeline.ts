@@ -17,6 +17,10 @@ export interface TimelinePick {
 
 /** GET /campaign/runs/{id}/timeline. Values in chat_density and audio_energy are 0–1. */
 export interface Timeline {
+  /** Optional: the demo data has neither. */
+  vod_id?: string;
+  /** True when the VOD's mp4 is still in work/, so the timeline can play it. */
+  has_video?: boolean;
   duration_s: number;
   chat_density: [number, number][];
   /** Empty when the audio signal was not computed for the VOD. */
@@ -75,6 +79,18 @@ function line(points: [number, number][], x: (t: number) => number, height: numb
   return points.map(([t, v], i) => `${i ? "L" : "M"}${num(x(t))},${num(height - v * height)}`).join(" ");
 }
 
+/** The second at point `x` in a plot `width` wide, kept inside 0..duration. */
+export function timeAt(x: number, width: number, duration: number): number {
+  if (width <= 0) return 0;
+  return Math.min(Math.max((x / width) * duration, 0), duration);
+}
+
+/** "play" when the VOD can be played, "gone" when its file was deleted, "off" in the demo (no has_video). */
+export function playState(data: Timeline): "play" | "gone" | "off" {
+  if (data.has_video === false) return "gone";
+  return data.has_video && data.vod_id ? "play" : "off";
+}
+
 /** Where everything in the timeline goes, in a plot `width` wide and `height` high. */
 export function timelineLayout(data: Timeline, { width, height }: { width: number; height: number }): TimelineLayout {
   const d = data.duration_s;
@@ -122,3 +138,25 @@ export function timelineLayout(data: Timeline, { width, height }: { width: numbe
     ticks,
   };
 }
+
+/** Signalernas namn och färger, i tidslinjen och i ögonblickslistan. */
+export const SOURCE_LABEL: Record<string, string> = {
+  existing_clip: "viewer clip",
+  clip_command: "!clip in chat",
+  chat_density: "chat peak",
+  transcript_hype: "hype words",
+  audio_energy: "loud audio",
+  scene_change: "picture cut",
+  transcript_sample: "sample",
+  search: "search match",
+};
+export const SOURCE_COLOR: Record<string, string> = {
+  existing_clip: "#f5b83d",
+  clip_command: "#fb923c",
+  chat_density: "#7c5cff",
+  transcript_hype: "#f472b6",
+  audio_energy: "#38bdf8",
+  scene_change: "#a3a3a3",
+  transcript_sample: "#525252",
+  search: "#34d399",
+};

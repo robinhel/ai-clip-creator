@@ -15,8 +15,9 @@ import { handOverFiles } from "@/lib/handoff";
 import { runningCampaigns, setSelectedCampaign } from "@/lib/selectedCampaign";
 import { finishCost } from "@/lib/transcription";
 import { parseLinkInput } from "@/lib/linkInput";
+import { QUERY_MAX, queryProblem } from "@/lib/moments";
 import { clock, cn, duration, parseClock, serverTime } from "@/lib/utils";
-import type { CampaignProfile, CampaignRunInfo, LinkInfo, StreamInfo, VodInfo } from "@/lib/types";
+import type { CampaignProfile, CampaignRunInfo, LinkInfo, RunMode, StreamInfo, VodInfo } from "@/lib/types";
 
 const FOCUS_MAX = 300;
 const RUNS_POLL_MS = 5000;
@@ -25,6 +26,42 @@ const VIDEO_TYPES = [".mp4", ".mov", ".m4v", ".webm", ".mkv"];
 /** Vänta så länge efter sista tangenten innan länken skickas till servern. */
 const LINK_WAIT_MS = 400;
 const gb = new Intl.NumberFormat("en-US", { maximumFractionDigits: 1 });
+
+/** Sökfältet i läget Search for something, med förslagen som knappar. */
+function SearchQuery({ query, ideas, onChange }: { query: string; ideas: string[]; onChange: (q: string) => void }) {
+  return (
+    <div className="mt-3 text-left">
+      <label className="block">
+        <span className="flex justify-between text-[13px] text-muted-foreground">
+          Search for
+          <span className={cn("tabular-nums", query.trim().length > QUERY_MAX && "text-bad")}>
+            {query.trim().length} / {QUERY_MAX}
+          </span>
+        </span>
+        <input
+          value={query}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="For example: rage, clutch, when he laughs"
+          className="mt-1 w-full rounded-xl border border-line bg-panel px-3.5 py-2.5 text-sm outline-none placeholder:text-muted-foreground focus:border-brand"
+        />
+      </label>
+      {ideas.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Search ideas">
+          {ideas.map((idea) => (
+            <button
+              key={idea}
+              type="button"
+              onClick={() => onChange(idea)}
+              className="rounded-full border border-line px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+            >
+              {idea}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** Ett hinder före start. Med en länk till stället där det rättas, när det finns ett. */
 type Blocker = { text: string; href?: string; linkText?: string };
@@ -233,6 +270,9 @@ export function NewClipBox({ campaign }: { campaign: string }) {
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [focus, setFocus] = useState("");
+  const [mode, setMode] = useState<RunMode>("klipp");
+  const [query, setQuery] = useState("");
+  const [ideas, setIdeas] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -352,6 +392,19 @@ export function NewClipBox({ campaign }: { campaign: string }) {
   const what = linkVideo ? "video" : "VOD";
   const thing = linkVideo ? "video" : "stream";
   const profile = profiles.find((p) => p.name === campaign) ?? null;
+  const vodGame = vod?.game ?? null;
+  // Förslagen hämtas bara i sökläget. General har ingen kampanj att ta förslag från.
+  useEffect(() => {
+    if (mode !== "sok" || general) return setIdeas([]);
+    let live = true;
+    api.campaign.profile
+      .searchIdeas(campaign, vodGame)
+      .then((r) => live && setIdeas(r.ideas))
+      .catch(() => live && setIdeas([]));
+    return () => {
+      live = false;
+    };
+  }, [mode, campaign, general, vodGame]);
   // Kanalen hör inte till den valda kampanjen. Starten går ändå, och servern säger vad som gäller.
   const fits = general || !video || video.campaigns.includes(campaign);
   // Kampanjer som passar kanalen, att byta till.
@@ -411,7 +464,9 @@ export function NewClipBox({ campaign }: { campaign: string }) {
     } else if (startS >= video.duration_s) {
       blockers.push({ text: `The start must be within the ${what}'s length (${clock(video.duration_s)}).` });
     }
-    if (!fast && focus.length > FOCUS_MAX) blockers.push({ text: `Look for can be at most ${FOCUS_MAX} characters.` });
+    if (!fast && mode !== "sok" && focus.length > FOCUS_MAX) blockers.push({ text: `Look for can be at most ${FOCUS_MAX} characters.` });
+    const badQuery = mode === "sok" ? queryProblem(query) : null;
+    if (badQuery) blockers.push({ text: badQuery });
   }
   const canStart = !!video && (general || !!profile) && blockers.length === 0 && !starting;
   // Samma stream och kampanj är samma projekt. En ny körning hamnar i det projektet.
@@ -429,9 +484,11 @@ export function NewClipBox({ campaign }: { campaign: string }) {
         game: game.trim() || undefined,
         start_s: startS ?? 0,
         end_s: endS ?? 0,
-        focus: fast ? undefined : focus.trim() || undefined,
+        focus: fast || mode === "sok" ? undefined : focus.trim() || undefined,
         min_s: minS ? min : undefined,
         max_s: maxS ? max : undefined,
+        mode,
+        query: mode === "sok" ? query.trim() : undefined,
       });
       router.push(`/runs/${run.id}`);
     } catch (err) {
@@ -667,7 +724,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
                 <p className="mt-3 text-left text-[13px] text-muted-foreground">
                   The campaign chooses clips with the signals (chat, audio and viewer clips), without Claude.
                 </p>
-              ) : (
+              ) : mode === "sok" ? null : (
                 <label className="mt-3 block text-left">
                   <span className="flex justify-between text-[13px] text-muted-foreground">
                     Look for
@@ -684,6 +741,29 @@ export function NewClipBox({ campaign }: { campaign: string }) {
                   />
                 </label>
               )}
+
+              <div role="radiogroup" aria-label="What the app does" className="mt-3 grid gap-2 text-left sm:grid-cols-3">
+                {([
+                  ["klipp", "Make clips for me", "The app picks the moments and makes the clips."],
+                  ["ogonblick", "Show me the moments", "The app picks the moments. You choose which ones to clip."],
+                  ["sok", "Search for something", "The app finds the moments that match your search. You choose which ones to clip."],
+                ] as const).map(([id, label, hint]) => (
+                  <label
+                    key={id}
+                    className={cn(
+                      "flex cursor-pointer gap-3 rounded-xl border px-3 py-2.5 text-sm",
+                      mode === id ? "border-brand bg-brand/10" : "border-line hover:border-[#3a3a44]"
+                    )}
+                  >
+                    <input type="radio" name="mode" checked={mode === id} onChange={() => setMode(id)} className="mt-0.5 accent-[#7c5cff]" />
+                    <span>
+                      {label}
+                      <span className="block text-xs text-muted-foreground">{hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
+              {mode === "sok" && <SearchQuery query={query} ideas={ideas} onChange={setQuery} />}
             </>
           )}
 
@@ -693,7 +773,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
             className="mt-3 flex w-full items-center justify-center gap-2 rounded-[10px] bg-[#fafafa] p-4 text-[17px] font-semibold text-[#111] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40"
           >
             {starting && <Loader2 className="size-4 animate-spin" aria-hidden />}
-            {starting ? "Starting…" : existing ? "Get more clips" : "Get clips"}
+            {starting ? "Starting…" : mode === "sok" ? "Search" : mode === "ogonblick" ? "Find moments" : existing ? "Get more clips" : "Get clips"}
           </button>
 
           {/* Hindren står direkt under knappen, så att Robin ser varför den är grå. */}

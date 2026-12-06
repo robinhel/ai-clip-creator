@@ -20,6 +20,8 @@ class ClipConfig(BaseModel):
     selection_mode: Literal["legacy", "v2"] = "v2"
     select: Literal["llm", "signals"] = "llm"  # signals = the top candidates become clips, no LLM call
     signals_top_n: int = 15  # how many clips signals mode makes per run
+    # LLM pick calls at the same time; 1 = one by one, as in the original
+    parallel_picks: int = Field(default=1, ge=1, le=8)
 
 
 class CandidatesConfig(BaseModel):

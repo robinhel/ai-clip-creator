@@ -18,7 +18,9 @@ import {
   previewCaption,
   type FormatRow,
 } from "@/components/CampaignFields";
+import { NativeSelect } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
+import { baseText, GENRES } from "@/lib/genre";
 import { numberText, parseNumber } from "@/lib/numbers";
 import { cn } from "@/lib/utils";
 import type {
@@ -26,10 +28,15 @@ import type {
   CampaignProfileDetail,
   CampaignSettingsBody,
   ConnectedAccounts,
+  Genre,
+  GenreStatus,
   HookStyle,
+  MusicMode,
   Platform,
   TextPosition,
 } from "@/lib/types";
+
+const MOODS = ["hype", "chaos", "calm"];
 
 const ACCOUNT_PLATFORMS: { id: AccountPlatform; label: string; kind: string }[] = [
   { id: "tiktok", label: "TikTok", kind: "accounts" },
@@ -39,9 +46,14 @@ const ACCOUNT_PLATFORMS: { id: AccountPlatform; label: string; kind: string }[] 
 /** Formulärets värden som text, så att Robin kan skriva fritt. Tal tolkas först när han sparar. */
 function initial(p: CampaignProfileDetail) {
   return {
+    frames: numberText(p.frames ?? 0),
+    music: p.music ?? ("off" as MusicMode),
+    musicMood: p.music_mood ?? "hype",
     streamer: p.streamer,
     campaign: p.campaign,
     language: p.language,
+    // "" är ingen genre, så att valet kan visa None.
+    genre: (p.genre ?? "") as Genre | "",
     contentRewards: p.links.content_rewards ?? "",
     analytics: p.links.analytics_form ?? "",
     template: p.caption.template,
@@ -108,6 +120,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
     cpm: parseNumber(v.cpm),
     minViews: parseNumber(v.minViews),
     maxPayout: parseNumber(v.maxPayout),
+    frames: parseNumber(v.frames),
   };
   const whole = (x: number | null) => x != null && Number.isInteger(x);
   const problems: Record<string, string | null> = {
@@ -136,6 +149,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
     maxPayout: n.maxPayout != null && Number.isNaN(n.maxPayout) ? "Enter a number, for example 150." : null,
     formats: v.formats.some((f) => !f.name.trim()) ? "Give each format a name, or remove the row." : null,
     platforms: v.platforms.length ? null : "Choose at least one platform.",
+    frames: whole(n.frames) && n.frames! >= 0 && n.frames! <= 8 ? null : "Enter a whole number from 0 to 8.",
   };
   const shown = (key: string) => (submitted || touched.has(key) ? problems[key] : null);
   const bad = Object.values(problems).filter(Boolean);
@@ -150,9 +164,13 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
     setBusy(true);
     setError(null);
     const body: CampaignSettingsBody = {
+      frames: n.frames!,
+      music: v.music,
+      music_mood: v.musicMood,
       streamer: v.streamer.trim(),
       campaign: v.campaign.trim(),
       language: v.language.trim(),
+      genre: v.genre || null,
       links: { content_rewards: v.contentRewards.trim() || null, analytics_form: v.analytics.trim() || null },
       caption_template: v.template,
       must_include: v.mustInclude,
@@ -203,6 +221,15 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
           </Field>
           <Field label="Language in the videos" hint="Language code, for example en or sv." className="sm:max-w-40">
             <input value={v.language} onChange={(e) => set("language", e.target.value)} className={field} />
+          </Field>
+          <Field label="Genre" hint={v.genre ? <GenreBaseHint genre={v.genre} /> : "Only the common rules apply."}>
+            <NativeSelect value={v.genre} onChange={(e) => set("genre", e.target.value as Genre | "")}>
+              {GENRES.map((g) => (
+                <option key={g.id ?? ""} value={g.id ?? ""}>
+                  {g.label}
+                </option>
+              ))}
+            </NativeSelect>
           </Field>
         </div>
       </Section>
@@ -323,6 +350,28 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
         {shown("formats") && <p role="alert" className="text-xs text-bad">{problems.formats}</p>}
       </Section>
 
+      <Section title="Editing" id="redigering">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Frames" hint="Frames per moment sent to Claude, costs more. 0 to 8." error={shown("frames")}>
+            <input value={v.frames} onChange={(e) => set("frames", e.target.value)} onBlur={leave("frames")} aria-invalid={!!shown("frames") || undefined} inputMode="numeric" className={cn(field, "w-20 tabular-nums")} />
+          </Field>
+          <Field label="Music" hint="Auto puts a song from the library in new edits.">
+            <select value={v.music} onChange={(e) => set("music", e.target.value as MusicMode)} className={field}>
+              <option value="off">Off</option>
+              <option value="auto">Auto</option>
+              <option value="forbidden">Forbidden</option>
+            </select>
+          </Field>
+          <Field label="Music mood" hint="Auto picks a song with this mood.">
+            <select value={v.musicMood} onChange={(e) => set("musicMood", e.target.value)} className={field}>
+              {[...new Set([...MOODS, v.musicMood])].map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
+      </Section>
+
       <Section title="Platforms and accounts" id="konton">
         <div className="flex flex-wrap gap-x-6 gap-y-2" role="group" aria-label="Platforms where the campaign is posted">
           {PLATFORM_CHOICES.map((p) => (
@@ -414,5 +463,39 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
         </div>
       </div>
     </form>
+  );
+}
+
+/** Grundens läge för genren: hur många klipp som är mätta, eller reglerna när de finns. */
+function GenreBaseHint({ genre }: { genre: Genre }) {
+  const [status, setStatus] = useState<GenreStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setStatus(null);
+    setFailed(false);
+    api.campaign
+      .genre(genre)
+      .then((s) => live && setStatus(s))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [genre]);
+  if (failed) return <>Could not load the genre&apos;s rules.</>;
+  if (!status) return <>Loading the genre&apos;s rules…</>;
+  const count = baseText(status);
+  if (count) return <>{count}. The genre gets its own rules at {status.needed}.</>;
+  return (
+    <span className="block">
+      The genre&apos;s rules, from {status.measured} measured clips:
+      <span className="mt-1 block space-y-0.5">
+        {status.rules.map((r) => (
+          <span key={r.text} className="block">
+            · {r.text}
+          </span>
+        ))}
+      </span>
+    </span>
   );
 }
