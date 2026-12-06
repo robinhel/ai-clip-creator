@@ -194,6 +194,18 @@ def test_check_saves_a_new_winner_once_and_makes_two_variants(settings, variants
     assert saved[0]["ratio"] == pytest.approx(2.0)
 
 
+def test_a_post_two_days_old_with_a_high_early_ratio_is_not_saved_as_a_new_winner(settings, variants):
+    calls, _ = variants
+    log = _log(settings)
+    for i, speed in enumerate((200, 100, 100, 100, 100)):
+        post_id = _post(log, account=f"acc{i}", created=NOW - timedelta(days=2))
+        _views(log, post_id, (1, 50), (3, 50 + 2 * speed))
+    assert any(r["winner"] for r in vinnare.measure(log, now=NOW))
+    vinnare.check(settings, now=NOW)
+    assert log.fast_winners() == []
+    assert calls == []
+
+
 def _winners(log: ClipLog, tops: dict[str, int]) -> dict[str, int]:
     """En vinnare per kampanj (kvot tops[k] / 100). Klippets id per kampanj."""
     clips = {}
@@ -526,6 +538,17 @@ def test_an_error_in_features_does_not_stop_add_post(settings, monkeypatch):
     log = _log(settings)
     post_id = _post(log)
     assert log.get_post(post_id)["status"] == "postad"
+    with sqlite3.connect(log.db_path) as db:
+        assert db.execute("SELECT features FROM posts").fetchone()[0] is None
+
+
+def test_a_key_error_in_features_saves_no_empty_features(settings, monkeypatch):
+    def broken(*args, **kwargs):
+        raise KeyError("kodfel")
+
+    monkeypatch.setattr(vinnare, "hook_type", broken)
+    log = _log(settings)
+    _post(log)
     with sqlite3.connect(log.db_path) as db:
         assert db.execute("SELECT features FROM posts").fetchone()[0] is None
 
