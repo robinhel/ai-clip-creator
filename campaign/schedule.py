@@ -1,7 +1,7 @@
 """Schemalagda uppladdningar: Robin väljer en tid för ett godkänt klipp och appen laddar upp det då.
 
-YouTube och TikTok med direktpostning laddas upp med samma kod som knapparna. TikTok utan direktpostning blir en
-påminnelse. Efter uppladdningen påminns Robin om att skicka in länken i Content Rewards inom 30 minuter.
+YouTube, Instagram och TikTok med direktpostning laddas upp med samma kod som knapparna. TikTok utan direktpostning
+blir en påminnelse. Efter uppladdningen påminns Robin om att skicka in länken i Content Rewards inom 30 minuter.
 """
 
 from __future__ import annotations
@@ -21,7 +21,9 @@ from pydantic import ValidationError
 from . import aterskapa, editor, visningar
 from .cliplog import POST_STATUSES, ClipLog
 from .config import Settings, load_settings
-from .instagram import Instagram
+from .caption import check_caption
+from .instagram import BUSY as INSTAGRAM_BUSY
+from .instagram import Instagram, InstagramError, check_limits
 from .media import probe
 from .preferences import submit_helper
 from .profile import PLATFORMS, Profile, load_profile
@@ -64,10 +66,9 @@ def _iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat(timespec="seconds")
 
 
-# instagram: bara knappen (instagram_api.py) och spärrarna för konton. Schemat tar inte Instagram ännu.
 NAMES = {"youtube": ("youtube_shorts", "YouTube"), "tiktok": ("tiktok", "TikTok"),
          "instagram": ("instagram_reels", "Instagram")}
-SCHEDULED = ("youtube", "tiktok")  # det schemat postar; Instagram postas bara med knappen
+SCHEDULED = ("youtube", "tiktok", "instagram")  # det schemat postar
 # Fälten med kontots namn per plattform, det Robin helst läser först.
 NAME_KEYS = {"youtube": ("title", "handle"), "tiktok": ("username", "display_name"),
              "instagram": ("username", "name")}
@@ -124,8 +125,8 @@ def _norm(text: str | None) -> str:
 
 
 def _texts(fields: dict) -> list[str]:
-    """Rubriken och beskrivningen (YouTube), eller TikToks beskrivning (title)."""
-    return [str(fields[key]) for key in ("title", "description") if fields.get(key)]
+    """Rubriken och beskrivningen (YouTube), TikToks beskrivning (title) eller Instagrams caption."""
+    return [str(fields[key]) for key in ("title", "description", "caption") if fields.get(key)]
 
 
 def _when(text: str) -> datetime:
@@ -222,11 +223,13 @@ class Schedule:
             clip = self.clips.get(clip_id)
         except SystemExit as error:
             raise ScheduleError("The clip does not exist.", 404) from error
-        fields = self._check(platform, account, fields, clip_seconds(clip, self._file(clip, platform)))
+        path = self._file(clip, platform)
+        fields = (self._instagram(clip, account, fields) if platform == "instagram"
+                  else self._check(platform, account, fields, clip_seconds(clip, path)))
         self.check_account(clip, platform, account, at)
         self._not_there_yet(clip_id, platform, account)
         self.check_variant(clip, platform, account, fields)
-        name = "YouTube" if platform == "youtube" else "TikTok"
+        name = NAMES[platform][1]
         busy = f"The clip is already scheduled for {name}. Cancel that post first."
         if not self._multi(clip, platform):  # ett konto: en väntande post per plattform, som förut
             with self._db() as db:
@@ -247,8 +250,29 @@ class Schedule:
     def _file(self, clip: dict, platform: str) -> Path:
         """Klippets fil för en schemalagd post. Utan spärren skulle en annan plattform gå vidare som TikTok."""
         if platform not in SCHEDULED:
-            raise ScheduleError("Only YouTube and TikTok posts can be scheduled.")
+            raise ScheduleError("Only YouTube, TikTok and Instagram posts can be scheduled.")
         return clip_file(self.settings, clip, platform)
+
+    def _instagram(self, clip: dict, account: str | None, fields: dict) -> dict:
+        """Instagrams fält, kontrollerade som knappen gör (instagram_api): utan caption gäller klippets, och
+        kampanjens regler och Instagrams gränser gäller texten. Texten sparas, så att det kontrollerade postas."""
+        from .instagram_api import InstagramBody
+
+        if not account:  # taket och spärrarna räknas per konto
+            raise ScheduleError("Choose the Instagram account.")
+        try:
+            caption = InstagramBody(**fields).caption
+        except ValidationError as error:
+            raise ScheduleError("The fields are invalid. Check the caption.") from error
+        caption = (clip["caption"] if caption is None else caption) or ""
+        profile = _profile(self.settings, clip["profile"])
+        problems = check_caption(caption, profile) if profile else []
+        if problems:
+            raise ScheduleError(" ".join(problems))
+        try:
+            return {"caption": check_limits(caption)}
+        except InstagramError as error:
+            raise ScheduleError(str(error)) from error
 
     def _check(self, platform: str, account: str | None, fields: dict, duration_s: float) -> dict:
         """Fälten som sparas, kontrollerade som vid en direkt uppladdning."""
@@ -324,6 +348,10 @@ class Schedule:
             with YouTube(self.settings)._db() as db:
                 rows = db.execute(f"SELECT channel_id, created, title, description FROM youtube_uploads "
                                   f"WHERE {same} AND status != 'failed'", family).fetchall()
+        elif platform == "instagram":
+            with Instagram(self.settings)._db() as db:
+                rows = db.execute(f"SELECT ig_user_id, created, caption FROM instagram_uploads "
+                                  f"WHERE {same} AND status != 'failed'", family).fetchall()
         else:
             with TikTok(self.settings)._db() as db:
                 rows = db.execute(f"SELECT open_id, created, title FROM tiktok_uploads WHERE {same} AND "
@@ -357,7 +385,8 @@ class Schedule:
         profilen nämner med användarnamn eller handle får sitt id om det är kopplat; bara kopplade har namn."""
         profile = _profile(self.settings, clip["profile"])
         key = NAMES[platform][0]
-        connected = list((YouTube if platform == "youtube" else TikTok)(self.settings).accounts())
+        sources: dict[str, type[YouTube | Instagram | TikTok]] = {"youtube": YouTube, "instagram": Instagram}
+        connected = list(sources.get(platform, TikTok)(self.settings).accounts())
         uses = self._uses(clip["id"], platform)
         accounts = []
         for entry in profile.accounts.get(key, []) if profile else []:
@@ -439,6 +468,9 @@ class Schedule:
         if platform == "youtube":
             last = YouTube(self.settings)._latest_row(clip_id, account)
             there = last is not None and last["status"] != "failed"
+        elif platform == "instagram":
+            last = Instagram(self.settings)._latest_row(clip_id, account) if account else None
+            there = last is not None and last["status"] != "failed"
         else:
             last = TikTok(self.settings)._latest_row(clip_id, account, "direct") if account else None
             there = last is not None and last["status"] in TIKTOK_LIVE
@@ -501,8 +533,8 @@ class Schedule:
             if late_s > MISSED_S:
                 raise ScheduleError(MISSED)
             status, result = self._upload(post)
-        except (ScheduleError, YouTubeError, TikTokError) as error:
-            if str(error) == BUSY:  # en annan uppladdning pågår: försök nästa varv
+        except (ScheduleError, YouTubeError, TikTokError, InstagramError) as error:
+            if str(error) in (BUSY, INSTAGRAM_BUSY):  # en annan uppladdning pågår: försök nästa varv
                 self._set(post["id"], status="waiting")
                 return
             self._set(post["id"], status="failed", error=str(error))
@@ -518,7 +550,8 @@ class Schedule:
         if status == "reminded":
             message, url = f"Time to post {title} on TikTok", None
         else:
-            done = "is up on YouTube" if post["platform"] == "youtube" else "was sent to TikTok"
+            done = {"youtube": "is up on YouTube", "instagram": "was sent to Instagram"}.get(post["platform"],
+                                                                                         "was sent to TikTok")
             if submit_helper(self.settings):  # webben har länken och tiden; notisen öppnar fliken Skicka in
                 # Samma start som inlägget: TikTok-inlägget räknas från uppladdningen (TikTok.latest).
                 start = datetime.fromisoformat(result["created"]) if result.get("created") else _now()
@@ -544,6 +577,8 @@ class Schedule:
             if youtube.uploads_today() >= YOUTUBE_DAILY:
                 raise ScheduleError(f"Today's limit of {YOUTUBE_DAILY} uploads to YouTube is reached.")
             return "done", youtube.upload(post["clip_id"], path, post["account"], post["fields"], duration_s)
+        if post["platform"] == "instagram":  # samma väg som knappen; Instagram publicerar när videon är klar
+            return "done", Instagram(self.settings).upload(clip, path, post["account"], post["fields"].get("caption"))
         if self._reminds(post):
             return "reminded", {}
         return "done", TikTok(self.settings).upload(post["clip_id"], path, post["account"], post["fields"], duration_s)
