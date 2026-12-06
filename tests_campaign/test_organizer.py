@@ -16,19 +16,27 @@ KEY = {"X-Api-Key": "nyckel"}
 
 def _profile(settings, name: str, scout_ref: str | None) -> None:
     ref = f"scout_ref: {scout_ref}\n" if scout_ref else ""
-    (settings.profiles_dir / f"{name}.yaml").write_text(f"name: {name}\nstreamer: {name}\n{ref}", encoding="utf-8")
+    (settings.profiles_dir / f"{name}.yaml").write_text(
+        f"name: {name}\nstreamer: {name}\n{ref}", encoding="utf-8"
+    )
 
 
 def _posts(settings, rows: list[tuple[str, str, str]]) -> None:
     """rows: (profil, status, updated). Ett klipp per inlägg."""
     with sqlite3.connect(settings.data_dir / "klipp.db") as db:
-        db.execute("CREATE TABLE IF NOT EXISTS clips (id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT)")
-        db.execute("CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, clip_id INTEGER,"
-                   " status TEXT, created TEXT, updated TEXT)")
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS clips (id INTEGER PRIMARY KEY AUTOINCREMENT, profile TEXT)"
+        )
+        db.execute(
+            "CREATE TABLE IF NOT EXISTS posts (id INTEGER PRIMARY KEY AUTOINCREMENT, clip_id INTEGER,"
+            " status TEXT, created TEXT, updated TEXT)"
+        )
         for profile, status, updated in rows:
             clip_id = db.execute("INSERT INTO clips (profile) VALUES (?)", (profile,)).lastrowid
-            db.execute("INSERT INTO posts (clip_id, status, created, updated) VALUES (?, ?, ?, ?)",
-                       (clip_id, status, updated, updated))
+            db.execute(
+                "INSERT INTO posts (clip_id, status, created, updated) VALUES (?, ?, ?, ?)",
+                (clip_id, status, updated, updated),
+            )
 
 
 def _ago(days: int) -> str:
@@ -53,17 +61,22 @@ def test_experience_counts_paid_unpaid_and_saved_rejected(settings) -> None:
     _profile(settings, "timmy", "acme/timmy-streams")
     _profile(settings, "other", "acme/other")
     _profile(settings, "nobrand", None)
-    _posts(settings, [
-        ("timmy", "betald", _ago(1)),
-        ("other", "betald", _ago(50)),
-        ("timmy", "inskickad", _ago(40)),  # obetald: äldre än 30 dagar
-        ("timmy", "analytics_inskickad", _ago(31)),  # obetald
-        ("timmy", "inskickad", _ago(5)),  # väntar fortfarande
-        ("timmy", "postad", _ago(90)),  # inte inskickad
-        ("nobrand", "betald", _ago(1)),
-    ])
+    _posts(
+        settings,
+        [
+            ("timmy", "betald", _ago(1)),
+            ("other", "betald", _ago(50)),
+            ("timmy", "inskickad", _ago(40)),  # obetald: äldre än 30 dagar
+            ("timmy", "analytics_inskickad", _ago(31)),  # obetald
+            ("timmy", "inskickad", _ago(5)),  # väntar fortfarande
+            ("timmy", "postad", _ago(90)),  # inte inskickad
+            ("nobrand", "betald", _ago(1)),
+        ],
+    )
     organizer.save(settings, "acme", rejected=2)
-    assert organizer.experience(settings) == {"acme": {"paid": 2, "rejected": 2, "unpaid": 2, "banned": False}}
+    assert organizer.experience(settings) == {
+        "acme": {"paid": 2, "rejected": 2, "unpaid": 2, "banned": False}
+    }
 
 
 def test_only_organizers_with_something(settings) -> None:
@@ -71,7 +84,9 @@ def test_only_organizers_with_something(settings) -> None:
     _posts(settings, [("timmy", "postad", _ago(1))])
     organizer.save(settings, "quiet", rejected=0)
     organizer.save(settings, "mean", banned=True)
-    assert organizer.experience(settings) == {"mean": {"paid": 0, "rejected": 0, "unpaid": 0, "banned": True}}
+    assert organizer.experience(settings) == {
+        "mean": {"paid": 0, "rejected": 0, "unpaid": 0, "banned": True}
+    }
 
 
 def test_own_brands_reads_scout_ref(settings) -> None:
@@ -83,12 +98,29 @@ def test_own_brands_reads_scout_ref(settings) -> None:
 
 
 def test_save_keeps_what_is_none_and_returns_experience(settings) -> None:
-    assert organizer.save(settings, "acme", banned=True) == {"paid": 0, "rejected": 0, "unpaid": 0, "banned": True}
-    assert organizer.save(settings, "acme", rejected=3) == {"paid": 0, "rejected": 3, "unpaid": 0, "banned": True}
-    assert organizer.save(settings, "acme", banned=False) == {"paid": 0, "rejected": 3, "unpaid": 0, "banned": False}
+    assert organizer.save(settings, "acme", banned=True) == {
+        "paid": 0,
+        "rejected": 0,
+        "unpaid": 0,
+        "banned": True,
+    }
+    assert organizer.save(settings, "acme", rejected=3) == {
+        "paid": 0,
+        "rejected": 3,
+        "unpaid": 0,
+        "banned": True,
+    }
+    assert organizer.save(settings, "acme", banned=False) == {
+        "paid": 0,
+        "rejected": 3,
+        "unpaid": 0,
+        "banned": False,
+    }
 
 
-@pytest.mark.parametrize("brand, rejected", [("Acme", None), ("-acme", None), ("a/b", None), ("", None), ("acme", -1)])
+@pytest.mark.parametrize(
+    "brand, rejected", [("Acme", None), ("-acme", None), ("a/b", None), ("", None), ("acme", -1)]
+)
 def test_save_refuses_bad_values(settings, brand, rejected) -> None:
     with pytest.raises(ValueError):
         organizer.save(settings, brand, rejected=rejected)
@@ -140,15 +172,28 @@ def test_put_creator_422(client, body) -> None:
 
 def test_put_organizer_saves_and_rescores(client, settings) -> None:
     assert client.put("/campaign/scout/organizer/acme", json={"banned": True}).status_code == 401
-    answer = client.put("/campaign/scout/organizer/acme", json={"banned": True, "rejected": 2}, headers=KEY)
-    assert (answer.status_code, answer.json()) == (200, {"paid": 0, "rejected": 2, "unpaid": 0, "banned": True})
+    answer = client.put(
+        "/campaign/scout/organizer/acme", json={"banned": True, "rejected": 2}, headers=KEY
+    )
+    assert (answer.status_code, answer.json()) == (
+        200,
+        {"paid": 0, "rejected": 2, "unpaid": 0, "banned": True},
+    )
     answer = client.put("/campaign/scout/organizer/acme", json={"rejected": 1}, headers=KEY)
     assert answer.json() == {"paid": 0, "rejected": 1, "unpaid": 0, "banned": True}
     assert client.rescored == [True, True]
 
 
-@pytest.mark.parametrize("brand, body", [("Bad_Brand", {"banned": True}), ("acme", {"rejected": -1}),
-                                         ("acme", {"banned": True, "x": 1})])
+@pytest.mark.parametrize(
+    "brand, body",
+    [
+        ("Bad_Brand", {"banned": True}),
+        ("acme", {"rejected": -1}),
+        ("acme", {"banned": True, "x": 1}),
+    ],
+)
 def test_put_organizer_422(client, brand, body) -> None:
-    assert client.put(f"/campaign/scout/organizer/{brand}", json=body, headers=KEY).status_code == 422
+    assert (
+        client.put(f"/campaign/scout/organizer/{brand}", json=body, headers=KEY).status_code == 422
+    )
     assert client.rescored == []

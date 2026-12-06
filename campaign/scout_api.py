@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from clipsmith.api.deps import verify_api_key
 
-from . import preferences
+from . import creator, organizer, preferences
 from .api import get_settings
 from .config import Settings
 from .scout import Scout
@@ -20,7 +20,12 @@ def scout_overview(settings: Settings = Depends(get_settings)) -> dict:
     return Scout(settings).overview()
 
 
-@router.post("/scout/refresh", status_code=202, summary="Kontrollera nu", dependencies=[Depends(verify_api_key)])
+@router.post(
+    "/scout/refresh",
+    status_code=202,
+    summary="Kontrollera nu",
+    dependencies=[Depends(verify_api_key)],
+)
 def scout_refresh(tasks: BackgroundTasks, settings: Settings = Depends(get_settings)) -> dict:
     scout = Scout(settings)
     if scout.ran_recently():  # sparar anrop: gränsen är 300 per dygn
@@ -35,16 +40,25 @@ class CountryBody(BaseModel):
 
 
 def _country(settings: Settings) -> dict:
-    return {"country": preferences.country(settings),
-            "choices": [{"code": code, "name": name} for code, name in preferences.COUNTRIES.items()]}
+    return {
+        "country": preferences.country(settings),
+        "choices": [{"code": code, "name": name} for code, name in preferences.COUNTRIES.items()],
+    }
 
 
-@router.get("/scout/country", summary="Robin's country for the campaign score, and the countries to choose from")
+@router.get(
+    "/scout/country",
+    summary="Robin's country for the campaign score, and the countries to choose from",
+)
 def scout_country(settings: Settings = Depends(get_settings)) -> dict:
     return _country(settings)
 
 
-@router.put("/scout/country", summary="Change country and recalculate the scores", dependencies=[Depends(verify_api_key)])
+@router.put(
+    "/scout/country",
+    summary="Change country and recalculate the scores",
+    dependencies=[Depends(verify_api_key)],
+)
 def scout_set_country(body: CountryBody, settings: Settings = Depends(get_settings)) -> dict:
     try:
         preferences.save_country(settings, body.country)
@@ -54,18 +68,66 @@ def scout_set_country(body: CountryBody, settings: Settings = Depends(get_settin
     return _country(settings)
 
 
+class CreatorBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    points: int | None = Field(ge=0, le=20)  # None tar bort rättelsen
+
+
+@router.put(
+    "/scout/creator/{login}",
+    summary="Set or remove your own points for a creator (0-20)",
+    dependencies=[Depends(verify_api_key)],
+)
+def scout_set_creator(
+    login: str, body: CreatorBody, settings: Settings = Depends(get_settings)
+) -> dict:
+    try:
+        creator.set_override(settings, login, body.points)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    Scout(settings).rescore()
+    return {"login": login, "points": body.points}
+
+
+class OrganizerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    banned: bool | None = None
+    rejected: int | None = Field(default=None, ge=0)
+
+
+@router.put(
+    "/scout/organizer/{brand}",
+    summary="Save your experience of an organizer: banned and rejected posts",
+    dependencies=[Depends(verify_api_key)],
+)
+def scout_set_organizer(
+    brand: str, body: OrganizerBody, settings: Settings = Depends(get_settings)
+) -> dict:
+    try:
+        found = organizer.save(settings, brand, banned=body.banned, rejected=body.rejected)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+    Scout(settings).rescore()
+    return found
+
+
 def _dismiss(ref: str, dismissed: bool, settings: Settings) -> dict:
     if not Scout(settings).dismiss(ref, dismissed):
         raise HTTPException(404, "The campaign is not in the scout.")
     return {"ref": ref, "dismissed": dismissed}
 
 
-@router.post("/scout/{ref:path}/dismiss", summary="Hide a campaign", dependencies=[Depends(verify_api_key)])
+@router.post(
+    "/scout/{ref:path}/dismiss", summary="Hide a campaign", dependencies=[Depends(verify_api_key)]
+)
 def scout_dismiss(ref: str, settings: Settings = Depends(get_settings)) -> dict:
     return _dismiss(ref, True, settings)
 
 
-@router.post("/scout/{ref:path}/undismiss", summary="Show a hidden campaign again",
-             dependencies=[Depends(verify_api_key)])
+@router.post(
+    "/scout/{ref:path}/undismiss",
+    summary="Show a hidden campaign again",
+    dependencies=[Depends(verify_api_key)],
+)
 def scout_undismiss(ref: str, settings: Settings = Depends(get_settings)) -> dict:
     return _dismiss(ref, False, settings)
