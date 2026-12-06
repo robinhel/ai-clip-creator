@@ -59,6 +59,8 @@ def first_sound(src: Path, words: list[dict], has_audio: bool, longest: float = 
     """När det första händer i källan: ett ord börjar eller ljudet blir högt (över LOUD_DB). inf: inget händer.
     Ljudet mäts bara när inget ord börjar inom HEAD_S, och bara fram till det första ordet eller så långt som
     början kan tas bort (longest: klippets längd minus min_s)."""
+    if longest <= 0:  # klippet är inte längre än min_s: ingen början kan tas bort, och ffmpeg vill inte ha -t < 0
+        return 0.0
     word = min((max(0.0, w["start"]) for w in words if w["end"] > 0), default=math.inf)
     if word <= HEAD_S or not has_audio:
         return word
