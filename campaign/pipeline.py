@@ -403,7 +403,10 @@ def make_clips(
 
             # Avbryts körningen ligger de sparade valen kvar: de är riktiga val som Robin kan klippa ändå.
             def save_now(result: PickResult) -> None:
-                store.add(run_id, vod_id, [result], transcript, whys=[why(result)])
+                try:  # ett fel här får inte fälla valet: replace_auto sparar slutlistan ändå
+                    store.add(run_id, vod_id, [result], transcript, whys=[why(result)])
+                except Exception:
+                    log.exception("Could not save a moment during the choice for run %s", run_id)
 
             on_pick = save_now
 

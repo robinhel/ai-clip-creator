@@ -164,7 +164,9 @@ class Moments:
         """Urvalets slutliga ögonblick i stället för de som sparades under valet (kalibreringen ändrar poäng och
         tider). Raderna från sökningen och Robins egna rörs inte. En transaktion: listan blir aldrig halv."""
         with self._db() as db:
-            db.execute("DELETE FROM moments WHERE run_id IS ? AND source = 'auto'", (run_id,))
+            db.execute(
+                "DELETE FROM moments WHERE run_id IS ? AND vod_id = ? AND source = 'auto'", (run_id, vod_id)
+            )
             return _insert(db, run_id, vod_id, picks, transcript, "auto", whys)
 
     def of_run(self, run_id: int) -> list[dict]:

@@ -15,7 +15,6 @@ from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.api.worker import _emit
 from clipsmith.db.models import Run, RunStatus
 from clipsmith.db.session import get_session
-
 from clipsmith.llm.base import ClipPick
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.selection.selector import PickResult
@@ -37,7 +36,7 @@ class MomentChange(BaseModel):
 
 
 class MomentIds(BaseModel):
-    moment_ids: list[int]
+    moment_ids: list[int] = Field(max_length=200)
     edit: bool = False  # öppna klippen i editorn när de är gjorda
     template_id: str | None = None  # mallen som läggs på i editorn; bara med edit
 
@@ -45,7 +44,7 @@ class MomentIds(BaseModel):
 class OwnMoment(BaseModel):
     start_s: float
     end_s: float
-    title: str | None = None
+    title: str | None = Field(default=None, max_length=120)
 
 
 STILL_CHOOSING = "Claude is still choosing. Wait until the project is done."
@@ -133,10 +132,14 @@ def list_moments(
     summary="Add an own moment to a project",
     dependencies=[Depends(verify_api_key)],
 )
-def add_moment(run_id: int, body: OwnMoment, settings: Settings = Depends(get_settings)) -> dict:
+def add_moment(
+    run_id: int, body: OwnMoment, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)
+) -> dict:
     meta = _log(settings).run(run_id)
     if meta is None:
         raise HTTPException(404, "The project does not exist.")
+    if _running(run_id, db):
+        raise HTTPException(409, STILL_CHOOSING)
     _check_times(meta, body.start_s, body.end_s, settings)
     try:
         transcript = chat._transcript(settings, meta["vod_id"])
@@ -183,39 +186,30 @@ def _own_pick(start_s: float, end_s: float, title: str) -> PickResult:
     dependencies=[Depends(verify_api_key)],
 )
 def search_moments(
-    run_id: int, body: SearchBody, settings: Settings = Depends(get_settings)
+    run_id: int, body: SearchBody, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)
 ) -> dict:
     """Direkt, utan bakgrundsjobb: högst två anrop till Haiku. Kontraktet i planen för fas 2."""
+    if _running(run_id, db):  # en träff kan krocka med urvalets replace_auto
+        raise HTTPException(409, STILL_CHOOSING)
     try:
         found = search.search_run(settings, run_id, body.query)
     except search.RunMissing as error:
         raise HTTPException(404, "The project does not exist.") from error
     except FileNotFoundError as error:
-        raise HTTPException(
-            409, "The project has no transcript yet. Wait until it is transcribed."
-        ) from error
-    except (
-        ValueError,
-        SystemExit,
-    ) as error:  # kampanjen eller dess clipsmith-config går inte att läsa
+        raise HTTPException(409, "The project has no transcript yet. Wait until it is transcribed.") from error
+    except (ValueError, SystemExit) as error:  # kampanjen eller dess clipsmith-config går inte att läsa
         raise HTTPException(400, str(error) or "The campaign cannot be read.") from error
     has_video = _mp4(found["rows"][0]["vod_id"], settings).exists() if found["rows"] else False
     store = _store(settings)
-    clips = store.clip_statuses(
-        [row["clip_id"] for row in found["rows"] if row["clip_id"] is not None]
-    )
+    clips = store.clip_statuses([row["clip_id"] for row in found["rows"] if row["clip_id"] is not None])
     return {
         **{key: found[key] for key in ("query", "terms", "added", "alternatives", "ranked")},
         "moments": [public(row, has_video, clips.get(row["clip_id"])) for row in found["rows"]],
     }
 
 
-@router.get(
-    "/profiles/{profile_id}/search-ideas", summary="Ideas for what to search for, without AI"
-)
-def search_ideas(
-    profile_id: str, game: str | None = None, settings: Settings = Depends(get_settings)
-) -> dict:
+@router.get("/profiles/{profile_id}/search-ideas", summary="Ideas for what to search for, without AI")
+def search_ideas(profile_id: str, game: str | None = None, settings: Settings = Depends(get_settings)) -> dict:
     if not (settings.profiles_dir / f"{profile_id}.yaml").is_file():
         raise HTTPException(404, f"The campaign {profile_id} does not exist.")
     return {"ideas": search.ideas(settings, profile_id, game)}
@@ -419,15 +413,16 @@ def _open_in_editor(
         try:
             editor_api.start_editing(row["clip_id"], settings)
             moment_of[row["clip_id"]] = row["id"]
-        except HTTPException as error:
-            store.update([row["id"]], problem=f"Could not open in the editor: {error.detail}")
+        except Exception as error:  # vilket fel som helst: de andra klippen fortsätter
+            detail = getattr(error, "detail", str(error))
+            store.update([row["id"]], problem=f"Could not open in the editor: {detail}")
     if template_id is None or not moment_of:
         return
     try:
         answer = editor_api.apply_template(
             int(template_id), editor_api.ApplyBody(clip_ids=list(moment_of)), settings
         )
-    except (HTTPException, ValueError) as error:  # mallen togs bort under klippningen
+    except Exception as error:  # t.ex. mallen togs bort under klippningen
         detail = getattr(error, "detail", str(error))
         store.update(list(moment_of.values()), problem=f"The template was not used: {detail}")
         return
