@@ -35,6 +35,7 @@ SOURCES: dict[str, type[YouTube] | type[TikTok] | type[Instagram]] = {
 }
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 NAME_MAX = 80
+START_MAX_DAYS = 365  # längre fram ger datum som inte går att räkna med (9999-12-28 gav 500)
 
 
 class PackMissing(Exception):
@@ -185,6 +186,8 @@ class Packs:
             pack[start] = (
                 parse_date(pack[start], start).isoformat() if pack[start] else today().isoformat()
             )
+            if date.fromisoformat(pack[start]) > today() + timedelta(days=START_MAX_DAYS):
+                raise ValueError("The start date can be at most a year ahead.")
             if old is None or pack[platform] != old[platform]:
                 self._check_account(profile, platform, pack[platform])
         with self._db() as db:  # en YouTube-kanal finns i ett paket, i alla kampanjer

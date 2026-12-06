@@ -125,6 +125,7 @@ class _Planner:
                             **self.post(r["platform"], r["account"], r["at"]),
                             "status": r["status"],
                             "post_id": r["id"],
+                            "reminder": self.schedule.get(r["id"])["reminder"],
                         }
                         for r in scheduled[k][1]
                     ],
@@ -182,6 +183,9 @@ class _Planner:
             "at": _at(at),
             "status": None,
             "post_id": None,
+            # Samma regel som schemat: plattformstext ger TikTok inget privacy_level, så TikTok blir en påminnelse.
+            "reminder": platform == "tiktok"
+            and self.schedule._reminds({"account": account, "fields": {}}),
         }
 
     def slots(self, day: date, queue: list[dict]) -> list[dict]:

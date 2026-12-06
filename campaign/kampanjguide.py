@@ -30,8 +30,8 @@ GENRE_WORDS = (
 )
 OVERLAY = re.compile(r"overlay|banner")
 NEGATION = re.compile(r"\b(no|not|never|without|avoid|don'?t)\b")
-# Ett nekande ord före overlay i samma mening, utom "do not remove the overlay" (då krävs den).
-NO_OVERLAY = re.compile(NEGATION.pattern + r"(?![^.]*\b(remove|hide|cover|crop|cut|delete)\b)[^.]*\b(overlay|banner)")
+# Ett nekande ord före overlay i samma mening, utom "do not remove" och "don't forget the overlay" (då krävs den).
+NO_OVERLAY = re.compile(NEGATION.pattern + r"(?![^.]*\b(remove|hide|cover|crop|cut|delete|forget)\b)[^.]*\b(overlay|banner)")
 FACECAM = re.compile(r"face ?cam|webcam|face (must )?(be )?visible|camera (must|should) be (visible|shown|on)")
 TAG = re.compile(r"(?<![\w.])[#@][\w.]*\w")
 YOURSELF = "Fill in yourself: on-screen text, clip length and formats."

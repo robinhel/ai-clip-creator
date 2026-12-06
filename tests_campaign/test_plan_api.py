@@ -90,7 +90,15 @@ def test_plan_schedule_and_today(client, settings):
     }
     assert slot["reason"] is None
     assert slot["state"] == "proposed" and slot["clip_id"] == clip
-    assert set(slot["posts"][0]) == {"platform", "account", "label", "at", "status", "post_id"}
+    assert set(slot["posts"][0]) == {
+        "platform",
+        "account",
+        "label",
+        "at",
+        "status",
+        "post_id",
+        "reminder",
+    }
 
     answer = client.post("/campaign/plan/schedule", json={"profile": P})
     assert answer.status_code == 200, answer.text
