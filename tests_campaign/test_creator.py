@@ -438,7 +438,13 @@ def _top(views: list) -> list[dict]:
 
 
 def _cr(key: str = "cr-timmy-brand", clips: list[dict] | None = None) -> list[dict]:
-    return [{"key": key, "source": "content_rewards", "clips": _top([10, 20, 30]) if clips is None else clips}]
+    return [
+        {
+            "key": key,
+            "source": "content_rewards",
+            "clips": _top([10, 20, 30]) if clips is None else clips,
+        }
+    ]
 
 
 @pytest.mark.parametrize("key", ["timmy", "cr-timmy", "cr-timmy-brand", "cr-9", "cr-" + "a" * 100])
@@ -447,7 +453,9 @@ def test_set_override_takes_a_login_or_a_content_rewards_key(settings, key) -> N
     assert creator.load(settings)[key]["override"] == 7
 
 
-@pytest.mark.parametrize("key", ["cr-", "cr--x", "cr-Timmy", "cr-a_b", "timmy-brand", "cr-" + "a" * 101, "CR-x"])
+@pytest.mark.parametrize(
+    "key", ["cr-", "cr--x", "cr-Timmy", "cr-a_b", "timmy-brand", "cr-" + "a" * 101, "CR-x"]
+)
 def test_set_override_rejects_other_keys(settings, key) -> None:
     with pytest.raises(ValueError):
         creator.set_override(settings, key, 7)
@@ -480,7 +488,9 @@ def test_an_old_table_without_source_gets_the_column(settings) -> None:
     assert creator.load(settings)["cr-brand"]["override"] == 4
 
 
-def test_a_content_rewards_creator_is_assessed_from_the_top_clips(settings, chain, monkeypatch) -> None:
+def test_a_content_rewards_creator_is_assessed_from_the_top_clips(
+    settings, chain, monkeypatch
+) -> None:
     monkeypatch.setattr(content_views, "twitch_top_clips", lambda *a: pytest.fail("Twitch asked"))
     clips = _top(["1,200", 50, "900", 7_000, None, "abc", 3_000])
     clips.append({**clips[0], "video_url": "https://evil.example/x.mp4", "views": 99_999})
@@ -516,7 +526,11 @@ def test_a_broken_content_rewards_clip_is_skipped(settings, chain) -> None:
 
 def test_wrong_candidates_are_skipped(settings, chain) -> None:
     wrong = [
-        {"key": "cr-brand", "source": "twitch", "clips": []},  # Twitch-login kan inte ha bindestreck
+        {
+            "key": "cr-brand",
+            "source": "twitch",
+            "clips": [],
+        },  # Twitch-login kan inte ha bindestreck
         {"key": "timmy", "source": "content_rewards", "clips": _top([1, 2, 3])},  # saknar cr-
         {"key": "timmy", "source": "youtube", "clips": []},
         "timmy",
@@ -528,7 +542,11 @@ def test_wrong_candidates_are_skipped(settings, chain) -> None:
 def test_cr_clips_counts_views_given_as_text() -> None:
     clips = creator.cr_clips(_top(["12,345", "abc", 7, None, " 800 "]))
     assert [clip["view_count"] for clip in clips] == [12_345, 800, 7, 0, 0]
-    assert clips[0] == {"url": f"{CDN}clips/0.mp4", "title": "Clipper title 0", "view_count": 12_345}
+    assert clips[0] == {
+        "url": f"{CDN}clips/0.mp4",
+        "title": "Clipper title 0",
+        "view_count": 12_345,
+    }
     assert creator.cr_clips(None) == [] and creator.cr_clips("x") == []
 
 
@@ -552,13 +570,19 @@ class FakeStream:
 def test_download_cr_fetches_only_from_the_content_rewards_cdn(monkeypatch, tmp_path) -> None:
     calls: list = []
     monkeypatch.setattr(
-        creator.httpx, "stream", lambda method, url, **kw: FakeStream(calls, url, {"method": method, **kw})
+        creator.httpx,
+        "stream",
+        lambda method, url, **kw: FakeStream(calls, url, {"method": method, **kw}),
     )
     out = creator._download_cr(f"{CDN}clips/1.mp4", tmp_path / "0.mp4")
     assert out.read_bytes() == b"mp4"
     ((url, kwargs),) = calls
     assert url == f"{CDN}clips/1.mp4"
-    assert kwargs == {"method": "GET", "timeout": creator.DOWNLOAD_TIMEOUT_S, "follow_redirects": False}
+    assert kwargs == {
+        "method": "GET",
+        "timeout": creator.DOWNLOAD_TIMEOUT_S,
+        "follow_redirects": False,
+    }
     for bad in (
         "https://evil.example/x.mp4",
         "http://cdn.contentrewards.com/x.mp4",
@@ -584,7 +608,9 @@ def test_put_override_for_a_content_rewards_creator(settings, monkeypatch) -> No
     app.dependency_overrides[api.get_settings] = lambda: settings
     client = TestClient(app)
     headers = {"X-Api-Key": "nyckel"}
-    answer = client.put("/campaign/scout/creator/cr-timmy-brand", json={"points": 11}, headers=headers)
+    answer = client.put(
+        "/campaign/scout/creator/cr-timmy-brand", json={"points": 11}, headers=headers
+    )
     assert (answer.status_code, answer.json()) == (200, {"login": "cr-timmy-brand", "points": 11})
     assert creator.load(settings)["cr-timmy-brand"]["override"] == 11
     answer = client.put("/campaign/scout/creator/cr-", json={"points": 11}, headers=headers)

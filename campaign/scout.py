@@ -35,8 +35,8 @@ from . import preferences
 from .config import Settings, load_settings
 from .content_views import (USER_AGENT, campaign_page, channel_from_assets, go_link, resolve_join,
                             twitch_clip_views, twitch_login_from_vod, vod_from_assets)
-from .scout_score import (DEFAULT_SPEND, _budget_days, _days, _first, _time, country_note, country_rates, evaluate,
-                          excluded_for_country, facts, min_views, organizer_flag, pay_number)
+from .scout_score import (CR_MIN_CLIPS, DEFAULT_SPEND, _budget_days, _days, _first, _time, country_note,
+                          country_rates, cr_clip_count, evaluate, excluded_for_country, facts, min_views, organizer_flag, pay_number)
 
 log = logging.getLogger(__name__)
 
@@ -497,19 +497,20 @@ class Scout:
             by_brand.setdefault(_brand(ref), []).append(ref)
         extras = {}
         for ref, data in datas.items():
-            brand, login = _brand(ref), data.get("twitch_login")
+            brand, key = _brand(ref), _creator_key(ref, data, people["creators"])
             own = brand in people["own"]
             earlier = seen[ref] and any(
                 other != ref and seen[other] and (seen[ref] - seen[other]).total_seconds() >= RECURRING_S
                 for other in by_brand[brand])
-            extras[ref] = {"creator": people["creators"].get(login) if login else None,
+            extras[ref] = {"creator": people["creators"].get(key) if key else None,
                            "organizer": people["organizers"].get(brand), "recurring": own or bool(earlier),
                            "own_brand": own, "spend_median": spend}
         return extras
 
     def _assess_creators(self, now: datetime) -> bool:
-        """Högst en kreatör bedöms per körning (B11): kampanjer som syns, inte är bortsorterade, har en Twitch-kanal
-        och har minst 50 poäng utan delen Kreatören. Bäst först. Sant när en kreatör bedömdes. Kastar aldrig: ett fel
+        """Högst en kreatör bedöms per körning (B11): kampanjer som syns, inte är bortsorterade, har minst 50 poäng
+        utan delen Kreatören, och har en Twitch-kanal eller minst 3 toppklipp på Content Rewards (B19). Twitch först,
+        sedan Content Rewards, bäst först inom varje. Sant när en kreatör bedömdes. Kastar aldrig: ett fel
         loggas, så att det aldrig stoppar betygen eller notiserna."""
         try:
             return self._assess_one(now)
@@ -520,18 +521,22 @@ class Scout:
     def _assess_one(self, now: datetime) -> bool:
         found = []
         for row in self._shown(now):
-            login = json.loads(row["data"]).get("twitch_login")
-            if row["excluded"] is not None or not login:
+            data = json.loads(row["data"])
+            candidate = _candidate(row["ref"], data)
+            if row["excluded"] is not None or candidate is None:
                 continue
             without = sum(part["points"] for part in json.loads(row["parts"] or "[]") if part.get("key") != "creator")
             if without >= ASSESS_FROM:
-                found.append((without, login))
-        logins = list(dict.fromkeys(login for _, login in sorted(found, key=lambda pair: -pair[0])))
-        if not logins:
+                found.append((candidate["source"] != "twitch", -without, candidate))
+        unique: dict[str, dict] = {}  # samma nyckel bara en gång, den bästa kampanjen
+        for *_, candidate in sorted(found, key=lambda item: item[:2]):
+            unique.setdefault(candidate["key"], candidate)
+        candidates = list(unique.values())
+        if not candidates:
             return False
         from . import creator
 
-        if not creator.assess_next(self.settings, logins, now):
+        if not creator.assess_next(self.settings, candidates, now):
             return False
         self._people = None  # den nya bedömningen räknas in direkt i _rescore
         return True
@@ -697,6 +702,24 @@ def _brand(ref: str) -> str:
     return ref.split("/")[0]
 
 
+def _candidate(ref: str, data: dict) -> dict | None:
+    """Kandidaten till creator.assess_next: Twitch-kanalen, annars arrangörens toppklipp på Content Rewards."""
+    if login := data.get("twitch_login"):
+        return {"key": login, "source": "twitch", "clips": []}
+    if cr_clip_count(data) >= CR_MIN_CLIPS:
+        return {"key": f"cr-{_brand(ref)}", "source": "content_rewards", "clips": data["top_clips"]}
+    return None
+
+
+def _creator_key(ref: str, data: dict, creators: dict) -> str | None:
+    """Kreatörens nyckel i scout_creators: Twitch-login, annars "cr-" plus arrangören när den redan finns i
+    tabellen eller kampanjen har toppklipp (B20)."""
+    if login := data.get("twitch_login"):
+        return login
+    key = f"cr-{_brand(ref)}"
+    return key if key in creators or data.get("top_clips") else None
+
+
 def _spend_median(datas) -> float:
     """Marknadens median för spentPerDayUsd i alla sparade kampanjer (B4). Reserv 34 dollar per dag."""
     spent = [value for data in datas
@@ -752,7 +775,7 @@ def _prices(f: dict, data: dict, country: str) -> tuple[float | None, float | No
 def _view(row: sqlite3.Row, now: datetime, country: str, people: dict, spend: float = DEFAULT_SPEND) -> dict:
     data = json.loads(row["data"])
     f = facts(data)
-    brand, login = _brand(row["ref"]), data.get("twitch_login")
+    brand, login = _brand(row["ref"]), _creator_key(row["ref"], data, people["creators"])
     experience = people["organizers"].get(brand) or {}
     age = None if f["launched"] is None else round((now - f["launched"]).total_seconds() / 3600, 1)
     days, forecast = _budget_days(f, _days(f["drain"], now), spend)
