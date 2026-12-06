@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { ExternalLink, EyeOff, TriangleAlert } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { CreatorOverride, CreatorQuestions, OrganizerControls } from "@/components/ScoutCreator";
 import { cn, usd } from "@/lib/utils";
 import type { CampaignProfile, ScoutCampaign } from "@/lib/types";
 
@@ -22,11 +23,13 @@ export function scoutTone(score: number): string {
 // Ny: yngre än 48 h. Äldre servrar utan ålder: serverns is_new.
 const isNew = (c: ScoutCampaign) => (c.age_hours != null ? c.age_hours < 48 : c.is_new);
 
-function daysLeft(days: number | null): string {
+// Uppskattat (ingen prognos): avrundat som "about N days" i delen Budget lasts.
+function daysLeft(days: number | null, estimated?: boolean): string {
   if (days == null) return "Unknown";
   if (days < 1) return "Under 1 day";
-  const d = Math.floor(days);
-  return d === 1 ? "1 day" : `${d} days`;
+  const d = estimated ? Math.round(days) : Math.floor(days);
+  const text = d === 1 ? "1 day" : `${d} days`;
+  return estimated ? `About ${text}` : text;
 }
 
 function Tag({ children, tone }: { children: React.ReactNode; tone: string }) {
@@ -76,11 +79,11 @@ export function existingCampaign(c: ScoutCampaign, campaigns: CampaignProfile[] 
 // Flytta fältet till ScoutCampaign i lib/types.ts senare.
 type WithCountry = ScoutCampaign & { country_note?: string | null };
 
-/** Syns utan att Varför öppnas: Robin postar mest på TikTok. */
-function CountryNote({ note }: { note?: string | null }) {
+/** Syns utan att Varför öppnas: Robin postar mest på TikTok, och flaggade arrangörer. */
+function Warning({ note, ...data }: { note?: string | null; "data-country-note"?: boolean; "data-flag"?: boolean }) {
   if (!note) return null;
   return (
-    <p data-country-note className="mt-2 flex items-start gap-1.5 rounded-lg border border-[#5a4416] bg-[#1b160b] px-2.5 py-1.5 text-[13px] text-warn">
+    <p {...data} className="mt-2 flex items-start gap-1.5 rounded-lg border border-[#5a4416] bg-[#1b160b] px-2.5 py-1.5 text-[13px] text-warn">
       <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden />
       <span>{note}</span>
     </p>
@@ -88,10 +91,12 @@ function CountryNote({ note }: { note?: string | null }) {
 }
 
 /** En kampanj i bevakningen: betyget stort till vänster, fakta i mitten, åtgärder till höger. */
-export function ScoutCard({ campaign: c, onDismiss, busy, existing }: {
+export function ScoutCard({ campaign: c, onDismiss, busy, existing, onChanged }: {
   campaign: WithCountry;
   onDismiss: () => void;
   busy: boolean;
+  /** Robin rättade kreatören eller arrangören: servern har räknat om betygen, läs om listan. */
+  onChanged?: () => void;
   /** Kampanjen är redan inlagd under Kampanjer. */
   existing?: CampaignProfile;
 }) {
@@ -112,7 +117,8 @@ export function ScoutCard({ campaign: c, onDismiss, busy, existing }: {
           {existing && <Tag tone="bg-good/15 text-good">Already added</Tag>}
         </div>
         {c.brand && <p className="text-[13px] text-muted-foreground">{c.brand}</p>}
-        <CountryNote note={c.country_note} />
+        <Warning data-flag note={c.flag} />
+        <Warning data-country-note note={c.country_note} />
 
         <dl className="mt-3.5 grid grid-cols-2 gap-x-5 gap-y-3 sm:grid-cols-3 xl:grid-cols-5">
           <Fact label="Payment">
@@ -128,7 +134,7 @@ export function ScoutCard({ campaign: c, onDismiss, busy, existing }: {
           <Fact label="Minimum for payment">
             {c.min_views != null ? `${views.format(c.min_views)} views` : "No limit"}
           </Fact>
-          <Fact label="Budget lasts">{daysLeft(c.drain_days)}</Fact>
+          <Fact label="Budget lasts">{daysLeft(c.drain_days, c.drain_estimated)}</Fact>
           <Fact label="Platforms">{c.platforms.map((p) => PLATFORM[p] ?? p).join(", ") || "Unknown"}</Fact>
         </dl>
 
@@ -149,6 +155,19 @@ export function ScoutCard({ campaign: c, onDismiss, busy, existing }: {
                   </div>
                 </div>
                 <p className="text-[13px] text-muted-foreground">{p.fact}</p>
+                {p.key === "creator" && <CreatorQuestions questions={p.details ?? []} />}
+                {p.key === "creator" && c.creator_login && (
+                  // key: nya värden från servern bygger om kontrollen, så att den inte visar ett gammalt state
+                  <CreatorOverride
+                    key={String(c.creator_override)}
+                    login={c.creator_login}
+                    override={c.creator_override ?? null}
+                    onChanged={onChanged}
+                  />
+                )}
+                {p.key === "proof" && (
+                  <OrganizerControls key={JSON.stringify(c.organizer_experience ?? null)} campaign={c} onChanged={onChanged} />
+                )}
               </li>
             ))}
           </ul>

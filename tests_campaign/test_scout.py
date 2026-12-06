@@ -9,15 +9,19 @@ from __future__ import annotations
 
 import json
 import math
+import sys
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
+import campaign
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from campaign import api, content_views, preferences, scout, scout_api, scout_score
+from campaign import creator as real_creator
+from campaign import organizer as real_organizer
 from campaign.cliplog import ClipLog
 
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
@@ -78,50 +82,105 @@ def _data(**campaign) -> dict:
     return {"search": _item(), "campaign": _campaign(**campaign), "analytics": _analytics()}
 
 
-def _parts(data: dict, median: float = 1260, cpm_median: float = 1.05) -> tuple[int, dict, str | None]:
-    total, parts, excluded = scout.evaluate(data, median, cpm_median, NOW)
+def _parts(data: dict, median: float = 1260, cpm_median: float = 1.05,
+           **extra) -> tuple[int, dict, str | None]:
+    total, parts, excluded = scout.evaluate(data, median, cpm_median, NOW, extra=extra or None)
     return total, {part["key"]: part for part in parts}, excluded
+
+
+# ---------- låtsas-creator och -organizer ----------
+
+
+class People:
+    """campaign.creator och campaign.organizer som scout importerar inne i funktionerna. Inga anrop."""
+
+    def __init__(self):
+        self.creators: dict[str, dict] = {}
+        self.experiences: dict[str, dict] = {}
+        self.own: set[str] = set()
+        self.assessed: list[list[str]] = []
+        self.assess_answer: str | None = None
+        self.loads = 0
+
+    def load(self, settings) -> dict:
+        self.loads += 1
+        return self.creators
+
+    def assess_next(self, settings, logins: list[str], now: datetime) -> str | None:
+        self.assessed.append(list(logins))
+        return self.assess_answer
+
+    def experience(self, settings) -> dict:
+        return self.experiences
+
+    def own_brands(self, settings) -> set[str]:
+        return self.own
+
+
+@pytest.fixture(autouse=True)
+def people(monkeypatch) -> People:
+    people = People()
+    modules = {"creator": SimpleNamespace(load=people.load, assess_next=people.assess_next),
+               "organizer": SimpleNamespace(experience=people.experience, own_brands=people.own_brands)}
+    for name, module in modules.items():
+        monkeypatch.setitem(sys.modules, f"campaign.{name}", module)
+        monkeypatch.setattr(campaign, name, module, raising=False)
+    return people
 
 
 # ---------- betyget ----------
 
 
 # Robins vikter: varje del räknar med sina ursprungliga maxvärden (ombyggnad-fas1) och skalas till det nya.
-SCALE = {"fresh": 12 / 25, "minimum": 10 / 20, "source": 8 / 15, "budget": 8 / 15, "pay": 5 / 10, "proof": 5 / 10,
-         "hassle": 2 / 5}
+SCALE = {"fresh": 6 / 25, "minimum": 6 / 20, "source": 8 / 15, "proof": 8 / 10, "hassle": 2 / 5, "max_payout": 3 / 10}
+KEYS = ["views", "creator", "fresh", "minimum", "source", "budget", "budget_size", "pay", "max_payout", "proof",
+        "hassle"]
+
+
+def test_the_weights_sum_to_100() -> None:
+    assert scout_score.PART_MAX == {"views": 30, "creator": 20, "budget": 8, "budget_size": 4, "proof": 8,
+                                    "source": 8, "minimum": 6, "fresh": 6, "pay": 5, "max_payout": 3, "hassle": 2}
+    assert sum(scout_score.PART_MAX.values()) == 100
+    for data in (_data(), {"search": _item()}, {}):
+        parts = _parts(data)[1]
+        assert list(parts) == KEYS
+        assert {key: part["max"] for key, part in parts.items()} == scout_score.PART_MAX
 
 
 def test_a_fresh_twitch_campaign_with_everything_scores_high() -> None:
     total, parts, excluded = _parts(_data())
     assert excluded is None
-    assert list(parts) == ["views", "fresh", "minimum", "source", "budget", "pay", "max_payout", "proof", "hassle"]
-    assert [parts[key]["max"] for key in parts] == [40, 12, 10, 8, 8, 5, 10, 5, 2]
-    assert sum(parts[key]["max"] for key in parts) == 100
-    pay = 5 * 1.8 / 1.05 * SCALE["pay"]  # 4,3: betalningen är inte full
-    cap = 10 * math.log(500 / 100) / math.log(1000 / 100)  # 7,0: taket är 500 dollar
-    assert {key: parts[key]["points"] for key in parts} == {
-        "views": 10, "fresh": 12, "minimum": 10, "source": 8, "budget": 8, "pay": pytest.approx(pay, abs=0.05),
-        "max_payout": pytest.approx(cap, abs=0.05), "proof": 5, "hassle": 2}
-    assert total == round(10 + 12 + 10 + 8 + 8 + pay + cap + 5 + 2) == 66  # förut 76, då Okänt gav 20 på Visningar
+    assert list(parts) == KEYS
+    cap = 10 * math.log(500 / 100) / math.log(1000 / 100) * SCALE["max_payout"]  # 2,1: taket är 500 dollar
+    points = {
+        "views": 7.5, "creator": 5, "fresh": 6, "minimum": 6, "source": 8,
+        "budget": pytest.approx(8 * math.log(11) / math.log(22), abs=0.05),  # 10 dagar kvar
+        "budget_size": pytest.approx(4 * math.log(6) / math.log(10), abs=0.05),  # 6 000 dollar totalt
+        "pay": 5, "max_payout": pytest.approx(cap, abs=0.05),
+        "proof": pytest.approx((2 + 2 + 1 + 0 + 2) * SCALE["proof"]),  # verifierad, betalat, rör sig, inget briefGrade, inga ändringar
+        "hassle": 2}
+    assert {key: parts[key]["points"] for key in parts} == points
+    assert total == round(sum(part["points"] for part in parts.values())) == 57
     assert all(part["label"] and part["fact"] for part in parts.values())
 
 
 def test_a_campaign_with_every_part_full_still_gets_100() -> None:
-    data = _data(alpha={"netPer1kUsd": 4.0})
-    data["search"]["netPer1kUsd"] = 4.0
+    data = _data(alpha={"netPer1kUsd": 4.0}, drain={"p50": _iso(NOW + timedelta(days=30)), "stalled": False},
+                 rules={"checklist": [{"kind": "account", "text": "Post in English"}], "briefGrade": "A"})
+    data["search"].update(netPer1kUsd=4.0, budgetTotalUsd=15_000, drainP50=_iso(NOW + timedelta(days=30)))
     data["analytics"]["pay"]["maxPayoutUsd"] = None
-    total, parts, _ = _parts({**data, "clip_views": [1_000_000] * 10})
+    total, parts, _ = _parts({**data, "clip_views": [1_000_000] * 10}, creator={"points": 20, "clips": 5})
     assert all(part["points"] == part["max"] for part in parts.values())
-    assert total == 100 == sum(part["max"] for part in parts.values() if part["key"] != "max_payout") + 10
+    assert total == 100
 
 
-@pytest.mark.parametrize(("cap", "points"), [(1_200, 10), (1_000, 10), (100, 0), (50, 0),
-                                            (600, pytest.approx(7.8, abs=0.05))])
+@pytest.mark.parametrize(("cap", "points"), [(1_200, 3), (1_000, 3), (100, 0), (50, 0),
+                                            (600, pytest.approx(2.3, abs=0.05))])
 def test_max_payout_per_clip_is_logarithmic_from_100_to_1000_dollars(cap, points) -> None:
     data = _data()
     data["analytics"]["pay"]["maxPayoutUsd"] = cap
     part = _parts(data)[1]["max_payout"]
-    assert (part["points"], part["max"], part["label"]) == (points, 10, "Max payout per clip")
+    assert (part["points"], part["max"], part["label"]) == (points, 3, "Max payout per clip")
     assert part["fact"] == f"At most {cap:,} dollars per clip"
 
 
@@ -129,11 +188,11 @@ def test_max_payout_without_a_cap_is_full_and_unknown_without_analytics() -> Non
     data = _data()
     data["analytics"]["pay"]["maxPayoutUsd"] = None
     part = _parts(data)[1]["max_payout"]
-    assert (part["points"], part["fact"]) == (10, "No cap per clip")
+    assert (part["points"], part["fact"]) == (3, "No cap per clip")
     del data["analytics"]["pay"]["maxPayoutUsd"]
-    assert _parts(data)[1]["max_payout"]["points"] == 10
+    assert _parts(data)[1]["max_payout"]["points"] == 3
     part = _parts({"search": _item(), "campaign": _campaign()})[1]["max_payout"]
-    assert (part["points"], part["max"], part["fact"]) == (5, 10, "Unknown")
+    assert (part["points"], part["max"], part["fact"]) == (1.5, 3, "Unknown")
 
 
 @pytest.mark.parametrize(("cap", "minimum", "views"), [("1200", "x", "abc"), (True, True, True)])
@@ -167,7 +226,7 @@ def test_unknown_age_gives_half_and_okant() -> None:
     data = _data(launchedAt=None)
     data["search"]["launchedAt"] = None
     fresh = _parts(data)[1]["fresh"]
-    assert (fresh["points"], fresh["fact"]) == (6, "Unknown")  # halva det nya maxvärdet
+    assert (fresh["points"], fresh["fact"]) == (3, "Unknown")  # halva det nya maxvärdet
 
 
 def test_the_chance_to_reach_the_minimum_is_logarithmic() -> None:
@@ -177,7 +236,7 @@ def test_the_chance_to_reach_the_minimum_is_logarithmic() -> None:
     points = 20 * (1 - math.log(2500 / 1260) / math.log(5)) * SCALE["minimum"]
     assert part["points"] == pytest.approx(points, abs=0.05)
     assert "2" in part["fact"] and "500" in part["fact"]
-    assert _parts(data, median=2500)[1]["minimum"]["points"] == 10
+    assert _parts(data, median=2500)[1]["minimum"]["points"] == 6
     assert _parts(data, median=500)[1]["minimum"]["points"] == 0
 
 
@@ -185,11 +244,12 @@ def test_no_details_gives_half_points_and_okant() -> None:
     data = {"search": _item()}  # bara sökträffen: ingen pay, inga regler, ingen organisatör
     _, parts, excluded = _parts(data)
     assert excluded is None
-    assert (parts["minimum"]["points"], parts["minimum"]["fact"]) == (5, "Unknown")
-    assert (parts["proof"]["points"], parts["proof"]["fact"]) == (2.5, "Unknown")
-    assert (parts["max_payout"]["points"], parts["max_payout"]["fact"]) == (5, "Unknown")
-    assert (parts["views"]["points"], parts["views"]["fact"]) == (10, "Unknown: no clips to count on yet")  # inte halva
-    assert parts["fresh"]["points"] == 12  # åldern finns i sökträffen
+    assert (parts["minimum"]["points"], parts["minimum"]["fact"]) == (3, "Unknown")
+    assert (parts["proof"]["points"], parts["proof"]["fact"]) == (4, "Unknown")
+    assert (parts["max_payout"]["points"], parts["max_payout"]["fact"]) == (1.5, "Unknown")
+    assert (parts["views"]["points"], parts["views"]["fact"]) == (7.5, "Unknown: no clips to count on yet")  # inte halva
+    assert (parts["creator"]["points"], parts["creator"]["fact"]) == (5, "Unknown: no Twitch channel")
+    assert parts["fresh"]["points"] == 6  # åldern finns i sökträffen
 
 
 @pytest.mark.parametrize(("title", "about", "niche", "rules", "points"), [
@@ -204,28 +264,101 @@ def test_the_source_points(title, about, niche, rules, points) -> None:
     assert _parts(data)[1]["source"]["points"] == pytest.approx(points * SCALE["source"], abs=0.05)
 
 
-@pytest.mark.parametrize(("drain", "left", "points"), [(3.5, 5000, 7.5 * 8 / 15), (8, 5000, 8), (None, 2000, 10 * 8 / 15)])
-def test_the_budget_lasts(drain, left, points) -> None:
-    p50 = _iso(NOW + timedelta(days=drain)) if drain else None
+def _budget(drain: float | None, left: float | None = 5000, total: float | None = 6000) -> dict:
+    p50 = None if drain is None else _iso(NOW + timedelta(days=drain))
     data = _data(drain={"p50": p50, "stalled": False})
-    data["campaign"]["whereToJoin"][0]["budgetLeftUsd"] = left
-    data["search"]["drainP50"] = p50
-    assert _parts(data)[1]["budget"]["points"] == pytest.approx(points, abs=0.05)
+    data["campaign"]["whereToJoin"][0].update(budgetLeftUsd=left, budgetTotalUsd=total)
+    data["search"].update(drainP50=p50, budgetLeftUsd=left, budgetTotalUsd=total)
+    data["analytics"]["runway"].update(budgetLeftUsd=left, budgetTotalUsd=total)
+    return data
 
 
-@pytest.mark.parametrize(("net", "points"), [(1.575, 7.5 / 2), (None, 5 * 1.8 / 1.2 / 2), (4.0, 5)])
-def test_the_pay_against_the_market(net, points) -> None:
+@pytest.mark.parametrize(("days", "points"), [(0, 0), (3, 3.6), (7, 5.4), (21, 8), (30, 8)])
+def test_the_budget_lasts_is_full_at_21_days_on_a_log_curve(days, points) -> None:
+    part = _parts(_budget(days))[1]["budget"]
+    assert part["points"] == pytest.approx(points, abs=0.05)  # 8 · ln(1 + dagar) / ln(22)
+    assert (part["max"], part["label"], part["fact"]) == (8, "Budget lasts", f"Lasts about {days} more days")
+
+
+def test_without_a_forecast_the_card_gets_the_same_days_as_the_budget_part(settings, monkeypatch) -> None:
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    estimated = _budget(None, left=4000)
+    estimated["analytics"]["runway"]["spentPerDayUsd"] = 40
+    _seed(settings, "timmy/streams", 60, **estimated)
+    forecast = _budget(10)
+    _seed(settings, "brand/trailer", 50, **forecast)
+    views = {view["ref"]: view for view in scout.Scout(settings).overview()["campaigns"]}
+    fact = _parts(estimated, spend_median=40)[1]["budget"]["fact"]
+    assert fact == "No forecast, 4,000 dollars left, about 100 days at 40.00 dollars a day"
+    assert (views["timmy/streams"]["drain_days"], views["timmy/streams"]["drain_estimated"]) == (100, True)
+    assert (views["brand/trailer"]["drain_days"], views["brand/trailer"]["drain_estimated"]) == (10, False)
+
+
+@pytest.mark.parametrize("days", [0, 2.9])
+def test_less_than_3_days_of_budget_is_excluded_unless_robin_has_the_organizer(days) -> None:
+    assert _parts(_budget(days))[2] == "Less than 3 days of budget left."
+    assert _parts(_budget(days), own_brand=True)[2] is None
+    assert _parts(_budget(3))[2] is None
+
+
+def test_without_a_forecast_the_days_come_from_the_market_spend() -> None:
+    part = _parts(_budget(None, left=340), spend_median=34)[1]["budget"]
+    assert part["points"] == pytest.approx(8 * math.log(11) / math.log(22), abs=0.05)  # 10 dagar
+    assert part["fact"] == "No forecast, 340 dollars left, about 10 days at 34.00 dollars a day"
+    assert _parts(_budget(None, left=340))[1]["budget"] == part  # reserven är 34 dollar per dag
+    assert _parts(_budget(None, left=340), spend_median=17)[1]["budget"]["points"] == pytest.approx(
+        8 * math.log(21) / math.log(22), abs=0.05)  # 20 dagar
+    assert _parts(_budget(None, left=68, total=None))[2] == "Less than 3 days of budget left."  # 2 dagar
+    unknown = _parts(_budget(None, left=None))[1]["budget"]
+    assert (unknown["points"], unknown["fact"]) == (4, "Unknown")
+
+
+def test_a_recurring_organizer_gets_2_more_but_never_over_8() -> None:
+    part = _parts(_budget(7), recurring=True)[1]["budget"]
+    assert part["points"] == pytest.approx(5.4 + 2, abs=0.05)
+    assert part["fact"] == "Lasts about 7 more days, recurring organizer"
+    assert _parts(_budget(30), recurring=True)[1]["budget"]["points"] == 8
+    assert _parts(_budget(20), recurring=True)[1]["budget"]["points"] == 8
+
+
+@pytest.mark.parametrize(("total", "points"), [
+    (500, 0), (999, 0), (1_000, 0), (5_000, pytest.approx(2.8, abs=0.05)), (10_000, 4), (15_000, 4), (20_000, 4),
+    (50_000, pytest.approx(3.6, abs=0.05)), (200_000, 3), (1_000_000, 3)])
+def test_the_budget_size_has_its_sweet_spot_at_10000_to_20000(total, points) -> None:
+    part = _parts(_budget(10, left=total / 2, total=total))[1]["budget_size"]
+    assert (part["points"], part["max"], part["label"]) == (points, 4, "Budget size")
+    assert part["fact"] == f"{total:,} dollars in total"
+
+
+def test_an_unknown_budget_size_gives_half() -> None:
+    part = _parts(_budget(10, total=None))[1]["budget_size"]
+    assert (part["points"], part["fact"]) == (2, "Unknown")
+
+
+@pytest.mark.parametrize(("net", "points"), [(0.4, 0), (0.5, 0), (0.75, 2.5), (1.0, 5), (3.0, 5)])
+def test_the_pay_is_full_from_one_dollar_after_fees(net, points) -> None:
     data = _data(alpha={"netPer1kUsd": net})
     data["search"]["netPer1kUsd"] = net
-    assert _parts(data, cpm_median=1.05 if net else 1.2)[1]["pay"]["points"] == pytest.approx(points, abs=0.05)
+    part = _parts(data)[1]["pay"]
+    assert (part["points"], part["max"]) == (points, 5)
+    assert part["fact"] == f"{net:.2f} dollars per 1,000 after fees, market 1.05, country unknown"
+
+
+def test_unknown_pay_gives_half() -> None:
+    data = _data(alpha={"netPer1kUsd": None}, whereToJoin=[])
+    data["search"].update(netPer1kUsd=None, ratePer1kUsd=None)
+    data["analytics"]["pay"]["ratePer1kUsd"] = None
+    assert _parts(data)[1]["pay"]["points"] == 2.5
 
 
 def test_proof_of_payout() -> None:
     data = _data(organizerVerified=False)
     data["analytics"]["alpha"]["adjustments"] = [{"key": "payout", "label": "$50 paid to clippers in 7 days"}]
-    assert _parts(data)[1]["proof"]["points"] == (4 + 2) * SCALE["proof"]  # betalat ut nyligen, står inte still
+    part = _parts(data)[1]["proof"]
+    assert part["points"] == pytest.approx((2 + 1 + 2) * SCALE["proof"])  # betalat ut nyligen, står inte still, inga ändringar
+    assert (part["label"], part["max"]) == ("Reliability", 8)
     data["analytics"]["alpha"]["adjustments"] = []
-    assert _parts(data)[1]["proof"]["points"] == 2 * SCALE["proof"]
+    assert _parts(data)[1]["proof"]["points"] == pytest.approx((1 + 2) * SCALE["proof"])
 
 
 def test_hassle_for_applications_and_many_caption_rules() -> None:
@@ -450,8 +583,9 @@ def test_a_run_searches_fetches_details_scores_and_lists(client, settings, fake,
     best = answer["campaigns"][0]
     assert set(best) == {"ref", "title", "brand", "score", "parts", "excluded", "age_hours", "rate_usd",
                          "net_rate_usd", "budget_left_usd", "budget_total_usd", "min_views", "max_payout_usd",
-                         "drain_days", "platforms", "mentions_twitch", "open_join", "page_url", "join_url",
-                         "first_seen", "is_new", "country_note"}
+                         "drain_days", "drain_estimated", "platforms", "mentions_twitch", "open_join", "page_url", "join_url",
+                         "first_seen", "is_new", "country_note", "creator_login", "creator_override", "organizer",
+                         "organizer_experience", "flag"}
     assert (best["rate_usd"], best["net_rate_usd"], best["budget_left_usd"], best["budget_total_usd"]) == (
         2, 1.8, 5000, 6000)
     assert (best["age_hours"], best["is_new"], best["mentions_twitch"], best["open_join"]) == (24, True, True, True)
@@ -614,6 +748,7 @@ def test_a_new_good_campaign_is_notified_once(settings, fake, notes, monkeypatch
     fake.newest[2].update(title="Movie trailer", niche="film-and-tv", openJoin=False)
     fake.details["bad/trailer"][1]["alpha"]["adjustments"] = []
     fake.details["bad/trailer"][1]["pay"]["minPayoutUsd"] = 10  # 5 000 visningar: lågt betyg
+    fake.clip_views = [1_000_000] * 10  # full poäng på Visningar: timmy/streams når 65
     scout.Scout(settings).run_once()
     _later(monkeypatch, minutes=10)
     scout.Scout(settings).run_once()
@@ -632,6 +767,7 @@ def test_without_terminal_notifier_osascript_gets_the_text_as_an_argument(settin
     monkeypatch.setattr(scout.shutil, "which", lambda name: None)
     fake.add("timmy/streams", title='Clip "x" Twitch Streams')
     fake.newest[0]["title"] = 'Clip "x" Twitch Streams'
+    fake.clip_views = [1_000_000] * 10  # full poäng på Visningar: når 65
     scout.Scout(settings).run_once()
     ((args, kwargs),) = notes.calls
     assert args[0] == "osascript"
@@ -895,28 +1031,28 @@ TOP_12 = [12_000, 100, 30_000, 6_000, 25_000, 9_000, 20_000, 50, 8_000, 15_000, 
 
 def test_the_views_count_the_median_of_the_ten_best_campaign_clips() -> None:
     part = _views(clip_views=TOP_12)  # de två sämsta (100 och 50) räknas inte: medianen är 11 000, inte 9 500
-    assert (part["max"], part["label"]) == (40, "Views")
-    assert part["points"] == pytest.approx(40 * math.log(11_000 / 2_000) / math.log(200_000 / 2_000), abs=0.05)
+    assert (part["max"], part["label"]) == (30, "Views")
+    assert part["points"] == pytest.approx(30 * math.log(11_000 / 2_000) / math.log(200_000 / 2_000), abs=0.05)
     assert part["fact"] == "Median 11,000 views for the campaign's 10 best clips"
 
 
-@pytest.mark.parametrize(("views", "points"), [  # 40 · ln(median / 2 000) / ln(100), förut ln(500) med taket 1 000 000
-    ([200_000] * 5, 40), ([1_000_000] * 10, 40), ([2_000_000] * 6, 40), ([2_000] * 10, 0), ([500] * 5, 0),
-    ([0] * 7, 0), ([28_150] * 5, pytest.approx(23.0, abs=0.05)),  # 22,97, förut 17,0
-    ([57_350] * 5, pytest.approx(29.2, abs=0.05)), ([23_150] * 5, pytest.approx(21.3, abs=0.05))])
+@pytest.mark.parametrize(("views", "points"), [  # 30 · ln(median / 2 000) / ln(100)
+    ([200_000] * 5, 30), ([1_000_000] * 10, 30), ([2_000_000] * 6, 30), ([2_000] * 10, 0), ([500] * 5, 0),
+    ([0] * 7, 0), ([28_150] * 5, pytest.approx(17.2, abs=0.05)),
+    ([57_350] * 5, pytest.approx(21.9, abs=0.05)), ([23_150] * 5, pytest.approx(16.0, abs=0.05))])
 def test_the_campaign_scale_runs_from_2000_to_200000(views, points) -> None:
     assert _views(clip_views=views)["points"] == points
 
 
 def test_twitch_goes_before_the_campaign_clips() -> None:
     part = _views(twitch_views=[1_200] * 5, clip_views=[2_000_000] * 10)
-    assert part["points"] == pytest.approx(40 * math.log(1_200 / 500) / math.log(200_000 / 500), abs=0.05)
+    assert part["points"] == pytest.approx(30 * math.log(1_200 / 500) / math.log(200_000 / 500), abs=0.05)
     assert part["fact"] == "Twitch: median 1,200 views for the channel's best clips, 30 days"
 
 
 @pytest.mark.parametrize(("views", "points"), [
-    ([200_000] * 5, 40), ([500] * 5, 0), ([400] * 5, 0), ([300_000] * 12 + [1], 40),
-    ([10_000] * 5, 20)])  # 40 · ln(20) / ln(400): mitt på skalan
+    ([200_000] * 5, 30), ([500] * 5, 0), ([400] * 5, 0), ([300_000] * 12 + [1], 30),
+    ([10_000] * 5, 15)])  # 30 · ln(20) / ln(400): mitt på skalan
 def test_the_twitch_scale_runs_from_500_to_200000(views, points) -> None:
     assert _views(twitch_views=views)["points"] == points
 
@@ -925,13 +1061,13 @@ def test_four_twitch_clips_go_on_to_the_campaign_clips_and_five_are_enough() -> 
     part = _views(twitch_views=[200_000] * 4, clip_views=[57_350] * 5)
     assert part["fact"] == "Median 57,350 views for the campaign's 5 best clips"
     part = _views(twitch_views=[200_000] * 5, clip_views=[57_350] * 5)
-    assert (part["points"], part["fact"]) == (40, "Twitch: median 200,000 views for the channel's best clips, 30 days")
+    assert (part["points"], part["fact"]) == (30, "Twitch: median 200,000 views for the channel's best clips, 30 days")
 
 
 @pytest.mark.parametrize("twitch", [[], None, [200_000] * 4])
 def test_no_twitch_clips_gives_the_campaign_clips(twitch) -> None:
     part = _views(twitch_views=twitch, clip_views=[1_000_000] * 5)
-    assert (part["points"], part["fact"]) == (40, "Median 1,000,000 views for the campaign's 5 best clips")
+    assert (part["points"], part["fact"]) == (30, "Median 1,000,000 views for the campaign's 5 best clips")
 
 
 @pytest.mark.parametrize(("data", "fact"), [
@@ -944,17 +1080,17 @@ def test_no_twitch_clips_gives_the_campaign_clips(twitch) -> None:
     ({}, "Unknown: no clips to count on yet")])
 def test_fewer_than_five_clips_on_twitch_and_in_the_campaign_is_unknown(data, fact) -> None:
     part = _views(**data)
-    assert (part["points"], part["max"], part["fact"]) == (10, 40, fact)
+    assert (part["points"], part["max"], part["fact"]) == (7.5, 30, fact)
 
 
 def test_unknown_views_give_fewer_points_than_proven_good_clips() -> None:
-    """Okänt ger 10 av 40, inte halva (Robins ja, 18 nov 2026). Med skalan 2 000–200 000 motsvarar 10 poäng en
+    """Okänt ger en fjärdedel, inte halva (Robins ja, 18 nov 2026). Med skalan 2 000–200 000 motsvarar 7,5 av 30 en
     median på 2 000 · 100^0,25, cirka 6 325: strax över ger fler poäng än Okänt, strax under färre."""
     assert [_views(**data)["points"] for data in ({}, {"clip_views": [2_000_000]}, {"clip_views": [9_000] * 4})] == [
-        10, 10, 10]
+        7.5, 7.5, 7.5]
     above, below = _views(clip_views=[6_500] * 5)["points"], _views(clip_views=[6_000] * 5)["points"]
-    assert (above, below) == (10.2, 9.5)  # 40 · ln(3,25) / ln(100) = 10,24 och 40 · ln(3) / ln(100) = 9,54
-    assert below < 10 < above
+    assert (above, below) == (7.7, 7.2)  # 30 · ln(3,25) / ln(100) = 7,68 och 30 · ln(3) / ln(100) = 7,16
+    assert below < 7.5 < above
 
 
 CHANNEL = {"videos": [{"kind": "channel", "platform": "twitch", "channel": None,
@@ -1212,7 +1348,7 @@ def test_without_twitch_keys_no_call_no_login_and_the_campaign_clips_count(setti
     assert (data["twitch_vod"], data["twitch_login"], fake.twitch_calls) == ("2919796761", None, [])
     (view,) = scout.Scout(settings).overview()["campaigns"]
     part = next(p for p in view["parts"] if p["key"] == "views")
-    assert (part["points"], part["fact"]) == (40, "Median 1,000,000 views for the campaign's 5 best clips")
+    assert (part["points"], part["fact"]) == (30, "Median 1,000,000 views for the campaign's 5 best clips")
 
     _later(monkeypatch, hours=7)  # ny chans först efter ett dygn
     scout.Scout(settings).run_once()
@@ -1291,7 +1427,7 @@ def test_the_clip_views_are_refreshed_when_clippingalpha_stops_the_run(settings,
     assert (data["clip_views"], data["clip_views_at"]) == ([1_000_000] * 5, scout._iso(NOW))
     (view,) = overview["campaigns"]
     assert view["score"] == scout.evaluate(data, 1260, 1.05, NOW)[0] != 50
-    assert next(p for p in view["parts"] if p["key"] == "views")["points"] == 40
+    assert next(p for p in view["parts"] if p["key"] == "views")["points"] == 30
 
 
 def test_the_pause_between_the_pages_is_one_second() -> None:
@@ -1372,7 +1508,7 @@ def test_a_campaign_where_only_some_platforms_pay_counts_the_best_price_for_swed
     assert excluded is None
     assert pay["fact"] == ("1.35 dollars per 1,000 after fees in Sweden, market 1.05. "
                            "TikTok does not pay for Sweden.")
-    assert pay["points"] == pytest.approx(5 * 1.35 / 1.05 * SCALE["pay"], abs=0.05)  # inte 1,80
+    assert pay["points"] == 5  # full från 1 dollar efter avgift
 
 
 @pytest.mark.parametrize("geo", [
@@ -1663,3 +1799,324 @@ def test_go_is_not_tried_for_campaigns_that_are_no_longer_shown(settings, fake) 
     scout.Scout(settings).run_once()
     assert len(fake.go) == 1 and _with_page(settings, ["gone/c", "shown/c"]) == ["shown/c"]
     assert "join_checked_at" not in _saved(settings, "gone/c")
+
+
+# ---------- nya fas 1: kreatören ----------
+
+
+QUESTIONS = [{"key": "stories", "label": "Tells stories", "points": 4, "max": 5, "why": "Long stories."},
+             {"key": "attention", "label": "Holds attention", "points": 3, "max": 5, "why": "Fast talk."}]
+
+
+def test_an_unknown_creator_gives_5_of_20() -> None:
+    part = _parts(_data())[1]["creator"]
+    assert (part["points"], part["max"], part["label"]) == (5, 20, "Creator")
+    assert (part["fact"], part["details"]) == ("Unknown: no Twitch channel", [])
+    part = _parts({**_data(), "twitch_login": "timmy_tv"})[1]["creator"]
+    assert (part["points"], part["fact"], part["details"]) == (5, "Unknown: not assessed yet", [])
+
+
+def test_an_assessed_creator_gives_claudes_points_and_the_questions() -> None:
+    creator = {"points": 14, "questions": QUESTIONS, "clips": 5, "assessed_at": scout._iso(NOW - timedelta(days=3)),
+               "override": None}
+    part = _parts({**_data(), "twitch_login": "timmy_tv"}, creator=creator)[1]["creator"]
+    assert (part["points"], part["fact"], part["details"]) == (14, "From 5 Twitch clips, assessed 3 days ago",
+                                                               QUESTIONS)
+
+
+def test_robins_override_wins_over_claude() -> None:
+    creator = {"points": 14, "questions": QUESTIONS, "clips": 5, "assessed_at": scout._iso(NOW), "override": 18}
+    part = _parts({**_data(), "twitch_login": "timmy_tv"}, creator=creator)[1]["creator"]
+    assert (part["points"], part["fact"], part["details"]) == (18, "Set by you", [])
+    creator.update(override=0)
+    assert _parts(_data(), creator=creator)[1]["creator"]["points"] == 0
+
+
+# ---------- nya fas 1: pålitligheten ----------
+
+
+def _reliable(**rules) -> dict:
+    return _data(rules={"checklist": [{"kind": "account", "text": "Post in English"}], **rules})
+
+
+@pytest.mark.parametrize(("grade", "points"), [("A", 10), ("B", 9), ("C", 8), ("NG", 7), (None, 7)])
+def test_the_brief_grade_gives_clarity(grade, points) -> None:
+    part = _parts(_reliable(briefGrade=grade))[1]["proof"]
+    assert part["points"] == pytest.approx(points * SCALE["proof"])
+    assert ("brief grade" in part["fact"]) is (grade in ("A", "B", "C"))
+
+
+@pytest.mark.parametrize("text", ["High quality only.", "Post high-quality clips.", "Quality content only"])
+def test_vague_requirements_take_one_from_clarity(text) -> None:
+    data = _reliable(briefGrade="A")
+    data["campaign"]["about"] = text
+    part = _parts(data)[1]["proof"]
+    assert part["points"] == pytest.approx(9 * SCALE["proof"])
+    assert "vague requirements" in part["fact"]
+    data = _data(rules={"checklist": [{"kind": "do", "text": text}]})  # utan briefGrade: aldrig under 0
+    assert _parts(data)[1]["proof"]["points"] == pytest.approx(7 * SCALE["proof"])
+
+
+@pytest.mark.parametrize("flags", [["Rules changed later"], [{"label": "Rules changed later", "tone": "bad"}]])
+def test_the_flag_rules_changed_later_takes_the_rule_points(flags) -> None:
+    part = _parts(_reliable(briefGrade="A", flags=flags))[1]["proof"]
+    assert part["points"] == pytest.approx(8 * SCALE["proof"])
+    assert "rules changed" in part["fact"]
+    assert _parts(_reliable(briefGrade="A", flags=["New"]))[1]["proof"]["points"] == 8
+
+
+def _history(*days_ago: float) -> list[dict]:
+    return [{"at": scout._iso(NOW - timedelta(days=d)), "hash": str(i)} for i, d in enumerate(days_ago)]
+
+
+@pytest.mark.parametrize(("history", "changes"), [
+    (_history(30, 10, 2), 2),  # två ändringar på 14 dagar
+    (_history(30, 20, 2), 1),  # bara en inom 14 dagar
+    (_history(10, 2), 1),  # första raden är ingen ändring
+    ([], 0), (None, 0)])
+def test_the_rules_history_takes_the_rule_points_after_two_changes_in_14_days(history, changes) -> None:
+    data = {**_reliable(briefGrade="A"), "rules_history": history}
+    assert scout_score.rule_changes(history, NOW) == changes
+    assert _parts(data)[1]["proof"]["points"] == pytest.approx(8 * SCALE["proof"] if changes >= 2 else 8)
+
+
+@pytest.mark.parametrize(("experience", "points", "fact"), [
+    ({"paid": 5, "rejected": 0, "unpaid": 0, "banned": True}, 0, "You were banned by this organizer"),
+    ({"paid": 3, "rejected": 1, "unpaid": 0, "banned": False}, 7.5, "Your posts: 3 paid, 1 rejected, 0 unpaid"),
+    ({"paid": 1, "rejected": 1, "unpaid": 2, "banned": False}, 2.5, "Your posts: 1 paid, 1 rejected, 2 unpaid"),
+    ({"paid": 2, "rejected": 0, "unpaid": 0, "banned": False}, 10, "Your posts: 2 paid, 0 rejected, 0 unpaid")])
+def test_robins_own_experience_replaces_the_whole_part(experience, points, fact) -> None:
+    data = _reliable(briefGrade="NG", flags=["Rules changed later"])
+    part = _parts(data, organizer=experience)[1]["proof"]
+    assert (part["points"], part["fact"]) == (pytest.approx(points * SCALE["proof"]), fact)
+
+
+def test_an_empty_experience_counts_as_none() -> None:
+    data = _reliable(briefGrade="A")
+    assert _parts(data, organizer={"paid": 0, "rejected": 0, "unpaid": 0, "banned": False}) == _parts(data)
+
+
+@pytest.mark.parametrize(("experience", "flag"), [
+    (None, None), ({"paid": 4, "rejected": 0, "unpaid": 0, "banned": False}, None),
+    ({"paid": 4, "rejected": 0, "unpaid": 0, "banned": True}, "You were banned by this organizer."),
+    ({"paid": 0, "rejected": 1, "unpaid": 2, "banned": False}, "1 rejected and 2 unpaid posts with this organizer."),
+    ({"paid": 0, "rejected": 0, "unpaid": 1, "banned": False}, "0 rejected and 1 unpaid posts with this organizer.")])
+def test_the_flag_for_an_organizer(experience, flag) -> None:
+    assert scout_score.organizer_flag(experience) == flag
+
+
+# ---------- nya fas 1: i scouten ----------
+
+
+def _seed_row(settings, ref: str, score: int, parts: list[dict] | None = None, first_seen: datetime = NOW,
+              excluded: str | None = None, **data) -> None:
+    with scout.Scout(settings)._db() as db:
+        db.execute("INSERT INTO scout_campaigns (ref, data, score, parts, excluded, first_seen, updated, dismissed) "
+                   "VALUES (?, ?, ?, ?, ?, ?, ?, 0)",
+                   (ref, json.dumps({"search": _item(ref), **data}), score, json.dumps(parts or []), excluded,
+                    scout._iso(first_seen), scout._iso(NOW)))
+
+
+def test_the_card_shows_the_creator_and_the_organizer_and_the_flag(settings, people, monkeypatch) -> None:
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    people.creators = {"timmy_tv": {"points": 12, "questions": [], "clips": 5, "assessed_at": None, "override": 15}}
+    people.experiences = {"timmy": {"paid": 2, "rejected": 1, "unpaid": 0, "banned": False}}
+    _seed_row(settings, "timmy/streams", 70, twitch_login="timmy_tv")
+    _seed_row(settings, "other/streams", 60)
+    views = {view["ref"]: view for view in scout.Scout(settings).overview()["campaigns"]}
+    timmy, other = views["timmy/streams"], views["other/streams"]
+    assert (timmy["creator_login"], timmy["creator_override"], timmy["organizer"]) == ("timmy_tv", 15, "timmy")
+    assert timmy["organizer_experience"] == {"paid": 2, "rejected": 1, "unpaid": 0, "banned": False}
+    assert timmy["flag"] == "1 rejected and 0 unpaid posts with this organizer."
+    assert (other["creator_login"], other["creator_override"], other["organizer"], other["flag"]) == (
+        None, None, "other", None)
+    assert other["organizer_experience"] == {"paid": 0, "rejected": 0, "unpaid": 0, "banned": False}
+
+
+def test_no_notification_for_a_flagged_organizer(settings, notes, people, monkeypatch) -> None:
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    people.experiences = {"timmy": {"paid": 0, "rejected": 0, "unpaid": 0, "banned": True}}
+    _seed_row(settings, "timmy/streams", 80)
+    _seed_row(settings, "other/streams", 80)
+    scout.Scout(settings)._notify(NOW)
+    assert [args[4] for args, _ in notes.calls] == ["New campaign: Clip streams Twitch Streams, 80 points"]
+    with scout.Scout(settings)._db() as db:
+        notified = dict(db.execute("SELECT ref, notified_at FROM scout_campaigns").fetchall())
+    assert notified == {"timmy/streams": None, "other/streams": scout._iso(NOW)}
+
+
+def test_the_rules_history_gets_a_row_when_the_rules_change(settings, fake, monkeypatch) -> None:
+    fake.add("timmy/streams")
+    scout.Scout(settings).run_once()
+    (first,) = _saved(settings)["rules_history"]
+    assert first["at"] == scout._iso(NOW)
+    _later(monkeypatch, hours=7)  # detaljerna hämtas igen, samma regler: ingen ny rad
+    scout.Scout(settings).run_once()
+    assert _saved(settings)["rules_history"] == [first]
+    fake.details["timmy/streams"][0]["rules"] = {"checklist": [{"kind": "account", "text": "Post in Spanish"}]}
+    _later(monkeypatch, hours=14)
+    scout.Scout(settings).run_once()
+    history = _saved(settings)["rules_history"]
+    assert [row["at"] for row in history] == [scout._iso(NOW), scout._iso(NOW + timedelta(hours=14))]
+    assert history[0]["hash"] != history[1]["hash"]
+
+
+def test_the_rules_history_is_kept_short() -> None:
+    rules = {"rules": {"checklist": [{"kind": "do", "text": "x"}]}}
+    history = [{"at": scout._iso(NOW), "hash": str(i)} for i in range(25)]
+    kept = scout._rules_history(history, rules, NOW)
+    assert len(kept) == scout.RULES_HISTORY_MAX == 20
+    assert kept[-1]["hash"] not in {str(i) for i in range(25)}
+    assert scout._rules_history(kept, rules, NOW) == kept  # samma regler: ingen ny rad
+
+
+def _creator_parts(points: float) -> list[dict]:
+    return [{"key": "views", "points": points}, {"key": "creator", "points": 20}]
+
+
+def test_creators_are_assessed_for_good_shown_campaigns_best_first(settings, people, monkeypatch) -> None:
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    _seed_row(settings, "a/streams", 90, _creator_parts(55), twitch_login="aaa")
+    _seed_row(settings, "b/streams", 95, _creator_parts(70), twitch_login="bbb")
+    _seed_row(settings, "c/streams", 99, _creator_parts(80), twitch_login="ccc", excluded="Members only.")
+    _seed_row(settings, "d/streams", 99, _creator_parts(80))  # ingen Twitch-kanal
+    _seed_row(settings, "e/streams", 69, _creator_parts(49.9), twitch_login="eee")  # under 50 utan Kreatören
+    _seed_row(settings, "f/streams", 60, _creator_parts(60), twitch_login="bbb")  # samma kanal en gång
+    scout.Scout(settings)._assess_creators(NOW)
+    assert people.assessed == [["bbb", "aaa"]]
+
+
+def test_no_assessment_without_candidates(settings, people) -> None:
+    _seed_row(settings, "a/streams", 40, _creator_parts(40), twitch_login="aaa")
+    scout.Scout(settings)._assess_creators(NOW)
+    assert people.assessed == []
+
+
+def _order(s: scout.Scout, monkeypatch, assessed) -> list[str]:
+    """Ordningen för bedömningen, betygen och notiserna i en körning."""
+    order: list[str] = []
+    rescore, notify = s._rescore, s._notify
+    monkeypatch.setattr(s, "_assess_one", lambda now: (order.append("assess"), assessed(now))[1])
+    monkeypatch.setattr(s, "_rescore", lambda now: (order.append("score"), rescore(now)))
+    monkeypatch.setattr(s, "_notify", lambda now: (order.append("notify"), notify(now)))
+    return order
+
+
+def test_a_run_assesses_last_and_reads_the_people_once(settings, fake, notes, people, monkeypatch) -> None:
+    s = scout.Scout(settings)
+    order = _order(s, monkeypatch, lambda now: False)
+    fake.add("timmy/streams")
+    fake.add("other/streams")
+    s.run_once()
+    assert order == ["score", "notify", "assess"]
+    assert people.loads == 1  # _details och _rescore delar det som lästs
+
+
+def test_a_new_assessment_scores_and_notifies_again(settings, fake, notes, monkeypatch) -> None:
+    s = scout.Scout(settings)
+    before: list[int] = []
+    order = _order(s, monkeypatch, lambda now: before.append(len(fake.requests)) or True)
+    fake.add("timmy/streams")
+    s.run_once()
+    assert order == ["score", "notify", "assess", "score", "notify"]
+    assert before == [len(fake.requests)]  # inga nya anrop till ClippingAlpha efter bedömningen
+
+
+def test_an_error_in_the_assessment_stops_nothing(settings, fake, notes, monkeypatch) -> None:
+    s = scout.Scout(settings)
+
+    def broken(now):
+        raise RuntimeError("whisper")
+
+    order = _order(s, monkeypatch, broken)
+    fake.add("timmy/streams")
+    s.run_once()
+    assert order == ["score", "notify", "assess"]
+    assert s.overview()["error"] is None
+
+
+def test_the_time_and_error_are_saved_before_the_assessment(settings, fake, notes, monkeypatch) -> None:
+    s = scout.Scout(settings)
+    s._put(error="old error")
+    seen: list[tuple] = []
+    _order(s, monkeypatch, lambda now: seen.append((s._get("updated_at"), s._get("error"), s._get("last_cost"))))
+    fake.add("timmy/streams")
+    s.run_once()
+    ((updated, error, cost),) = seen
+    assert (bool(updated), error) == (True, None)  # listan visar rätt tid medan bedömningen pågår
+    assert cost == str(s.calls_today())  # bara anrop till ClippingAlpha, före bedömningen
+
+
+def test_a_new_assessment_counts_in_the_same_run(settings, people, monkeypatch) -> None:
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    _seed_row(settings, "a/streams", 90, _creator_parts(55), twitch_login="aaa")
+    s = scout.Scout(settings)
+    assert s._people_now()["creators"] == {}  # läst före bedömningen
+    people.assess_answer = "aaa"
+    people.creators = {"aaa": {"points": 17, "questions": QUESTIONS, "clips": 5, "assessed_at": scout._iso(NOW),
+                               "override": None}}
+    s._assess_creators(NOW)
+    s._rescore(NOW)
+    (view,) = s.overview()["campaigns"]
+    assert next(p for p in view["parts"] if p["key"] == "creator")["points"] == 17
+    assert people.loads == 2
+
+
+def _runway(spent: float | None) -> dict:
+    return {**_analytics(), "runway": {"budgetLeftUsd": 5000, "budgetTotalUsd": 6000, "spentPerDayUsd": spent}}
+
+
+def test_the_extras_per_campaign(settings, people) -> None:
+    people.creators = {"aaa": {"points": 12, "questions": [], "clips": 5, "assessed_at": None, "override": None}}
+    people.experiences = {"brand": {"paid": 1, "rejected": 0, "unpaid": 0, "banned": False}}
+    people.own = {"mine"}
+    _seed_row(settings, "brand/old", 50, first_seen=NOW - timedelta(days=2), analytics=_runway(10))
+    _seed_row(settings, "brand/new", 50, analytics=_runway(20), twitch_login="aaa")
+    _seed_row(settings, "brand/same-day", 50, first_seen=NOW - timedelta(hours=20), analytics=_runway(100))
+    _seed_row(settings, "mine/x", 50, analytics=_runway(None))
+    s = scout.Scout(settings)
+    with s._db() as db:
+        extras = s._extras(db.execute("SELECT ref, data, first_seen FROM scout_campaigns").fetchall())
+    assert extras["brand/new"] == {"creator": people.creators["aaa"], "organizer": people.experiences["brand"],
+                                   "recurring": True, "own_brand": False, "spend_median": 20}
+    assert (extras["brand/old"]["recurring"], extras["brand/same-day"]["recurring"]) == (False, True)
+    assert extras["mine/x"] == {"creator": None, "organizer": None, "recurring": True, "own_brand": True,
+                                "spend_median": 20}
+
+
+def test_the_spend_median_falls_back_to_34() -> None:
+    assert scout._spend_median([{}, {"analytics": _runway(None)}, {"analytics": _runway(0)}]) == 34
+    assert scout._spend_median([{"analytics": _runway(50)}, {"analytics": _runway("x")}]) == 50
+
+
+def test_the_rescore_uses_the_extras(settings, people, monkeypatch) -> None:
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    people.own = {"timmy"}
+    data = {"campaign": _campaign(drain={"p50": _iso(NOW + timedelta(days=1)), "stalled": False}),
+            "analytics": _analytics()}
+    _seed_row(settings, "timmy/streams", 50, **data)
+    _seed_row(settings, "other/streams", 50, **data)
+    scout.Scout(settings).rescore()
+    with scout.Scout(settings)._db() as db:
+        excluded = dict(db.execute("SELECT ref, excluded FROM scout_campaigns").fetchall())
+    assert excluded == {"timmy/streams": None, "other/streams": "Less than 3 days of budget left."}
+
+
+def test_the_scout_works_with_the_real_creator_and_organizer(settings, monkeypatch) -> None:
+    """Kontraktet: de riktiga modulerna i stället för People, med en tom databas i tmp_path."""
+    for name, module in {"creator": real_creator, "organizer": real_organizer}.items():
+        monkeypatch.setitem(sys.modules, f"campaign.{name}", module)
+        monkeypatch.setattr(campaign, name, module)
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    _seed_row(settings, "timmy/streams", 50, twitch_login="timmy_tv")
+    s = scout.Scout(settings)
+    s.rescore()  # tomma tabeller
+    real_creator.set_override(settings, "timmy_tv", 15)
+    real_organizer.save(settings, "timmy", rejected=1)
+    scout.Scout(settings).rescore()
+    (view,) = scout.Scout(settings).overview()["campaigns"]
+    creator_part = next(p for p in view["parts"] if p["key"] == "creator")
+    assert (creator_part["points"], creator_part["fact"], creator_part["details"]) == (15, "Set by you", [])
+    assert (view["creator_login"], view["creator_override"], view["organizer"]) == ("timmy_tv", 15, "timmy")
+    assert view["organizer_experience"] == {"paid": 0, "rejected": 1, "unpaid": 0, "banned": False}
+    assert view["flag"] == "1 rejected and 0 unpaid posts with this organizer."
