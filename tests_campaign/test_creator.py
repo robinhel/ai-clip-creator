@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -37,7 +38,7 @@ def _clips(n: int = 6) -> list[dict]:
 
 def _tw(*logins: str) -> list[dict]:
     """Twitch-kandidater till assess_next."""
-    return [{"key": login, "source": "twitch", "clips": []} for login in logins]
+    return [{"key": login, "sources": [{"source": "twitch", "login": login}]} for login in logins]
 
 
 def _answer(points: tuple[int, ...] = (4, 3, 5, 2)) -> dict:
@@ -69,6 +70,10 @@ def chain(monkeypatch, settings):
         "tmp_dirs": [],
         "models": 0,
         "broken": set(),
+        "broken_moments": set(),
+        "keys": True,  # Twitch-nycklarna finns
+        "languages": [],
+        "blank": set(),
     }
     FakeBrain.calls = []
     FakeBrain.answer = _answer()
@@ -86,21 +91,33 @@ def chain(monkeypatch, settings):
         out.write_bytes(b"x")
         return out
 
+    def moment(clip, out):
+        assert out.parent.parent == settings.data_dir
+        state["downloaded"].append(clip["url"])
+        if (clip["url"], clip["start"]) in state["broken_moments"]:
+            raise RuntimeError("twitch-dl failed")
+        out.write_bytes(b"x")
+        return out
+
     def whisper():
         state["models"] += 1
         return "model"
 
-    def transcribe(model, path):
+    def transcribe(model, path, deadline, language):
         assert model == "model"
+        state["languages"].append(language)
         if path.name in state["broken"]:
             raise IndexError("list index out of range")  # som find_alignment i faster-whisper
-        return f"words from {path.name}"
+        return "  " if path.name in state["blank"] else f"words from {path.name}"
 
     monkeypatch.setattr(content_views, "twitch_top_clips", top_clips)
     monkeypatch.setattr(creator, "_download_clip", download)
     monkeypatch.setattr(creator, "_download_cr", download, raising=False)
+    monkeypatch.setattr(creator, "_download_vod", moment)
+    monkeypatch.setattr(creator, "_download_youtube", moment)
     monkeypatch.setattr(creator, "_whisper", whisper)
     monkeypatch.setattr(creator, "_transcribe", transcribe)
+    monkeypatch.setattr(creator, "_twitch_keys", lambda: state["keys"])
     monkeypatch.setattr(creator, "Brain", FakeBrain)
     return state
 
@@ -441,8 +458,12 @@ def _cr(key: str = "cr-timmy-brand", clips: list[dict] | None = None) -> list[di
     return [
         {
             "key": key,
-            "source": "content_rewards",
-            "clips": _top([10, 20, 30]) if clips is None else clips,
+            "sources": [
+                {
+                    "source": "content_rewards",
+                    "clips": _top([10, 20, 30]) if clips is None else clips,
+                }
+            ],
         }
     ]
 
@@ -526,13 +547,9 @@ def test_a_broken_content_rewards_clip_is_skipped(settings, chain) -> None:
 
 def test_wrong_candidates_are_skipped(settings, chain) -> None:
     wrong = [
-        {
-            "key": "cr-brand",
-            "source": "twitch",
-            "clips": [],
-        },  # Twitch-login kan inte ha bindestreck
-        {"key": "timmy", "source": "content_rewards", "clips": _top([1, 2, 3])},  # saknar cr-
-        {"key": "timmy", "source": "youtube", "clips": []},
+        {"key": "Not valid!", "sources": [{"source": "twitch", "login": "ok"}]},
+        {"key": "timmy", "sources": []},
+        {"key": "timmy", "source": "twitch", "clips": []},  # den gamla formen
         "timmy",
         None,
     ]
@@ -652,3 +669,357 @@ def test_put_override_for_a_content_rewards_creator(settings, monkeypatch) -> No
     assert creator.load(settings)["cr-timmy-brand"]["override"] == 11
     answer = client.put("/campaign/scout/creator/cr-", json={"points": 11}, headers=headers)
     assert answer.status_code == 422
+
+
+# ---------- Källorna i ordning: Twitch, Twitch-VOD, YouTube, Content Rewards (B24-B28) ----------
+
+VOD = "https://www.twitch.tv/videos/2345678901"
+
+
+def _moments(url: str, n: int = 3, views: int | None = None) -> list[dict]:
+    """Moment ur content_views.creator_moments, som get_assets ger dem (kortade)."""
+    return [
+        {
+            "url": f"{url}{i}" if "youtube" in url else url,
+            "start": 100.0 * i + 12.5,
+            "end": 100.0 * i + 80.0,
+            "title": f"Moment {i}",
+            "video_title": "Big video",
+            "views": views,
+            "score": 90 - i,
+        }
+        for i in range(n)
+    ]
+
+
+YT = "https://www.youtube.com/watch?v=abc"
+
+
+def _all(clips: int = 2) -> list[dict]:
+    """En kandidat med alla fyra källorna i Robins ordning."""
+    return [
+        {
+            "key": "timmy",
+            "sources": [
+                {"source": "twitch", "login": "timmy"},
+                {"source": "twitch_vod", "clips": _moments(VOD)},
+                {"source": "youtube", "clips": _moments(YT, views=5000)},
+                {"source": "content_rewards", "clips": _top([10, 20, 30])},
+            ],
+        }
+    ]
+
+
+def test_twitch_with_too_few_clips_goes_on_to_the_vod_moments(settings, chain) -> None:
+    chain["clips"] = _clips(2)
+    assert creator.assess_next(settings, _all(), NOW) == "timmy"
+    assert chain["downloaded"] == [VOD] * 3
+    saved = creator.load(settings)["timmy"]
+    assert (saved["source"], saved["clips"], saved["points"]) == ("twitch_vod", 3, 14.0)
+    (call,) = FakeBrain.calls
+    assert call["system"] == creator.SYSTEM_MOMENTS
+    assert "Moment 0" in call["content"] and "Views" not in call["content"]
+
+
+def test_enough_twitch_clips_uses_twitch_only(settings, chain) -> None:
+    assert creator.assess_next(settings, _all(), NOW) == "timmy"
+    assert all(url.startswith("https://clips.twitch.tv/") for url in chain["downloaded"])
+    assert creator.load(settings)["timmy"]["source"] == "twitch"
+
+
+def test_vod_moments_without_text_go_on_to_youtube(settings, chain) -> None:
+    chain["clips"], chain["keys"] = None, False  # inga Twitch-nycklar
+    chain["broken_moments"] = {
+        (VOD, 112.5),
+        (VOD, 212.5),
+    }  # två av tre VOD-moment går inte att hämta
+    assert creator.assess_next(settings, _all(), NOW) == "timmy"
+    assert chain["downloaded"] == [VOD] * 3 + [f"{YT}{i}" for i in range(3)]
+    saved = creator.load(settings)["timmy"]
+    assert (saved["source"], saved["clips"]) == ("youtube", 3)
+    assert chain["models"] == 1  # modellen laddas en gång för alla källor
+    (call,) = FakeBrain.calls
+    assert call["system"] == creator.SYSTEM_MOMENTS and "Views: 5000" in call["content"]
+
+
+def test_only_content_rewards_is_left(settings, chain) -> None:
+    chain["clips"] = []
+    candidate = _all()
+    candidate[0]["sources"][1]["clips"] = _moments(VOD, 2)
+    candidate[0]["sources"][2]["clips"] = []
+    assert creator.assess_next(settings, candidate, NOW) == "timmy"
+    assert creator.load(settings)["timmy"]["source"] == "content_rewards"
+    assert FakeBrain.calls[0]["system"] == creator.SYSTEM_CR
+
+
+def test_no_source_with_three_clips_saves_an_error(settings, chain) -> None:
+    chain["clips"] = _clips(2)
+    candidate = [
+        {
+            "key": "timmy",
+            "sources": [
+                {"source": "twitch", "login": "timmy"},
+                {"source": "youtube", "clips": _moments(YT, 2)},
+                {"source": "content_rewards", "clips": _top([1, 2])},
+                {"source": "unknown", "clips": _top([1, 2, 3])},
+            ],
+        }
+    ]
+    assert creator.assess_next(settings, candidate, NOW) is None
+    assert (FakeBrain.calls, chain["downloaded"]) == ([], [])
+    saved = creator.load(settings)["timmy"]
+    assert (saved["points"], saved["source"]) == (None, None)
+    assert creator.assess_next(settings, candidate, NOW + timedelta(hours=1)) is None
+
+
+def test_a_creator_that_robin_has_set_is_skipped_with_sources(settings, chain) -> None:
+    creator.set_override(settings, "timmy", 12)
+    assert creator.assess_next(settings, _all(), NOW) is None
+    assert chain["downloaded"] == []
+
+
+def test_the_moments_prompt_says_they_are_the_creators_own_videos() -> None:
+    text = creator.SYSTEM_MOMENTS.lower()
+    assert "own videos" in text and "other clippers" not in text
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.twitch.tv/videos/12x",
+        "https://www.twitch.tv/videos/",
+        "http://www.twitch.tv/videos/123",
+        "https://www.twitch.tv/videos/123?t=1",
+        "https://clips.twitch.tv/Slug",
+        "https://www.twitch.tv/timmy",
+        "https://evil.example/videos/123",
+        None,
+    ],
+)
+def test_download_vod_takes_only_a_twitch_video_link(monkeypatch, tmp_path, url) -> None:
+    monkeypatch.setattr(creator.subprocess, "run", lambda *a, **k: pytest.fail("ran twitch-dl"))
+    with pytest.raises(ValueError):
+        creator._download_vod({"url": url, "start": 10, "end": 70}, tmp_path / "0.mp4")
+
+
+@pytest.mark.parametrize(
+    "span", [(None, 70), (10, None), (70, 10), (10, 10), (-5, 30), (True, 70), ("10", 70)]
+)
+def test_download_vod_needs_a_start_before_the_end(monkeypatch, tmp_path, span) -> None:
+    monkeypatch.setattr(creator.subprocess, "run", lambda *a, **k: pytest.fail("ran twitch-dl"))
+    with pytest.raises(ValueError):
+        creator._download_vod({"url": VOD, "start": span[0], "end": span[1]}, tmp_path / "0.mp4")
+
+
+def test_download_vod_gives_start_end_and_the_smallest_quality(monkeypatch, tmp_path) -> None:
+    calls: list[list[str]] = []
+
+    def run(cmd, **kwargs):
+        assert (kwargs["stdin"], kwargs["timeout"]) == (
+            subprocess.DEVNULL,
+            creator.DOWNLOAD_TIMEOUT_S,
+        )
+        calls.append(cmd)
+        if cmd[cmd.index("--quality") + 1] == "audio_only":
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="not found")
+        Path(cmd[cmd.index("--output") + 1]).write_bytes(b"x")
+        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(creator.subprocess, "run", run)
+    out = tmp_path / "0.mp4"
+    # 3725.4 s är 1:02:05; slutet kapas till start + 90 och avrundas uppåt
+    assert creator._download_vod({"url": VOD, "start": 3725.4, "end": 4000}, out) == out
+    assert [cmd[cmd.index("--quality") + 1] for cmd in calls] == ["audio_only", "160p30"]
+    cmd = calls[-1]
+    assert cmd[1:4] == ["-m", "twitchdl", "download"] and VOD in cmd
+    assert (cmd[cmd.index("--start") + 1], cmd[cmd.index("--end") + 1]) == ("1:02:05", "1:03:36")
+    # en cache-mapp per kvalitet i den tillfälliga mappen
+    caches = [cmd[cmd.index("--cache-dir") + 1] for cmd in calls]
+    assert all(str(tmp_path) in cache for cache in caches) and len(set(caches)) == 2
+
+
+def _ytdlp(monkeypatch, fail: str = "", printed: bool = True) -> list[list[str]]:
+    """Mockar subprocess.run för yt-dlp. Ger listan med kommandona."""
+    calls: list[list[str]] = []
+
+    def run(cmd, **kwargs):
+        assert (kwargs["stdin"], kwargs["timeout"]) == (
+            subprocess.DEVNULL,
+            creator.DOWNLOAD_TIMEOUT_S,
+        )
+        calls.append(cmd)
+        url = cmd[-1]
+        if fail and url.endswith(fail):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="ERROR: unable")
+        path = Path(cmd[cmd.index("-o") + 1].replace("%(ext)s", "m4a"))
+        path.write_bytes(b"x")
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{path}\n" if printed else "", stderr="")
+
+    monkeypatch.setattr(creator.subprocess, "run", run)
+    return calls
+
+
+def test_download_youtube_takes_one_part_in_low_quality(monkeypatch, tmp_path) -> None:
+    calls = _ytdlp(monkeypatch)
+    out = creator._download_youtube({"url": YT, "start": 30.5, "end": 200}, tmp_path / "0.mp4")
+    assert out == tmp_path / "0.m4a" and out.exists()
+    (cmd,) = calls
+    assert cmd[:3] == [sys.executable, "-m", "yt_dlp"]
+    assert cmd[-2:] == ["--", YT]
+    for flag in ("--ignore-config", "--no-playlist"):
+        assert flag in cmd
+    assert cmd[cmd.index("--use-extractors") + 1] == "youtube"
+    assert cmd[cmd.index("--socket-timeout") + 1] == "30"
+    assert cmd[cmd.index("--download-sections") + 1] == "*30-121"
+    assert cmd[cmd.index("-f") + 1] == "bestaudio[abr<=130]/worstaudio/worst"
+    assert cmd[cmd.index("--print") + 1] == "after_move:filepath"
+    assert not any("cookie" in part for part in cmd)
+
+
+def test_download_youtube_raises_on_an_error(monkeypatch, tmp_path) -> None:
+    _ytdlp(monkeypatch, fail="abc")
+    with pytest.raises(RuntimeError):
+        creator._download_youtube({"url": YT, "start": 1, "end": 60}, tmp_path / "0.mp4")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://www.youtube.com/watch?v=abc",
+        "https://youtube.com.evil.example/watch?v=abc",
+        "https://evil.example/https://www.youtube.com/",
+        "https://m.youtube.com/watch?v=abc",
+        "https://www.twitch.tv/videos/123",
+        None,
+    ],
+)
+def test_download_youtube_takes_only_youtube_links(monkeypatch, tmp_path, url) -> None:
+    calls = _ytdlp(monkeypatch)
+    with pytest.raises(ValueError):
+        creator._download_youtube({"url": url, "start": 1, "end": 60}, tmp_path / "0.mp4")
+    assert calls == []
+
+
+def test_download_youtube_takes_a_short_link(monkeypatch, tmp_path) -> None:
+    calls = _ytdlp(monkeypatch)
+    creator._download_youtube(
+        {"url": "https://youtu.be/abc", "start": 0, "end": 60}, tmp_path / "0.mp4"
+    )
+    assert calls[0][-1] == "https://youtu.be/abc"
+
+
+def test_a_youtube_error_skips_only_that_moment(settings, monkeypatch) -> None:
+    calls = _ytdlp(monkeypatch, fail="1")
+    monkeypatch.setattr(creator, "_whisper", lambda: "model")
+    monkeypatch.setattr(
+        creator, "_transcribe", lambda model, path, deadline, language: f"words from {path.name}"
+    )
+    monkeypatch.setattr(creator, "Brain", FakeBrain)
+    FakeBrain.calls, FakeBrain.answer = [], _answer()
+    candidate = [{"key": "cr-brand", "sources": [{"source": "youtube", "clips": _moments(YT, 4)}]}]
+    assert creator.assess_next(settings, candidate, NOW) == "cr-brand"
+    assert [cmd[-1] for cmd in calls] == [f"{YT}{i}" for i in range(4)]
+    saved = creator.load(settings)["cr-brand"]
+    assert (saved["source"], saved["clips"]) == ("youtube", 3)
+
+
+def test_a_helix_error_with_keys_is_an_error_and_twitch_is_tried_again_tomorrow(
+    settings, chain
+) -> None:
+    chain["clips"] = None  # nycklarna finns men Helix svarar inte
+    assert creator.assess_next(settings, _all(), NOW) is None
+    assert (FakeBrain.calls, chain["downloaded"]) == ([], [])
+    assert creator.load(settings)["timmy"]["points"] is None
+    assert creator.assess_next(settings, _all(), NOW + timedelta(hours=1)) is None
+    chain["clips"] = _clips()
+    assert creator.assess_next(settings, _all(), NOW + timedelta(days=1)) == "timmy"
+
+
+def test_the_time_limit_is_per_source(settings, chain, monkeypatch) -> None:
+    clock = {"t": 0.0}
+    monkeypatch.setattr(creator, "monotonic", lambda: clock["t"])
+    real = creator._download_clip
+
+    def slow(url, out):  # varje Twitch-klipp tar längre tid än gränsen
+        clock["t"] += creator.ASSESS_LIMIT_S + 1
+        return real(url, out)
+
+    monkeypatch.setattr(creator, "_download_clip", slow)
+    assert creator.assess_next(settings, _all(), NOW) == "timmy"
+    assert chain["downloaded"] == ["https://clips.twitch.tv/Slug5"] + [VOD] * 3
+    assert creator.load(settings)["timmy"]["source"] == "twitch_vod"
+
+
+def test_a_transcription_past_the_time_limit_stops_the_source(settings, chain, monkeypatch) -> None:
+    clock = {"t": 0.0}
+    monkeypatch.setattr(creator, "monotonic", lambda: clock["t"])
+    real, calls = creator._transcribe, []
+
+    def slow(model, path, deadline, language):  # det sista Twitch-klippet går över tiden mitt i
+        calls.append(path)
+        if len(calls) == creator.CLIPS:
+            clock["t"] = deadline + 1
+            raise TimeoutError("the transcription passed the time limit")
+        return real(model, path, deadline, language)
+
+    monkeypatch.setattr(creator, "_transcribe", slow)
+    assert creator.assess_next(settings, _all(), NOW) == "timmy"
+    assert creator.load(settings)["timmy"]["source"] == "twitch_vod"
+
+
+def test_the_language_of_a_moment_goes_to_whisper(settings, chain) -> None:
+    chain["clips"] = []
+    candidate = _all()
+    languages = ["English", "Spanish", None]
+    for clip, language in zip(candidate[0]["sources"][1]["clips"], languages):
+        clip["language"] = language
+    assert creator.assess_next(settings, candidate, NOW) == "timmy"
+    assert chain["languages"] == ["en", "es", None]
+
+
+def test_an_unknown_language_lets_whisper_guess_and_twitch_clips_have_none(settings, chain) -> None:
+    candidate = _all()
+    assert creator.assess_next(settings, candidate, NOW) == "timmy"
+    assert set(chain["languages"]) == {None}
+    assert creator._language("Klingon") is None and creator._language(None) is None
+    assert creator._language("english") == "en"
+
+
+def test_blank_text_does_not_count(settings, chain) -> None:
+    chain["blank"] = {"0.mp4", "1.mp4", "2.mp4"}
+    assert creator.assess_next(settings, _tw("timmy"), NOW) is None
+    assert FakeBrain.calls == []
+
+
+class FakeSegment:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+
+class FakeModel:
+    kwargs: dict = {}
+
+    def transcribe(self, path, **kwargs):
+        FakeModel.kwargs = kwargs
+        return (FakeSegment(t) for t in (" one ", "two", "three")), None
+
+
+def test_transcribe_stops_at_the_deadline(monkeypatch, tmp_path) -> None:
+    clock = iter([0, 5, 20])
+    monkeypatch.setattr(creator, "monotonic", lambda: next(clock))
+    with pytest.raises(TimeoutError):
+        creator._transcribe(FakeModel(), tmp_path / "0.mp4", 10, "en")
+    assert FakeModel.kwargs["language"] == "en"
+    assert FakeModel.kwargs["condition_on_previous_text"] is False
+
+
+def test_transcribe_gives_the_text_before_the_deadline(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(creator, "monotonic", lambda: 0)
+    assert creator._transcribe(FakeModel(), tmp_path / "0.mp4", 10, None) == "one two three"
+    assert FakeModel.kwargs["language"] is None
+
+
+def test_creator_uses_the_url_rules_of_content_views() -> None:
+    assert creator.TWITCH_VOD_URL is content_views.TWITCH_VOD_URL
+    assert creator.YOUTUBE_PREFIXES is content_views.YOUTUBE_PREFIXES
+    assert f"{content_views.MOMENT_MAX_S} seconds" in creator.SYSTEM_MOMENTS

@@ -398,8 +398,21 @@ def cr_video_clips(top_clips: object) -> list[dict]:
             and clip["video_url"].startswith(CR_VIDEO)]
 
 
-def cr_clip_count(data: dict) -> int:
-    return len(cr_video_clips(data.get("top_clips")))
+def creator_sources(data: dict) -> list[dict]:
+    """Källorna för delen Kreatören i Robins ordning (B24): kanalens Twitch-klipp, moment ur kreatörens Twitch-VOD:er
+    och YouTube-videor, sedan kampanjens toppklipp på Content Rewards. Moment och toppklipp bara med minst
+    CR_MIN_CLIPS klipp."""
+    sources: list[dict] = [{"source": "twitch", "login": data["twitch_login"]}] if data.get("twitch_login") else []
+    moments = data.get("creator_moments") if isinstance(data.get("creator_moments"), dict) else {}
+    for name, clips in (("twitch_vod", moments.get("twitch_vod")), ("youtube", moments.get("youtube")),
+                        ("content_rewards", cr_video_clips(data.get("top_clips")))):
+        if isinstance(clips, list) and len(clips) >= CR_MIN_CLIPS:
+            sources.append({"source": name, "clips": clips})
+    return sources
+
+
+SOURCE_NAMES = {"twitch_vod": "Twitch VOD moments", "youtube": "YouTube moments",
+                "content_rewards": "Content Rewards clips"}  # annars Twitch, också för rader från före kolumnen source
 
 
 def _creator_part(data: dict, creator: dict | None, now: datetime) -> dict:
@@ -411,12 +424,11 @@ def _creator_part(data: dict, creator: dict | None, now: datetime) -> dict:
         points, fact, details = creator["override"], "Set by you", []
     elif creator.get("points") is not None:
         points, details = creator["points"], creator.get("questions") or []
-        source = "Content Rewards" if creator.get("source") == "content_rewards" else "Twitch"
-        fact = (f"From {creator.get('clips') or 0} {source} clips, "
-                f"{_assessed(_time(creator.get('assessed_at')), now)}")
+        source = SOURCE_NAMES.get(creator.get("source") or "", "Twitch clips")
+        fact = f"From {creator.get('clips') or 0} {source}, {_assessed(_time(creator.get('assessed_at')), now)}"
     else:
-        known = data.get("twitch_login") or cr_clip_count(data) >= CR_MIN_CLIPS
-        why = "not assessed yet" if known else f"no Twitch channel and under {CR_MIN_CLIPS} Content Rewards clips"
+        known = bool(creator_sources(data))
+        why = "not assessed yet" if known else "no Twitch clips, creator videos or Content Rewards clips"
         points, fact, details = CREATOR_UNKNOWN, f"Unknown: {why}", []
     return {**_part("creator", "Creator", min(max(points, 0), most), most, fact), "details": details}
 

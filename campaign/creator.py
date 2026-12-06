@@ -1,9 +1,10 @@
 """Delen Kreatören i kampanjbetyget: Claudes bedömning av en kreatör, fyra frågor med 0 till 5 poäng var.
 
-Underlaget är titel, visningar och transkript för kanalens 5 bästa Twitch-klipp de senaste 30 dagarna. Klippen
-laddas ner med twitch-dl till en tillfällig mapp och transkriberas med den lokala faster-whisper (ingen kostnad).
-Saknar kampanjen Twitch-kanal används i stället kampanjens toppklipp på Content Rewards (B19-B23): mp4-filerna
-hämtas direkt från cdn.contentrewards.com, och nyckeln är "cr-" plus arrangörens brandSlug.
+Underlaget är titel, visningar och transkript för högst 5 klipp. Källorna provas i Robins ordning (B24): kanalens
+bästa Twitch-klipp de senaste 30 dagarna, moment ur kreatörens Twitch-VOD:er (twitch-dl --start och --end), moment
+ur kreatörens YouTube-videor (yt-dlp, ett avsnitt) och sist kampanjens toppklipp på Content Rewards (mp4 från
+cdn.contentrewards.com, B19-B23). Den första källan som ger minst CR_MIN_CLIPS klipp med text används. Klippen
+laddas ner till en tillfällig mapp och transkriberas med den lokala faster-whisper (ingen kostnad).
 Bedömningen sparas per kreatör i 30 dagar i klipp.db. Robins rättelse (override) vinner över Claudes poäng, och en
 kreatör med rättelse bedöms inte alls.
 """
@@ -13,9 +14,10 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import math
 import re
 import sqlite3
-import subprocess  # nosec B404 - twitch-dl körs som modul med en klipplänk från Helix
+import subprocess  # nosec B404 - twitch-dl och yt-dlp körs som moduler med en kollad länk
 import sys
 import tempfile
 from datetime import UTC, datetime
@@ -24,12 +26,14 @@ from time import monotonic
 from typing import Any
 
 import httpx
+from clipsmith.config.loaders import load_secrets
 from clipsmith.config.models import TranscribeConfig
 
 from . import content_views
 from .brain import Brain
 from .budget import budget_from_settings
 from .config import Settings
+from .content_views import MOMENT_MAX_S, TWITCH_VOD_URL, YOUTUBE_PREFIXES
 from .local_whisper import _model_path
 from .scout_score import CR_KEY, CR_MIN_CLIPS, CR_VIDEO, cr_video_clips
 
@@ -38,7 +42,7 @@ log = logging.getLogger(__name__)
 LOGIN = re.compile(r"[a-z0-9_]{1,25}")
 # en nyckel är Twitch-login eller "cr-" plus brandSlug; login kan inte ha bindestreck, så de krockar aldrig (B20)
 KEY = re.compile(f"{LOGIN.pattern}|{CR_KEY.pattern}")
-TWITCH, CONTENT_REWARDS = "twitch", "content_rewards"
+TWITCH, TWITCH_VOD, YOUTUBE, CONTENT_REWARDS = "twitch", "twitch_vod", "youtube", "content_rewards"
 TABLE = (
     "CREATE TABLE IF NOT EXISTS scout_creators (login TEXT PRIMARY KEY, points REAL, questions TEXT, "
     "clips INTEGER, assessed_at TEXT, error_at TEXT, override INTEGER, source TEXT)"
@@ -50,11 +54,34 @@ MAX_POINTS = 20
 WHY_CHARS = 200
 # bara klipplänkar från Twitch laddas ner
 URLS = ("https://www.twitch.tv/", "https://clips.twitch.tv/")
-DOWNLOAD_TIMEOUT_S = 120  # per försök med twitch-dl, och per Content Rewards-fil
+SOCKET_TIMEOUT_S = 30  # yt-dlp: per nätverksanrop
+DOWNLOAD_TIMEOUT_S = 120  # per försök med twitch-dl, per yt-dlp-avsnitt och per Content Rewards-fil
 MAX_CR_BYTES = 200 * 1024 * 1024  # en större fil från Content Rewards laddas inte ner
-ASSESS_LIMIT_S = 15 * 60  # en bedömning får ta högst så här lång tid, sedan sparas ett fel
+ASSESS_LIMIT_S = 15 * 60  # en källa får ta högst så här lång tid, sedan provas nästa källa
+YOUTUBE_FORMAT = "bestaudio[abr<=130]/worstaudio/worst"
 QUALITIES = ("360", "480", "720", "source")  # minsta kvaliteten först; klipp har ingen ljudkvalitet
+# en VOD har ofta bara ljud, annars minsta bilden
+VOD_QUALITIES = ("audio_only", "160p30", "360p30", "480p30")
 WHISPER_MODEL = "small"  # den minsta och snabbaste av de lokala modellerna (config.LOCAL_MODELS)
+# shortcut: bara de vanligaste språken i get_assets; ett annat språk låter Whisper gissa. Lägg till vid behov.
+LANGUAGES = {
+    "english": "en",
+    "spanish": "es",
+    "portuguese": "pt",
+    "french": "fr",
+    "german": "de",
+    "italian": "it",
+    "dutch": "nl",
+    "swedish": "sv",
+    "polish": "pl",
+    "russian": "ru",
+    "turkish": "tr",
+    "arabic": "ar",
+    "hindi": "hi",
+    "japanese": "ja",
+    "korean": "ko",
+    "chinese": "zh",
+}
 QUESTIONS = {
     "stories": "Tells stories",
     "experiences": "Has experiences",
@@ -71,13 +98,26 @@ Answer four questions with 0 to 5 points each and a short reason in English (at 
 - attention: Does the streamer hold attention? Dense talk, few empty pauses, high energy through the whole clip.
 0 means not at all, 5 means very strongly. A transcript can be short or empty when the clip has little talk."""
 
+_TWITCH_LINE = "You get the title, the views and the transcript of the channel's best Twitch clips from the last 30 days."
 # B23: Content Rewards-klippen är gjorda av andra klippare, och titeln är klipparens
 SYSTEM_CR = SYSTEM.replace(
-    "You get the title, the views and the transcript of the channel's best Twitch clips from the last 30 days.",
+    _TWITCH_LINE,
     "You get the title, the views and the transcript of the best clips in the creator's clipping campaign. Other "
     "clippers made these clips from the creator's content, and the title is the clipper's, not the creator's. "
     "Judge the creator's content, not the editing.",
 )
+# B25: momenten är avsnitt ur kreatörens egna videor (YouTube eller Twitch-VOD)
+SYSTEM_MOMENTS = SYSTEM.replace(
+    _TWITCH_LINE,
+    "You get the title, the views when known and the transcript of the best moments in the creator's own videos "
+    f"(YouTube videos or Twitch VODs). Each moment is a part of a longer video, at most {MOMENT_MAX_S} seconds.",
+)
+SYSTEMS = {
+    TWITCH: SYSTEM,
+    TWITCH_VOD: SYSTEM_MOMENTS,
+    YOUTUBE: SYSTEM_MOMENTS,
+    CONTENT_REWARDS: SYSTEM_CR,
+}
 
 SCHEMA = {
     "type": "object",
@@ -177,12 +217,14 @@ def _due(row: sqlite3.Row | None, now: datetime) -> bool:
 
 
 def _valid(candidate: object) -> bool:
-    """{"key", "source", "clips"}: Twitch med login som nyckel, eller Content Rewards med cr-nyckel."""
-    if not isinstance(candidate, dict) or not isinstance(key := candidate.get("key"), str):
-        return False
-    if candidate.get("source") == TWITCH:
-        return bool(LOGIN.fullmatch(key))
-    return candidate.get("source") == CONTENT_REWARDS and bool(CR_KEY.fullmatch(key))
+    """{"key", "sources"}: en giltig nyckel och minst en källa."""
+    return (
+        isinstance(candidate, dict)
+        and isinstance(key := candidate.get("key"), str)
+        and bool(KEY.fullmatch(key))
+        and isinstance(sources := candidate.get("sources"), list)
+        and bool(sources)
+    )
 
 
 def _next(rows: dict[str, sqlite3.Row], candidates: list[dict], now: datetime) -> dict | None:
@@ -200,10 +242,10 @@ def _next(rows: dict[str, sqlite3.Row], candidates: list[dict], now: datetime) -
 
 def assess_next(settings: Settings, candidates: list[dict], now: datetime) -> str | None:
     """Bedömer högst en kreatör: den första i listan som saknar rättelse, saknar bedömning eller har en äldre än
-    30 dagar, och som inte fick fel det senaste dygnet. En kandidat är {"key", "source", "clips"}: source är
-    "twitch" (key är login, clips används inte) eller "content_rewards" (key är "cr-" plus brandSlug, clips är
-    kampanjens data["top_clips"]). Kastar aldrig: fel loggas och error_at sparas. Returnerar nyckeln som bedömdes,
-    annars None (också när försöket gav fel)."""
+    30 dagar, och som inte fick fel det senaste dygnet. En kandidat är {"key", "sources"}: key är Twitch-login
+    eller "cr-" plus brandSlug, sources är källorna i Robins ordning ({"source": "twitch", "login"}, eller
+    {"source": "twitch_vod" | "youtube" | "content_rewards", "clips"}). Kastar aldrig: fel loggas och error_at
+    sparas. Returnerar nyckeln som bedömdes, annars None (också när försöket gav fel)."""
     try:
         candidate = _next(_rows(settings), candidates, now)
     except Exception:  # trasig databas: scouten ska köra vidare
@@ -213,7 +255,8 @@ def assess_next(settings: Settings, candidates: list[dict], now: datetime) -> st
         return None
     login = candidate["key"]
     try:
-        return login if _assess(settings, candidate, now) else None
+        _assess(settings, candidate, now)
+        return login
     except (
         Exception
     ) as error:  # Twitch, twitch-dl, whisper, Claude, budget, tiden: provas igen om ett dygn
@@ -259,33 +302,97 @@ def cr_clips(top_clips: object) -> list[dict]:
     return sorted(clips, key=lambda clip: clip["view_count"], reverse=True)[:CLIPS]
 
 
-def _assess(settings: Settings, candidate: dict, now: datetime) -> bool:
-    login, source = candidate["key"], candidate["source"]
+def _moments(clips: object) -> list[dict]:
+    """Moment ur content_views.creator_moments i klippens form. Högst 5. url, start och end kollas vid nedladdningen."""
+    if not isinstance(clips, list):
+        return []
+    return [
+        {
+            "url": clip.get("url"),
+            "start": clip.get("start"),
+            "end": clip.get("end"),
+            "title": clip.get("title") or "",
+            "view_count": clip.get("views"),
+            "language": clip.get("language"),
+        }
+        for clip in clips
+        if isinstance(clip, dict)
+    ][:CLIPS]
+
+
+def _twitch_keys() -> bool:
+    """Finns appens Twitch-nycklar?"""
+    secrets = load_secrets()
+    return bool(secrets.twitch_client_id and secrets.twitch_client_secret)
+
+
+def _top(spec: object, now: datetime) -> list[dict]:
+    """Källans klipp, bäst först. En tom lista när källan är okänd eller Twitch-nycklarna saknas. RuntimeError när
+    nycklarna finns men Helix inte svarar: då sparas ett fel och Twitch provas igen nästa dygn."""
+    if not isinstance(spec, dict):
+        return []
+    source = spec.get("source")
     if source == CONTENT_REWARDS:
-        top, download, system = cr_clips(candidate.get("clips")), _download_cr, SYSTEM_CR
-    else:
-        clips = content_views.twitch_top_clips(login, now)
-        if clips is None:
+        return cr_clips(spec.get("clips"))
+    if source in (TWITCH_VOD, YOUTUBE):
+        return _moments(spec.get("clips"))
+    if source != TWITCH:
+        return []
+    login = spec.get("login")
+    if not isinstance(login, str) or not LOGIN.fullmatch(login):
+        return []
+    clips = content_views.twitch_top_clips(login, now)
+    if clips is None:
+        if _twitch_keys():
             raise RuntimeError("the Twitch clips could not be read")
-        top = sorted(clips, key=lambda clip: int(clip["view_count"] or 0), reverse=True)[:CLIPS]
-        download, system = _download_clip, SYSTEM
-    if len(top) < CR_MIN_CLIPS:
-        log.info("Kreatören: %s has only %d %s clips", login, len(top), source)
-        _save_error(settings, login, now)
-        return False
-    texts = _texts(settings, login, top, download)
-    done = sum(text is not None for text in texts)
-    if done < CR_MIN_CLIPS:
-        raise RuntimeError(f"only {done} of {len(top)} clips could be downloaded and transcribed")
+        return []
+    return sorted(clips, key=lambda clip: int(clip["view_count"] or 0), reverse=True)[:CLIPS]
+
+
+def _assess(settings: Settings, candidate: dict, now: datetime) -> None:
+    """Provar källorna i ordning och sparar bedömningen från den första som ger minst CR_MIN_CLIPS klipp med text.
+    RuntimeError när ingen källa gör det."""
+    login, model = candidate["key"], None
+    for spec in candidate["sources"]:
+        top = _top(spec, now)
+        if len(top) < CR_MIN_CLIPS:
+            log.info("Kreatören: %s has only %d clips in source %r", login, len(top), spec)
+            continue
+        source = str(spec["source"])  # _top ger bara klipp för en känd källa
+        if model is None:  # modellen laddas en gång, och bara när något ska transkriberas
+            model = _whisper()
+        try:
+            texts = _texts(settings, login, top, source, model, monotonic() + ASSESS_LIMIT_S)
+        except TimeoutError as error:  # en långsam källa stoppar inte nästa
+            log.info("Kreatören: source %s of %s stopped: %s", source, login, error)
+            continue
+        done = sum(text is not None for text in texts)
+        if done >= CR_MIN_CLIPS:
+            _save(settings, login, source, top, texts, now)
+            return
+        log.info("Kreatören: only %d of %d %s clips of %s had text", done, len(top), source, login)
+    raise RuntimeError(f"no source gave {CR_MIN_CLIPS} clips with text")
+
+
+def _save(
+    settings: Settings,
+    login: str,
+    source: str,
+    top: list[dict],
+    texts: list[str | None],
+    now: datetime,
+) -> None:
     content = "\n\n".join(
-        f"Clip {n + 1}: {clip['title']}\nViews: {clip['view_count']}\nTranscript: {text}"
+        f"Clip {n + 1}: {clip['title']}\n"
+        + (f"Views: {clip['view_count']}\n" if clip["view_count"] is not None else "")
+        + f"Transcript: {text}"
         for n, (clip, text) in enumerate(zip(top, texts))
         if text is not None
     )
     answer = Brain(settings, budget_from_settings(settings)).ask(
         purpose="kreatoren",
         model=settings.review_model,
-        system=system,
+        system=SYSTEMS[source],
         content=content,
         schema=SCHEMA,
     )
@@ -300,27 +407,39 @@ def _assess(settings: Settings, candidate: dict, now: datetime) -> bool:
                 login,
                 float(sum(q["points"] for q in questions)),
                 json.dumps(questions),
-                done,
+                sum(text is not None for text in texts),
                 now.isoformat(),
                 source,
             ),
         )
-    return True
 
 
-def _texts(settings: Settings, login: str, clips: list[dict], download: Any) -> list[str | None]:
-    """Texten för varje klipp, None för ett klipp som inte gick att ladda ner eller transkribera. Whisper-modellen
-    laddas en gång. TimeoutError när bedömningen har tagit längre än ASSESS_LIMIT_S."""
-    start = monotonic()
-    model = _whisper()
+def _fetch(source: str, clip: dict, out: Path) -> Path:
+    """Ladda ner ett klipp eller moment från källan."""
+    if source == TWITCH_VOD:
+        return _download_vod(clip, out)
+    if source == YOUTUBE:
+        return _download_youtube(clip, out)
+    return (_download_cr if source == CONTENT_REWARDS else _download_clip)(clip["url"], out)
+
+
+def _texts(
+    settings: Settings, login: str, clips: list[dict], source: str, model: Any, deadline: float
+) -> list[str | None]:
+    """Texten för varje klipp, None för ett klipp utan text eller som inte gick att ladda ner eller transkribera.
+    TimeoutError när deadline har passerats."""
     texts: list[str | None] = []
     with tempfile.TemporaryDirectory(dir=settings.data_dir) as tmp:
         for n, clip in enumerate(clips):
-            if monotonic() - start > ASSESS_LIMIT_S:
-                raise TimeoutError(f"the assessment took more than {ASSESS_LIMIT_S} seconds")
+            if monotonic() > deadline:
+                raise TimeoutError(f"the source took more than {ASSESS_LIMIT_S} seconds")
             try:
-                texts.append(_transcribe(model, download(clip["url"], Path(tmp) / f"{n}.mp4")))
+                path = _fetch(source, clip, Path(tmp) / f"{n}.mp4")
+                text = _transcribe(model, path, deadline, _language(clip.get("language")))
+                texts.append(text if text and text.strip() else None)
             except Exception as error:  # ett trasigt klipp fäller inte hela bedömningen
+                if isinstance(error, TimeoutError) and monotonic() > deadline:
+                    raise  # källans tid är slut; en långsam nedladdning före deadline hoppar bara över klippet
                 log.warning(
                     "Kreatören: clip %d of %s was skipped (%s): %s",
                     n + 1,
@@ -357,9 +476,49 @@ def _download_clip(url: str, out: Path) -> Path:
     går till Twitch."""
     if not isinstance(url, str) or not url.startswith(URLS):
         raise ValueError(f"not a Twitch clip link: {url!r}")
+    return _twitch_dl(url, out, QUALITIES, [])
+
+
+def _span(clip: dict) -> tuple[int, int]:
+    """Momentets start och slut i hela sekunder, högst MOMENT_MAX_S långt. ValueError när tiderna är fel."""
+    start, end = clip.get("start"), clip.get("end")
+    number = int | float
+    if (
+        not isinstance(start, number)
+        or not isinstance(end, number)
+        or bool in (type(start), type(end))
+    ):
+        raise ValueError(f"the moment has no start and end: {start!r}, {end!r}")
+    if not 0 <= start < end:
+        raise ValueError(f"the moment ends before it starts: {start!r}, {end!r}")
+    return int(start), math.ceil(min(end, start + MOMENT_MAX_S))
+
+
+def _hms(seconds: int) -> str:
+    """Tiden som twitch-dl vill ha den: h:mm:ss."""
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02}:{seconds % 60:02}"
+
+
+def _download_vod(clip: dict, out: Path) -> Path:
+    """Ladda ner ett moment ur en Twitch-VOD med twitch-dl --start och --end, helst bara ljudet. ValueError för en
+    länk som inte är https://www.twitch.tv/videos/<siffror> eller fel tider."""
+    url = clip.get("url")
+    if not isinstance(url, str) or not TWITCH_VOD_URL.fullmatch(url):
+        raise ValueError(f"not a Twitch video link: {url!r}")
+    start, end = _span(clip)
+    # bitarna hamnar i den tillfälliga mappen, så att inget blir kvar när twitch-dl avbryts
+    extra = ["--start", _hms(start), "--end", _hms(end)]
+    return _twitch_dl(url, out, VOD_QUALITIES, extra, out.parent / "cache")
+
+
+def _twitch_dl(
+    url: str, out: Path, qualities: tuple[str, ...], extra: list[str], cache: Path | None = None
+) -> Path:
+    """twitch-dl med en kvalitet i taget tills en finns. Med cache får varje kvalitet en egen cache-mapp, så att
+    bitar från en kvalitet inte blandas med en annan."""
     output = ""
-    for quality in QUALITIES:
-        result = subprocess.run(  # nosec B603 - fast kommando, url kommer från Helix och är kollad
+    for quality in qualities:
+        result = subprocess.run(  # nosec B603 - fast kommando, url är kollad
             [
                 sys.executable,
                 "-m",
@@ -371,6 +530,8 @@ def _download_clip(url: str, out: Path) -> Path:
                 "--output",
                 str(out),
                 "--overwrite",
+                *extra,
+                *(["--cache-dir", str(cache / quality)] if cache else []),
             ],
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -381,6 +542,50 @@ def _download_clip(url: str, out: Path) -> Path:
             return out
         output = (result.stdout + result.stderr)[-500:]
     raise RuntimeError(f"twitch-dl could not download {url}: {output}")
+
+
+def _download_youtube(clip: dict, out: Path) -> Path:
+    """Ladda ner ett moment ur en YouTube-video med yt-dlp som underprocess: bara avsnittet, lågt ljud. Inga
+    cookies och ingen inloggning. ValueError för en länk som inte går till YouTube eller fel tider."""
+    url = clip.get("url")
+    if not isinstance(url, str) or not url.startswith(YOUTUBE_PREFIXES):
+        raise ValueError(f"not a YouTube link: {url!r}")
+    start, end = _span(clip)
+    result = subprocess.run(  # nosec B603 - fast kommando, url är kollad
+        [
+            sys.executable,
+            "-m",
+            "yt_dlp",
+            "--ignore-config",
+            "--no-playlist",
+            # en omdirigering via youtube.com kan inte hämta från en annan sida
+            "--use-extractors",
+            "youtube",
+            "--socket-timeout",
+            str(SOCKET_TIMEOUT_S),
+            "--download-sections",
+            f"*{start}-{end}",
+            "-f",
+            YOUTUBE_FORMAT,
+            "-o",
+            str(out.parent / f"{out.stem}.%(ext)s"),
+            "--print",
+            "after_move:filepath",
+            "--",
+            url,
+        ],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=DOWNLOAD_TIMEOUT_S,
+    )
+    lines = result.stdout.strip().splitlines()
+    path = Path(lines[-1]) if lines else None
+    if result.returncode != 0 or path is None or not path.exists():
+        raise RuntimeError(
+            f"yt-dlp could not download {url}: {(result.stdout + result.stderr)[-500:]}"
+        )
+    return path
 
 
 def _download_cr(url: str, out: Path) -> Path:
@@ -423,7 +628,24 @@ def _whisper() -> Any:
     )
 
 
-def _transcribe(model: Any, video: Path) -> str:
-    """Klippets text. Språket gissas. Inga tider per ord: bara texten behövs."""
-    segments, _ = model.transcribe(str(video), language=None, beam_size=5, vad_filter=True)
-    return " ".join(segment.text.strip() for segment in segments)
+def _language(name: object) -> str | None:
+    """Whispers språkkod för get_assets-språket, till exempel "English" ger "en". None när det är okänt."""
+    return LANGUAGES.get(name.lower()) if isinstance(name, str) else None
+
+
+def _transcribe(model: Any, video: Path, deadline: float, language: str | None) -> str:
+    """Klippets text. Utan språk gissar Whisper. Inga tider per ord: bara texten behövs. TimeoutError när
+    deadline passeras mitt i klippet: segmenten kommer ett i taget."""
+    segments, _ = model.transcribe(
+        str(video),
+        language=language,
+        beam_size=5,
+        vad_filter=True,
+        condition_on_previous_text=False,
+    )
+    texts = []
+    for segment in segments:
+        if monotonic() > deadline:
+            raise TimeoutError(f"the transcription passed the time limit: {video.name}")
+        texts.append(segment.text.strip())
+    return " ".join(texts)

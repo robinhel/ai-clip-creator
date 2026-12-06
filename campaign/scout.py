@@ -33,10 +33,10 @@ import httpx
 
 from . import preferences
 from .config import Settings, load_settings
-from .content_views import (USER_AGENT, campaign_page, channel_from_assets, go_link, resolve_join,
+from .content_views import (USER_AGENT, campaign_page, channel_from_assets, creator_moments, go_link, resolve_join,
                             twitch_clip_views, twitch_login_from_vod, vod_from_assets)
-from .scout_score import (CR_KEY, CR_MIN_CLIPS, DEFAULT_SPEND, _budget_days, _days, _first, _time, country_note,
-                          country_rates, cr_clip_count, evaluate, excluded_for_country, facts, min_views, organizer_flag, pay_number)
+from .scout_score import (CR_KEY, DEFAULT_SPEND, _budget_days, _days, _first, _time, country_note, country_rates,
+                          creator_sources, evaluate, excluded_for_country, facts, min_views, organizer_flag, pay_number)
 
 log = logging.getLogger(__name__)
 
@@ -59,6 +59,8 @@ JOINS_PER_RUN = 10  # /go/ för kampanjer som syns men inte fick det i detaljern
 # _find_pages (/go/) slutar 20 anrop före CALL_LIMIT - reserve(now), så att de anropen blir kvar åt _details.
 # Hur många nya kampanjer de räcker till är inte lovat: _details hämtar också om de 25 bästa var 6:e timme.
 JOIN_SLACK = 20
+MOMENTS_PER_RUN = 5  # get_assets en gång till för kampanjer som hämtade det innan momenten sparades (B26)
+MOMENTS_MAX_AGE_S = 7 * 86400  # tomma moment hämtas igen efter en vecka; kreatören kan ha lagt upp nya videor
 TOP = 25
 SHOW_S = 72 * 3600  # en kampanj som inte syns i någon sökning på 72 timmar visas inte längre
 REFRESH_GAP_S = 120
@@ -321,6 +323,7 @@ class Scout:
                 self._save_items(items, now)
                 self._details(http, items, now)
                 self._find_pages(http, now)
+                self._find_moments(http, now)
         except BaseException:  # också när ClippingAlpha stoppar körningen: klippen kommer från Content Rewards
             self._after_alpha(now, alpha_failed=True)
             raise
@@ -407,6 +410,20 @@ class Scout:
                 return
             self._merge(row["ref"], found)
 
+    def _find_moments(self, http: httpx.Client, now: datetime) -> None:
+        """get_assets en gång till för kampanjer som syns, inte är bortsorterade och hämtade get_assets innan
+        momenten sparades (B26). Bara momenten sparas, så att en kanal ur Helix inte skrivs över. De bästa först,
+        högst MOMENTS_PER_RUN per körning, med samma reserv som _find_pages. Tomma moment hämtas igen efter 7 dagar.
+        Första felet avbryter rundan, och kampanjen provas igen nästa körning."""
+        due = [r for r in self._shown(now) if r["excluded"] is None and _moments_due(json.loads(r["data"]), now)]
+        for row in due[:MOMENTS_PER_RUN]:
+            if self.calls_today() + 1 > CALL_LIMIT - reserve(now) - JOIN_SLACK:
+                return
+            found = self._fetch_tool(http, "get_assets", row["ref"])
+            if found is None:
+                return
+            self._merge(row["ref"], {"creator_moments": creator_moments(found), "moments_at": _iso(now)})
+
     def _save_general(self, now: datetime) -> None:
         """Den allmänna listan för lärandet (klippdata/viral/_general.json): toppklippen från alla streamer- och
         spelkampanjer som scouten har läst, också gamla och bortsorterade. Inga anrop. Ett fel loggas och kastas
@@ -451,7 +468,8 @@ class Scout:
         fresh = {"campaign": campaign.get("campaign") or {}, "analytics": analytics}
         found = self._fetch_tool(http, "get_assets", ref) if assets else None
         if found is not None:  # VOD:en används bara när kanalen saknas
-            fresh.update(twitch_login=channel_from_assets(found), twitch_vod=vod_from_assets(found), assets_at=_iso(now))
+            fresh.update(twitch_login=channel_from_assets(found), twitch_vod=vod_from_assets(found),
+                         creator_moments=creator_moments(found), moments_at=_iso(now), assets_at=_iso(now))
         return fresh
 
     def _join(self, http: httpx.Client, data: dict, now: datetime, answered: bool) -> dict:
@@ -509,9 +527,9 @@ class Scout:
 
     def _assess_creators(self, now: datetime) -> bool:
         """Högst en kreatör bedöms per körning (B11): kampanjer som syns, inte är bortsorterade, har minst 50 poäng
-        utan delen Kreatören, och har en Twitch-kanal eller minst 3 toppklipp på Content Rewards (B19). Twitch först,
-        sedan Content Rewards, bäst först inom varje. Sant när en kreatör bedömdes. Kastar aldrig: ett fel
-        loggas, så att det aldrig stoppar betygen eller notiserna."""
+        utan delen Kreatören, och har minst en källa (B24). Bäst först; källornas ordning gäller inom en kreatör.
+        Sant när en kreatör bedömdes. Kastar aldrig: ett fel loggas, så att det aldrig stoppar betygen eller
+        notiserna."""
         try:
             return self._assess_one(now)
         except Exception:
@@ -527,9 +545,9 @@ class Scout:
                 continue
             without = sum(part["points"] for part in json.loads(row["parts"] or "[]") if part.get("key") != "creator")
             if without >= ASSESS_FROM:
-                found.append((candidate["source"] != "twitch", -without, candidate))
+                found.append((-without, candidate))
         unique: dict[str, dict] = {}  # samma nyckel bara en gång, den bästa kampanjen
-        for *_, candidate in sorted(found, key=lambda item: item[:2]):
+        for _, candidate in sorted(found, key=lambda item: item[0]):
             unique.setdefault(candidate["key"], candidate)
         candidates = list(unique.values())
         if not candidates:
@@ -650,6 +668,15 @@ def _streams_or_games(data: dict) -> bool:
     return facts(data)["niche"] in ("streams", "gaming") or bool(data.get("twitch_login"))
 
 
+def _moments_due(data: dict, now: datetime) -> bool:
+    """get_assets hämtades innan momenten sparades, eller momenten var tomma och är äldre än MOMENTS_MAX_AGE_S."""
+    if "assets_at" not in data:
+        return False
+    moments = data.get("creator_moments")
+    empty = not (isinstance(moments, dict) and any(moments.values()))
+    return "moments_at" not in data or (empty and _older_than(data["moments_at"], MOMENTS_MAX_AGE_S, now))
+
+
 def _join_due(data: dict) -> bool:
     """/go/ är inte kollad, och det finns en /go/-länk, eller get_campaign har svarat (då kollas den utan anrop)."""
     return "join_checked_at" not in data and ("campaign" in data or go_link(facts(data)["join_url"]) is not None)
@@ -703,13 +730,13 @@ def _brand(ref: str) -> str:
 
 
 def _candidate(ref: str, data: dict) -> dict | None:
-    """Kandidaten till creator.assess_next: Twitch-kanalen, annars arrangörens toppklipp på Content Rewards."""
-    if login := data.get("twitch_login"):
-        return {"key": login, "source": "twitch", "clips": []}
-    key = f"cr-{_brand(ref)}"
-    if CR_KEY.fullmatch(key) and cr_clip_count(data) >= CR_MIN_CLIPS:
-        return {"key": key, "source": "content_rewards", "clips": data["top_clips"]}
-    return None
+    """Kandidaten till creator.assess_next: {"key", "sources"} med källorna i Robins ordning (B24). Nyckeln är
+    Twitch-kanalen, annars "cr-" plus arrangören (B27). None utan källa eller giltig nyckel."""
+    sources = creator_sources(data)
+    key = data.get("twitch_login") or f"cr-{_brand(ref)}"
+    if not sources or not (data.get("twitch_login") or CR_KEY.fullmatch(key)):
+        return None
+    return {"key": key, "sources": sources}
 
 
 def _creator_key(ref: str, data: dict, creators: dict) -> str | None:
