@@ -14,7 +14,7 @@ import re
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import TypeVar
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
@@ -84,14 +84,19 @@ MOMENTS_MAX = 5
 VIDEOS_FOR_SPREAD = 3  # från så många videor med moment tas bara det bästa momentet per video
 
 
-def _moment_source(video: dict) -> str | None:
-    """"youtube" eller "twitch_vod" för en av kreatörens egna videor med en url som går att ladda ner, annars None."""
+def _moment_source(video: dict) -> tuple[str, str] | None:
+    """("youtube" eller "twitch_vod", url) för en av kreatörens egna videor med en url som går att ladda ner, annars
+    None. Url:en blir utan tid och spellista: en YouTube watch-url behåller bara v=, youtu.be och Twitch-VOD blir
+    utan query."""
     url = video.get("url")
     if video.get("kind") != "video" or not isinstance(url, str):
         return None
     if video.get("platform") == "youtube" and url.startswith(YOUTUBE_PREFIXES):
-        return "youtube"
-    return "twitch_vod" if video.get("platform") == "twitch" and TWITCH_VOD_URL.fullmatch(url) else None
+        parsed = urlparse(url)
+        v = parse_qs(parsed.query).get("v") if parsed.path == "/watch" else None
+        return "youtube", parsed._replace(query=urlencode({"v": v[0]}) if v else "", fragment="").geturl()
+    bare = url.split("?")[0].split("#")[0]
+    return ("twitch_vod", bare) if video.get("platform") == "twitch" and TWITCH_VOD_URL.fullmatch(bare) else None
 
 
 def _seconds(value: object) -> float | None:
@@ -110,9 +115,11 @@ def _moment(video: dict, moment: object) -> dict | None:
     title = video.get("title") if isinstance(video.get("title"), str) else ""
     label = moment.get("label")
     views = video.get("views")
+    language = video.get("language")
     return {"url": video["url"], "start": start, "end": min(end, start + MOMENT_MAX_S),
             "title": label if isinstance(label, str) and label else title, "video_title": title,
-            "views": views if isinstance(views, int) and not isinstance(views, bool) else None, "score": score}
+            "views": views if isinstance(views, int) and not isinstance(views, bool) else None, "score": score,
+            "language": language if isinstance(language, str) and language else None}
 
 
 def creator_moments(assets: dict) -> dict[str, list[dict]]:
@@ -122,11 +129,12 @@ def creator_moments(assets: dict) -> dict[str, list[dict]]:
     by_video: dict[str, dict[str, list[dict]]] = {"youtube": {}, "twitch_vod": {}}
     videos = assets.get("videos")
     for video in videos if isinstance(videos, list) else []:
-        source = _moment_source(video) if isinstance(video, dict) else None
-        moments = video.get("moments") if source else None
-        if not (source and isinstance(moments, list)):
+        found_source = _moment_source(video) if isinstance(video, dict) else None
+        moments = video.get("moments") if found_source else None
+        if not (found_source and isinstance(moments, list)):
             continue
-        for found in filter(None, (_moment(video, moment) for moment in moments)):
+        source, url = found_source
+        for found in filter(None, (_moment({**video, "url": url}, moment) for moment in moments)):
             by_video[source].setdefault(found["url"], []).append(found)
     picked = {}
     for source, videos_found in by_video.items():

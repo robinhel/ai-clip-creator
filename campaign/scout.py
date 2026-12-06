@@ -60,6 +60,7 @@ JOINS_PER_RUN = 10  # /go/ för kampanjer som syns men inte fick det i detaljern
 # Hur många nya kampanjer de räcker till är inte lovat: _details hämtar också om de 25 bästa var 6:e timme.
 JOIN_SLACK = 20
 MOMENTS_PER_RUN = 5  # get_assets en gång till för kampanjer som hämtade det innan momenten sparades (B26)
+MOMENTS_MAX_AGE_S = 7 * 86400  # tomma moment hämtas igen efter en vecka; kreatören kan ha lagt upp nya videor
 TOP = 25
 SHOW_S = 72 * 3600  # en kampanj som inte syns i någon sökning på 72 timmar visas inte längre
 REFRESH_GAP_S = 120
@@ -412,9 +413,9 @@ class Scout:
     def _find_moments(self, http: httpx.Client, now: datetime) -> None:
         """get_assets en gång till för kampanjer som syns, inte är bortsorterade och hämtade get_assets innan
         momenten sparades (B26). Bara momenten sparas, så att en kanal ur Helix inte skrivs över. De bästa först,
-        högst MOMENTS_PER_RUN per körning, med samma reserv som _find_pages. Första felet avbryter rundan, och
-        kampanjen provas igen nästa körning."""
-        due = [r for r in self._shown(now) if r["excluded"] is None and _moments_due(json.loads(r["data"]))]
+        högst MOMENTS_PER_RUN per körning, med samma reserv som _find_pages. Tomma moment hämtas igen efter 7 dagar.
+        Första felet avbryter rundan, och kampanjen provas igen nästa körning."""
+        due = [r for r in self._shown(now) if r["excluded"] is None and _moments_due(json.loads(r["data"]), now)]
         for row in due[:MOMENTS_PER_RUN]:
             if self.calls_today() + 1 > CALL_LIMIT - reserve(now) - JOIN_SLACK:
                 return
@@ -667,9 +668,13 @@ def _streams_or_games(data: dict) -> bool:
     return facts(data)["niche"] in ("streams", "gaming") or bool(data.get("twitch_login"))
 
 
-def _moments_due(data: dict) -> bool:
-    """get_assets hämtades innan momenten sparades."""
-    return "assets_at" in data and "moments_at" not in data
+def _moments_due(data: dict, now: datetime) -> bool:
+    """get_assets hämtades innan momenten sparades, eller momenten var tomma och är äldre än MOMENTS_MAX_AGE_S."""
+    if "assets_at" not in data:
+        return False
+    moments = data.get("creator_moments")
+    empty = not (isinstance(moments, dict) and any(moments.values()))
+    return "moments_at" not in data or (empty and _older_than(data["moments_at"], MOMENTS_MAX_AGE_S, now))
 
 
 def _join_due(data: dict) -> bool:
