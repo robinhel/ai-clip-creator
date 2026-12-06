@@ -1325,11 +1325,8 @@ export interface CampaignProfileDetail {
 export interface CampaignSettingsBody {
   genre?: Genre | null;
 }
-// shortcut: kontraktet säger bara "lärorundans resultat"; läses från båda svaren tills backend har valt ett.
+/** GET /campaign/profiles/{id}/changes: lärorundans grund. Saknas hos äldre servrar. */
 export interface ProfileChanges {
-  base?: GenreBase | null;
-}
-export interface CampaignLearning {
   base?: GenreBase | null;
 }
 

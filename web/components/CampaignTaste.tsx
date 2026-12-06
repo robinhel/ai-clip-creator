@@ -99,7 +99,7 @@ export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre 
       <LearningLoop data={data} learning={learning} changes={changes.changes} />
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <WhatLearned taste={taste} text={text} base={changes.changes?.base ?? learning?.base} />
+        <WhatLearned taste={taste} text={text} base={changes.changes?.base} />
         <WhatChanged id={id} {...changes} />
       </div>
 
