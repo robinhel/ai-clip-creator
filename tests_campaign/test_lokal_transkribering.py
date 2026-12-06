@@ -1,4 +1,4 @@
-"""Transkribering: Berget eller en lokal Whisper-modell. Ingen riktig modell laddas ner och Berget anropas aldrig."""
+"""Transkribering: Opper eller en lokal Whisper-modell. Ingen riktig modell laddas ner och Opper anropas aldrig."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from clipsmith.models.transcript import Transcript
 
 from .conftest import PAKET, make_clip, needs_ffmpeg
 
-ENGINE_NAMES = ("TRANSCRIBE_ENGINE", "LOCAL_WHISPER_MODEL", "BERGET_API_KEY")
+ENGINE_NAMES = ("TRANSCRIBE_ENGINE", "LOCAL_WHISPER_MODEL", "OPPER_API_KEY", "OPPER_TRANSCRIBE_MODEL")
 
 
 @pytest.fixture(autouse=True)
@@ -49,17 +49,17 @@ def _client(settings, host: str = "127.0.0.1") -> TestClient:
 
 # ---------- standardval ----------
 
-def test_the_default_is_berget_with_a_key_and_local_without(tmp_path) -> None:
-    assert Settings(root=tmp_path, berget_api_key="x").engine == "berget"
+def test_the_default_is_opper_with_a_key_and_local_without(tmp_path) -> None:
+    assert Settings(root=tmp_path, opper_api_key="x").engine == "opper"
     assert Settings(root=tmp_path).engine == "local"
-    assert Settings(root=tmp_path, berget_api_key=None).engine == "local"  # type: ignore[arg-type]
-    assert Settings(root=tmp_path, berget_api_key="x", transcribe_engine="local").engine == "local"
-    assert Settings(root=tmp_path, transcribe_engine="berget").engine == "berget"
+    assert Settings(root=tmp_path, opper_api_key=None).engine == "local"  # type: ignore[arg-type]
+    assert Settings(root=tmp_path, opper_api_key="x", transcribe_engine="local").engine == "local"
+    assert Settings(root=tmp_path, transcribe_engine="opper").engine == "opper"
     assert Settings(root=tmp_path).local_whisper_model == "small"
 
 
 def test_settings_read_the_choice_from_env(tmp_path, monkeypatch) -> None:
-    monkeypatch.setenv("BERGET_API_KEY", "x")
+    monkeypatch.setenv("OPPER_API_KEY", "x")
     monkeypatch.setenv("TRANSCRIBE_ENGINE", "local")
     monkeypatch.setenv("LOCAL_WHISPER_MODEL", "medium")
     settings = load_settings(tmp_path)
@@ -67,14 +67,40 @@ def test_settings_read_the_choice_from_env(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("TRANSCRIBE_ENGINE", "nonsense")  # ett trasigt värde i .env: standardvalet
     monkeypatch.setenv("LOCAL_WHISPER_MODEL", "huge")
     settings = load_settings(tmp_path)
-    assert (settings.engine, settings.local_whisper_model) == ("berget", "small")
+    assert (settings.engine, settings.local_whisper_model) == ("opper", "small")
+
+
+def test_an_old_berget_choice_counts_as_no_choice(tmp_path, monkeypatch) -> None:
+    """Berget är uppsagt. Ett gammalt TRANSCRIBE_ENGINE=berget i .env ger samma som tomt."""
+    monkeypatch.setenv("TRANSCRIBE_ENGINE", "berget")
+    monkeypatch.setenv("OPPER_API_KEY", "x")
+    assert load_settings(tmp_path).engine == "opper"
+    monkeypatch.setenv("OPPER_API_KEY", "")
+    assert load_settings(tmp_path).engine == "local"
+    assert Settings(root=tmp_path, transcribe_engine="berget").engine == "local"
+
+
+def test_the_opper_model_is_a_setting(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("OPPER_TRANSCRIBE_MODEL", "")
+    assert load_settings(tmp_path).transcribe_model == "berget/Systran/faster-whisper-large-v3"
+    monkeypatch.setenv("OPPER_TRANSCRIBE_MODEL", " mistral/voxtral-mini-2602 ")
+    assert load_settings(tmp_path).transcribe_model == "mistral/voxtral-mini-2602"
+
+
+def test_a_wrong_engine_says_choose_opper_or_local(env, settings) -> None:
+    response = _client(settings).put("/campaign/transcription", json={"engine": "berget"})
+    assert (response.status_code, response.json()["detail"]) == (400, "Choose opper or local.")
+
+
+def test_the_missing_key_text_starts_with_opper_key() -> None:
+    assert keys.OPPER_MISSING.startswith("Opper key") and "OPPER_API_KEY" in keys.OPPER_MISSING
 
 
 # ---------- Settings: läsa och spara ----------
 
 def test_status_shows_choice_model_download_and_size(env, settings) -> None:
     body = _client(settings).get("/campaign/transcription").json()
-    assert body == {"engine": "local", "model": "small", "berget_key": False,  # ingen nyckel och inget val
+    assert body == {"engine": "local", "model": "small", "opper_key": False,  # ingen nyckel och inget val
                     "models": [{"id": "small", "size_gb": 0.5, "downloaded": True},
                                {"id": "medium", "size_gb": 1.5, "downloaded": False},
                                {"id": "large-v3", "size_gb": 3.0, "downloaded": False}]}
@@ -90,9 +116,9 @@ def test_saving_the_choice_writes_env_and_works_at_once(env, settings) -> None:
     assert os.environ["TRANSCRIBE_ENGINE"] == "local"
     assert load_settings(settings.root).local_whisper_model == "medium"
 
-    assert client.put("/campaign/transcription", json={"engine": "berget"}).json()["engine"] == "berget"
-    assert "TRANSCRIBE_ENGINE=berget\nLOCAL_WHISPER_MODEL=medium\n" in env.read_text()
-    assert client.get("/campaign/transcription").json()["engine"] == "berget"
+    assert client.put("/campaign/transcription", json={"engine": "opper"}).json()["engine"] == "opper"
+    assert "TRANSCRIBE_ENGINE=opper\nLOCAL_WHISPER_MODEL=medium\n" in env.read_text()
+    assert client.get("/campaign/transcription").json()["engine"] == "opper"
 
 
 @pytest.mark.parametrize("body", [
@@ -161,13 +187,13 @@ def run(settings, monkeypatch):
             mp4.touch()
         return mp4
 
-    def fake_berget(*args, **kwargs):
-        calls["berget"] = kwargs
+    def fake_opper(*args, **kwargs):
+        calls["opper"] = kwargs
         args[2].write_text(Transcript(video_id="123", language="en", segments=[]).to_json(), encoding="utf-8")
 
     monkeypatch.setattr(pipeline, "download_vod", fake_download)
-    monkeypatch.setattr(pipeline, "transcribe_vod", fake_berget)
-    monkeypatch.setattr(pipeline, "berget_post", lambda key: calls.setdefault("post", key))
+    monkeypatch.setattr(pipeline, "transcribe_vod", fake_opper)
+    monkeypatch.setattr(pipeline, "opper_post", lambda key: calls.setdefault("post", key))
     monkeypatch.setattr(pipeline, "process_vod", lambda video, cfg, secrets, **k: calls.update(
         process=k) or (mp4.parent / "candidates.json").write_text("[]"))
     FakeWhisper.created = []
@@ -184,13 +210,13 @@ def run(settings, monkeypatch):
 def test_local_choice_transcribes_with_clipsmiths_whisper_and_writes_the_same_transcript(run, settings) -> None:
     go, calls, events, mp4 = run
     make_clip(mp4, size="320x180", seconds=3)
-    settings.berget_api_key = "test"
+    settings.opper_api_key = "test"
     settings.transcribe_engine = "local"
     settings.local_whisper_model = "medium"
 
     go()
 
-    assert "berget" not in calls and "post" not in calls
+    assert "opper" not in calls and "post" not in calls
     assert FakeWhisper.created == [("medium", "int8")]  # compute_type från kampanjens config
     transcript = Transcript.from_json((mp4.parent / "transcript.json").read_text(encoding="utf-8"))
     assert (transcript.video_id, transcript.language) == ("123", "en")  # kampanjens språk
@@ -204,43 +230,43 @@ def test_local_choice_transcribes_with_clipsmiths_whisper_and_writes_the_same_tr
     assert budget_from_settings(settings).summary()["by_purpose"] == {}  # lokal transkribering kostar inget
 
 
-def test_berget_choice_uses_berget(run, settings) -> None:
+def test_opper_choice_uses_opper(run, settings) -> None:
     go, calls, events, mp4 = run
-    settings.berget_api_key = "test"
+    settings.opper_api_key = "test"
     go()
-    assert calls["berget"]["model"] == settings.transcribe_model and calls["post"] == "test"
+    assert calls["opper"]["model"] == settings.transcribe_model and calls["post"] == "test"
     assert FakeWhisper.created == []
-    assert any(m.startswith("Transcribing with Berget") for stage, _, m in events if stage == "transcribe")
+    assert any(m.startswith("Transcribing with Opper") for stage, _, m in events if stage == "transcribe")
 
 
-def test_berget_chosen_without_a_key_says_local_is_possible(run, settings) -> None:
+def test_opper_chosen_without_a_key_says_local_is_possible(run, settings) -> None:
     go, calls, events, mp4 = run
-    settings.transcribe_engine = "berget"
+    settings.transcribe_engine = "opper"
     with pytest.raises(ValueError) as error:
         go()
-    assert "BERGET_API_KEY" in str(error.value) and "Local" in str(error.value) and "Settings" in str(error.value)
-    assert "berget" not in calls and FakeWhisper.created == []
+    assert "OPPER_API_KEY" in str(error.value) and "Local" in str(error.value) and "Settings" in str(error.value)
+    assert "opper" not in calls and FakeWhisper.created == []
 
 
 # ---------- kampanjens läge, uppskattning och kontroll ----------
 
-def test_a_missing_berget_key_only_blocks_when_berget_is_chosen(settings) -> None:
+def test_a_missing_opper_key_only_blocks_when_opper_is_chosen(settings) -> None:
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     local = api._describe_profile("skiimasktimmy", settings)
     assert local["key_problems"] == [] and local["ready"] is True
-    settings.transcribe_engine = "berget"
-    berget = api._describe_profile("skiimasktimmy", settings)
-    assert berget["key_problems"] == [keys.BERGET_MISSING] and berget["ready"] is False
+    settings.transcribe_engine = "opper"
+    opper = api._describe_profile("skiimasktimmy", settings)
+    assert opper["key_problems"] == [keys.OPPER_MISSING] and opper["ready"] is False
 
 
-def test_the_estimate_has_no_berget_cost_and_a_slower_transcription_when_local(settings) -> None:
-    settings.berget_api_key = "x"
+def test_the_estimate_has_no_opper_cost_and_a_slower_transcription_when_local(settings) -> None:
+    settings.opper_api_key = "x"
     def rate() -> float:
         return estimate.transcribe_rate(settings.engine, settings.local_whisper_model)
 
-    cloud = estimate.estimate(4 * 3600, 100.0, True, api._berget_price(settings), transcribe_rate=rate())
+    cloud = estimate.estimate(4 * 3600, 100.0, True, api._opper_price(settings), transcribe_rate=rate())
     settings.transcribe_engine = "local"
-    local = estimate.estimate(4 * 3600, 100.0, True, api._berget_price(settings), transcribe_rate=rate())
+    local = estimate.estimate(4 * 3600, 100.0, True, api._opper_price(settings), transcribe_rate=rate())
     assert cloud["cost"]["berget_usd"] > 0 and local["cost"]["berget_usd"] == 0
     assert 30 <= local["minutes"] - cloud["minutes"] + 8 <= 90  # small: 30-90 min för 4 timmar
     settings.local_whisper_model = "large-v3"
@@ -250,10 +276,11 @@ def test_the_estimate_has_no_berget_cost_and_a_slower_transcription_when_local(s
 
 def test_setup_check_shows_the_transcription_choice(env, settings, monkeypatch) -> None:
     rows = {r["id"]: r for r in _client(settings).get("/campaign/setup").json()["checks"]}
-    assert rows["berget"]["ok"] is True and "Local" in rows["berget"]["detail"]
-    monkeypatch.setenv("TRANSCRIBE_ENGINE", "berget")
+    assert rows["opper"]["ok"] is True and "Local" in rows["opper"]["detail"]
+    monkeypatch.setenv("TRANSCRIBE_ENGINE", "opper")
     rows = {r["id"]: r for r in _client(settings).get("/campaign/setup").json()["checks"]}
-    assert rows["berget"]["ok"] is False
+    assert rows["opper"]["ok"] is False
+    assert rows["opper"]["href"] == "#opper" and rows["opper"]["detail"].startswith("Opper key")
 
 
 # ---------- delarna: inga dubbla meningar och avbryt direkt ----------
@@ -357,7 +384,7 @@ def cli_vod(settings, monkeypatch):
         return Transcript(video_id=vod_id, language=language, segments=[])
 
     monkeypatch.setattr(cli, "transcribe_local", fake_local)
-    monkeypatch.setattr(cli, "transcribe_vod", lambda *a, **k: pytest.fail("Berget anropades"))
+    monkeypatch.setattr(cli, "transcribe_vod", lambda *a, **k: pytest.fail("Opper anropades"))
     args = SimpleNamespace(vod_id="123", model=None, profile="skiimasktimmy", overwrite=False)
     return lambda: cli.cmd_transcribe(args, settings), calls
 
@@ -372,9 +399,9 @@ def test_the_transcribe_command_uses_the_local_model_without_a_cost_line(cli_vod
     assert "euro" not in printed
 
 
-def test_the_transcribe_command_with_berget_and_no_key_gives_the_common_text(cli_vod, settings) -> None:
+def test_the_transcribe_command_with_opper_and_no_key_gives_the_common_text(cli_vod, settings) -> None:
     go, calls = cli_vod
-    settings.transcribe_engine = "berget"
+    settings.transcribe_engine = "opper"
     with pytest.raises(SystemExit) as error:
         go()
-    assert str(error.value) == keys.BERGET_MISSING and calls == []
+    assert str(error.value) == keys.OPPER_MISSING and calls == []

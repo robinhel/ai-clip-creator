@@ -797,7 +797,7 @@ def test_a_cold_open_counts_as_found_when_the_app_covers_the_main_piece() -> Non
 
 
 @needs_ffmpeg
-def test_a_second_run_does_not_call_berget_again_and_facit_keeps_earlier_clips(
+def test_a_second_run_does_not_call_opper_again_and_facit_keeps_earlier_clips(
     settings, budget, capsys
 ) -> None:
     vod_dir = settings.work_dir / "777"

@@ -31,7 +31,7 @@ def general(settings):
     shutil.copy(PAKET / "config.live.yaml", settings.root / "config.live.yaml")
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     settings.anthropic_api_key = "test"
-    settings.berget_api_key = "test"
+    settings.opper_api_key = "test"
     return settings
 
 

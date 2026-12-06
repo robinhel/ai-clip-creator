@@ -1,5 +1,5 @@
 """python -m campaign local: en egen videofil blir ett projekt i appen, som en Twitch-VOD.
-Påhittade Claude och Berget. Inga riktiga anrop."""
+Påhittade Claude och Opper. Inga riktiga anrop."""
 
 from __future__ import annotations
 

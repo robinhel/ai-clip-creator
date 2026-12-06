@@ -25,7 +25,7 @@ def client(settings, tmp_path, monkeypatch, fake_twitch):
 
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     settings.anthropic_api_key = "test"
-    settings.berget_api_key = "test"
+    settings.opper_api_key = "test"
     init_db(tmp_path / "clipsmith.db")
     monkeypatch.setattr(api.estimate, "disk_gb", lambda path: (100.0, 228.0))  # gott om plats som standard
     app = FastAPI()
@@ -272,13 +272,13 @@ def test_finish_again_redoes_a_failed_clip_in_the_same_row(settings) -> None:
     assert [c["status"] for c in log.list()] == ["renderad"]
 
 
-def test_campaign_run_uses_the_campaigns_settings_and_berget(settings, monkeypatch) -> None:
+def test_campaign_run_uses_the_campaigns_settings_and_opper(settings, monkeypatch) -> None:
     from campaign import pipeline
     from campaign.profile import load_profile
 
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     monkeypatch.chdir(settings.root)
-    settings.berget_api_key = "test"
+    settings.opper_api_key = "test"
     mp4 = settings.work_dir / "123" / "123.mp4"
     calls: dict = {}
 

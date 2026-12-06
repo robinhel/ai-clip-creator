@@ -88,7 +88,7 @@ def engine(tmp_path, monkeypatch):
     """Välj motor som i Settings > Transcription, utan att läsa .env."""
 
     def use(name: str, key: str = "") -> Settings:
-        settings = Settings(root=tmp_path, transcribe_engine=name, berget_api_key=key)
+        settings = Settings(root=tmp_path, transcribe_engine=name, opper_api_key=key)
         monkeypatch.setattr(locate, "load_settings", lambda: settings)
         return settings
 
@@ -122,7 +122,7 @@ def test_klipp_transkriberas_med_lokal_whisper(tmp_path, monkeypatch):
         "transcribe_local",
         lambda mp4, video_id, out_path, config, **kw: _transcript(video_id, QUOTE, start=0.0),
     )
-    monkeypatch.setattr(locate, "transcribe_vod", lambda *a, **kw: pytest.fail("Berget är inte valt"))
+    monkeypatch.setattr(locate, "transcribe_vod", lambda *a, **kw: pytest.fail("Opper är inte valt"))
     found = locate.locate({"id": "x", "video_url": str(video), "duration": 10}, {"111": path})
     assert found is not None and found["vod_id"] == "111"
     assert abs(found["start_s"] - len(FILLER) * 0.5) <= 2.0
@@ -144,19 +144,19 @@ def test_lokal_whisper_far_inte_sprakkoden_auto(tmp_path, monkeypatch):
     assert seen["language"] is None  # faster-whisper gissar språket; "auto" ger ValueError där
 
 
-def test_berget_valt_transkriberar_via_berget_och_loggar_kostnaden(tmp_path, monkeypatch, engine):
-    settings = engine("berget", key="nyckel")
+def test_opper_valt_transkriberar_via_opper_och_loggar_kostnaden(tmp_path, monkeypatch, engine):
+    settings = engine("opper", key="nyckel")
     path = _save(tmp_path, "111", FILLER + QUOTE)
     video = tmp_path / "klipp.mp4"
     video.write_bytes(b"")
     seen: dict = {}
 
-    def fake_berget_vod(mp4, video_id, out_path, *, post, model, language, budget=None, **kwargs):
+    def fake_opper_vod(mp4, video_id, out_path, *, post, model, language, budget=None, **kwargs):
         seen.update(mp4=mp4, model=model, language=language, budget=budget)
         return _transcript(video_id, QUOTE)
 
-    monkeypatch.setattr(locate, "berget_post", lambda key: lambda audio, fields: {})
-    monkeypatch.setattr(locate, "transcribe_vod", fake_berget_vod)
+    monkeypatch.setattr(locate, "opper_post", lambda key: lambda audio, fields: {})
+    monkeypatch.setattr(locate, "transcribe_vod", fake_opper_vod)
     monkeypatch.setattr(locate, "transcribe_local", lambda *a, **kw: pytest.fail("lokal whisper"))
 
     found = locate.locate({"id": "x", "video_url": str(video), "duration": 10}, {"111": path})
@@ -164,15 +164,15 @@ def test_berget_valt_transkriberar_via_berget_och_loggar_kostnaden(tmp_path, mon
     assert found is not None and found["vod_id"] == "111"
     assert seen["mp4"] == video and seen["model"] == settings.transcribe_model
     assert seen["budget"].db_path == settings.data_dir / "budget.db"  # kostnaden loggas i budgeten
-    assert seen["language"] is None  # Berget gissar språket
+    assert seen["language"] is None  # Opper gissar språket
 
 
-def test_berget_valt_utan_nyckel_ger_valueerror(tmp_path, monkeypatch, engine):
-    engine("berget")
+def test_opper_valt_utan_nyckel_ger_valueerror(tmp_path, monkeypatch, engine):
+    engine("opper")
     monkeypatch.setattr(locate, "transcribe_local", lambda *a, **kw: pytest.fail("lokal whisper"))
     video = tmp_path / "klipp.mp4"
     video.write_bytes(b"")
-    with pytest.raises(ValueError, match="BERGET_API_KEY"):
+    with pytest.raises(ValueError, match="OPPER_API_KEY"):
         locate.locate({"id": "x", "video_url": str(video)}, {})
 
 
