@@ -46,9 +46,11 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     except ImportError:
         pass
     from campaign.live import start as start_live  # Bevaka live: liveklipp när chatten exploderar
+    from campaign.moments_api import start as start_moments  # ögonblick som klipptes när servern dog
     from campaign.schedule import start as start_schedule  # schemalagda uppladdningar
     from campaign.scout import start as start_scout  # kampanjbevakningen, var 10:e minut
 
+    start_moments()
     start_scout()
     start_schedule()
     start_live(app)
