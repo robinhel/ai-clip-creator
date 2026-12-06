@@ -38,6 +38,7 @@ import type {
   Run,
   ScheduleCreate,
   ScheduledPost,
+  OrganizerExperience,
   ScoutStatus,
   StreamInfo,
   TikTokCreatorInfo,
@@ -357,6 +358,18 @@ export const api = {
       setDismissed: (ref: string, dismissed: boolean) =>
         apiFetch<unknown>(`/campaign/scout/${ref.split("/").map(encodeURIComponent).join("/")}/${dismissed ? "dismiss" : "undismiss"}`, {
           method: "POST",
+        }),
+      /** Robins egna poäng för kreatören, 0–20. null tar bort rättelsen. Servern räknar om betygen. */
+      setCreator: (login: string, points: number | null) =>
+        apiFetch<{ login: string; points: number | null }>(`/campaign/scout/creator/${encodeURIComponent(login)}`, {
+          method: "PUT",
+          body: JSON.stringify({ points }),
+        }),
+      /** Avstängd och antal nekade hos arrangören. Det som saknas ändras inte. */
+      setOrganizer: (brand: string, body: { banned?: boolean; rejected?: number }) =>
+        apiFetch<OrganizerExperience>(`/campaign/scout/organizer/${encodeURIComponent(brand)}`, {
+          method: "PUT",
+          body: JSON.stringify(body),
         }),
     },
     setup: () => apiFetch<{ checks: SetupCheck[] }>("/campaign/setup"),

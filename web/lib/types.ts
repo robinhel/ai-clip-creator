@@ -712,6 +712,25 @@ export interface ScoutPart {
   points: number;
   max: number;
   fact: string;
+  /** Bara delen creator: Claudes fyra frågor om kreatören. Tom när den är okänd eller rättad av Robin. */
+  details?: ScoutCreatorQuestion[];
+}
+
+/** En av fyra frågor om kreatören, 0–5 poäng med en kort motivering. */
+export interface ScoutCreatorQuestion {
+  key: string;
+  label: string;
+  points: number;
+  max: number;
+  why: string;
+}
+
+/** Robins erfarenhet av en arrangör. banned och rejected skriver han själv i scoutens lista. */
+export interface OrganizerExperience {
+  paid: number;
+  rejected: number;
+  unpaid: number;
+  banned: boolean;
 }
 
 /** En kampanj från ClippingAlpha med betyg 0–100. excluded: varför den sorterades bort, annars null. */
@@ -730,6 +749,8 @@ export interface ScoutCampaign {
   min_views: number | null;
   max_payout_usd: number | null;
   drain_days: number | null;
+  // Sant när drain_days är räknat ur dollar kvar och marknadens takt, utan prognos.
+  drain_estimated?: boolean;
   platforms: string[];
   mentions_twitch: boolean;
   open_join: boolean | null;
@@ -737,6 +758,16 @@ export interface ScoutCampaign {
   join_url: string | null;
   first_seen: string;
   is_new: boolean;
+  // Nya fält, valfria eftersom en äldre server saknar dem.
+  /** Kreatörens Twitch-login, null när kanalen är okänd. */
+  creator_login?: string | null;
+  /** Robins egna poäng för kreatören (0–20), null utan rättelse. */
+  creator_override?: number | null;
+  /** Arrangören (brandSlug), första delen av ref. */
+  organizer?: string;
+  organizer_experience?: OrganizerExperience;
+  /** Varning om arrangören, till exempel att Robin är avstängd. */
+  flag?: string | null;
 }
 
 /** GET /campaign/scout. Kampanjerna är sorterade på betyg och utan dolda. */

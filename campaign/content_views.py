@@ -138,18 +138,36 @@ def _helix(request: Callable[[TwitchClient], T], what: str) -> T | None:
         return None
 
 
+def _top_clips_page(client: TwitchClient, login: str, now: datetime) -> list[dict]:
+    """En sida med kanalens högst tio bästa klipp de senaste 30 dagarna, som Helix ger dem. get_clips bläddrar upp
+    till tio sidor, och de bästa klippen ligger redan på den första."""
+    window = {"started_at": _rfc3339(now - timedelta(days=TWITCH_DAYS)), "ended_at": _rfc3339(now)}
+    user_id = client.get_user_id(login)
+    return client._get("/clips", {"broadcaster_id": user_id, "first": TOP_CLIPS, **window}).get("data") or []
+
+
 def twitch_clip_views(login: str, now: datetime) -> list[int] | None:
     """Visningarna för kanalens högst tio bästa klipp de senaste 30 dagarna. En tom lista när kanalen inte har några.
     None utan nycklar, när kanalen inte finns och vid fel."""
-    window = {"started_at": _rfc3339(now - timedelta(days=TWITCH_DAYS)), "ended_at": _rfc3339(now)}
 
     def clips(client: TwitchClient) -> list[int]:
-        # En sida. get_clips bläddrar upp till tio sidor, och de bästa klippen ligger redan på den första.
-        user_id = client.get_user_id(login)
-        body = client._get("/clips", {"broadcaster_id": user_id, "first": TOP_CLIPS, **window})
-        return [int(clip.get("view_count") or 0) for clip in body.get("data") or []]
+        return [int(clip.get("view_count") or 0) for clip in _top_clips_page(client, login, now)]
 
     return _helix(clips, f"the Twitch views are not counted for {login}")
+
+
+TOP_CLIP_KEYS = ("id", "url", "title", "view_count", "duration")
+
+
+def twitch_top_clips(login: str, now: datetime) -> list[dict] | None:
+    """Kanalens högst tio bästa klipp de senaste 30 dagarna, med id, url, title, view_count och duration, för
+    delen Kreatören (campaign/creator.py). En tom lista när kanalen inte har några. None utan nycklar, när kanalen
+    inte finns och vid fel."""
+
+    def clips(client: TwitchClient) -> list[dict]:
+        return [{key: clip[key] for key in TOP_CLIP_KEYS} for clip in _top_clips_page(client, login, now)]
+
+    return _helix(clips, f"the Twitch clips are not read for {login}")
 
 
 def twitch_login_from_vod(video_id: str) -> str | None:

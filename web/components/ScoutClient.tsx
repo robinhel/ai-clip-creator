@@ -162,6 +162,7 @@ export function ScoutClient({ campaigns = null }: { campaigns?: CampaignProfile[
                   busy={busy === c.ref}
                   existing={existingCampaign(c, campaigns)}
                   onDismiss={() => setDismissed(c, true)}
+                  onChanged={load}
                 />
               ))}
             </div>
