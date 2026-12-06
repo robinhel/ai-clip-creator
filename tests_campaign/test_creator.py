@@ -35,6 +35,11 @@ def _clips(n: int = 6) -> list[dict]:
     ]
 
 
+def _tw(*logins: str) -> list[dict]:
+    """Twitch-kandidater till assess_next."""
+    return [{"key": login, "source": "twitch", "clips": []} for login in logins]
+
+
 def _answer(points: tuple[int, ...] = (4, 3, 5, 2)) -> dict:
     return {
         "questions": [{"key": k, "points": p, "why": f"Because {k}."} for k, p in zip(KEYS, points)]
@@ -93,6 +98,7 @@ def chain(monkeypatch, settings):
 
     monkeypatch.setattr(content_views, "twitch_top_clips", top_clips)
     monkeypatch.setattr(creator, "_download_clip", download)
+    monkeypatch.setattr(creator, "_download_cr", download, raising=False)
     monkeypatch.setattr(creator, "_whisper", whisper)
     monkeypatch.setattr(creator, "_transcribe", transcribe)
     monkeypatch.setattr(creator, "Brain", FakeBrain)
@@ -115,7 +121,7 @@ def test_load_is_empty_without_assessments(settings) -> None:
 
 def test_assess_next_takes_the_first_without_an_assessment(settings, chain) -> None:
     _set(settings, "first", assessed_at=(NOW - timedelta(days=2)).isoformat(), points=10)
-    assert creator.assess_next(settings, ["first", "second", "third"], NOW) == "second"
+    assert creator.assess_next(settings, _tw("first", "second", "third"), NOW) == "second"
     assert chain["top_login"] == "second"
     assert len(FakeBrain.calls) == 1  # högst en per anrop
     assert set(creator.load(settings)) == {"first", "second"}
@@ -124,24 +130,24 @@ def test_assess_next_takes_the_first_without_an_assessment(settings, chain) -> N
 def test_a_fresh_assessment_and_a_recent_error_are_skipped(settings, chain) -> None:
     _set(settings, "fresh", assessed_at=(NOW - timedelta(days=29)).isoformat(), points=8)
     _set(settings, "failed", error_at=(NOW - timedelta(hours=23)).isoformat())
-    assert creator.assess_next(settings, ["fresh", "failed"], NOW) is None
+    assert creator.assess_next(settings, _tw("fresh", "failed"), NOW) is None
     assert FakeBrain.calls == []
 
 
 def test_an_old_assessment_and_an_old_error_are_taken_again(settings, chain) -> None:
     _set(settings, "old", assessed_at=(NOW - timedelta(days=31)).isoformat(), points=8)
-    assert creator.assess_next(settings, ["old"], NOW) == "old"
+    assert creator.assess_next(settings, _tw("old"), NOW) == "old"
     _set(settings, "failed", error_at=(NOW - timedelta(hours=25)).isoformat())
-    assert creator.assess_next(settings, ["failed"], NOW) == "failed"
+    assert creator.assess_next(settings, _tw("failed"), NOW) == "failed"
     assert creator.load(settings)["failed"]["points"] == 14
 
 
 def test_invalid_logins_are_skipped(settings, chain) -> None:
-    assert creator.assess_next(settings, ["Not valid!", "ok_name"], NOW) == "ok_name"
+    assert creator.assess_next(settings, _tw("Not valid!", "ok_name"), NOW) == "ok_name"
 
 
 def test_the_assessment_is_saved_with_the_sum_and_the_questions(settings, chain) -> None:
-    creator.assess_next(settings, ["timmy"], NOW)
+    creator.assess_next(settings, _tw("timmy"), NOW)
     saved = creator.load(settings)["timmy"]
     assert saved["points"] == 14.0
     assert saved["clips"] == 5
@@ -165,13 +171,13 @@ def test_the_assessment_is_saved_with_the_sum_and_the_questions(settings, chain)
 def test_the_five_best_clips_are_downloaded_into_a_temporary_folder_that_is_removed(
     settings, chain
 ) -> None:
-    creator.assess_next(settings, ["timmy"], NOW)
+    creator.assess_next(settings, _tw("timmy"), NOW)
     assert chain["downloaded"] == [f"https://clips.twitch.tv/Slug{i}" for i in (5, 4, 3, 2, 1)]
     assert not chain["tmp_dirs"][0].exists()
 
 
 def test_claude_gets_the_schema_title_views_and_transcript(settings, chain) -> None:
-    creator.assess_next(settings, ["timmy"], NOW)
+    creator.assess_next(settings, _tw("timmy"), NOW)
     (call,) = FakeBrain.calls
     assert call["purpose"] == "kreatoren"
     assert call["model"] == settings.review_model
@@ -193,19 +199,19 @@ def test_claude_gets_the_schema_title_views_and_transcript(settings, chain) -> N
 
 def test_a_long_why_is_cut_to_200_characters(settings, chain) -> None:
     FakeBrain.answer = {"questions": [{"key": k, "points": 1, "why": "x" * 300} for k in KEYS]}
-    creator.assess_next(settings, ["timmy"], NOW)
+    creator.assess_next(settings, _tw("timmy"), NOW)
     assert all(len(q["why"]) == 200 for q in creator.load(settings)["timmy"]["questions"])
 
 
 def test_too_few_clips_is_saved_as_an_error_without_claude(settings, chain) -> None:
     chain["clips"] = _clips(2)
-    assert creator.assess_next(settings, ["timmy"], NOW) is None
+    assert creator.assess_next(settings, _tw("timmy"), NOW) is None
     assert FakeBrain.calls == []
     assert chain["downloaded"] == []
     saved = creator.load(settings)["timmy"]
     assert saved["points"] is None
     assert (
-        creator.assess_next(settings, ["timmy"], NOW + timedelta(hours=1)) is None
+        creator.assess_next(settings, _tw("timmy"), NOW + timedelta(hours=1)) is None
     )  # inget nytt försök i dag
 
 
@@ -215,21 +221,21 @@ def test_too_few_clips_is_saved_as_an_error_without_claude(settings, chain) -> N
 def test_an_error_saves_error_at_and_is_not_raised(settings, chain, error) -> None:
     _set(settings, "timmy", assessed_at=(NOW - timedelta(days=40)).isoformat(), points=9)
     FakeBrain.answer = error
-    assert creator.assess_next(settings, ["timmy"], NOW) is None
+    assert creator.assess_next(settings, _tw("timmy"), NOW) is None
     saved = creator.load(settings)["timmy"]
     assert saved["points"] == 9  # den gamla bedömningen står kvar
-    assert creator.assess_next(settings, ["timmy"], NOW + timedelta(hours=2)) is None
+    assert creator.assess_next(settings, _tw("timmy"), NOW + timedelta(hours=2)) is None
     assert len(FakeBrain.calls) == 1
 
 
 def test_twitch_errors_and_a_wrong_answer_are_saved_as_errors(settings, chain) -> None:
     chain["clips"] = None
-    assert creator.assess_next(settings, ["a_user"], NOW) is None
+    assert creator.assess_next(settings, _tw("a_user"), NOW) is None
     chain["clips"] = _clips()
     FakeBrain.answer = {
         "questions": [{"key": "stories", "points": 3, "why": "x"}]
     }  # tre frågor saknas
-    assert creator.assess_next(settings, ["b_user"], NOW) is None
+    assert creator.assess_next(settings, _tw("b_user"), NOW) is None
     assert {login: row["points"] for login, row in creator.load(settings).items()} == {
         "a_user": None,
         "b_user": None,
@@ -238,7 +244,7 @@ def test_twitch_errors_and_a_wrong_answer_are_saved_as_errors(settings, chain) -
 
 def test_a_new_assessment_clears_the_error(settings, chain) -> None:
     _set(settings, "timmy", error_at=(NOW - timedelta(days=2)).isoformat())
-    creator.assess_next(settings, ["timmy"], NOW)
+    creator.assess_next(settings, _tw("timmy"), NOW)
     with sqlite3.connect(settings.data_dir / "klipp.db") as db:
         assert db.execute("SELECT error_at FROM scout_creators").fetchone() == (None,)
 
@@ -269,7 +275,7 @@ def test_set_override_rejects_a_wrong_login_or_points(settings, login, points) -
 
 
 def test_the_override_keeps_the_old_assessment(settings, chain) -> None:
-    creator.assess_next(settings, ["timmy"], NOW)
+    creator.assess_next(settings, _tw("timmy"), NOW)
     creator.set_override(settings, "timmy", 17)
     saved = creator.load(settings)["timmy"]
     assert (saved["override"], saved["points"]) == (17, 14.0)
@@ -302,7 +308,7 @@ def test_download_falls_back_to_the_next_quality(monkeypatch, tmp_path) -> None:
 
 def test_a_broken_clip_is_skipped_and_the_model_is_loaded_once(settings, chain) -> None:
     chain["broken"] = {"1.mp4"}  # det näst bästa klippet, Slug4
-    assert creator.assess_next(settings, ["timmy"], NOW) == "timmy"
+    assert creator.assess_next(settings, _tw("timmy"), NOW) == "timmy"
     assert chain["models"] == 1
     (call,) = FakeBrain.calls
     assert "words from 1.mp4" not in call["content"] and "words from 0.mp4" in call["content"]
@@ -311,11 +317,11 @@ def test_a_broken_clip_is_skipped_and_the_model_is_loaded_once(settings, chain) 
 
 def test_too_few_clips_with_text_is_an_error(settings, chain) -> None:
     chain["broken"] = {"0.mp4", "1.mp4", "2.mp4"}
-    assert creator.assess_next(settings, ["timmy"], NOW) is None
+    assert creator.assess_next(settings, _tw("timmy"), NOW) is None
     assert FakeBrain.calls == []
     assert creator.load(settings)["timmy"]["points"] is None
     assert (
-        creator.assess_next(settings, ["timmy"], NOW + timedelta(hours=1)) is None
+        creator.assess_next(settings, _tw("timmy"), NOW + timedelta(hours=1)) is None
     )  # felet sparades
 
 
@@ -336,11 +342,11 @@ def test_a_link_that_is_not_twitch_is_not_downloaded(settings, monkeypatch) -> N
 def test_the_time_limit_stops_the_assessment(settings, chain, monkeypatch) -> None:
     clock = iter([0, 10, creator.ASSESS_LIMIT_S + 1])
     monkeypatch.setattr(creator, "monotonic", lambda: next(clock))
-    assert creator.assess_next(settings, ["timmy"], NOW) is None
+    assert creator.assess_next(settings, _tw("timmy"), NOW) is None
     assert len(chain["downloaded"]) == 1
     assert FakeBrain.calls == []
     assert (
-        creator.assess_next(settings, ["timmy"], NOW + timedelta(hours=1)) is None
+        creator.assess_next(settings, _tw("timmy"), NOW + timedelta(hours=1)) is None
     )  # felet sparades
 
 
@@ -354,12 +360,12 @@ def test_a_naive_time_counts_as_utc_and_a_broken_row_does_not_stop_the_others(
         points=8,
     )
     _set(settings, "broken", error_at="not a time")
-    assert creator.assess_next(settings, ["naive", "broken", "next_one"], NOW) == "next_one"
+    assert creator.assess_next(settings, _tw("naive", "broken", "next_one"), NOW) == "next_one"
 
 
 def test_a_creator_that_robin_has_set_is_not_assessed(settings, chain) -> None:
     creator.set_override(settings, "timmy", 12)
-    assert creator.assess_next(settings, ["timmy", "other"], NOW) == "other"
+    assert creator.assess_next(settings, _tw("timmy", "other"), NOW) == "other"
     assert chain["top_login"] == "other"
 
 
@@ -377,7 +383,7 @@ def test_a_locked_database_when_saving_the_error_is_not_raised(
         return real(settings)
 
     monkeypatch.setattr(creator, "_db", db)
-    assert creator.assess_next(settings, ["timmy"], NOW) is None
+    assert creator.assess_next(settings, _tw("timmy"), NOW) is None
     assert calls["n"] == 2
 
 
@@ -409,3 +415,177 @@ def test_twitch_top_clips_gives_none_for_an_unknown_channel_or_a_wrong_answer(he
     assert content_views.twitch_top_clips("nobody_here", NOW) is None
     helix.clips = [{"id": "Slug"}]
     assert content_views.twitch_top_clips("irubyana", NOW) is None
+
+
+# ---------- Content Rewards: kreatören ur kampanjens toppklipp (B19-B23) ----------
+
+CDN = "https://cdn.contentrewards.com/"
+
+
+def _top(views: list) -> list[dict]:
+    """Kampanjens data["top_clips"], som content_views.campaign_page sparar dem."""
+    return [
+        {
+            "post_url": f"https://www.tiktok.com/@x/video/{i}",
+            "title": f"Clipper title {i}",
+            "platform": "tiktok",
+            "views": view,
+            "video_url": f"{CDN}clips/{i}.mp4",
+            "name": "x",
+        }
+        for i, view in enumerate(views)
+    ]
+
+
+def _cr(key: str = "cr-timmy-brand", clips: list[dict] | None = None) -> list[dict]:
+    return [{"key": key, "source": "content_rewards", "clips": _top([10, 20, 30]) if clips is None else clips}]
+
+
+@pytest.mark.parametrize("key", ["timmy", "cr-timmy", "cr-timmy-brand", "cr-9", "cr-" + "a" * 100])
+def test_set_override_takes_a_login_or_a_content_rewards_key(settings, key) -> None:
+    creator.set_override(settings, key, 7)
+    assert creator.load(settings)[key]["override"] == 7
+
+
+@pytest.mark.parametrize("key", ["cr-", "cr--x", "cr-Timmy", "cr-a_b", "timmy-brand", "cr-" + "a" * 101, "CR-x"])
+def test_set_override_rejects_other_keys(settings, key) -> None:
+    with pytest.raises(ValueError):
+        creator.set_override(settings, key, 7)
+
+
+def test_the_source_is_saved_with_the_assessment(settings, chain) -> None:
+    creator.assess_next(settings, _tw("timmy"), NOW)
+    assert creator.load(settings)["timmy"]["source"] == "twitch"
+    creator.set_override(settings, "other", 3)
+    assert creator.load(settings)["other"]["source"] is None
+
+
+def test_an_old_table_without_source_gets_the_column(settings) -> None:
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
+    with sqlite3.connect(settings.data_dir / "klipp.db") as db:
+        db.execute(
+            "CREATE TABLE scout_creators (login TEXT PRIMARY KEY, points REAL, questions TEXT, "
+            "clips INTEGER, assessed_at TEXT, error_at TEXT, override INTEGER)"
+        )
+        db.execute("INSERT INTO scout_creators (login, override) VALUES ('timmy', 9)")
+    assert creator.load(settings)["timmy"] == {
+        "points": None,
+        "questions": [],
+        "clips": 0,
+        "assessed_at": None,
+        "override": 9,
+        "source": None,
+    }
+    creator.set_override(settings, "cr-brand", 4)  # skriver också utan fel
+    assert creator.load(settings)["cr-brand"]["override"] == 4
+
+
+def test_a_content_rewards_creator_is_assessed_from_the_top_clips(settings, chain, monkeypatch) -> None:
+    monkeypatch.setattr(content_views, "twitch_top_clips", lambda *a: pytest.fail("Twitch asked"))
+    clips = _top(["1,200", 50, "900", 7_000, None, "abc", 3_000])
+    clips.append({**clips[0], "video_url": "https://evil.example/x.mp4", "views": 99_999})
+    clips.append({**clips[0], "video_url": None, "views": 99_999})
+    assert creator.assess_next(settings, _cr(clips=clips), NOW) == "cr-timmy-brand"
+    assert chain["downloaded"] == [f"{CDN}clips/{i}.mp4" for i in (3, 6, 0, 2, 1)]
+    (call,) = FakeBrain.calls
+    assert call["system"] == creator.SYSTEM_CR
+    assert "other clippers" in call["system"].lower() and "clipper's" in call["system"]
+    assert "Clipper title 3" in call["content"] and "Views: 7000" in call["content"]
+    saved = creator.load(settings)["cr-timmy-brand"]
+    assert (saved["points"], saved["clips"], saved["source"]) == (14.0, 5, "content_rewards")
+
+
+def test_a_twitch_assessment_keeps_the_twitch_prompt(settings, chain) -> None:
+    creator.assess_next(settings, _tw("timmy"), NOW)
+    assert FakeBrain.calls[0]["system"] == creator.SYSTEM
+    assert "Twitch clips" in creator.SYSTEM and "other clippers" not in creator.SYSTEM.lower()
+
+
+def test_too_few_content_rewards_clips_is_no_assessment(settings, chain) -> None:
+    clips = _top([10, 20]) + [{**_top([30])[0], "video_url": "https://evil.example/x.mp4"}]
+    assert creator.assess_next(settings, _cr(clips=clips), NOW) is None
+    assert (FakeBrain.calls, chain["downloaded"]) == ([], [])
+    assert creator.load(settings)["cr-timmy-brand"]["points"] is None
+
+
+def test_a_broken_content_rewards_clip_is_skipped(settings, chain) -> None:
+    chain["broken"] = {"0.mp4"}
+    assert creator.assess_next(settings, _cr(clips=_top([10, 20, 30, 40])), NOW) == "cr-timmy-brand"
+    assert creator.load(settings)["cr-timmy-brand"]["clips"] == 3
+
+
+def test_wrong_candidates_are_skipped(settings, chain) -> None:
+    wrong = [
+        {"key": "cr-brand", "source": "twitch", "clips": []},  # Twitch-login kan inte ha bindestreck
+        {"key": "timmy", "source": "content_rewards", "clips": _top([1, 2, 3])},  # saknar cr-
+        {"key": "timmy", "source": "youtube", "clips": []},
+        "timmy",
+        None,
+    ]
+    assert creator.assess_next(settings, wrong + _tw("ok_name"), NOW) == "ok_name"
+
+
+def test_cr_clips_counts_views_given_as_text() -> None:
+    clips = creator.cr_clips(_top(["12,345", "abc", 7, None, " 800 "]))
+    assert [clip["view_count"] for clip in clips] == [12_345, 800, 7, 0, 0]
+    assert clips[0] == {"url": f"{CDN}clips/0.mp4", "title": "Clipper title 0", "view_count": 12_345}
+    assert creator.cr_clips(None) == [] and creator.cr_clips("x") == []
+
+
+class FakeStream:
+    def __init__(self, calls, url, kwargs):
+        calls.append((url, kwargs))
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def raise_for_status(self):
+        pass
+
+    def iter_bytes(self):
+        yield b"mp4"
+
+
+def test_download_cr_fetches_only_from_the_content_rewards_cdn(monkeypatch, tmp_path) -> None:
+    calls: list = []
+    monkeypatch.setattr(
+        creator.httpx, "stream", lambda method, url, **kw: FakeStream(calls, url, {"method": method, **kw})
+    )
+    out = creator._download_cr(f"{CDN}clips/1.mp4", tmp_path / "0.mp4")
+    assert out.read_bytes() == b"mp4"
+    ((url, kwargs),) = calls
+    assert url == f"{CDN}clips/1.mp4"
+    assert kwargs == {"method": "GET", "timeout": creator.DOWNLOAD_TIMEOUT_S, "follow_redirects": False}
+    for bad in (
+        "https://evil.example/x.mp4",
+        "http://cdn.contentrewards.com/x.mp4",
+        "https://cdn.contentrewards.com.evil.example/x.mp4",
+        "file:///etc/passwd",
+        None,
+    ):
+        with pytest.raises(ValueError):
+            creator._download_cr(bad, tmp_path / "1.mp4")
+    assert len(calls) == 1
+
+
+def test_put_override_for_a_content_rewards_creator(settings, monkeypatch) -> None:
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from campaign import api, scout, scout_api
+
+    monkeypatch.setenv("CLIPSMITH_API_KEY", "nyckel")
+    monkeypatch.setattr(scout.Scout, "rescore", lambda self: None)
+    app = FastAPI()
+    app.include_router(scout_api.router)
+    app.dependency_overrides[api.get_settings] = lambda: settings
+    client = TestClient(app)
+    headers = {"X-Api-Key": "nyckel"}
+    answer = client.put("/campaign/scout/creator/cr-timmy-brand", json={"points": 11}, headers=headers)
+    assert (answer.status_code, answer.json()) == (200, {"login": "cr-timmy-brand", "points": 11})
+    assert creator.load(settings)["cr-timmy-brand"]["override"] == 11
+    answer = client.put("/campaign/scout/creator/cr-", json={"points": 11}, headers=headers)
+    assert answer.status_code == 422
