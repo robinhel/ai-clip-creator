@@ -6,8 +6,6 @@ from __future__ import annotations
 import io
 import json
 import subprocess
-import sys
-import types
 
 import pytest
 
@@ -314,12 +312,14 @@ def test_face_route_calls_face_track(setup, settings, monkeypatch) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)
     calls = []
-    fake = types.ModuleType("clipsmith.rendering.face")
-    fake.track = lambda video, start, end, step=0.2: (
-        calls.append((video, start, end)) or [(1.0, 0.4), (1.2, 0.5)]
+    monkeypatch.setattr(
+        editor_api.face,
+        "track",
+        lambda video, start, end, step=0.2: (
+            calls.append((video, start, end)) or [(1.0, 0.4), (1.2, 0.5)]
+        ),
     )
-    fake.smooth = lambda points, window_s=1.0, dead_zone=0.04: points
-    monkeypatch.setitem(sys.modules, "clipsmith.rendering.face", fake)
+    monkeypatch.setattr(editor_api.face, "smooth", lambda points, **_k: points)
     body = client.get(f"/campaign/clips/{clip_id}/edit/face", params={"start": 1, "end": 2}).json()
     assert body == {"points": [{"t": 1.0, "x": 0.4}, {"t": 1.2, "x": 0.5}]}
     assert calls[0][1:] == (1.0, 2.0)

@@ -66,7 +66,9 @@ def add_music(profile: Annotated[str, Form()], file: UploadFile = File(...),
         raise HTTPException(400, f"The campaign {profile} does not exist.")
     if not (license or "").strip():
         with _as_http():
-            return audio.add_music(settings.root, profile, file.file, file.filename or "")
+            saved = audio.add_music(settings.root, profile, file.file, file.filename or "")
+        music_library.forget(settings.root, f"{profile}/{saved['file']}")  # en gammal rad ger annars fel licens
+        return saved
     try:  # med licens: stämning, BPM och licens sparas i musik/index.json, så att editorn kan använda låten
         song = music_library.add(settings.root, profile, file.file, file.filename or "", None, mood, bpm, license,
                                  None)

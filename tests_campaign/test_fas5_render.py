@@ -291,7 +291,7 @@ def test_layout_face_reaches_the_clipper_command(settings, profile, monkeypatch)
     recipe["layout"]["mode"] = "face"
     seen = []
 
-    def fake(path, a, b, ass, reframe, out):
+    def fake(path, a, b, ass, reframe, out, **_k):
         seen.append(reframe.mode)
         raise RuntimeError("stop")
 

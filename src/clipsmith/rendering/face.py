@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left, bisect_right
 from pathlib import Path
 from statistics import fmean, median
 from typing import Any
@@ -80,22 +81,24 @@ def size(video: Path) -> tuple[int, int] | None:
     return (w, h) if w and h else None
 
 
-def _window(points: Points, values: list[float], i: int, half: float) -> list[float]:
-    t = points[i][0]
-    return [v for (u, _), v in zip(points, values) if abs(u - t) <= half]
+def _window(times: list[float], values: list[float], i: int, half: float) -> list[float]:
+    """Värdena med en tid inom half från punkt i. times är sorterade (track ger dem i följd)."""
+    t = times[i]
+    return values[bisect_left(times, t - half) : bisect_right(times, t + half)]
 
 
 def smooth(points: Points, window_s: float = 1.0, dead_zone: float = 0.04) -> Points:
-    """Median (tar bort enstaka fel), död zon (små skakningar står still), sedan medel (mjuk panorering)."""
+    """Median (tar bort enstaka fel), död zon (små skakningar står still), sedan medel (mjuk panorering).
+    Punkterna i tidsordning, som track ger dem."""
     if not points:
         return []
     half = window_s / 2
-    xs = [x for _, x in points]
-    med = [median(_window(points, xs, i, half)) for i in range(len(points))]
+    times, xs = [t for t, _ in points], [x for _, x in points]
+    med = [median(_window(times, xs, i, half)) for i in range(len(points))]
     held: list[float] = []
     for m in med:
         held.append(m if not held or abs(m - held[-1]) > dead_zone else held[-1])
-    return [(t, fmean(_window(points, held, i, half))) for i, (t, _) in enumerate(points)]
+    return [(t, fmean(_window(times, held, i, half))) for i, t in enumerate(times)]
 
 
 def crop_x_expr(points: Points, src_w: int, crop_w: int, t0: float) -> str:

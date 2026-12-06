@@ -11,6 +11,7 @@ import json
 import os
 import re
 import threading
+import time
 from pathlib import Path
 from typing import BinaryIO
 
@@ -26,13 +27,24 @@ def _index(root: Path) -> Path:
     return Path(root) / audio.FOLDER / "index.json"
 
 
-def _infos(root: Path) -> dict[str, dict]:
-    """Raderna i index.json. Tom när filen saknas eller är trasig."""
+def _infos(root: Path, writing: bool = False) -> dict[str, dict]:
+    """Raderna i index.json. Tom när filen saknas eller är trasig. writing: en trasig fil flyttas till
+    index.json.bad (med tidsstämpel om den finns) innan den skrivs om, så att inga licenser försvinner."""
+    index = _index(root)
     try:
-        data = json.loads(_index(root).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(index.read_text(encoding="utf-8"))
+    except OSError:
         return {}
-    return {k: v for k, v in data.items() if isinstance(v, dict)} if isinstance(data, dict) else {}
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return {k: v for k, v in data.items() if isinstance(v, dict)}
+    if writing:
+        bad = index.with_name("index.json.bad")
+        if bad.exists():
+            bad = index.with_name(f"index.json.bad-{time.time_ns()}")
+        os.replace(index, bad)
+    return {}
 
 
 def _write(root: Path, infos: dict[str, dict]) -> None:
@@ -150,7 +162,7 @@ def set_info(
     if path(root, song_id) is None:
         raise KeyError(song_id)
     with _lock:
-        _write(root, {**_infos(root), song_id: info})
+        _write(root, {**_infos(root, writing=True), song_id: info})
     song = get(root, song_id)
     assert song is not None
     return song
@@ -180,5 +192,13 @@ def add(
         raise ValueError(str(error)) from error
     song_id = f"{profile}/{saved['file']}"
     with _lock:
-        _write(root, {**_infos(root), song_id: info})
+        _write(root, {**_infos(root, writing=True), song_id: info})
     return _song(profile, saved["file"], saved["duration_s"], info)
+
+
+def forget(root: Path, song_id: str) -> None:
+    """Ta bort låtens rad i index.json, när en ny fil utan licens har fått samma namn som en gammal."""
+    with _lock:
+        infos = _infos(root, writing=True)
+        if infos.pop(song_id, None) is not None:
+            _write(root, infos)

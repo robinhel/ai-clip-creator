@@ -3,7 +3,6 @@ Editorn (Editing-fliken) har sitt recept här också: campaign.recipe, Klar, mal
 
 from __future__ import annotations
 
-import importlib
 import json
 import os
 import tempfile
@@ -20,6 +19,7 @@ from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
+from clipsmith.rendering import face
 
 from . import edit_templates, editor, editor_media, music_library, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
@@ -620,15 +620,16 @@ def auto_cuts(clip_id: int, body: AutoCutsBody, settings: Settings = Depends(get
     return {"recipe": new, "check": recipe.check(new, clip, profile, settings)}
 
 
+FACE_MAX_S = 180.0  # get_face spårar högst så lång bit av källan
+
+
 @router.get("/clips/{clip_id}/edit/face", summary="Where the face is in the source, for the face layout")
 def get_face(clip_id: int, start: float | None = None, end: float | None = None,
              settings: Settings = Depends(get_settings)) -> dict:
     _, r, _ = _editing(clip_id, settings)
     a, b = _span(r, start, end)
+    if b - a > FACE_MAX_S:  # spårningen läser varje stickprov ur källan: en lång bit tar minuter
+        raise HTTPException(400, f"The face track can cover at most {FACE_MAX_S:g} s. Choose a shorter part.")
     video = _source_file(r, settings)
-    try:  # face.py ägs av clipsmith (fas 5 W3); saknas den blir det mittbeskärning, alltså inga punkter
-        face = importlib.import_module("clipsmith.rendering.face")
-    except ImportError:
-        return {"points": []}
     points = face.smooth(face.track(video, a, b))
     return {"points": [{"t": round(t, 3), "x": round(x, 4)} for t, x in points]}

@@ -114,7 +114,7 @@ def clipsmith_config(profile: Profile, settings: Settings):
         raise ValueError(f"The campaign {profile.name} points to {profile.clipsmith_config}, which is missing.")
     cfg = load_config(path)
     # bildrutor i urvalet per kampanj; 0 behåller configens värde
-    frames = getattr(profile, "frames", 0)
+    frames = profile.frames
     if frames > 0:
         cfg.llm.frames = frames
     return cfg

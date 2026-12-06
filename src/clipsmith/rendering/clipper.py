@@ -104,6 +104,7 @@ def _build_ffmpeg_cmd(
     ass_path: Path | None,
     reframe: ReframeConfig,
     out_path: Path,
+    face_points: face.Points | None = None,
 ) -> list[str]:
     cmd = [
         _find_ffmpeg(),
@@ -120,7 +121,9 @@ def _build_ffmpeg_cmd(
     elif reframe.mode == "stacked":
         cmd += _stacked_encode_args(reframe, ass_path)
     else:
-        face_crop = _face_crop(mp4_path, start, end) if reframe.mode == "face" else None
+        face_crop = (
+            _face_crop(mp4_path, start, end, face_points) if reframe.mode == "face" else None
+        )
         vf = _video_filter(reframe, ass_path, face_crop)
         cmd += [
             "-vf",
@@ -135,9 +138,13 @@ def _build_ffmpeg_cmd(
     return cmd
 
 
-def _face_crop(mp4_path: Path, start: float, end: float) -> str | None:
-    """9:16-beskärning vars x följer ansiktet. None (mittbeskärning) utan cv2 eller ansikte."""
-    points = face.smooth(face.track(mp4_path, start, end))
+def _face_crop(
+    mp4_path: Path, start: float, end: float, points: face.Points | None = None
+) -> str | None:
+    """9:16-beskärning vars x följer ansiktet. None (mittbeskärning) utan cv2 eller ansikte. points: färdiga
+    utjämnade punkter, till exempel över hela klippet när bara en del renderas; annars spåras start-end."""
+    if points is None:
+        points = face.smooth(face.track(mp4_path, start, end))
     dims = face.size(mp4_path) if points else None
     if dims is None:
         return None

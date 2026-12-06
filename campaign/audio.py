@@ -32,6 +32,9 @@ NO_SOUND = "The file {} has no sound. Choose an audio file or a video with sound
 DUCK_DB = -18.0  # musiken sänks så mycket när någon pratar (editorns musikspår med duck)
 DUCK_RAMP_S = 0.1  # övergången ner och upp igen
 SPEECH_GAP_S = 0.35  # ett kortare uppehåll mellan orden räknas som tal
+# Sist i musikmixen: toppar över -1 dBFS sänks (tal plus musik med volume upp till 2 kan annars klippas i AAC).
+# level=0: ingen automatisk höjning efteråt. latency=1: ljudet förskjuts inte mot bilden.
+LIMITER = "alimiter=limit=0.891:level=0:latency=1"
 
 
 def _refuse(message: str) -> NoReturn:
@@ -225,14 +228,14 @@ def _track_chain(n: int, track: dict, path: Path, length: float, speech: list[tu
     played = end - start
     offset = float(track.get("offset") or 0.0) if music else 0.0
     chain = f"[{n}:a]" + (f"loudnorm=I={lufs}:TP=-1.5:LRA=11," if music else "")
-    chain += f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={float(track['volume']):.3f}"
+    chain += f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={float(track.get('volume', 1)):.3f}"
     fade_in, fade_out = (float(track.get(k) or 0.0) for k in ("fade_in", "fade_out")) if music else (0.0, 0.0)
     if fade_in > 0:
         chain += f",afade=t=in:d={fade_in:.3f}"
     if fade_out > 0:
         chain += f",afade=t=out:st={max(played - fade_out, 0):.3f}:d={fade_out:.3f}"
     chain += f",adelay={round(start * 1000)}:all=1"
-    if music and track.get("duck") and speech:
+    if music and track.get("duck", True) and speech:  # förvalen som i recipe._sound_track
         # asetnsamples: loudnorm ger stora ljudbitar, och volume läser kurvan en gång per bit.
         chain += f",asetnsamples=n=1024,volume='{_duck(speech)}':eval=frame"
     return ["-ss", f"{offset:.3f}", "-t", f"{played:.3f}", "-i", str(path)], chain + f"[m{n}]"
@@ -262,7 +265,7 @@ def mix_tracks(out: Path, tracks: list[dict], speech: list[tuple[float, float]],
         mixed.append(f"[m{n}]")
     if parts:
         graph = ";".join([*parts, f"{''.join(mixed)}amix=inputs={len(mixed)}:duration=longest:normalize=0,"
-                                  f"apad,atrim=end={length:.3f}[aout]"])
+                                  f"apad,atrim=end={length:.3f},{LIMITER}[aout]"])
         tmp = out.with_name(f".{out.stem}.musik.mp4")
         try:
             run([need("ffmpeg"), "-y", "-v", "error", "-i", str(out), *inputs, "-filter_complex", graph,

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import array
 import dataclasses
+import functools
 import math
 import os
 import subprocess
@@ -18,6 +19,7 @@ import tempfile
 from collections.abc import Callable
 from pathlib import Path
 
+from clipsmith.rendering import face
 from clipsmith.rendering.clipper import _build_ffmpeg_cmd
 from clipsmith.settings import ReframeConfig
 
@@ -29,7 +31,7 @@ from .finish import TRANSITIONS, finish_clip, mellanfil_args
 from .media import need, probe, run
 from .profile import Profile
 from .recipe import headline, kept_pieces, normalize_cuts, output_words, source_path
-from .recipe_ass import _out_time, write_ass
+from .recipe_ass import out_time, write_ass
 
 FRAME_WINDOW_S = 0.2  # frame() renderar bara så mycket av klippet runt tiden t
 PEAK_RATE = 8000  # ljudvågen läses i den här takten; mer behövs inte för några hundra staplar
@@ -77,6 +79,15 @@ def _source(recipe: dict, settings: Settings) -> Path:
     if path is None:
         raise ValueError(f"The source video is missing: {recipe['source']['file']}.")
     return path
+
+
+@functools.lru_cache(maxsize=8)
+def _face_points(
+    video: str, start: float, end: float, mtime: float
+) -> tuple[tuple[float, float], ...]:
+    """Ansiktet över hela klippet (källans in till out), en gång per källa och tider. frame() och render() får
+    då samma beskärning, och varje scrub slipper öppna VOD:en i OpenCV. mtime: en ny fil spåras om."""
+    return tuple(face.smooth(face.track(Path(video), start, end)))
 
 
 def _transitions(recipe: dict, k: int, lo: float, length: float) -> list[tuple[str, str, float]]:
@@ -267,8 +278,8 @@ def _sound(recipe: dict) -> list[dict]:
             found.append(
                 {
                     **track,
-                    "start": _out_time(float(track.get("start") or 0.0), pieces, cold),
-                    "end": total if end is None else _out_time(float(end), pieces, cold),
+                    "start": out_time(float(track.get("start") or 0.0), pieces, cold),
+                    "end": total if end is None else out_time(float(end), pieces, cold),
                 }
             )
     return found
@@ -299,7 +310,12 @@ def _render(
         base, ass, done = Path(tmp) / "base.mp4", Path(tmp) / "text.ass", Path(tmp) / "done.mp4"
         a, b = src["in"] + first, src["in"] + last
         if src["kind"] == "vod":
-            run(_build_ffmpeg_cmd(path, a, b, None, _reframe(recipe, settings.encoder), base))
+            points = None
+            if recipe["layout"]["mode"] == "face":
+                found = _face_points(str(path), src["in"], src["out"], path.stat().st_mtime)
+                points = list(found)
+            reframe = _reframe(recipe, settings.encoder)
+            run(_build_ffmpeg_cmd(path, a, b, None, reframe, base, face_points=points))
         else:
             _trim(path, base, a, b, settings.encoder)
         _effects(recipe, settings, base, first)

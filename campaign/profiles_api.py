@@ -18,12 +18,12 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from twitchdl import twitch
 
 from clipsmith.api.deps import verify_api_key
 
-from . import chat, examples, taste_api
+from . import chat, examples, music_library, taste_api
 from . import profile_edit as edit
 from .api import _describe_profile, _log, _profile_names, get_settings
 from .config import Settings
@@ -629,6 +629,14 @@ class CampaignSettings(NoControl):
     frames: int | None = Field(default=None, ge=0, le=8)  # bildrutor per ögonblick till Claude
     music: Literal["off", "auto", "forbidden"] | None = None
     music_mood: str | None = Field(default=None, min_length=1, max_length=40)
+
+    @field_validator("music_mood")
+    @classmethod
+    def _known_mood(cls, mood: str | None) -> str | None:
+        """music auto hittar bara låtar med bibliotekets stämningar; ett annat ord ger tyst ingen musik."""
+        if mood is not None and mood not in music_library.MOODS:
+            raise ValueError(f"music_mood must be one of {', '.join(music_library.MOODS)}.")
+        return mood
 
 
 _TEXT_FIELDS = ("streamer", "campaign", "language")

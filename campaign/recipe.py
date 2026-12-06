@@ -395,6 +395,11 @@ def _keyframes(owner: dict, name: str, limits: dict[str, tuple[float, float]]) -
         _num(_dict(k, f"A keyframe in {name}").get("t"), f"A keyframe's time in {name}", 0)
         if k.get("ease", "linear") not in EASES:
             raise ValueError(f"A keyframe's ease must be one of {', '.join(EASES)}.")
+        if unknown := sorted(set(k) - {"t", "ease", *limits}):
+            raise ValueError(
+                f"A keyframe in {name} cannot have {', '.join(map(str, unknown))}. "
+                f"Use t, ease, {', '.join(limits)}."
+            )
         for key, (lo, hi) in limits.items():
             if key in k:
                 _num(k[key], f"A keyframe's {key} in {name}", lo, hi)

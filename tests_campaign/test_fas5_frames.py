@@ -16,14 +16,11 @@ from clipsmith.llm.anthropic_provider import AnthropicProvider
 from clipsmith.models.candidates import CandidateMoment
 
 
-def _profile(frames: int | None) -> SimpleNamespace:
-    p = SimpleNamespace(name="test", clipsmith_config="config.yaml")
-    if frames is not None:
-        p.frames = frames
-    return p
+def _profile(frames: int) -> SimpleNamespace:
+    return SimpleNamespace(name="test", clipsmith_config="config.yaml", frames=frames)
 
 
-def _cfg(tmp_path: Path, frames: int | None, yaml_frames: int = 0):
+def _cfg(tmp_path: Path, frames: int, yaml_frames: int = 0):
     (tmp_path / "config.yaml").write_text(f"llm:\n  provider: anthropic\n  frames: {yaml_frames}\n")
     return pipeline.clipsmith_config(_profile(frames), SimpleNamespace(root=tmp_path))  # type: ignore[arg-type]
 
@@ -34,7 +31,6 @@ def test_profile_frames_reach_the_config(tmp_path) -> None:
 
 def test_frames_zero_keeps_the_config_value(tmp_path) -> None:
     assert _cfg(tmp_path, 0, yaml_frames=2).llm.frames == 2
-    assert _cfg(tmp_path, None, yaml_frames=2).llm.frames == 2  # profil utan fältet
 
 
 def test_frames_reach_the_provider(tmp_path, monkeypatch) -> None:
