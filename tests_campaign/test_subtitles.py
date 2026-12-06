@@ -96,7 +96,7 @@ def test_an_invented_phrase_in_the_word_file_is_kept(tmp_path) -> None:
 def test_the_filter_burns_the_subtitles_under_the_overlay() -> None:
     profile = Profile(name="x", streamer="y")
     graph = finish.build_filter(profile, True, True, None, subtitles=Path("/tmp/a b:c.ass"))
-    assert graph.startswith("[0:v]setsar=1,subtitles=filename='/tmp/a b\\:c.ass'[base];")
+    assert graph.startswith("[0:v]setsar=1,subtitles=filename='/tmp/a b\\:c.ass':fontsdir='")
     assert graph.index("subtitles=") < graph.index("overlay=")
     assert finish.build_filter(profile, True, True, None).startswith("[0:v]setsar=1[base];")
 

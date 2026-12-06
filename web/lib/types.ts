@@ -15,7 +15,10 @@ export interface Run {
 
 // Kampanjlagret (campaign/api.py)
 
+import type { Recipe, RuleCheck } from "./recipe";
+
 export type CampaignStatus =
+  | "redigeras"
   | "renderad"
   | "underkand"
   | "godkand"
@@ -1365,6 +1368,12 @@ export interface UploadOptions {
 export interface ClipEditInfo {
   /** Så mycket längre klippet blir än (ut − in) / speed: 0 eller 0,1 s. Saknas hos äldre servrar. */
   length_extra_s?: number;
+  /** Receptet i editorn (klippdata/recept/<id>.json). null: klippet har inget recept. Saknas hos äldre servrar. */
+  recipe?: Recipe | null;
+  /** Regelpanelen när receptet finns. */
+  check?: RuleCheck;
+  /** false: kampanjen har ingen hook_text, så rubriken ritas inte i bilden. Saknas hos äldre servrar. */
+  headline_shown?: boolean;
 }
 
 // --- Videolänk var som helst, inte bara Twitch (valfri-lank) ---
