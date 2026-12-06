@@ -91,7 +91,7 @@ export interface VodInfo {
     fits: boolean;
     minutes: number;
     cost_usd: number | null;
-    /** Kostnaden delad i Berget och Claude. Saknas hos en äldre server. */
+    /** Kostnaden delad i Opper och Claude. Saknas hos en äldre server. */
     cost?: CostParts | null;
   };
   /** Kampanjer vars kanal är VOD:ens kanal. */
@@ -354,14 +354,14 @@ export interface VersionCreate {
   saturation: number;
 }
 
-export type TranscribeEngine = "berget" | "local";
+export type TranscribeEngine = "opper" | "local";
 export type LocalWhisperModel = "small" | "medium" | "large-v3";
 
 /** GET och PUT /campaign/transcription: vem som transkriberar. Inget av det är hemligt. */
 export interface TranscriptionSetting {
   engine: TranscribeEngine;
   model: LocalWhisperModel;
-  berget_key: boolean;
+  opper_key: boolean;
   /** Modellerna som går att välja; downloaded: ligger modellen redan i Hugging Face-cachen? */
   models: { id: LocalWhisperModel; size_gb: number; downloaded: boolean }[];
 }
@@ -1082,7 +1082,7 @@ export interface CaptionWord {
   word: string;
 }
 
-/** Ungefärlig kostnad för en körning: Berget transkriberar, Claude väljer och granskar. */
+/** Ungefärlig kostnad för en körning: Opper transkriberar, Claude väljer och granskar. */
 export interface CostParts {
   berget_usd: number;
   claude_usd: number;

@@ -367,9 +367,9 @@ function savedKeys(groups: KeyGroup[] | null, id: string): string {
   return groups?.find((g) => g.id === id)?.keys.map((k) => k.set).join() ?? "";
 }
 
-/** Vem som transkriberar: Berget eller en lokal Whisper-modell. Sparas direkt; vid fel står valet kvar som innan.
+/** Vem som transkriberar: Opper eller en lokal Whisper-modell. Sparas direkt; vid fel står valet kvar som innan.
  * I demoläget sparas valet bara i minnet och inget laddas ner. refresh ändras när nycklarna sparas, så att
- * läget läses om (Berget-nyckeln). */
+ * läget läses om (Opper-nyckeln). */
 function TranscriptionCard({ onSaved, refresh }: { onSaved: () => void; refresh: string }) {
   const [setting, setSetting] = useState<TranscriptionSetting | null>(null);
   const [busy, setBusy] = useState(false);
@@ -399,7 +399,7 @@ function TranscriptionCard({ onSaved, refresh }: { onSaved: () => void; refresh:
     <section id="transcription" aria-label="Transcription" className="mt-4 scroll-mt-24 rounded-2xl border border-line bg-panel p-5">
       <h2 className="text-lg font-semibold">Transcription</h2>
       <p className="mt-0.5 max-w-[640px] text-sm text-muted-foreground">
-        Who turns the speech into text. Berget runs in the cloud and needs a key. Local runs a Whisper model on this computer for free.
+        Who turns the speech into text. Opper runs in the cloud and needs a key. Local runs a Whisper model on this computer for free.
       </p>
       {!setting && !error && <p className="mt-3 text-sm text-muted-foreground">Loading the setting…</p>}
       {setting && (
@@ -454,7 +454,7 @@ function TranscriptionCard({ onSaved, refresh }: { onSaved: () => void; refresh:
             data-note
             className={cn(
               "mt-3 max-w-[640px] text-sm",
-              setting.engine === "berget" && !setting.berget_key
+              setting.engine === "opper" && !setting.opper_key
                 ? "text-[#fca5a5]"
                 : setting.engine === "local" && !modelDownloaded(setting)
                   ? "text-warn"
@@ -586,7 +586,7 @@ export function SettingsClient({ tiktokResult, tiktokReason }: { tiktokResult?: 
       <SetupCard checks={checks} error={setupError} loading={setupLoading} onRun={runSetup} />
       <TranscriptionCard
         onSaved={runSetup}
-        refresh={savedKeys(groups, "berget")} // läs om när Berget-nyckeln sparas
+        refresh={savedKeys(groups, "opper")} // läs om när Opper-nyckeln sparas
       />
       <SubmitHelperCard />
       <GeneralSettings />

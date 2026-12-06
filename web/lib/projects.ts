@@ -113,7 +113,7 @@ export function projectMeta(project: CampaignProject): string {
   return [project.active ? projectSize(project) : "Own files", when && `last ${when}`].filter(Boolean).join(", ");
 }
 
-/** "klipp.mp4: Berget svarade inte": den senaste filen med fel och felets första rad. */
+/** "klipp.mp4: Opper svarade inte": den senaste filen med fel och felets första rad. */
 export function projectError(project: CampaignProject): string | null {
   const file = failedFile(project);
   return file ? `${file.title || file.vod_id}: ${firstLine(file.error)}` : null;
