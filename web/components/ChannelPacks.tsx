@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NativeSelect } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
-import { dateText, readyText } from "@/lib/today";
+import { dateText } from "@/lib/today";
 import { todayApi, type ChannelPack, type ChannelPackBody, type PackPlatform } from "@/lib/todayApi";
 
 const PLATFORMS: { id: PackPlatform; label: string; required: boolean }[] = [
@@ -73,6 +73,9 @@ function PackForm({ form, options, pack, busy, onChange, onSave, onCancel }: {
   onCancel: () => void;
 }) {
   const set = (key: keyof Form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => onChange({ ...form, [key]: e.target.value });
+  // Ett nytt konto börjar om: startdatumet töms, så att servern sätter i dag.
+  const setAccount = (platform: PackPlatform) => (e: React.ChangeEvent<HTMLSelectElement>) =>
+    onChange({ ...form, [platform]: e.target.value, [`${platform}_start`]: "" });
   // Ett konto som paketet redan har men som inte längre är kopplat syns ändå, så att formuläret inte tömmer det.
   const choices = (platform: PackPlatform): Option[] => {
     const current = pack?.accounts.find((a) => a.platform === platform);
@@ -105,7 +108,7 @@ function PackForm({ form, options, pack, busy, onChange, onSave, onCancel }: {
               {p.label}
               {p.required ? " (required)" : ""}
             </span>
-            <NativeSelect value={form[p.id]} onChange={set(p.id)} required={p.required}>
+            <NativeSelect value={form[p.id]} onChange={setAccount(p.id)} required={p.required}>
               <option value="">{p.required ? "Choose a channel" : "None"}</option>
               {choices(p.id).map((o) => (
                 <option key={o.id} value={o.id}>
@@ -156,7 +159,6 @@ export function ChannelPacks({ profile }: { profile: string }) {
     loadOptions().then(setOptions);
   }, [load]);
 
-  const today = new Date().toISOString().slice(0, 10);
   const editedPack = typeof editing === "number" ? (packs?.find((p) => p.id === editing) ?? null) : null;
 
   function open(pack: ChannelPack | null) {
@@ -228,7 +230,7 @@ export function ChannelPacks({ profile }: { profile: string }) {
                 {pack.accounts.map((a) => (
                   <li key={a.platform}>
                     {PLATFORMS.find((p) => p.id === a.platform)?.label ?? a.platform} {a.label}: started {dateText(a.start)}, ready {dateText(a.ready_on)}
-                    {a.ready ? "" : ` · ${readyText(a.ready_on, today)}`}
+                    {a.ready ? "" : ` · Warming up until ${dateText(a.ready_on)}`}
                   </li>
                 ))}
               </ul>

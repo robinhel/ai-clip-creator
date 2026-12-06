@@ -134,3 +134,14 @@ describe("submitLinks", () => {
     expect(submitLinks(clips)).toBe("https://yt/1\nhttps://tt/2");
   });
 });
+
+describe("isContentRewardsUrl (guiden)", () => {
+  it("godtar bara länkar till contentrewards.com", async () => {
+    const { isContentRewardsUrl } = await import("./guideApi");
+    expect(isContentRewardsUrl("https://contentrewards.com/c/campaigns/1")).toBe(true);
+    expect(isContentRewardsUrl("https://www.contentrewards.com/x")).toBe(true);
+    expect(isContentRewardsUrl("https://whop.com/joined/x")).toBe(false);
+    expect(isContentRewardsUrl("https://evilcontentrewards.com/x")).toBe(false);
+    expect(isContentRewardsUrl("not a link")).toBe(false);
+  });
+});

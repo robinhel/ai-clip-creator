@@ -1,4 +1,5 @@
-import type { CampaignClip } from "./types";
+import type { ScheduleResult } from "./todayApi";
+import type { CampaignClip, Platform } from "./types";
 
 // Massåtgärder i kön: urvalet, anropen ett i taget och sammanräkningen per klipp.
 
@@ -9,12 +10,6 @@ export interface BulkResult {
   error?: string;
   /** Vad som gjordes, till exempel när klippet postas. */
   note?: string;
-}
-
-/** Svaret från POST /campaign/plan/schedule. */
-export interface ScheduleAnswer {
-  scheduled: { clip_id: number; pack_id: number; platform: string; account: string; at: string; post_id: number }[];
-  skipped: { clip_id: number; reason: string }[];
 }
 
 export const toggle = (selected: number[], id: number) => (selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
@@ -47,14 +42,37 @@ export function summary(results: BulkResult[], done: string): string {
 
 const when = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Stockholm", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
-/** Ett resultat per valt klipp ur schemaläggningens svar, med plattform och tid för det schemalagda. */
-export function scheduleResults(ids: number[], answer: ScheduleAnswer): BulkResult[] {
+/** Ett resultat per valt klipp ur schemaläggningens svar, med plattform och tid för det schemalagda och skälen för det hoppade. */
+export function scheduleResults(ids: number[], answer: ScheduleResult): BulkResult[] {
   return ids.map((id) => {
     const posts = answer.scheduled.filter((s) => s.clip_id === id);
-    if (posts.length) return { id, ok: true, note: posts.map((p) => `${p.platform} ${when.format(new Date(p.at))}`).join(", ") };
-    const skipped = answer.skipped.find((s) => s.clip_id === id);
-    return { id, ok: false, error: skipped?.reason ?? "The server did not schedule the clip." };
+    const skipped = answer.skipped.filter((s) => s.clip_id === id).map((s) => s.reason);
+    if (posts.length) {
+      const note = posts.map((p) => `${p.platform} ${when.format(new Date(p.at))}`).join(", ");
+      return { id, ok: true, note: skipped.length ? `${note}; skipped: ${skipped.join("; ")}` : note };
+    }
+    return { id, ok: false, error: skipped[0] ?? "The server did not schedule the clip." };
   });
+}
+
+const SCHEDULE_NAMES: [Platform, string][] = [
+  ["youtube_shorts", "YouTube"],
+  ["tiktok", "TikTok"],
+  ["instagram_reels", "Instagram"],
+];
+
+/** Frågan innan valda klipp schemaläggs, med kampanjens plattformar. */
+export function scheduleQuestion(n: number, platforms: Platform[]): string {
+  const names = SCHEDULE_NAMES.filter(([p]) => platforms.includes(p)).map(([, name]) => name);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "YouTube");
+  return `Schedule ${n} clip${n === 1 ? "" : "s"} on ${list}?`;
+}
+
+/** Vad Mark as submitted gör för ett klipp: inläggen som väntar, klippet självt (äldre servrar) eller ett skäl att hoppa över. */
+export function submitStep(clip: CampaignClip): { posts: number[] } | { clip: true } | { skip: string } {
+  if (!clip.posts?.length) return { clip: true };
+  const posts = clip.posts.filter((p) => p.status === "postad").map((p) => p.id);
+  return posts.length ? { posts } : { skip: "No post waits to be submitted." };
 }
 
 /** Länkarna att skicka in, en per rad: inläggen som väntar, annars klippets länk (äldre servrar). */

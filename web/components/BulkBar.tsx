@@ -8,6 +8,7 @@ export interface BulkAction {
   label: string;
   run: () => void;
   variant?: "default" | "outline";
+  disabled?: boolean;
 }
 
 /** Raden över listan i kön: markera alla, antalet valda, massåtgärderna och resultatet per klipp. */
@@ -58,7 +59,7 @@ export function BulkBar({
         <span className="ml-auto flex flex-wrap gap-2">
           {busy && <Loader2 className="size-4 animate-spin self-center" aria-hidden />}
           {actions.map((a) => (
-            <Button key={a.label} size="sm" variant={a.variant ?? "outline"} disabled={busy || selected === 0} onClick={a.run}>
+            <Button key={a.label} size="sm" variant={a.variant ?? "outline"} disabled={busy || selected === 0 || a.disabled} onClick={a.run}>
               {a.label}
             </Button>
           ))}

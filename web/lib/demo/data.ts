@@ -585,6 +585,7 @@ export function makePlan(profile: string, clips: CampaignClip[]): PlanSlot[] {
       clip_id: clip?.id ?? null,
       title: clip?.title ?? null,
       score: clip?.score ?? null,
+      reason: null,
       posts: clip
         ? pack.accounts.filter((a) => a.ready).map((a) => ({ platform: a.platform, account: a.account, label: a.label, at: at(a.platform), status: null, post_id: null }))
         : [],

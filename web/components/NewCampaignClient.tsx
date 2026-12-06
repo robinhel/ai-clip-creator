@@ -21,7 +21,7 @@ import {
 } from "@/components/CampaignFields";
 import { api } from "@/lib/api";
 import { GENRES } from "@/lib/genre";
-import { type CampaignDraft, guideApi } from "@/lib/guideApi";
+import { type CampaignDraft, guideApi, isContentRewardsUrl } from "@/lib/guideApi";
 import { parseNumber } from "@/lib/numbers";
 import { cn } from "@/lib/utils";
 import type { CampaignProfileCreate, CampaignSource, Genre, OverlayMode, Platform, TextPosition } from "@/lib/types";
@@ -112,6 +112,8 @@ export function NewCampaignClient(start: NewCampaignStart) {
   const [filling, setFilling] = useState(false);
   const [guideError, setGuideError] = useState<string | null>(null);
   const [notes, setNotes] = useState<string[] | null>(null);
+  // Scoutens kampanj som utkastet hittade. Följer med när kampanjen skapas.
+  const [draftScoutRef, setDraftScoutRef] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; exists?: string } | null>(null);
   // Felen visas vid fältet när Robin har lämnat det, och alla när han trycker Skapa kampanj.
@@ -170,7 +172,8 @@ export function NewCampaignClient(start: NewCampaignStart) {
     text(d.streamer, setStreamer);
     text(d.campaign, setCampaign);
     text(d.language, setLanguage);
-    text(d.content_rewards_url ?? guideUrl.trim(), setContentRewards);
+    const pasted = guideUrl.trim();
+    text(d.content_rewards_url ?? (isContentRewardsUrl(pasted) ? pasted : undefined), setContentRewards);
     text(d.analytics_form_url, setAnalytics);
     num(d.clip_min_s, setMinS);
     num(d.clip_max_s, setMaxS);
@@ -188,7 +191,8 @@ export function NewCampaignClient(start: NewCampaignStart) {
     num(d.max_payout_per_clip_usd, setMaxPayout);
     num(d.engagement_min_percent, setEngagement);
     if (d.platforms?.length) setPlatforms(d.platforms);
-    setGenre(g);
+    if (g) setGenre(g);
+    if (d.scout_ref) setDraftScoutRef(d.scout_ref);
     setNotes(n);
   }
 
@@ -260,8 +264,7 @@ export function NewCampaignClient(start: NewCampaignStart) {
     }
     setBusy(true);
     setError(null);
-    // genre: NewCampaign tar emot fältet, types.ts har det inte än.
-    const body: CampaignProfileCreate & { genre?: Genre } = {
+    const body: CampaignProfileCreate = {
       source,
       channel: source === "twitch" ? channel : "",
       name: source === "local" ? name : undefined,
@@ -286,7 +289,7 @@ export function NewCampaignClient(start: NewCampaignStart) {
       content_rewards_url: contentRewards.trim() || undefined,
       analytics_form_url: analytics.trim() || undefined,
       platforms,
-      scout_ref: start.scoutRef || undefined,
+      scout_ref: start.scoutRef || draftScoutRef || undefined,
       genre: genre ?? undefined,
     };
     try {

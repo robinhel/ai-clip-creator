@@ -1,11 +1,9 @@
-import { DEMO, demoFetch } from "./demo";
-import type { ScheduleAnswer } from "./bulk";
+import { proxyFetch } from "./todayApi";
 import type { CampaignProfileCreate, Genre } from "./types";
 
-// Guiden för nya kampanjer och schemaläggningen av valda klipp. Egen liten fetch mot proxyn, som overviewApi.ts:
-// api.ts och types.ts ägs av andra.
+// Guiden för nya kampanjer. Samma fetch mot proxyn som todayApi.ts.
 
-/** GET /campaign/profiles/draft?url=. draft: fälten i formuläret som servern hittade. */
+/** GET /campaign/profiles/draft?url=. draft: bara fälten som servern hittade, inga förval. */
 export interface CampaignDraft {
   draft: Partial<CampaignProfileCreate>;
   genre: Genre | null;
@@ -13,26 +11,16 @@ export interface CampaignDraft {
   notes: string[];
 }
 
-async function guideFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
-  if (DEMO) return demoFetch<T>(path, init);
-  const res = await fetch(`/api${path}`, { ...init, headers: { "Content-Type": "application/json" } });
-  if (res.ok) return res.json() as Promise<T>;
-  let detail: unknown;
+/** Bara en länk till Content Rewards blir kampanjens content_rewards_url. */
+export function isContentRewardsUrl(url: string): boolean {
   try {
-    detail = JSON.parse(await res.text()).detail;
+    const host = new URL(url).hostname;
+    return host === "contentrewards.com" || host.endsWith(".contentrewards.com");
   } catch {
-    detail = undefined;
+    return false;
   }
-  if (res.status === 503 && detail === "Backend unavailable") {
-    throw new Error("The app server is not running. Start it and press Try again.");
-  }
-  if (typeof detail === "string") throw new Error(detail);
-  throw new Error(`The server answered with error ${res.status}. Try again.`);
 }
 
 export const guideApi = {
-  draft: (url: string) => guideFetch<CampaignDraft>(`/campaign/profiles/draft?url=${encodeURIComponent(url)}`),
-  /** Valda klipp i paketens lediga platser, högst 14 dagar fram. Postar inget själv. */
-  schedule: (profile: string, clipIds: number[]) =>
-    guideFetch<ScheduleAnswer>("/campaign/plan/schedule", { method: "POST", body: JSON.stringify({ profile, clip_ids: clipIds }) }),
+  draft: (url: string) => proxyFetch<CampaignDraft>(`/campaign/profiles/draft?url=${encodeURIComponent(url)}`),
 };

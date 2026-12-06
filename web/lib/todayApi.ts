@@ -62,6 +62,8 @@ export interface PlanSlot {
   clip_id: number | null;
   title: string | null;
   score: number | null;
+  /** Varför platsen väntar, till exempel uppvärmning eller "Too late today.". null annars. */
+  reason: string | null;
   posts: PlanPost[];
 }
 
@@ -70,9 +72,16 @@ export interface PlanResponse {
   slots: PlanSlot[];
 }
 
+/** Svaret från POST /campaign/plan/schedule. */
 export interface ScheduleResult {
   scheduled: { clip_id: number; pack_id: number; platform: PackPlatform; account: string; at: string; post_id: number }[];
   skipped: { clip_id: number | null; reason: string }[];
+}
+
+/** Paret paket och klipp i förslaget som visades. Servern svarar 409 om planen har ändrats. */
+export interface ExpectedPair {
+  pack_id: number;
+  clip_id: number;
 }
 
 export interface TodayResponse {
@@ -86,7 +95,8 @@ export interface TodayResponse {
   winners: { clip_id: number; title: string; views: number; url: string }[];
 }
 
-async function todayFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+/** Fetch mot proxyn med serverns feltext. Används också av guideApi.ts. */
+export async function proxyFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (DEMO) return demoFetch<T>(path, init);
   const res = await fetch(`/api${path}`, { ...init, headers: { "Content-Type": "application/json" } });
   if (res.status === 204) return undefined as T;
@@ -108,14 +118,14 @@ const q = encodeURIComponent;
 const send = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const todayApi = {
-  today: (profile: string) => todayFetch<TodayResponse>(`/campaign/today?profile=${q(profile)}`),
-  packs: (profile: string) => todayFetch<{ packs: ChannelPack[] }>(`/campaign/packs?profile=${q(profile)}`),
-  addPack: (body: ChannelPackBody) => todayFetch<ChannelPack>("/campaign/packs", send("POST", body)),
-  changePack: (id: number, body: Partial<ChannelPackBody>) => todayFetch<ChannelPack>(`/campaign/packs/${id}`, send("PATCH", body)),
-  deletePack: (id: number) => todayFetch<void>(`/campaign/packs/${id}`, send("DELETE")),
+  today: (profile: string) => proxyFetch<TodayResponse>(`/campaign/today?profile=${q(profile)}`),
+  packs: (profile: string) => proxyFetch<{ packs: ChannelPack[] }>(`/campaign/packs?profile=${q(profile)}`),
+  addPack: (body: ChannelPackBody) => proxyFetch<ChannelPack>("/campaign/packs", send("POST", body)),
+  changePack: (id: number, body: Partial<ChannelPackBody>) => proxyFetch<ChannelPack>(`/campaign/packs/${id}`, send("PATCH", body)),
+  deletePack: (id: number) => proxyFetch<void>(`/campaign/packs/${id}`, send("DELETE")),
   plan: (profile: string, date?: string) =>
-    todayFetch<PlanResponse>(`/campaign/plan?profile=${q(profile)}${date ? `&date=${q(date)}` : ""}`),
-  /** Utan clip_ids: dagens förslag. */
-  schedule: (profile: string, body: { date?: string; clip_ids?: number[] } = {}) =>
-    todayFetch<ScheduleResult>("/campaign/plan/schedule", send("POST", { profile, ...body })),
+    proxyFetch<PlanResponse>(`/campaign/plan?profile=${q(profile)}${date ? `&date=${q(date)}` : ""}`),
+  /** Utan clip_ids: dagens förslag. Med clip_ids: lediga platser högst 14 dagar fram. Postar inget själv. */
+  schedule: (profile: string, body: { date?: string; clip_ids?: number[]; expected?: ExpectedPair[] } = {}) =>
+    proxyFetch<ScheduleResult>("/campaign/plan/schedule", send("POST", { profile, ...body })),
 };

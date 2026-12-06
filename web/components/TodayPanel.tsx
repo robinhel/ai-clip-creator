@@ -4,7 +4,8 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { dateText, goalText, groupPlan, nextStep, readyText, timeLeft, timeText } from "@/lib/today";
+import { pollWhileVisible } from "@/lib/poll";
+import { dateText, expectedPairs, goalText, groupPlan, nextStep, readyText, timeLeft, timeText } from "@/lib/today";
 import { todayApi, type PlanSlot, type ScheduleResult, type TodayResponse } from "@/lib/todayApi";
 
 const PLATFORM: Record<string, string> = { youtube: "YouTube", tiktok: "TikTok", instagram: "Instagram" };
@@ -23,7 +24,7 @@ function SlotRow({ slot }: { slot: PlanSlot }) {
     <li className="py-2.5" data-slot-state={slot.state}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <span className="font-medium">{slot.pack_name}</span>
-        <span className="text-xs text-muted-foreground">{SLOT_TEXT[slot.state]}</span>
+        <span className="text-xs text-muted-foreground">{slot.reason ?? SLOT_TEXT[slot.state]}</span>
       </div>
       {slot.title && (
         <p className="text-muted-foreground">
@@ -80,30 +81,38 @@ export function TodayPanel({ profile }: { profile: string }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<ScheduleResult | null>(null);
-  const [now] = useState(() => Date.now());
+  // Eget fel för schemaläggningen, så att omläsningen efteråt inte tömmer det.
+  const [scheduleError, setScheduleError] = useState<string | null>(null);
+  const [now, setNow] = useState(() => Date.now());
 
   const load = useCallback(() => {
     todayApi
       .today(profile)
       .then((t) => {
         setData(t);
+        setNow(Date.now());
         setError(null);
       })
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load today"));
   }, [profile]);
 
+  // Läs om var 60:e sekund medan sidan syns, så att planen och tiden kvar håller sig aktuella.
   useEffect(() => {
     load();
+    return pollWhileVisible(load, 60_000);
   }, [load]);
 
-  async function schedule() {
+  async function schedule(slots: PlanSlot[]) {
     setBusy(true);
-    setError(null);
+    setScheduleError(null);
+    setResult(null);
     try {
-      setResult(await todayApi.schedule(profile));
+      setResult(await todayApi.schedule(profile, { expected: expectedPairs(slots) }));
       load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not schedule the plan");
+      // Till exempel 409 när planen har ändrats: serverns text visas och den nya planen läses in.
+      setScheduleError(err instanceof Error ? err.message : "Could not schedule the plan");
+      load();
     } finally {
       setBusy(false);
     }
@@ -129,7 +138,7 @@ export function TodayPanel({ profile }: { profile: string }) {
   }
 
   const groups = groupPlan(data.plan);
-  const step = nextStep(data);
+  const step = nextStep(data, now);
 
   return (
     <Card>
@@ -151,9 +160,9 @@ export function TodayPanel({ profile }: { profile: string }) {
           )}
         </div>
 
-        {error && (
+        {(scheduleError ?? error) && (
           <p role="alert" className="text-destructive">
-            {error}
+            {scheduleError ?? error}
           </p>
         )}
         {result && <ScheduleAnswer result={result} />}
@@ -162,7 +171,7 @@ export function TodayPanel({ profile }: { profile: string }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h3 className="font-semibold">Today&apos;s plan</h3>
             {groups.proposed.length > 0 && (
-              <Button onClick={schedule} disabled={busy}>
+              <Button onClick={() => schedule(data.plan)} disabled={busy}>
                 {busy ? "Scheduling…" : "Schedule today's plan"}
               </Button>
             )}
@@ -177,8 +186,9 @@ export function TodayPanel({ profile }: { profile: string }) {
             </p>
           ) : (
             <ul className="divide-y divide-line">
-              {[...groups.proposed, ...groups.scheduled, ...groups.waiting].map((s) => (
-                <SlotRow key={s.pack_id} slot={s} />
+              {/* Ett paket kan ha flera platser per dag, så nyckeln är platsens ordning. */}
+              {[...groups.proposed, ...groups.scheduled, ...groups.waiting].map((s, i) => (
+                <SlotRow key={`${s.pack_id}-${i}`} slot={s} />
               ))}
             </ul>
           )}

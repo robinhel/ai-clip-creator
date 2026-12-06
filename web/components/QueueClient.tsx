@@ -17,8 +17,8 @@ import { ScheduledList } from "@/components/ScheduledList";
 import { type BulkAction, BulkBar } from "@/components/BulkBar";
 import { api } from "@/lib/api";
 import { overviewApi } from "@/lib/overviewApi";
-import { type BulkResult, oneByOne, scheduleResults, submitLinks, summary, toggle } from "@/lib/bulk";
-import { guideApi } from "@/lib/guideApi";
+import { type BulkResult, oneByOne, scheduleQuestion, scheduleResults, submitLinks, submitStep, summary, toggle } from "@/lib/bulk";
+import { todayApi } from "@/lib/todayApi";
 import { hasCampaign } from "@/lib/campaignName";
 import { pollWhileVisible } from "@/lib/poll";
 import { newlyPosted } from "@/lib/posted";
@@ -499,9 +499,10 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   });
 
   function reschedule(post: ScheduledPost) {
-    const platform: Platform = post.platform === "youtube" ? "youtube_shorts" : "tiktok";
+    const platform: Platform = post.platform === "youtube" ? "youtube_shorts" : post.platform === "instagram" ? "instagram_reels" : "tiktok";
     const clip = clips?.find((c) => c.id === post.clip_id);
-    setRequest({ clipId: post.clip_id, platform, later: true });
+    // Publicera har inget Later för Instagram. Där öppnas Publicera för att skicka nu.
+    setRequest({ clipId: post.clip_id, platform, later: post.platform !== "instagram" });
     if (clip) openTab(clip.status === "godkand" ? "posta" : "skicka-in", clip.id);
   }
   const canReschedule = (post: ScheduledPost) =>
@@ -558,8 +559,10 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
 
   const minutesLeft = deadline != null ? Math.ceil((deadline - now) / 60_000) : null;
 
+  // Ett klipp som redan är schemalagt går inte att schemalägga igen från Ready to post.
+  const selectable = tab === "posta" ? visible.filter((c) => pendingFor(c).length === 0) : visible;
   // Bara klipp som syns räknas, så att ett klipp som lämnat listan inte får åtgärden.
-  const chosen = visible.filter((c) => selected.includes(c.id));
+  const chosen = selectable.filter((c) => selected.includes(c.id));
   const titleOf = (id: number) => clips?.find((c) => c.id === id)?.title || `Clip ${id}`;
   async function bulk(done: string, act: () => Promise<BulkResult[]>) {
     setBulkBusy(true);
@@ -583,15 +586,15 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
   const markSubmitted = () =>
     bulk("submitted", () =>
       oneByOne(chosenIds(), async (id) => {
-        const clip = chosen.find((c) => c.id === id)!;
-        const posts = clip.posts?.filter((p) => p.status === "postad") ?? [];
-        if (!clip.posts?.length) return api.campaign.clips.patch(id, { status: "inskickad" });
-        for (const post of posts) await api.campaign.posts.patch(post.id, { status: "inskickad" });
+        const step = submitStep(chosen.find((c) => c.id === id)!);
+        if ("skip" in step) throw new Error(step.skip);
+        if ("clip" in step) return api.campaign.clips.patch(id, { status: "inskickad" });
+        for (const postId of step.posts) await api.campaign.posts.patch(postId, { status: "inskickad" });
       })
     );
-  async function copyLinks() {
-    const text = submitLinks(chosen);
-    const n = text ? text.split("\n").length : 0;
+  const links = submitLinks(chosen);
+  const linkCount = links ? links.split("\n").length : 0;
+  async function copyLinks(text: string, n: number) {
     try {
       await navigator.clipboard.writeText(text);
       setBulkResult({ text: `Copied ${n} link${n === 1 ? "" : "s"}, one per line.`, rows: [] });
@@ -611,13 +614,17 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
             {
               label: `Schedule ${n}`,
               variant: "default",
-              run: () => bulk("scheduled", async () => scheduleResults(chosenIds(), await guideApi.schedule(profile, chosenIds()))),
+              run: () => {
+                const platforms = details.find((d) => d.name === profile)?.platforms ?? ["youtube_shorts"];
+                if (!window.confirm(scheduleQuestion(n, platforms))) return;
+                void bulk("scheduled", async () => scheduleResults(chosenIds(), await todayApi.schedule(profile, { clip_ids: chosenIds() })));
+              },
             },
           ]
         : tab === "skicka-in"
           ? [
               { label: `Mark ${n} as submitted`, run: markSubmitted, variant: "default" },
-              { label: `Copy ${n} links`, run: () => void copyLinks() },
+              { label: `Copy ${linkCount} link${linkCount === 1 ? "" : "s"}`, run: () => void copyLinks(links, linkCount), disabled: linkCount === 0 },
             ]
           : null;
   const row = (clip: CampaignClip) => {
@@ -774,6 +781,7 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
           posts={schedule}
           youtube={youtube}
           tiktok={tiktok}
+          instagram={instagram}
           onChange={onChanged}
           onReschedule={(post) => (canReschedule(post) ? reschedule(post) : undefined)}
         />
@@ -802,12 +810,12 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
             {bulkActions && (
               <BulkBar
                 selected={n}
-                total={visible.length}
+                total={selectable.length}
                 actions={bulkActions}
                 busy={bulkBusy}
                 result={bulkResult}
                 titleOf={titleOf}
-                onSelectAll={() => setSelected(visible.map((c) => c.id))}
+                onSelectAll={() => setSelected(selectable.map((c) => c.id))}
                 onClear={() => setSelected([])}
                 onCloseResult={() => setBulkResult(null)}
               />
@@ -815,16 +823,20 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
             {bulkActions
               ? visible.map((clip) => (
                   <div key={clip.id}>
-                    <label className="mt-3 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={selected.includes(clip.id)}
-                        onChange={() => setSelected((s) => toggle(s, clip.id))}
-                        className="size-4 accent-[var(--brand,#7c5cff)]"
-                        aria-label={`Select ${clip.title || `clip ${clip.id}`}`}
-                      />
-                      Select
-                    </label>
+                    {selectable.includes(clip) ? (
+                      <label className="mt-3 flex w-fit cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={selected.includes(clip.id)}
+                          onChange={() => setSelected((s) => toggle(s, clip.id))}
+                          className="size-4 accent-[var(--brand,#7c5cff)]"
+                          aria-label={`Select ${clip.title || `clip ${clip.id}`}`}
+                        />
+                        Select
+                      </label>
+                    ) : (
+                      <p className="mt-3 text-xs text-muted-foreground">Already scheduled</p>
+                    )}
                     {row(clip)}
                   </div>
                 ))
