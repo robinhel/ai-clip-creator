@@ -1,4 +1,5 @@
 """Fas 5: musikbiblioteket, media per klipp och editorns nya vägar. Testtoner och bilder görs med ffmpeg."""
+# ruff: noqa: F811  (fixturerna importeras från andra testfiler)
 
 from __future__ import annotations
 
@@ -21,15 +22,29 @@ LICENSE = "CC0, testton"
 
 
 def _add(root, tmp_path, mood="hype", name="ton.wav", license=LICENSE):
-    file = tone(tmp_path / name)
+    file = tone(tmp_path / "ton.wav")  # namnet som skickas kan ha en annan ändelse
     with file.open("rb") as f:
         return music_library.add(root, f, name, "Tone", mood, None, license, None)
 
 
 def _png(path):
     path.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=red:size=64x32", "-frames:v", "1",
-                    str(path)], check=True)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=red:size=64x32",
+            "-frames:v",
+            "1",
+            str(path),
+        ],
+        check=True,
+    )
     return path
 
 
@@ -52,12 +67,20 @@ def test_the_library_saves_songs_with_license(settings, tmp_path) -> None:
     second = _add(root, tmp_path)  # samma namn: ett nytt namn, ingen överskrivning
     assert second["file"] != song["file"]
     music_library.remove(root, song["id"])
-    assert music_library.path(root, song["id"]) is None and [s["id"] for s in music_library.load(root)] == [
-        second["id"]]
+    assert music_library.path(root, song["id"]) is None and [
+        s["id"] for s in music_library.load(root)
+    ] == [second["id"]]
 
 
-@pytest.mark.parametrize(("license", "mood", "name"), [("", "hype", "ton.wav"), ("  ", "hype", "ton.wav"),
-                                                       (LICENSE, "loud", "ton.wav"), (LICENSE, "hype", "ton.exe")])
+@pytest.mark.parametrize(
+    ("license", "mood", "name"),
+    [
+        ("", "hype", "ton.wav"),
+        ("  ", "hype", "ton.wav"),
+        (LICENSE, "loud", "ton.wav"),
+        (LICENSE, "hype", "ton.exe"),
+    ],
+)
 def test_the_library_refuses_bad_songs(settings, tmp_path, license, mood, name) -> None:
     with pytest.raises(ValueError):
         _add(settings.root, tmp_path, mood=mood, name=name, license=license)
@@ -66,7 +89,9 @@ def test_the_library_refuses_bad_songs(settings, tmp_path, license, mood, name) 
 
 def test_a_file_without_sound_is_refused(settings) -> None:
     with pytest.raises(ValueError, match="no sound"):
-        music_library.add(settings.root, io.BytesIO(b"inte ljud"), "a.wav", "A", "hype", None, LICENSE, None)
+        music_library.add(
+            settings.root, io.BytesIO(b"inte ljud"), "a.wav", "A", "hype", None, LICENSE, None
+        )
 
 
 def test_path_does_not_leave_the_folder(settings) -> None:
@@ -80,7 +105,10 @@ def test_media_is_saved_per_clip_with_a_safe_name(settings, tmp_path) -> None:
     png = _png(tmp_path / "bild.png")
     with png.open("rb") as f:
         info = editor_media.save(settings, 7, f, "../../min bild.png")
-    assert info["src"].startswith("editor_media/7/") and "/" not in info["src"][len("editor_media/7/"):]
+    assert (
+        info["src"].startswith("editor_media/7/")
+        and "/" not in info["src"][len("editor_media/7/") :]
+    )
     assert (info["kind"], info["width"], info["height"]) == ("image", 64, 32)
     assert (settings.data_dir / info["src"]).is_file()
     assert editor_media.listing(settings, 7) == [info]
@@ -104,15 +132,23 @@ def test_music_routes(setup, settings, tmp_path) -> None:
     assert client.get("/campaign/music").json()["moods"] == ["hype", "chaos", "calm", "sfx"]
     file = tone(tmp_path / "ton.wav")
     form = {"title": "Tone", "mood": "calm", "license": ""}
-    answer = client.post("/campaign/music", data=form, files={"file": ("ton.wav", file.read_bytes())})
+    answer = client.post(
+        "/campaign/music", data=form, files={"file": ("ton.wav", file.read_bytes())}
+    )
     assert answer.status_code == 400 and answer.json()["detail"] == "Write the song's license."
-    answer = client.post("/campaign/music", data={**form, "license": LICENSE},
-                         files={"file": ("ton.wav", file.read_bytes())})
+    answer = client.post(
+        "/campaign/music",
+        data={**form, "license": LICENSE},
+        files={"file": ("ton.wav", file.read_bytes())},
+    )
     assert answer.status_code == 200, answer.text
     song = answer.json()
     assert song["url"] == f"/campaign/music/{song['id']}/file"
     assert client.get("/campaign/music").json()["tracks"] == [song]
-    assert client.get(song["url"]).content == (music_library.path(settings.root, song["id"])).read_bytes()
+    assert (
+        client.get(song["url"]).content
+        == (music_library.path(settings.root, song["id"])).read_bytes()
+    )
     assert client.delete(f"/campaign/music/{song['id']}").status_code == 200
     assert client.get(song["url"]).status_code == 404
     assert client.delete(f"/campaign/music/{song['id']}").status_code == 404
@@ -145,7 +181,10 @@ def test_music_suggest_goes_through_brain(setup, settings, tmp_path, monkeypatch
     brain = FakeBrain({"track_id": song["id"], "why": "Fast and loud."})
     monkeypatch.setattr(editor_api, "_brain", lambda settings: brain)
     assert client.post(url).json() == {"track_id": song["id"], "why": "Fast and loud."}
-    assert brain.calls[0]["purpose"] == "musikforslag" and brain.calls[0]["model"] == settings.review_model
+    assert (
+        brain.calls[0]["purpose"] == "musikforslag"
+        and brain.calls[0]["model"] == settings.review_model
+    )
     brain.answer = {"track_id": "finnsinte", "why": "x"}
     assert client.post(url).status_code == 502
 
@@ -170,10 +209,14 @@ def test_a12_auto_cuts_of_fillers_is_one_version(setup, settings) -> None:
     client, _, clip_id = setup
     r = _open(client, clip_id)["recipe"]
     r["cuts"] = []
-    r = client.put(f"/campaign/clips/{clip_id}/edit", json={"recipe": r, "base_version": r["version"]}).json()[
-        "recipe"]
+    r = client.put(
+        f"/campaign/clips/{clip_id}/edit", json={"recipe": r, "base_version": r["version"]}
+    ).json()["recipe"]
     url = f"/campaign/clips/{clip_id}/edit/auto-cuts"
-    assert client.post(url, json={"kind": "fillers", "base_version": r["version"] - 1}).status_code == 409
+    assert (
+        client.post(url, json={"kind": "fillers", "base_version": r["version"] - 1}).status_code
+        == 409
+    )
     answer = client.post(url, json={"kind": "fillers", "base_version": r["version"]})
     assert answer.status_code == 200, answer.text
     new = answer.json()["recipe"]
@@ -181,9 +224,14 @@ def test_a12_auto_cuts_of_fillers_is_one_version(setup, settings) -> None:
     assert new["version"] == r["version"] + 1
     assert new["cuts"] == [{"start": uh["start"], "end": uh["end"], "why": "utfyllnad"}]
     assert recipe.load(clip_id, settings)["version"] == new["version"]
-    pauses = client.post(url, json={"kind": "pauses", "base_version": new["version"]}).json()["recipe"]
+    pauses = client.post(url, json={"kind": "pauses", "base_version": new["version"]}).json()[
+        "recipe"
+    ]
     assert [c["why"] for c in pauses["cuts"]].count("paus") >= 1  # luckan 3,4-6,0 s
-    assert client.post(url, json={"kind": "words", "base_version": pauses["version"]}).status_code == 422
+    assert (
+        client.post(url, json={"kind": "words", "base_version": pauses["version"]}).status_code
+        == 422
+    )
 
 
 def test_face_route_calls_face_track(setup, settings, monkeypatch) -> None:
@@ -191,7 +239,9 @@ def test_face_route_calls_face_track(setup, settings, monkeypatch) -> None:
     _open(client, clip_id)
     calls = []
     fake = types.ModuleType("clipsmith.rendering.face")
-    fake.track = lambda video, start, end, step=0.2: calls.append((video, start, end)) or [(1.0, 0.4), (1.2, 0.5)]
+    fake.track = lambda video, start, end, step=0.2: (
+        calls.append((video, start, end)) or [(1.0, 0.4), (1.2, 0.5)]
+    )
     fake.smooth = lambda points, window_s=1.0, dead_zone=0.04: points
     monkeypatch.setitem(sys.modules, "clipsmith.rendering.face", fake)
     body = client.get(f"/campaign/clips/{clip_id}/edit/face", params={"start": 1, "end": 2}).json()
