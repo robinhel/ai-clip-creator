@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import re
+import threading
 from collections import Counter
 from collections.abc import Callable
 from statistics import median
@@ -269,19 +270,29 @@ def _notify(profile: Profile, count: int, settings: Settings) -> None:
     )  # smak är fliken Learning
 
 
-def _refresh_base(profile: Profile, settings: Settings) -> None:
-    """Veckans kontroll av genrens grund (grund.refresh går bara en gång i veckan per genre)."""
+_base_locks: dict[str, threading.Lock] = {}
+
+
+def refresh_base(profile: Profile, settings: Settings) -> None:
+    """Veckans kontroll av genrens grund (grund.refresh går bara en gång i veckan per genre). Körs efter att
+    smakens lås har släppts, eftersom Apify och mätningen tar minuter. Är genren redan i gång hoppas den över."""
     from . import grund
     from .brain import Brain
     from .budget import budget_from_settings
 
     if profile.genre not in grund.GENRES:
         return
+    lock = _base_locks.setdefault(profile.genre, threading.Lock())
+    if not lock.acquire(blocking=False):
+        log.info("The %s base is already running. Skipped.", profile.genre)
+        return
     try:
         brain = Brain(settings, budget_from_settings(settings))
         log.info("Viral base: %s", grund.refresh(settings, profile.genre, brain=brain))
-    except Exception as error:  # grunden stoppar inte rundan
-        log.warning("The viral base failed, the round goes on: %s: %s", type(error).__name__, error)
+    except Exception as error:  # grunden stoppar inget annat
+        log.warning("The viral base failed: %s: %s", type(error).__name__, error)
+    finally:
+        lock.release()
 
 
 def run_round(profile: Profile, settings: Settings) -> list[dict]:
@@ -299,7 +310,6 @@ def run_round(profile: Profile, settings: Settings) -> list[dict]:
     except SystemExit as error:
         log.warning("The learning round skips %s: %s", profile.name, error)
         return []
-    _refresh_base(profile, settings)
     changes: list[dict] = []
     try:
         for key, value, why in _proposals(profile, settings, _clips(profile, settings)):
