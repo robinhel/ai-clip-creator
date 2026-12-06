@@ -11,12 +11,12 @@ import pytest
 
 from campaign import editor, finish
 from campaign.cliplog import ClipLog
-from campaign.finish import HOOK_FONT_SIZE, build_filter
+from campaign.finish import HOOK_FONT_SIZE, HOOK_GAP, build_filter, top_text_end
 from campaign.media import probe
 from campaign.profile import load_profile
 from campaign.subtitles import load_words, save_words
 
-from clipsmith.rendering.clipper import ZOOM_TOP, _build_ffmpeg_cmd
+from clipsmith.rendering.clipper import SQUARE_TOP, ZOOM_TOP, _build_ffmpeg_cmd
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
 from .conftest import PAKET, make_clip, needs_ffmpeg, needs_subtitles
@@ -43,6 +43,18 @@ def test_the_title_stands_on_the_black_just_above_the_zoomed_picture(blizzard) -
     assert rows[-1] + HOOK_FONT_SIZE <= ZOOM_TOP  # the last line ends above the picture
     assert ZOOM_TOP - (rows[-1] + HOOK_FONT_SIZE) <= 40  # and close to it, not up in the corner
     assert rows[0] >= int(1920 * blizzard.safe_top)  # never in the top safe zone
+
+
+@pytest.mark.parametrize("title", ["No dignity sold", LONG])
+def test_the_title_is_centred_on_the_black_above_the_square(blizzard, settings, title) -> None:
+    graph = build_filter(blizzard, has_overlay=False, has_audio=True, font=None, title=title, frame="square")
+    rows = _hook_rows(graph)
+    top, bottom = rows[0], rows[-1] + HOOK_FONT_SIZE
+    safe = int(1920 * blizzard.safe_top)
+    assert "[hookbar]" not in graph  # the black is already there
+    assert top >= safe and bottom <= SQUARE_TOP - HOOK_GAP  # never in the safe zone or the picture
+    assert top == safe or abs((top + bottom) / 2 - SQUARE_TOP / 2) <= 1  # centred when it fits
+    assert top_text_end(blizzard, settings.root, title, frame="square") <= SQUARE_TOP
 
 
 def test_other_picture_modes_keep_the_title_at_the_top(blizzard) -> None:

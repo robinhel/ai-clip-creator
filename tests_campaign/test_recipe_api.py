@@ -166,6 +166,21 @@ def test_the_default_recipe_with_a_hook_starts_with_it(setup, settings, tmp_path
     assert recipe.kept_pieces(r) == plan["pieces"]
 
 
+def test_a_square_recipe_has_word_by_word_captions_in_the_middle(setup, settings) -> None:
+    _, log, clip_id = setup
+    raw = settings.out_dir / "123" / RAW
+    subtitles.save_words(
+        raw, WORDS, CaptionConfig(enabled=True, style="box"), ReframeConfig(mode="square"), raw
+    )
+    r = recipe.default_recipe(
+        log.get(clip_id), load_profile("skiimasktimmy", settings.profiles_dir), settings
+    )
+    assert r["layout"]["mode"] == "square"
+    captions = next(t for t in r["tracks"] if t["type"] == "captions")
+    assert captions["preset"] == "ord-for-ord" and captions["position"]["y"] == 0.5
+    assert recipe.validate(r) == r
+
+
 def test_the_vod_is_the_source_when_it_exists(setup, settings) -> None:
     _, log, clip_id = setup
     _vod(settings)
