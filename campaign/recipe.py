@@ -41,7 +41,7 @@ MEDIA_KINDS = ("image", "video")
 SCHEMA = 2  # sparas av version 2; saknas fältet är receptet version 1
 KEYFRAMES_MAX = 50
 TRACK_LIMITS = {"music": 3, "sfx": 20, "media": 20}
-SONG_ID = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+SONG_ID = re.compile(r"^[A-Za-z0-9_-]{1,60}/(?!\.)[^/\\\x00]{1,200}$")  # "<kampanj>/<fil>" i musik/
 MEDIA_SRC = re.compile(r"^editor_media/\d+/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$")
 # Nyckelbildernas värden och gränser per spår. t och ease kontrolleras för alla.
 TEXT_KEYS: dict[str, tuple[float, float]] = {
@@ -592,14 +592,9 @@ def _sound_rules(recipe: dict, profile: Profile, settings: Settings) -> list[dic
     sounds = [t for t in recipe["tracks"] if t.get("type") in ("music", "sfx")]
     if sounds and profile.music == "forbidden":
         red.append(_rule("music", "The campaign does not allow music.", sounds[0]["id"]))
-    songs = {s["id"]: s for s in music_library.load(settings.root)} if sounds else {}
     for t in sounds:
-        song = songs.get(t["src"])
-        if (
-            song is None
-            or not song.get("license")
-            or music_library.path(settings.root, t["src"]) is None
-        ):
+        song = music_library.get(settings.root, t["src"])
+        if song is None or not song["license"]:
             name = (song or {}).get("title") or t["src"]
             red.append(_rule("music_license", f"The song {name} has no saved license.", t["id"]))
     for t in recipe["tracks"]:
@@ -759,7 +754,9 @@ def _auto_music(profile: Profile, settings: Settings) -> list[dict]:
     """music auto: ett musikspår med den första låten med kampanjens stämning. Ingen låt: inget spår.
     Beslut B7: bara i editorn, pipelinens klipp får ingen musik."""
     song = (
-        music_library.pick(settings.root, profile.music_mood) if profile.music == "auto" else None
+        music_library.pick(settings.root, profile.name, profile.music_mood)
+        if profile.music == "auto"
+        else None
     )
     if song is None:
         return []

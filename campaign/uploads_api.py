@@ -23,7 +23,7 @@ from fastapi.responses import FileResponse
 
 from clipsmith.api.deps import verify_api_key
 
-from . import audio, drafts, versions
+from . import audio, drafts, music_library, versions
 from .api import _log, _profile, _profile_names, _public, get_settings, router
 from .config import Settings
 from .media import probe
@@ -60,11 +60,19 @@ def upload_options(profile: str, settings: Settings = Depends(get_settings)) -> 
 @router.post("/uploads/music", status_code=201, summary="Put an audio file or video in the campaign's music folder",
              dependencies=KEY)
 def add_music(profile: Annotated[str, Form()], file: UploadFile = File(...),
-              settings: Settings = Depends(get_settings)) -> dict:
+              mood: Annotated[str | None, Form()] = None, bpm: Annotated[float | None, Form()] = None,
+              license: Annotated[str | None, Form()] = None, settings: Settings = Depends(get_settings)) -> dict:
     if not _known(profile, settings):  # bara ett namn, ingen sökväg
         raise HTTPException(400, f"The campaign {profile} does not exist.")
-    with _as_http():
-        return audio.add_music(settings.root, profile, file.file, file.filename or "")
+    if not (license or "").strip():
+        with _as_http():
+            return audio.add_music(settings.root, profile, file.file, file.filename or "")
+    try:  # med licens: stämning, BPM och licens sparas i musik/index.json, så att editorn kan använda låten
+        song = music_library.add(settings.root, profile, file.file, file.filename or "", None, mood, bpm, license,
+                                 None)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return {"file": song["file"], "duration_s": song["duration_s"]}
 
 
 def _video_name(file: UploadFile) -> Path:

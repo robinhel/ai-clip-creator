@@ -149,14 +149,15 @@ export interface MediaTrack {
 }
 export type Track = CaptionTrack | TextTrack | ImageTrack | MusicTrack | SfxTrack | MediaTrack;
 
-/** En låt i biblioteket (GET /campaign/music). */
+/** En låt i kampanjens mapp musik/<kampanj>/ (GET /campaign/music). id är "<kampanj>/<fil>".
+ * license, mood och bpm kommer ur musik/index.json; null när filen inte har någon rad där. */
 export interface MusicTrackInfo {
   id: string;
   title: string;
   file: string;
-  mood: string;
+  mood: string | null;
   bpm: number | null;
-  license: string;
+  license: string | null;
   source_url: string | null;
   duration_s: number;
   url: string;

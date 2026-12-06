@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { Loader2, Music, Plus, Sparkles, Trash2, Upload, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { addMusic, listMusic, musicFileUrl, suggestMusic } from "@/lib/api";
+import { addMusic, listMusic, musicFileUrl, suggestMusic, updateMusic } from "@/lib/api";
 import { clipDuration, type MusicTrack, type MusicTrackInfo, type Recipe, type SfxTrack } from "@/lib/recipe";
 import { updateTrack } from "./editorMath";
 import { LIMITS, songProblem, withSound, type SongForm } from "./panelMath";
@@ -30,14 +30,14 @@ export function MusicPanel({ recipe, apply, clipId, time: t }: Props) {
 
   async function load() {
     try {
-      const answer = await listMusic();
+      const answer = await listMusic(clipId);
       setSongs(answer.tracks);
       if (answer.moods.length) setMoods(answer.moods);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load the music library");
     }
   }
-  useEffect(() => void load(), []);
+  useEffect(() => void load(), [clipId]);
 
   function add(song: MusicTrackInfo, type: "music" | "sfx") {
     const next = withSound(recipe, song, t, type);
@@ -98,7 +98,7 @@ export function MusicPanel({ recipe, apply, clipId, time: t }: Props) {
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-medium">Library</h3>
-          <Button variant="outline" size="sm" onClick={() => void suggest()} disabled={busy || !songs?.length}>
+          <Button variant="outline" size="sm" onClick={() => void suggest()} disabled={busy || !songs?.some((s) => s.license)}>
             {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
             Suggest a song (costs a little)
           </Button>
@@ -115,36 +115,89 @@ export function MusicPanel({ recipe, apply, clipId, time: t }: Props) {
         )}
         {songs === null && !error && <p className="text-xs text-muted-foreground">Loading…</p>}
         {songs?.length === 0 && (
-          <p className="text-xs text-muted-foreground">The library is empty. Robin needs to add free music with a license first, with Add song below.</p>
+          <p className="text-xs text-muted-foreground">The campaign has no music yet. Add free music with a license with Add song below.</p>
         )}
         {songs?.map((song) => (
           <div key={song.id} className="space-y-1.5 rounded-lg border border-line p-2 text-sm">
             <div className="flex items-baseline justify-between gap-2">
               <span className="truncate font-medium">{song.title}</span>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {song.mood} · {song.bpm ? `${song.bpm} BPM` : "BPM ?"} · {time(song.duration_s)}
+                {song.mood ?? "mood ?"} · {song.bpm ? `${song.bpm} BPM` : "BPM ?"} · {time(song.duration_s)}
               </span>
             </div>
-            <p className="truncate text-xs text-muted-foreground">License: {song.license}</p>
+            <p className="truncate text-xs text-muted-foreground">License: {song.license ?? "none saved"}</p>
             <audio controls preload="none" src={musicFileUrl(song.id)} className="h-8 w-full" />
-            <div className="flex gap-2">
-              <Button variant="outline" size="sm" onClick={() => add(song, "music")}>
-                <Music aria-hidden /> Add as music
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => add(song, "sfx")}>
-                <Zap aria-hidden /> Add as sound effect
-              </Button>
-            </div>
+            {song.license ? (
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={() => add(song, "music")}>
+                  <Music aria-hidden /> Add as music
+                </Button>
+                <Button variant="outline" size="sm" onClick={() => add(song, "sfx")}>
+                  <Zap aria-hidden /> Add as sound effect
+                </Button>
+              </div>
+            ) : (
+              <AddLicense song={song} moods={moods} onSaved={() => void load()} />
+            )}
           </div>
         ))}
       </section>
 
-      <AddSong moods={moods} onAdded={() => void load()} />
+      <AddSong clipId={clipId} moods={moods} onAdded={() => void load()} />
     </div>
   );
 }
 
-function AddSong({ moods, onAdded }: { moods: string[]; onAdded: () => void }) {
+/** En fil i mappen utan licens: editorn använder den först när licensen är sparad. */
+function AddLicense({ song, moods, onSaved }: { song: MusicTrackInfo; moods: string[]; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ license: "", mood: song.mood ?? moods[0] ?? "hype", bpm: song.bpm ? String(song.bpm) : "" });
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const bad = songProblem({ file: { name: song.file } as File, title: song.title, ...form });
+    setProblem(bad);
+    if (bad) return;
+    setBusy(true);
+    try {
+      await updateMusic(song.id, { title: song.title, mood: form.mood, bpm: form.bpm.trim() ? Number(form.bpm) : null, license: form.license.trim() });
+      onSaved();
+    } catch (err) {
+      setProblem(err instanceof Error ? err.message : "Could not save the license");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!open)
+    return (
+      <Button variant="outline" size="sm" onClick={() => setOpen(true)}>
+        <Plus aria-hidden /> Add license
+      </Button>
+    );
+  return (
+    <form onSubmit={submit} noValidate className="space-y-2">
+      <TextField label="License (required)" value={form.license} placeholder="For example CC0, or the license text" onChange={(license) => set({ license })} />
+      <div className="grid grid-cols-2 gap-2">
+        <SelectField label="Mood" value={form.mood} options={moods.map((m) => ({ value: m, label: m }))} onChange={(mood) => set({ mood })} />
+        <TextField label="BPM (optional)" value={form.bpm} onChange={(bpm) => set({ bpm })} />
+      </div>
+      {problem && (
+        <p role="alert" className="text-sm text-[#fca5a5]">
+          {problem}
+        </p>
+      )}
+      <Button type="submit" variant="outline" size="sm" disabled={busy}>
+        {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Upload aria-hidden />} Save license
+      </Button>
+    </form>
+  );
+}
+
+function AddSong({ clipId, moods, onAdded }: { clipId: number; moods: string[]; onAdded: () => void }) {
   const empty: SongForm & { mood: string; source: string } = { file: null, title: "", license: "", bpm: "", mood: moods[0] ?? "hype", source: "" };
   const [form, setForm] = useState(empty);
   const [problem, setProblem] = useState<string | null>(null);
@@ -159,6 +212,7 @@ function AddSong({ moods, onAdded }: { moods: string[]; onAdded: () => void }) {
     if (bad || !form.file) return;
     const body = new FormData();
     body.set("file", form.file);
+    body.set("clip_id", String(clipId));
     body.set("title", form.title.trim());
     body.set("mood", form.mood);
     body.set("license", form.license.trim());

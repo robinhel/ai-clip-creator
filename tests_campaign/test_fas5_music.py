@@ -69,7 +69,10 @@ def test_the_library_saves_songs_with_license(settings, tmp_path) -> None:
     assert music_library.load(root, P) == [song]
     assert music_library.load(root, "annan") == []
     assert music_library.pick(root, P, "hype") == song
-    assert music_library.pick(root, P, "calm") is None and music_library.pick(root, "annan", "hype") is None
+    assert (
+        music_library.pick(root, P, "calm") is None
+        and music_library.pick(root, "annan", "hype") is None
+    )
     second = _add(root, tmp_path)  # samma namn: ett nytt namn, ingen överskrivning
     assert second["file"] != song["file"]
 
@@ -110,11 +113,14 @@ def test_the_library_refuses_bad_songs(settings, tmp_path, license, mood, name) 
 
 def test_a_file_without_sound_is_refused(settings) -> None:
     with pytest.raises(ValueError, match="no sound"):
-        music_library.add(settings.root, P, io.BytesIO(b"inte ljud"), "a.wav", "A", "hype", None, LICENSE, None)
+        music_library.add(
+            settings.root, P, io.BytesIO(b"inte ljud"), "a.wav", "A", "hype", None, LICENSE, None
+        )
 
 
 @pytest.mark.parametrize(
-    "song_id", ["../../etc/passwd", f"{P}/../../klipp.db", "../musik/x.wav", "abc123", f"{P}/", "/etc/x.wav"]
+    "song_id",
+    ["../../etc/passwd", f"{P}/../../klipp.db", "../musik/x.wav", "abc123", f"{P}/", "/etc/x.wav"],
 )
 def test_path_does_not_leave_the_folder(settings, song_id) -> None:
     assert music_library.path(settings.root, song_id) is None
@@ -160,19 +166,29 @@ def test_music_routes(setup, settings, tmp_path) -> None:
     assert client.get("/campaign/music").status_code == 400
     file = tone(tmp_path / "ton.wav")
     form = {"profile": P, "title": "Tone", "mood": "calm", "license": ""}
-    answer = client.post("/campaign/music", data=form, files={"file": ("ton.wav", file.read_bytes())})
+    answer = client.post(
+        "/campaign/music", data=form, files={"file": ("ton.wav", file.read_bytes())}
+    )
     assert answer.status_code == 400 and answer.json()["detail"] == "Write the song's license."
     bad = {**form, "profile": "finnsinte", "license": LICENSE}
-    assert client.post("/campaign/music", data=bad, files={"file": ("ton.wav", b"x")}).status_code == 400
+    assert (
+        client.post("/campaign/music", data=bad, files={"file": ("ton.wav", b"x")}).status_code
+        == 400
+    )
     answer = client.post(
-        "/campaign/music", data={**form, "license": LICENSE}, files={"file": ("ton.wav", file.read_bytes())}
+        "/campaign/music",
+        data={**form, "license": LICENSE},
+        files={"file": ("ton.wav", file.read_bytes())},
     )
     assert answer.status_code == 200, answer.text
     song = answer.json()
     assert song["id"] == f"{P}/ton.wav" and song["url"] == f"/campaign/music/{P}/ton.wav/file"
     assert client.get("/campaign/music", params={"profile": P}).json()["tracks"] == [song]
     assert client.get("/campaign/music", params={"clip_id": clip_id}).json()["tracks"] == [song]
-    assert client.get(song["url"]).content == music_library.path(settings.root, song["id"]).read_bytes()
+    assert (
+        client.get(song["url"]).content
+        == music_library.path(settings.root, song["id"]).read_bytes()
+    )
     assert client.get(f"/campaign/music/{P}/..%2F..%2Fklipp.db/file").status_code == 404
     url = f"/campaign/music/{song['id']}"
     body = {"title": "New", "mood": "hype", "bpm": 100, "license": "CC-BY", "source_url": None}
@@ -196,12 +212,19 @@ def test_the_music_button_on_own_videos_saves_the_license(setup, settings, tmp_p
     assert answer.status_code == 201, answer.text
     [song] = music_library.load(settings.root, P)
     assert (song["mood"], song["bpm"], song["license"]) == ("chaos", 140, LICENSE)
-    answer = client.post("/campaign/uploads/music", data={"profile": P}, files={"file": ("b.wav", file)})
+    answer = client.post(
+        "/campaign/uploads/music", data={"profile": P}, files={"file": ("b.wav", file)}
+    )
     assert answer.status_code == 201, answer.text
     index = json.loads((settings.root / "musik" / "index.json").read_text())
     assert list(index) == [song["id"]]  # utan licens: ingen rad
     bad = {"profile": P, "mood": "loud", "license": LICENSE}
-    assert client.post("/campaign/uploads/music", data=bad, files={"file": ("c.wav", file)}).status_code == 400
+    assert (
+        client.post(
+            "/campaign/uploads/music", data=bad, files={"file": ("c.wav", file)}
+        ).status_code
+        == 400
+    )
     assert not (settings.root / "musik" / P / "c.wav").exists()
 
 

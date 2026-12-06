@@ -27,13 +27,11 @@ import type {
   CampaignSettingsBody,
   ConnectedAccounts,
   HookStyle,
+  MusicMode,
   Platform,
   TextPosition,
 } from "@/lib/types";
 
-// Fas 5: fälten finns i profilen och i PUT settings. shortcut: typerna borde ligga i lib/types.ts (W4 äger den filen).
-type MusicMode = "off" | "auto" | "forbidden";
-type EditingFields = { frames?: number; music?: MusicMode; music_mood?: string };
 const MOODS = ["hype", "chaos", "calm"];
 
 const ACCOUNT_PLATFORMS: { id: AccountPlatform; label: string; kind: string }[] = [
@@ -42,7 +40,7 @@ const ACCOUNT_PLATFORMS: { id: AccountPlatform; label: string; kind: string }[] 
 ];
 
 /** Formulärets värden som text, så att Robin kan skriva fritt. Tal tolkas först när han sparar. */
-function initial(p: CampaignProfileDetail & EditingFields) {
+function initial(p: CampaignProfileDetail) {
   return {
     frames: numberText(p.frames ?? 0),
     music: p.music ?? ("off" as MusicMode),
@@ -159,7 +157,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
     }
     setBusy(true);
     setError(null);
-    const body: CampaignSettingsBody & EditingFields = {
+    const body: CampaignSettingsBody = {
       frames: n.frames!,
       music: v.music,
       music_mood: v.musicMood,

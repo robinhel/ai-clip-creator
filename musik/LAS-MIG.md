@@ -17,6 +17,14 @@ Välj Musik under ljudet på Egna videor. Musiken spelas i normal hastighet frå
 
 Läs kampanjens regel vid valet. Vissa kampanjer vill att streamens ljud hörs tydligt.
 
+## Licens, stämning och BPM
+
+Licens, stämning och BPM sparas i `musik/index.json`. Nyckeln är `<kampanj>/<fil>`.
+
+Skriv licensen när du lägger till musik. En fil som redan ligger i mappen får licens med knappen Add license i editorn.
+
+Editorn använder bara låtar med sparad licens. En låt utan licens ger rött i regelpanelen.
+
 ## Regler
 
 - Lägg bara musik som du har rätt att använda.

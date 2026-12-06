@@ -494,16 +494,21 @@ export const fontUrl = (file: string) => `${PROXY}/campaign/edit/fonts/${encodeU
 
 // --- Editorn version 2 (fas 5): musikbiblioteket, media, automatiska klipp och face ---
 
-/** Låtarna i biblioteket och stämningarna. */
-export const listMusic = () => apiFetch<MusicLibrary>("/campaign/music");
+/** Låtarna i klippets kampanjmapp musik/<kampanj>/ och stämningarna. */
+export const listMusic = (clipId: number) => apiFetch<MusicLibrary>(`/campaign/music?clip_id=${clipId}`);
 
-/** Lägg till en låt. form: file, title, mood, bpm (valfri), license, source_url (valfri). 400 utan licens. */
+/** Lägg till en låt i klippets kampanjmapp. form: file, clip_id, title, mood, bpm (valfri), license, source_url (valfri). 400 utan licens. */
 export const addMusic = (form: FormData) => apiFetch<MusicTrackInfo>("/campaign/music", { method: "POST", body: form });
 
-export const deleteMusic = (id: string) => apiFetch<unknown>(`/campaign/music/${encodeURIComponent(id)}`, { method: "DELETE" });
+/** id "<kampanj>/<fil>": varje del kodas för sig, snedstrecket behålls. */
+const musicPath = (id: string) => id.split("/").map(encodeURIComponent).join("/");
+
+/** Spara licens, stämning och BPM för en låt som redan ligger i mappen. 400 utan licens. */
+export const updateMusic = (id: string, info: { title?: string | null; mood: string; bpm?: number | null; license: string; source_url?: string | null }) =>
+  apiFetch<MusicTrackInfo>(`/campaign/music/${musicPath(id)}`, { method: "PUT", body: JSON.stringify(info) });
 
 /** Låtens ljudfil med Range, för förhandslyssning och spelaren. */
-export const musicFileUrl = (id: string) => `${PROXY}/campaign/music/${encodeURIComponent(id)}/file`;
+export const musicFileUrl = (id: string) => `${PROXY}/campaign/music/${musicPath(id)}/file`;
 
 /** Claude Haikus låtförslag för klippet (kostar lite budget). 400 när biblioteket är tomt. */
 export const suggestMusic = (clipId: number) =>

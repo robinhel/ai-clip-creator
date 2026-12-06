@@ -290,10 +290,10 @@ def finish_editing(clip_id: int) -> str:
 
 
 @server.tool(annotations=READ)
-def list_music() -> str:
-    """The music library: songs with id, title, mood, bpm and license. Use the id as src in a music or sfx
-    track."""
-    return _send("GET", "/campaign/music")
+def list_music(clip_id: int) -> str:
+    """The clip's campaign music (musik/<campaign>/): songs with id, title, mood, bpm and license. Use the id as
+    src in a music or sfx track. Only songs with a license may be used."""
+    return _send("GET", "/campaign/music", params={"clip_id": clip_id})
 
 
 # ---------- kampanjer ----------

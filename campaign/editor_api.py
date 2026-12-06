@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
@@ -480,37 +481,59 @@ MUSIC_SYSTEM = ("You pick background music for a short gaming clip from a librar
 
 
 def _song(song: dict) -> dict:
-    return {**song, "url": f"/campaign/music/{song['id']}/file"}
+    return {**song, "url": f"/campaign/music/{quote(song['id'])}/file"}
 
 
-@router.get("/music", summary="The music library")
-def list_music(settings: Settings = Depends(get_settings)) -> dict:
-    return {"tracks": [_song(s) for s in music_library.load(settings.root)], "moods": list(music_library.MOODS)}
+def _campaign(clip_id: int | None, profile: str | None, settings: Settings) -> str:
+    """Kampanjen vars mapp musik/<kampanj>/ används: klippets, annars profile. 400 för en okänd kampanj."""
+    name = _get(_log(settings), clip_id)["profile"] if clip_id is not None else profile
+    if not name or not music_library.CAMPAIGN.match(name) or not (settings.profiles_dir / f"{name}.yaml").is_file():
+        raise HTTPException(400, f"The campaign {name} does not exist.")
+    return name
 
 
-@router.post("/music", summary="Add a song with its license to the music library",
+@router.get("/music", summary="The campaign's music (musik/<campaign>/) with license, mood and bpm")
+def list_music(clip_id: int | None = None, profile: str | None = None,
+               settings: Settings = Depends(get_settings)) -> dict:
+    songs = music_library.load(settings.root, _campaign(clip_id, profile, settings))
+    return {"tracks": [_song(s) for s in songs], "moods": list(music_library.MOODS)}
+
+
+@router.post("/music", summary="Add a song with its license to the campaign's music folder",
              dependencies=[Depends(verify_api_key)])
 def add_music(title: Annotated[str, Form()], mood: Annotated[str, Form()], license: Annotated[str, Form()] = "",
               bpm: Annotated[float | None, Form()] = None, source_url: Annotated[str | None, Form()] = None,
+              profile: Annotated[str | None, Form()] = None, clip_id: Annotated[int | None, Form()] = None,
               file: UploadFile = File(...), settings: Settings = Depends(get_settings)) -> dict:
+    name = _campaign(clip_id, profile, settings)
     try:
-        return _song(music_library.add(settings.root, file.file, file.filename or "", title, mood, bpm, license,
-                                       source_url))
+        return _song(music_library.add(settings.root, name, file.file, file.filename or "", title, mood, bpm,
+                                       license, source_url))
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
 
 
-@router.delete("/music/{song_id}", summary="Remove a song from the music library",
-               dependencies=[Depends(verify_api_key)])
-def delete_music(song_id: str, settings: Settings = Depends(get_settings)) -> dict:
+class MusicInfoBody(BaseModel):
+    title: str | None = None
+    mood: str | None = None
+    bpm: float | None = None
+    license: str = ""
+    source_url: str | None = None
+
+
+@router.put("/music/{song_id:path}", summary="Save license, mood and bpm for a song in the music folder",
+            dependencies=[Depends(verify_api_key)])
+def update_music(song_id: str, body: MusicInfoBody, settings: Settings = Depends(get_settings)) -> dict:
     try:
-        music_library.remove(settings.root, song_id)
+        return _song(music_library.set_info(settings.root, song_id, body.title, body.mood, body.bpm, body.license,
+                                            body.source_url))
     except KeyError as error:
         raise HTTPException(404, "The song does not exist.") from error
-    return {"deleted": song_id}
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
 
 
-@router.get("/music/{song_id}/file", summary="A song's sound file (with Range support)")
+@router.get("/music/{song_id:path}/file", summary="A song's sound file (with Range support)")
 def get_music_file(song_id: str, settings: Settings = Depends(get_settings)) -> FileResponse:
     path = music_library.path(settings.root, song_id)
     if path is None:
@@ -522,7 +545,7 @@ def get_music_file(song_id: str, settings: Settings = Depends(get_settings)) -> 
              dependencies=[Depends(verify_api_key)])
 def suggest_music(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
     _, r, profile = _editing(clip_id, settings)
-    songs = music_library.load(settings.root)
+    songs = [s for s in music_library.load(settings.root, profile.name) if s["license"]]
     if not songs:
         raise HTTPException(400, "The music library is empty.")
     said = " ".join(w["text"] for w in recipe.output_words(r))[:2000]
