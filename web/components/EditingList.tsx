@@ -6,9 +6,10 @@ import { Loader2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
 import { scoreTone } from "@/components/ClipResultRow";
+import { WinnerCard } from "@/components/learning/OwnWinners";
 import { api, applyTemplate, listEditing, listTemplates, stopEditing } from "@/lib/api";
 import type { EditingItem, EditTemplate } from "@/lib/recipe";
-import type { CampaignClip } from "@/lib/types";
+import type { CampaignClip, FastWinner } from "@/lib/types";
 import { clock, cn, SUMMARY_CHANGED } from "@/lib/utils";
 
 const STATE_LABEL: Record<EditingItem["state"], string> = {
@@ -27,10 +28,17 @@ export function EditingList({ profile, clips, onChanged }: { profile: string; cl
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const [winners, setWinners] = useState<FastWinner[]>([]);
+
   const load = useCallback(() => {
     listEditing(profile)
       .then(setItems)
       .catch((err) => setError(err instanceof Error ? err.message : "Could not load the clips in Editing"));
+    // Vinnarna är ett tillägg: utan svar visas ingen del Winners
+    api.campaign
+      .fastWinners(profile)
+      .then(setWinners)
+      .catch(() => setWinners([]));
   }, [profile]);
   useEffect(load, [load]);
 
@@ -81,6 +89,27 @@ export function EditingList({ profile, clips, onChanged }: { profile: string; cl
 
   return (
     <section aria-label="Editing" className="mt-4">
+      {winners.length > 0 && (
+        <div aria-label="Winners" className="mb-6">
+          <h2 className="text-sm font-semibold">Winners</h2>
+          <p className="text-xs text-muted-foreground">Your posts that got views at least twice as fast as the campaign median.</p>
+          <ul className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-3">
+            {winners.map((w) => (
+              <WinnerCard key={w.clip_id} winner={w}>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="mt-1 self-start"
+                  disabled={busy}
+                  onClick={() => run(() => api.campaign.clips.variants(w.clip_id, 1), "Making 1 variant. It shows up in To review.")}
+                >
+                  Make variant
+                </Button>
+              </WinnerCard>
+            ))}
+          </ul>
+        </div>
+      )}
       {items.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 text-sm">
           {templates === null ? (

@@ -52,6 +52,8 @@ import type {
 } from "./types";
 // Kampanjen som nav (kontrakt-chatt.md).
 import type { CampaignChat, ChatSummary, MaterialItem, OtherWinner } from "./types";
+// Vinnar-läget (ny fas 4).
+import type { FastWinner } from "./types";
 // Ställ in och konton (flode-kampanjer).
 import type { CampaignSettingsBody, ConnectedAccounts } from "./types";
 // Ta bort VOD-filen på ett projekt (projekt-ta-bort).
@@ -134,6 +136,9 @@ export const api = {
     get: (id: number) => apiFetch<Run>(`/runs/${id}`),
   },
   campaign: {
+    /** Ny fas 4: egna inlägg som gick minst dubbelt så fort som kampanjens median, nyast först. Utan profile: alla. */
+    fastWinners: (profile?: string) =>
+      apiFetch<FastWinner[]>(`/campaign/fast-winners${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`),
     profiles: () => apiFetch<CampaignProfile[]>("/campaign/profiles"),
     profile: {
       get: (id: string) => apiFetch<CampaignProfileDetail>(`/campaign/profiles/${id}`),

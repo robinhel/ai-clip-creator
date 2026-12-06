@@ -36,7 +36,7 @@ TAG_SHARE = 0.30  # en tagg måste finnas i minst så stor del av toppen
 FIELDS = ("length_s", "cold_open", "hook_style", "hashtags")  # måtten; None = okänt för klippet
 TAG = re.compile(r"#(\w+)")
 WORD = re.compile(r"^\w+$")
-SOURCES = ("content_rewards", "apify")  # topp och låg räknas per källa
+SOURCES = ("content_rewards", "apify", "own")  # topp och låg räknas per källa
 
 Proposal = tuple[str, object, str]  # nyckel, nytt värde, varför
 
@@ -99,12 +99,50 @@ def _general(settings: Settings) -> list[dict]:
     ]
 
 
+def _own(profile: Profile, settings: Settings) -> list[dict]:
+    """Kampanjens egna klipp med en dom: högsta kvoten (mot kampanjens median) bland klippets inlägg, med längd och
+    cold open ur features. Hook-stil och hashtags finns inte per inlägg. Läser bara: vinnare.check fyller i
+    features."""
+    from . import vinnare
+    from .cliplog import ClipLog
+
+    posts = ClipLog(settings.data_dir / "klipp.db")
+    best: dict[int, dict] = {}  # ett klipp med två inlägg räknas en gång
+    for row in vinnare.measure(posts, profile.name):
+        if (
+            row["ratio"] is not None
+            and row["ratio"] > best.get(row["clip_id"], {"ratio": -1.0})["ratio"]
+        ):
+            best[row["clip_id"]] = row
+    out = []
+    for row in best.values():
+        features = posts.post_features(row["post_id"]) or {}
+        cold = features.get("cold_open")
+        out.append(
+            {
+                "source": "own",
+                "ratio": row["ratio"],
+                "length_s": features.get("length_s"),
+                "cold_open": cold if isinstance(cold, bool) else None,
+                "hook_style": None,
+                "hashtags": None,
+            }
+        )
+    return out
+
+
 def _clips(profile: Profile, settings: Settings) -> list[dict]:
-    return [
+    viral = [
         c
         for c in _cr_clips(profile, settings) + _general(settings)
         if isinstance(c["views_per_day"], int | float)
     ]
+    return viral + _own(profile, settings)
+
+
+def _rank(clip: dict) -> float:
+    """Egna inlägg rangordnas efter kvoten, virala klipp efter visningar per dygn."""
+    return clip["ratio"] if clip["source"] == "own" else clip["views_per_day"]
 
 
 def progress(profile: Profile, settings: Settings) -> dict:
@@ -132,19 +170,29 @@ def base(profile: Profile, settings: Settings) -> dict | None:
 
 def _split(clips: list[dict], field: str) -> tuple[list[dict], list[dict]] | None:
     """Topp och låg bland klippen med måttet, eller None under MIN_CLIPS. Varje källa delas för sig och slås
-    sedan ihop, så att TikTok-hits inte jämförs mot kampanjens egna klipp."""
+    sedan ihop, så att TikTok-hits inte jämförs mot kampanjens egna klipp eller inlägg."""
     have = [c for c in clips if c[field] is not None]
     if len(have) < MIN_CLIPS:
         return None
     top: list[dict] = []
     low: list[dict] = []
     for source in SOURCES:
-        part = sorted((c for c in have if c["source"] == source), key=lambda c: -c["views_per_day"])
+        part = sorted((c for c in have if c["source"] == source), key=lambda c: -_rank(c))
         third = len(part) // 3
         if third:  # part[-0:] vore hela listan
             top += part[:third]
             low += part[-third:]
     return top, low
+
+
+def _names(top: list[dict]) -> tuple[str, str]:
+    """Vad toppen och låg kallas i varför-texten, efter källan: egna inlägg, virala klipp eller båda."""
+    own = {c["source"] == "own" for c in top}
+    if own == {True}:
+        return "your fastest posts", "your slowest posts"
+    if True in own:
+        return "top clips and your fastest posts", "low clips and your slowest posts"
+    return "top clips", "low clips"
 
 
 def _share(clips: list[dict], test: Callable[[dict], bool]) -> float:
@@ -166,7 +214,8 @@ def _length(clips: list[dict], profile: Profile, settings: Settings) -> list[Pro
     hi = min(math.floor(profile.max_seconds), round(top + LENGTH_SPAN_S))
     if lo >= hi:
         return []
-    why = f"Top clips are {top:g} s long (median), low clips {low:g} s."
+    high, slow = _names(split[0])
+    why = f"{high.capitalize()} are {top:g} s long (median), {slow} {low:g} s."
     proposals: list[Proposal] = [("clip.min_seconds", lo, why), ("clip.max_seconds", hi, why)]
     current = edit.read_config(edit.config_file(settings.root, profile.clipsmith_config)).clip
     # varje nyckel kontrolleras för sig: en ny min över den gamla max måste vänta tills max är ändrad
@@ -190,7 +239,8 @@ def _choice(clips: list[dict], rule: tuple) -> list[Proposal]:
     diff = round(top - low, 6)  # 0,6 - 0,4 ska räknas som 0,2
     if abs(diff) < SHARE_DIFF:
         return []
-    why = f"{_pct(top)} of top clips {what}, {_pct(low)} of low clips."
+    high, slow = _names(split[0])
+    why = f"{_pct(top)} of {high} {what}, {_pct(low)} of {slow}."
     return [(key, value if diff > 0 else other, why)]
 
 

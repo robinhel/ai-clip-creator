@@ -233,6 +233,7 @@ def finish_vod(
         if clip_id is None:
             results.append({"file": src.name, "skipped": "the clip changed in the meantime"})
             continue
+        log.update(clip_id, cold_open=int((manifest.get("cold_open_s") or 0) > 0))  # för vinnare.hook_type
         results.append(
             {"id": clip_id, "file": out.name, "title": title, "caption": caption,
              "problems": problems, "warnings": warnings}

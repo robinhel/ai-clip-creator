@@ -149,8 +149,15 @@ class _Planner:
         return places
 
     def candidates(self) -> list[dict]:
-        """Godkända klipp utan problem, inlägg eller post i schemat. Varianter av ett postat klipp först,
-        sedan högst betyg."""
+        """Godkända klipp utan problem, inlägg eller post i schemat. Varianter av en snabb vinnare först, sedan
+        varianter av ett postat klipp, sedan högst betyg."""
+        # originalet: versions.variant sätter roten i version_of, också när vinnaren är en version. Utan titel är
+        # vinnarens klipp borttaget (LEFT JOIN i fast_winners).
+        winners = {
+            self.log.get(w["clip_id"])["version_of"] or w["clip_id"]
+            for w in self.log.fast_winners(self.profile.name)
+            if w["title"] is not None
+        }
         with self.schedule._db() as db:
             busy = {
                 row[0]
@@ -170,7 +177,12 @@ class _Planner:
 
         def order(clip: dict) -> tuple:
             variant = bool(clip["version_of"] and self.log.posts(clip["version_of"]))
-            return (not variant, -(clip["score"] if clip["score"] is not None else -1), clip["id"])
+            return (
+                clip["version_of"] not in winners,
+                not variant,
+                -(clip["score"] if clip["score"] is not None else -1),
+                clip["id"],
+            )
 
         return sorted(clips, key=order)
 

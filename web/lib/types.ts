@@ -949,6 +949,10 @@ export interface CampaignLearning {
   }[];
   /** Återskapade toppklipp: gjorda, godkända och nekade. Saknas hos äldre servrar. */
   recreated?: { made: number; yes: number; rejected: number };
+  /** Ny fas 4: kampanjens snabba vinnare. Saknas hos äldre servrar. */
+  own_winners?: FastWinner[];
+  /** Ny fas 4: vad vinnarna har gemensamt. Saknas hos äldre servrar. */
+  winner_traits?: WinnerTraits;
 }
 
 /** GET /campaign/profiles/{id}/winners: andra kampanjers toppklipp, flest visningar först. */
@@ -1512,4 +1516,28 @@ export interface LinkInfo {
   campaigns: string[];
   fast_campaigns: string[];
   problems: string[];
+}
+
+/** Ny fas 4. GET /campaign/fast-winners: ett eget inlägg som gick minst dubbelt så fort som kampanjens median. */
+export interface FastWinner {
+  clip_id: number;
+  profile: string;
+  title: string | null;
+  account: string | null;
+  platform: string;
+  url: string | null;
+  /** Farten delad med kampanjens median. */
+  ratio: number;
+  speed: number;
+  at: string;
+  /** Antal varianter av klippet. */
+  variants: number;
+}
+
+/** Ny fas 4. Andel vinnare per egenskap. traits är tom när n < needed. */
+export interface WinnerTraits {
+  n: number;
+  needed: number;
+  /** share: winners/total som 0-1. */
+  traits: { feature: string; value: string; winners: number; total: number; share: number }[];
 }

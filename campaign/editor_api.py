@@ -227,7 +227,8 @@ def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: Clip
     done.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
     head = next((t["text"] for t in r["tracks"] if t.get("role") == "headline"), clip["headline"])
     fields: dict = {"file": str(done), "headline": hook_clean(head or ""), "caption": caption, "problems": problems,
-                    "warnings": warnings, "status": "underkand" if problems else "renderad"}
+                    "warnings": warnings, "status": "underkand" if problems else "renderad",
+                    "cold_open": int((rendered.get("cold_open_s") or 0) > 0)}  # för vinnare.hook_type
     source = r["source"]
     if source["offset"] is not None:  # VOD-tid
         fields.update(start_s=round(source["offset"] + source["in"], 3),
@@ -471,6 +472,11 @@ def list_editing(profile: str | None = None, settings: Settings = Depends(get_se
                     "vod_id": clip["vod_id"], "length_s": round(recipe.length(r), 2) if r else None,
                     "score": clip["score"], "state": state, "version": r["version"] if r else None})
     return out
+
+
+@router.get("/fast-winners", summary="Own posts at least twice as fast as the campaign's median, newest first")
+def list_fast_winners(profile: str | None = None, settings: Settings = Depends(get_settings)) -> list[dict]:
+    return _log(settings).fast_winners(profile)
 
 
 # ---------- version 2: musik, media, automatiska klipp och ansiktet ----------
