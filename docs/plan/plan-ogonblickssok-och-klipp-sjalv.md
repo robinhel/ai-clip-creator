@@ -6,11 +6,68 @@
 
 Appen ska kunna stanna efter urvalet och visa ögonblicken, så att du väljer och klipper själv. Allt bygger på data som appen redan tar fram: kandidater, transkript med ord, chatt och ljud.
 
-Ordningen är tre delar. Först en bättre momentfinder med sök och förklarad poäng. Sedan ett läge där du får ögonblicken som en lista. Sist en klippeditor för korta klipp, nästan som ett eget CapCut.
+Planen följer fyra fokus: välja bättre kampanjer, skapa bättre klipp, posta mer och vara konsekventa. Storytelling är huvudfokus för klippen, och editorn för att klippa själv kommer sist.
 
 Grundregeln för editorn är att den sparar ett recept (in- och utpunkt, borttagna ord, rubrik, stil, layout). Appen renderar sedan receptet med samma finish-steg som i dag. Då gäller regelkontrollen även för klipp du gör för hand.
 
 Detaljerna för editorn står i `blueprint-editing-fliken.md`.
+
+## Våra fyra fokus framöver
+
+Välja bättre kampanjer, skapa bättre klipp, posta mer och vara konsekventa. Allt i planen ska hjälpa minst ett av dem, och faserna är ordnade efter dem.
+
+- Välja bättre kampanjer. Delar i planen: Kampanjbetyget med fem frågor, delen Kreatören, lifestyle-kampanjer.
+- Skapa bättre klipp. Delar i planen: Storytelling, hooken, förändringsbågen, viral-grunden per genre, momentfindern.
+- Posta mer. Delar i planen: Kanalpaket, ompostning till TikTok och Instagram, massåtgärder, vinnar-läget, AI via abonnemanget.
+- Vara konsekventa. Delar i planen: Ett klipp om dagen per kanal, postningsplanen, uppvärmning, startsidan "Idag".
+
+Editorn där man klipper för hand hjälper främst med bättre klipp för vinnarna. Den ökar inte volymen eller hur jämnt det postas, så den kommer senare i ordningen.
+
+## Huvudfokus: storytelling
+
+Varje klipp ska berätta en liten historia som en främling förstår utan att ha sett streamen. Storytelling binder ihop hooken, förändringsbågen och frågan om kreatören berättar historier.
+
+### Klippets form
+
+1. Hook (0 till 2 sekunder): rubrik, första bild och första ljud som gör tittaren nyfiken.
+2. Upplägg: precis så mycket sammanhang att man förstår vad som står på spel.
+3. Spänning: något byggs upp, till exempel ett försök, ett gräl eller en nedräkning.
+4. Payoff: vändningen, reaktionen eller skrattet.
+5. Slut direkt efter payoff, utan utdraget efterprat.
+
+Om upplägget är långt används cold open: en glimt av payoff först, sedan upplägget och till sist hela payoff.
+
+Alla tre delarna måste finnas. Hooken fångar uppmärksamheten, historien håller kvar tittaren och payoff ger ett skäl att se klart. Saknas en av dem blir klippet mycket sämre. Därför betygsätter Claude hook, historia och payoff var för sig, och berättelsebetyget blir det svagaste av de tre, inte medelvärdet. Ett klipp utan payoff kan inte räddas av en bra hook.
+
+### Så styr det appen
+
+- Urvalet: delbetyget berättelse väger tyngst. Det frågar om klippet har hook, upplägg, spänning och payoff, och om en främling förstår det. Båge och hook är delar av samma bedömning.
+- Start och slut: Claude sätter gränserna efter historien, inom kampanjens gränser för längd.
+- Rubriken: ger det sammanhang som klippet saknar, till exempel vem, vad eller varför det spelar roll.
+- Undertexten: bär historien när ljudet är av, så nyckelorden lyfts fram.
+- Editorn: transkriptfliken visar hook, upplägg, spänning och payoff som färgade områden, så att det syns var historien tappar fart.
+- Kampanjbetyget: frågan "Berättar hen historier?" i delen Kreatören får störst vikt av de fyra.
+
+## Fokus: enkel att använda i hög volym
+
+Appen ska göra det lätt att massproducera bra klipp. Den har redan ett smartare urval än WayinVideo, men den är byggd för en utvecklare. Kampanjer ställs in i YAML-filer i `profiles/` och config-filer, och många funktioner nås bara via kommandon.
+
+- Det som gör WayinVideo bra: Enkel att börja med. Hos oss i dag: Kampanjer och profiler är YAML-filer. Fokus: En guide: klistra in en Content Rewards-länk, och appen fyller i regler, overlay och genre som du bara bekräftar.
+- Det som gör WayinVideo bra: Enkel redigering. Hos oss i dag: Redigeraren kan trimma och byta rubrik. Fokus: Editing-fliken med version 1 av editorn.
+- Det som gör WayinVideo bra: Automatisk undertext. Hos oss i dag: Finns, med karaoke per ord. Fokus: Fler stilar och mallar som väljs en gång per kampanj.
+- Det som gör WayinVideo bra: Automatiska overlays och grafik. Hos oss i dag: Kampanjens overlay och rubrik läggs på. Fokus: Mallar per kampanj som används på alla klipp.
+- Det som gör WayinVideo bra: Snabbar upp upprepade uppgifter. Hos oss i dag: Det finns en hjälp för att skicka in klipp, men många steg görs ett klipp i taget. Fokus: Automatisera eller förbered stegen så att de blir ett klick.
+- Det som gör WayinVideo bra: Gör hög volym lättare. Hos oss i dag: Webben saknar massåtgärder i kön. Fokus: Massåtgärder: godkänn, schemalägg och skicka in många på en gång.
+- Det som gör WayinVideo bra: Låter dig fokusera på att producera. Hos oss i dag: Mycket finns på olika sidor. Fokus: En startsida "Idag" med kön, vinnare, vad som ska skickas in och dagens mål.
+
+### Principer
+
+- Automatiskt som standard, kontroll när du vill. Varje steg har ett bra förval, och avancerade val ligger under "Mer".
+- Inga YAML-filer eller kommandon i vardagen. Allt som behövs till vardags går att göra i webben.
+- Ett klick för det du gör varje dag. Det som görs fler än tre gånger om dagen får en knapp eller sker av sig självt.
+- Visa alltid nästa steg. Varje sida säger vad som väntar på dig.
+
+De här punkterna går före editorns version 2. En enkel app med hög volym ger mer än fler effekter i editorn.
 
 ## Del 1: en bättre momentfinder
 
@@ -63,7 +120,7 @@ En ny sida för varje körning, till exempel `/runs/[id]/moments`. Varje rad vis
 
 Förhandsvisningen spelas direkt ur original-VOD:en med range-förfrågningar, utan att något renderas. En lågupplöst kopia görs bara om det går segt.
 
-Listan kan sorteras efter tid eller poäng och filtreras per signal. Sökfältet ligger överst. En tidslinje över hela VOD:en med chattgraf kommer i fas 4.
+Listan kan sorteras efter tid eller poäng och filtreras per signal. Sökfältet ligger överst. En tidslinje över hela VOD:en med chattgraf kommer senare, i fas 6 eller 7.
 
 ### Vad du kan göra med ögonblicken
 
@@ -127,7 +184,7 @@ De läggs på automatiskt men är vanliga lager som går att ändra och flytta. 
 
 ### Musik
 
-- Eget bibliotek med fri musik (royalty-free, licens sparad per låt), märkt med stämning som hype, kaos eller lugn. Inga låtar från Spotify eller TikTok, eftersom de kan ge tystat ljud, blockerade klipp eller strikes.
+- Bygg vidare på mappen `musik/<kampanj>/` och knappen Lägg till musik på Egna videor, som redan finns. Bara fri musik (royalty-free, licens sparad per låt), märkt med stämning som hype, kaos eller lugn. Inga låtar från Spotify eller TikTok, eftersom de kan ge tystat ljud, blockerade klipp eller strikes.
 - Automatisk sänkning (ducking): musiken går ner när någon pratar och upp i pauserna, så att streamerns röst alltid hörs.
 - I editorn: välj låt, start och volym för hand. Claude kan föreslå en låt utifrån klippets stämning.
 - Automatisk musik är ett val per kampanj (`music: auto` i profilen) och är avstängt från början. Det passar främst montage och klipp utan prat.
@@ -143,7 +200,25 @@ Varje kampanj ska utgå från en grund för vad som gör klipp i just dess genre
 2. Genrens grund. FPS lever på en snabb kill och reaktionen efter. GTA lever på kaos och humor som byggs upp. Prat och reaktioner lever på en stark replik.
 3. Kampanjens smak ligger överst och vinner om den säger emot grunden.
 
-Varje kampanj får en genre i profilen, till exempel `genre: gta`. Börja med FPS, GTA och prat och reaktioner.
+Varje kampanj får en genre i profilen, till exempel `genre: gta`. Börja med IRL och lifestyle, FPS, GTA och prat och reaktioner.
+
+### Kärnan i det gemensamma lagret: förändringsbågen
+
+Ett klipp ska visa en förändring från ett läge till ett annat. Tittaren blir investerad i resan, det ger känsla, och känsla ger uppmärksamhet. I ett Twitch-klipp sker hela resan på 15 till 60 sekunder.
+
+- Underläge till comeback. Exempel i ett Twitch-klipp: 1 mot 4, ingen tror på det, clutch.
+- Kaxig till fail. Exempel i ett Twitch-klipp: "Det här är lätt" och sedan dör han direkt.
+- Lugn till kaos. Exempel i ett Twitch-klipp: En vanlig körning i GTA som spinner helt ur kontroll.
+- Frustration till genombrott. Exempel i ett Twitch-klipp: Tionde försöket på en boss som till slut går.
+- Förväntan till chock. Exempel i ett Twitch-klipp: En jumpscare eller oväntad vändning.
+
+### Så används bågen i appen
+
+- I urvalet: Claude får ett nytt delbetyg, `bage`, som mäter om ett tydligt före och efter syns och hörs i klippet. Signaler som hjälper är en tyst chatt som exploderar, ljud som går från lågt till högt och repliker som byter ton.
+- I start och slut: klippet börjar så tidigt att före-läget syns och slutar direkt efter efter-läget.
+- I hooken: rubriken visar före-läget eller retar efter-läget, till exempel "Han var säker på att han skulle vinna". Cold open kan visa efter-läget först.
+- I serier: längre resor, som en streamers väg från sämst till bäst i ett spel, kan bli flera klipp med samma tråd, till exempel "dag 1 mot dag 30".
+- I editorn: regelpanelen ger ett gult råd när klippet saknar före-läget eller slutar innan efter-läget.
 
 ### Så byggs grunden
 
@@ -165,6 +240,152 @@ Varje kampanj får en genre i profilen, till exempel `genre: gta`. Börja med FP
 
 Kör urvalet med och utan grunden på samma VOD:er och jämför mot facit. Grunden behålls bara om träffarna blir fler.
 
+## Hooken: de första sekunderna avgör
+
+Tittaren bestämmer nästan direkt om klippet är värt att se. Bra redigering kan göra ett bra klipp bättre, men kan inte få någon att bry sig om tråkigt innehåll. Hooken är därför mer än rubriken: den är rubriken, första bilden och det första som sägs eller hörs.
+
+- Rubriken. Krav: Läsbar på under en sekund, 3 till 7 ord, högst 40 tecken, visar före-läget eller retar efter-läget. Finns i dag: Ja, reglerna i `headline_problems`.
+- Första bilden. Krav: Något rör sig eller händer, och det syns vad som står på spel. Finns i dag: Delvis, via cold open.
+- Första ljudet. Krav: En replik, en reaktion eller ett högt ljud inom de första 1 till 2 sekunderna, aldrig tystnad. Finns i dag: Nej.
+
+- Startpunkten: när Claude sätter start måste något hända inom 2 sekunder. Tystnad och tomt prat i början klipps bort automatiskt med `campaign/timemap.py`.
+- Nytt delbetyg: Claude betygsätter de första 3 sekunderna för sig, utifrån transkript, ljudnivå och bildbyten. Ett svagt betyg ger först en ny startpunkt eller cold open, och räcker inte det sjunker klippets betyg.
+- I editorn: gult råd när de första 2 sekunderna är tysta eller rubriken är för lång för att läsas på en sekund.
+- I vinnar-läget: varianterna av ett vinnande klipp testar olika hooks.
+- Innehållet går före redigeringen: tid i editorn läggs på klipp med högt betyg eller som redan tar fart.
+
+## Volym: gyllene klipp hittas, de förutsägs inte
+
+Målet är inte ett viralt klipp, utan tillräckligt många klipp för att hitta ett. Ingen vet vad som blir viralt. Fler klipp ger fler chanser och mer data, och mer data ger bättre beslut.
+
+Det automatiska läget står för volymen. Editorn används främst på de klipp som redan visar att de tar fart.
+
+### Vinnar-läget
+
+1. Posta brett: "Gör klipp åt mig" körs på varje VOD, och alla klipp som klarar regelkontrollen postas.
+2. Mät tidigt: farten (nya visningar per timme) jämförs med kampanjens median efter 1 till 3 timmar, med samma mätning som den virala samlingen använder.
+3. Satsa på vinnarna: ett klipp som går klart snabbare än medianen hamnar i Editing som vinnare. Där görs 2 till 3 varianter med annan hook, längd eller cold open, med verktyg som redan finns (`make_version`, `suggest_variant`).
+4. Sprid varianterna till andra konton och plattformar, inom kampanjens regler.
+
+### Data från varje klipp
+
+Varje postat klipp sparar genre, båge, hooktyp, längd, cold open, tid för postning och konto. Då kan lärorundan se vilka egenskaper som oftast ger vinnare, och gränsen på 30 klipp med visningar nås snabbare.
+
+### Gränser för volymen
+
+- Kvaliteten får inte bli för låg. Regelkontrollen och ett lägsta betyg från Claude gäller fortfarande.
+- Kampanjens tak för antal inlägg per konto och dag respekteras alltid.
+- Nästan likadana klipp på samma konto undviks, eftersom plattformarna kan straffa dubbletter.
+
+## Postningsstrategin
+
+En stark lifestyle-kampanj, 3 till 4 YouTube-kanaler med ett klipp om dagen var, och samma klipp postas sedan om på TikTok och Instagram. Det ger 3 till 4 nya klipp om dagen och 9 till 12 inlägg, utan extra arbete per klipp.
+
+### Varför
+
+- Lifestyle: IRL-innehåll ger fler tillfällen att klippa, håller sig fräscht och är lättare att skala än ett enda spel. IRL-streams på Twitch och Kick passar appens urval, eftersom chatt och ljud finns där också.
+- YouTube Shorts först: bäst algoritm för att bli upptäckt och lättast att växa från noll.
+- 3 till 4 kanaler per kampanj: mer data, fler hooks testade och mindre beroende av ett enda konto.
+- Ett klipp om dagen per kanal: jämnt, hanterbart och lätt att hålla i längden. YouTube straffar spam.
+- Samma klipp till TikTok och Instagram: gratis räckvidd hos en annan publik.
+
+### Kanalpaket
+
+Varje kampanj får 3 till 4 kanalpaket. Ett paket är en YouTube-kanal plus ett TikTok-konto och ett Instagram-konto. Ett klipp postas först på YouTube och sedan i samma paket på TikTok och Instagram.
+
+- Olika klipp i olika paket. Samma klipp på flera YouTube-kanaler kan räknas som dubbletter. Paketen får olika klipp, eller olika varianter av ett vinnande klipp med annan hook.
+- Ett hårt tak på 1 klipp om dagen per YouTube-kanal, som går att ändra per kampanj.
+- Spridda tider: kanalerna postar inte samtidigt.
+- Text per plattform: rubrik, beskrivning och hashtags anpassas för YouTube, TikTok och Instagram.
+- Kampanjens regler gäller först: om kampanjen begränsar antal konton, plattformar eller ompostning följer appen det.
+
+### Uppvärmning av nya konton
+
+- YouTube Shorts. Uppvärmning: Nästan ingen. Postar från: Dag 1.
+- TikTok. Uppvärmning: Ungefär 1 dag. Postar från: Dag 2.
+- Instagram. Uppvärmning: Ungefär 5 dagar. Postar från: Dag 6.
+
+- Varje konto får ett startdatum och statusen värms upp eller redo.
+- Postningsplanen hoppar över konton som värms upp. Ett nytt kanalpaket postar först bara på YouTube, sedan även på TikTok och till sist på Instagram.
+- Startsidan "Idag" påminner om vilka konton som värms upp och när de blir redo.
+- Själva uppvärmningen görs för hand. Appen automatiserar inte gillningar, följningar eller scrollning, eftersom det bryter mot plattformarnas regler och kan få kontot avstängt.
+
+### Postningsplanen i appen
+
+1. Varje morgon väljer appen dagens klipp ur kön, ett per kanalpaket, med högst betyg först och vinnar-varianter före nya klipp.
+2. Schemat fylls automatiskt: YouTube först, TikTok och Instagram några timmar senare.
+3. Startsidan "Idag" visar vad som postas, vad som väntar på ett ja och vilka inlägg som ska skickas in på Whop.
+4. Varje inlägg skickas in separat på Whop med hjälpen som redan finns.
+
+Genren IRL och lifestyle läggs till bland de första genrerna i viral-grunden.
+
+## Kampanjbetyget: fem frågor
+
+Innan vi väljer en kampanj ska betyget i `campaign/scout_score.py` svara på fem frågor: presterar kreatörens innehåll redan, är kreatören intressant, räcker budgeten länge nog, är betalningen rimlig, och går moderatorerna att lita på? En bra kreatör med medelstor budget slår en tråkig kreatör med stor budget.
+
+### 1. Finns det redan innehåll som presterar?
+
+Delen Visningar svarar redan på detta, med medianen av de 10 bästa klippens visningar från kanalens Twitch-klipp och kampanjens klipp på Content Rewards (`campaign/content_views.py`).
+
+- Ny tredje källa: andra klippares TikTok- och Shorts-klipp av samma streamer, hämtade via Apify. De visar att tittare redan tittar på korta klipp av just den personen.
+- Minst 5 klipp krävs fortfarande för att visa ett mönster.
+
+### 2. Är kreatören intressant?
+
+En ny del, Kreatören. Claude bedömer fyra frågor utifrån transkript av kanalens 5 bästa Twitch-klipp, deras titlar och chattens reaktioner.
+
+- Berättar hen historier? Vad Claude letar efter: Prat med början, mitt och slut, inte bara reaktioner.
+- Har hen upplevelser? Vad Claude letar efter: Varierat innehåll, händelser, IRL, saker som händer runt hen.
+- Skapar hen känslor? Vad Claude letar efter: Starka reaktioner, skratt, ilska, chock, och tydliga förändringsbågar.
+- Håller hen kvar uppmärksamheten? Vad Claude letar efter: Tätt prat, få tomma pauser, hög energi genom hela klippet.
+
+- Varje fråga ger poäng med en kort motivering som syns i scoutens lista.
+- Bedömningen körs bara för kampanjer som klarar filtren och har minst 50 poäng utan delen, och sparas per kreatör i 30 dagar.
+- Robin kan rätta poängen för en kreatör, och rättelsen vinner.
+
+### 3. Räcker budgeten, och är den lagom stor?
+
+Det tar veckor att bygga ett konto, lära sig kreatörens innehåll och få utdelning på arbetet. I dag ger delen Budgeten räcker full poäng redan vid 7 dagar kvar, och utan prognos räcker 1 000 dollar kvar. Det är för kort.
+
+- Längd: full poäng först vid 21 dagar kvar, med en kurva som ger mest för de första dagarna.
+- Under 3 dagar kvar sorteras kampanjen bort, om det inte redan finns konton igång för samma kreatör.
+- Utan prognos jämförs dollar kvar med hur fort kampanjer brukar förbrukas, i stället för en fast gräns.
+- Bonus för återkommande kreatörer som har haft kampanjer förut, eftersom kontot kan användas igen.
+- Storlek: sweet spot är 10 000 till 20 000 dollar i total budget och ger full poäng. Under 1 000 dollar ger inga poäng. Mellan 1 000 och 10 000 dollar stiger poängen. Över 20 000 dollar sjunker den lite, eftersom stora budgetar lockar fler klippare, men aldrig under tre fjärdedelar.
+- Storleken är bara 4 poäng, så den kan aldrig väga upp en tråkig kreatör.
+
+### 4. Är betalningen rimlig?
+
+En RPM på 1 till 3 dollar per 1 000 visningar räcker. Vi jagar inte högsta möjliga RPM.
+
+- Full poäng från 1 dollar per 1 000 efter avgift, i Robins land.
+- Under 0,50 dollar ger inga poäng, och mellan 0,50 och 1 dollar stiger poängen.
+- Över 3 dollar ger inga extra poäng. I dag ger delen full poäng först vid dubbla marknadsmedianen.
+- Max payout per klipp får mindre vikt, eftersom den också belönar att jaga stora utbetalningar.
+
+### 5. Går moderatorerna att lita på?
+
+Ett bra moderatorteam är konsekvent, tydligt och lätt att jobba med. Ett dåligt ger slumpmässiga avstängningar, nekade utbetalningar och regler som ändras varje vecka. Delen Bevis på utbetalning byggs därför ut till delen Pålitlighet.
+
+- Regler som ändras: scouten sparar kampanjens regler vid varje hämtning och räknar hur ofta de ändras. Många ändringar på kort tid ger minuspoäng.
+- Omdömen: arrangörens betyg och antal omdömen på Whop, om de går att läsa.
+- Egen erfarenhet väger tyngst: appen sparar per arrangör hur många inskickade klipp som godkändes, nekades eller inte betalades, och om Robin har blivit avstängd. En avstängning eller nekad utbetalning utan skäl gör att arrangörens nya kampanjer flaggas.
+- Tydlighet: tydliga regler ger plus, vaga krav som "high quality only" utan förklaring ger minus.
+
+### Förslag på nya vikter (Robin bekräftar)
+
+- Visningar. I dag: 40. Förslag: 30.
+- Kreatören. I dag: 0. Förslag: 20.
+- Budgeten (8 längd, 4 storlek). I dag: 8. Förslag: 12.
+- Pålitlighet (utbetalning och moderatorer). I dag: 5. Förslag: 8.
+- Källan. I dag: 8. Förslag: 8.
+- Chans att nå minimum. I dag: 10. Förslag: 6.
+- Färskhet och konkurrens. I dag: 12. Förslag: 6.
+- Betalning. I dag: 5. Förslag: 5.
+- Max payout. I dag: 10. Förslag: 3.
+- Krångel. I dag: 2. Förslag: 2.
+- Summa. I dag: 100. Förslag: 100.
+
 ## AI-motorn: abonnemanget först, API som reserv
 
 Claude-anropen ska gå via Robins Claude-abonnemang i stället för API-nyckeln. I dag går urval, kalibrering, repliker, bildgranskning, smak och chattsökning via API:t, i `Brain.ask` (`campaign/brain.py`) och `AnthropicProvider` (`src/clipsmith/llm/anthropic_provider.py`).
@@ -185,20 +406,25 @@ Claude-anropen ska gå via Robins Claude-abonnemang i stället för API-nyckeln.
 
 ## Faser
 
-1. Fas 0, förberedelse. Körnings-id i `usage` och kostnad per körning. Rätta `_build_signal_breakdown`. Brytaren för AI-motorn.
-2. Fas 1, ögonblickslistan. Läget "Visa ögonblicken", tabellen `moments`, listsidan med förhandsvisning och "Klipp dessa".
-3. Fas 2, sökningen och viral-grunden. Läget "Sök efter något", textsök plus Haiku-rankning, förklarad poäng, förslag på sökningar och genregrunder.
-4. Fas 3, Editing-fliken och editorn version 1. Enligt blueprinten.
-5. Fas 4, fart och massåtgärder. Mallar, massåtgärder, ögonblick som strömmar in, parallella valanrop och tidslinje med chattgraf.
-6. Fas 5, editorn version 2 och resten. Bildrutor i urvalet, ansiktsföljande reframe (`face`), editorn version 2 och live-läget kopplat till listan.
+Ordningen följer de fyra fokusen: först bättre kampanjer och klipp, sedan mer innehåll och konsekvens, och editorn sist.
 
-Målen i `docs/klipp/BYGGPLAN.md` gäller: minst 7 av 10 träffar mot facit och under 5 minuters arbete per postat klipp.
+1. Fas 0, förberedelse. Körnings-id i `usage` och kostnad per körning. Rätta `_build_signal_breakdown`. Brytaren för AI-motorn så att körningarna går via abonnemanget.
+2. Fas 1, bättre kampanjer. Kampanjbetyget med fem frågor, delen Kreatören, Pålitlighet, budgetens längd och storlek, RPM-gränsen och de nya vikterna.
+3. Fas 2, bättre klipp. Berättelsebetyget (hook, historia och payoff, där det svagaste styr), kraven på de första 2 sekunderna, förändringsbågen och viral-grunden per genre.
+4. Fas 3, mer innehåll och konsekvens. Kanalpaket, uppvärmning, postningsplanen med ett klipp om dagen per kanal, ompostning till TikTok och Instagram, startsidan "Idag", massåtgärder i kön och guiden för nya kampanjer.
+5. Fas 4, vinnar-läget och mätning. Fart efter 1 till 3 timmar, varianter av vinnare, data per klipp och lärorundan.
+6. Fas 5, ögonblickslistan och sök. Lägena "Visa ögonblicken" och "Sök efter något", tabellen `moments`, förklarad poäng och parallella valanrop.
+7. Fas 6, Editing-fliken och editorn version 1. Enligt `blueprint-editing-fliken.md`.
+8. Fas 7, editorn version 2 och resten. Musik, nyckelbilder, bildrutor i urvalet, ansiktsföljande reframe (`face`) och live-läget.
+
+Målen i `docs/klipp/BYGGPLAN.md` gäller: minst 7 av 10 träffar mot facit och under 5 minuters arbete per postat klipp. Ett tredje mått läggs till: antal postade klipp per vecka och hur många av dem som når kampanjens minimum för betalning. Det är volymen gånger träffsäkerheten som ger pengar.
 
 ## Beslut från 5 december
 
 - Gränsen i abonnemanget planeras inte. Tar den slut går appen över till API-nyckeln eller väntar.
-- Ögonblicken visas som lista i fas 1 och som tidslinje med chattgraf i fas 4.
+- Ögonblicken visas först som lista (fas 5) och senare som tidslinje med chattgraf.
 - Förhandsvisningen spelas ur original-VOD:en. Lågupplöst kopia bara om det går segt.
 - Klipp från editorn går direkt till Ready to post när regelpanelen är grön.
 - Läget gäller alla källor från start.
+- Volym: 3 till 4 nya klipp om dagen per kampanj, ett per YouTube-kanal, som också postas på TikTok och Instagram.
 - "Visa ögonblicken" kör Claudes fulla urval.
