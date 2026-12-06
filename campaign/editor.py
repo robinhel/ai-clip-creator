@@ -96,7 +96,21 @@ def in_format(clip: dict) -> bool:
     return bool(str(clip.get("viral_format") or "").strip())
 
 
-def why_not(clip: dict, raw: Path | None) -> str | None:
+IN_EDITING = "The clip is in Editing. Open it there."
+MADE_IN_EDITOR = "The clip was made in the editor. Open it in Editing."
+
+
+def why_not(clip: dict, raw: Path | None, settings: Settings | None = None) -> str | None:
+    """Varför klippet inte kan ändras i den gamla dialogen. Med settings: ett klipp som Klar i editorn har
+    renderat (rendered_version i receptet) kan bara ändras i Editing, annars skulle receptet tappas (B10)."""
+    if clip["status"] == "redigeras":
+        return IN_EDITING
+    if settings is not None:
+        from .recipe import load  # recipe importerar editor
+
+        made = load(clip["id"], settings)
+        if made and made.get("rendered_version") is not None:
+            return MADE_IN_EDITOR
     if clip.get("version_of"):  # versionen delar råklipp med originalet
         return "A version cannot be edited. Make a new version of the original instead."
     if in_format(clip):
@@ -155,7 +169,7 @@ def _check_words(words: list[dict], duration: float) -> list[dict]:
 
 def edit_info(clip: dict, profile: Profile, settings: Settings) -> dict:
     raw = raw_path(clip, settings)
-    reason = why_not(clip, raw)
+    reason = why_not(clip, raw, settings)
     min_s, max_s = limits(profile)
     original = trim = None
     if raw is not None and raw.is_file():
@@ -256,7 +270,7 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
               words: list[dict] | None = None, headline: str | None = None) -> None:
     """Trimma och/eller byt rubrik och texten i bilden (headline). Anroparen håller `lock`."""
     raw = raw_path(clip, settings)
-    reason = why_not(clip, raw)
+    reason = why_not(clip, raw, settings)
     if reason:
         raise ValueError(reason)
     assert raw is not None
@@ -301,7 +315,7 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
         # Precis före bytet: klippet kan ha postats under tiden. Sedan tas ett gammalt ja bort, så att
         # inget godkännande gäller den nya filen om något går fel efteråt.
         now = log.get(clip["id"])
-        reason = why_not(now, raw)
+        reason = why_not(now, raw, settings)
         if reason:
             raise EditConflict(f"The clip changed during the edit. {reason}")
         log.update(clip["id"], status="renderad")
@@ -353,7 +367,7 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
     work/<vod>/<vod>.mp4 över samma del av den. Rubrik, ord och trimning är kvar, och sedan görs klippet
     kampanjklart som efter en redigering, med en ny regelkontroll. Anroparen håller `lock`."""
     raw = raw_path(clip, settings)
-    reason = why_not(clip, raw)
+    reason = why_not(clip, raw, settings)
     if reason:
         raise ValueError(reason)
     assert raw is not None

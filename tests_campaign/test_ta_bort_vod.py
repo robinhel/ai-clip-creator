@@ -161,3 +161,15 @@ def test_run_again_on_twitch_downloads_the_vod_again_after_delete(client, settin
     run = client.get(f"/campaign/runs/{again}").json()
     assert run["status"] == "failed"
     assert [s["status"] for s in run["steps"]][0] == "failed"  # hämtningen, inte ett senare steg
+
+
+def test_delete_is_refused_while_a_clip_from_the_vod_is_in_editing(client, settings) -> None:  # noqa: F811
+    """Samma VOD-spärr som städningen (cleanup._in_editing): editorn kan ha VOD:en som källa."""
+    run_id = _project(settings)
+    kept = _files(settings)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    clip_id = log.add(vod_id=VOD, profile="skiimasktimmy", file=str(kept["clip"]), title="x", caption="c")
+    log.update(clip_id, status="redigeras")
+    response = client.delete(f"/campaign/runs/{run_id}/vod")
+    assert response.status_code == 409, response.text
+    assert (settings.work_dir / VOD / f"{VOD}.mp4").exists()

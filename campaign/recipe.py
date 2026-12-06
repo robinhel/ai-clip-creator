@@ -1,0 +1,811 @@
+"""Receptet för editorn: ett klipp som JSON med källa, layout, cuts och spår. Webben ändrar det, servern
+renderar från det (recipe_render). Sparas i klippdata/recept/<clip_id>.json.
+
+Tider i cuts, cold_open, ord och textlager räknas från source.in. Positioner och storlekar är andelar 0-1.
+Samma regler som web/lib/recipe.ts: normalize_cuts, kept_pieces, output_words och length.
+Fel i ett recept ger ValueError med engelsk text, som resten av appen.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import math
+import os
+import re
+from pathlib import Path
+
+from clipsmith.config.loaders import load_config
+from clipsmith.models.transcript import Transcript
+from clipsmith.settings import ReframeConfig
+
+from . import editor
+from .caption import headline_text
+from .config import Settings
+from .media import probe
+from .profile import Profile
+from .rubrik import SWEAR, headline_problems
+from .subtitles import WORD_CHARS, load_words, mask_words, pick_words
+from .timemap import _frame, is_filler, plan, silences
+
+MIN_CUT_S = 0.02  # kortare intervall tas bort
+TOUCH_S = 0.001  # intervall närmare än så slås ihop
+SAME_WORD_S = 0.05  # ett ord med samma tid i källan behåller sin ändrade text och stil
+WHYS = ("ord", "utfyllnad", "paus", "tystnad", "hand")
+LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom")
+ANIMATIONS = ("word-highlight", "word-by-word", "karaoke")
+ROLES = ("headline", "campaign_text", "campaign_overlay")
+WORDS_MAX, TRACKS_MAX, CUTS_MAX, TEXT_MAX = 1000, 50, 2000, 200
+COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+# Säker zon per plattform (andelar). Regeln använder snittet av dem.
+SAFE_ZONES = {
+    "tiktok": {"x": [0.04, 0.84], "y": [0.09, 0.78]},
+    "reels": {"x": [0.04, 0.88], "y": [0.10, 0.80]},
+    "shorts": {"x": [0.04, 0.86], "y": [0.08, 0.80]},
+}
+SAFE = {
+    axis: (
+        max(z[axis][0] for z in SAFE_ZONES.values()),
+        min(z[axis][1] for z in SAFE_ZONES.values()),
+    )
+    for axis in ("x", "y")
+}
+
+FONTS_DIR = Path(__file__).resolve().parent / "fonts"
+# Blueprintens typsnitt. Bara de med en fil i campaign/fonts/ går att välja (beslut B11).
+FONT_FILES = {
+    "Montserrat": "Montserrat-ExtraBold.ttf",
+    "DM Serif Display": "DMSerifDisplay-Regular.ttf",
+    "Poppins": "Poppins-Bold.ttf",
+    "Inter": "Inter-Bold.ttf",
+    "Oswald": "Oswald-Bold.ttf",
+    "Anton": "Anton-Regular.ttf",
+    "Bebas Neue": "BebasNeue-Regular.ttf",
+    "Luckiest Guy": "LuckiestGuy-Regular.ttf",
+    "Bangers": "Bangers-Regular.ttf",
+}
+
+
+def fonts() -> dict[str, str]:
+    """Typsnitten som har en fil: namn till filnamn."""
+    return {name: file for name, file in FONT_FILES.items() if (FONTS_DIR / file).is_file()}
+
+
+def _style(**over: object) -> dict:
+    base = {
+        "font": "Montserrat",
+        "size": 0.055,
+        "spoken": "#FFFFFF",
+        "active": "#FFD400",
+        "upcoming": "#FFFFFF",
+        "stroke": "#000000",
+        "stroke_width": 0.006,
+        "shadow": True,
+        "box": None,
+        "uppercase": True,
+    }
+    return {**base, **over}
+
+
+# Undertextens mallar. box är dagens (clipsmith captions style box), vit-klassisk dagens outline.
+PRESETS = {
+    "box": {
+        "animation": "word-highlight",
+        "words_per_page": 3,
+        "max_lines": 2,
+        "style": _style(
+            size=0.0375, active="#FFFFFF", stroke_width=0.0016, shadow=False, box="#FFD700"
+        ),
+    },
+    "gul-aktiv": {
+        "animation": "word-highlight",
+        "words_per_page": 3,
+        "max_lines": 2,
+        "style": _style(),
+    },
+    "vit-klassisk": {
+        "animation": "word-highlight",
+        "words_per_page": 5,
+        "max_lines": 2,
+        "style": _style(size=0.0375, active="#FFFFFF", stroke_width=0.0016, uppercase=False),
+    },
+    "karaoke": {
+        "animation": "karaoke",
+        "words_per_page": 4,
+        "max_lines": 2,
+        "style": _style(active="#00E5FF"),
+    },
+    "ord-for-ord": {
+        "animation": "word-by-word",
+        "words_per_page": 3,
+        "max_lines": 1,
+        "style": _style(size=0.065, active="#FFFFFF"),
+    },
+}
+PRESET_NAMES = {
+    "box": "Box",
+    "gul-aktiv": "Yellow active",
+    "vit-klassisk": "White classic",
+    "karaoke": "Karaoke",
+    "ord-for-ord": "Word by word",
+}
+
+
+def presets() -> list[dict]:
+    return [
+        {"id": key, "name": PRESET_NAMES[key], **copy.deepcopy(value)}
+        for key, value in PRESETS.items()
+    ]
+
+
+# ---------- tidslinjen ----------
+
+
+def _duration(recipe: dict) -> float:
+    return recipe["source"]["out"] - recipe["source"]["in"]
+
+
+def normalize_cuts(cuts: list[dict], duration: float | None = None) -> list[dict]:
+    """Sortera, klipp till 0..duration, ta bort korta intervall och slå ihop de som överlappar eller rör vid
+    varandra. Ett hopslaget intervall behåller det förstas why."""
+    end_at = math.inf if duration is None else duration
+    spans = sorted(
+        (max(0.0, float(c["start"])), min(end_at, float(c["end"])), c.get("why", "hand"))
+        for c in cuts
+    )
+    out: list[dict] = []
+    for start, end, why in spans:
+        if out and start - out[-1]["end"] <= TOUCH_S:
+            out[-1]["end"] = max(out[-1]["end"], end)
+        elif end > start:
+            out.append({"start": start, "end": end, "why": why})
+    return [c for c in out if c["end"] - c["start"] >= MIN_CUT_S]
+
+
+def kept_pieces(recipe: dict) -> list[tuple[float, float]]:
+    """Delarna av 0..(out-in) som inte ligger i cuts, i hela bildrutor. cold_open först."""
+    fps, duration = recipe["source"]["fps"], _duration(recipe)
+    pieces, at = [], 0.0
+    for cut in normalize_cuts(recipe["cuts"], duration):
+        pieces.append((at, cut["start"]))
+        at = cut["end"]
+    pieces.append((at, duration))
+    if recipe.get("cold_open"):
+        pieces.insert(0, tuple(recipe["cold_open"]))
+    framed = [(_frame(a, fps), _frame(b, fps)) for a, b in pieces]
+    return [(a, b) for a, b in framed if b > a]
+
+
+def length(recipe: dict) -> float:
+    return round(sum(b - a for a, b in kept_pieces(recipe)), 6)
+
+
+def _captions(recipe: dict) -> dict | None:
+    return next((t for t in recipe["tracks"] if t.get("type") == "captions"), None)
+
+
+def _overlap(word: dict, piece: tuple[float, float]) -> float:
+    return max(0.0, min(word["end"], piece[1]) - max(word["start"], piece[0]))
+
+
+def output_words(recipe: dict) -> list[dict]:
+    """Orden på det färdiga klippets tidslinje, som timemap.move_words. Ett ord med mer än hälften i cuts tas
+    bort. Orden i cold_open visas två gånger."""
+    track = _captions(recipe)
+    words = track["words"] if track else []
+    pieces = kept_pieces(recipe)
+    offsets = [0.0]
+    for a, b in pieces:
+        offsets.append(offsets[-1] + b - a)
+
+    def place(w: dict, i: int) -> dict:
+        a, b = pieces[i]
+        return {
+            "text": w["text"],
+            "start": round(offsets[i] + max(w["start"], a) - a, 3),
+            "end": round(offsets[i] + min(w["end"], b) - a, 3),
+            "style": w.get("style"),
+        }
+
+    first = 1 if recipe.get("cold_open") and pieces else 0
+    out = [place(w, 0) for w in words if first and _overlap(w, pieces[0]) > 0]
+    main = range(first, len(pieces))
+    for w in words:
+        span = w["end"] - w["start"]
+        kept = sum(_overlap(w, pieces[i]) for i in main)
+        inside = [i for i in main if pieces[i][0] <= w["start"] <= pieces[i][1]]
+        if (span > 0 and kept * 2 < span) or (span <= 0 and not inside):
+            continue
+        best = max(main, key=lambda i: _overlap(w, pieces[i])) if span > 0 else inside[0]
+        out.append(place(w, best))
+    return out
+
+
+# ---------- kontroll ----------
+
+
+def _num(value: object, name: str, lo: float = -math.inf, hi: float = math.inf) -> float:
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, (int, float))
+        or not math.isfinite(value)
+        or not lo <= value <= hi
+    ):
+        raise ValueError(f"{name} must be a number from {lo:g} to {hi:g}.")
+    return float(value)
+
+
+def _int(value: object, name: str, lo: int, hi: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise ValueError(f"{name} must be a whole number from {lo} to {hi}.")
+    return value
+
+
+def _text(value: object, name: str, most: int = TEXT_MAX) -> str:
+    if not isinstance(value, str) or len(value) > most or CONTROL.search(value):
+        raise ValueError(f"{name} must be text of at most {most} characters, without line breaks.")
+    return value
+
+
+def _color(value: object, name: str, none: bool = False) -> None:
+    if not (none and value is None) and not (isinstance(value, str) and COLOR.match(value)):
+        raise ValueError(f"{name} must be a colour like #FFD400.")
+
+
+def _dict(value: object, name: str) -> dict:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} is missing.")
+    return value
+
+
+def _font(value: object, name: str) -> None:
+    if not isinstance(value, str) or value not in fonts():
+        raise ValueError(
+            f"{name}: the font {value!r} is not available. Choose one of {', '.join(fonts())}."
+        )
+
+
+def _rect(value: object, name: str) -> None:
+    if value is not None and (not isinstance(value, list) or len(value) != 4):
+        raise ValueError(f"{name} must be [x, y, w, h] or null.")
+    for i, v in enumerate(value or []):
+        _num(v, f"{name}[{i}]", 0, 1)
+
+
+def _caption_track(t: dict, duration: float) -> None:
+    if not isinstance(t.get("enabled", True), bool):
+        raise ValueError("captions.enabled must be true or false.")
+    _text(t.get("preset", ""), "captions.preset", 40)
+    _int(t.get("words_per_page"), "captions.words_per_page", 1, 10)
+    _int(t.get("max_lines"), "captions.max_lines", 1, 2)
+    if t.get("animation") not in ANIMATIONS:
+        raise ValueError(f"captions.animation must be one of {', '.join(ANIMATIONS)}.")
+    pos = _dict(t.get("position"), "captions.position")
+    _num(pos.get("x"), "captions.position.x", 0, 1)
+    _num(pos.get("y"), "captions.position.y", 0, 1)
+    style = _dict(t.get("style"), "captions.style")
+    _font(style.get("font"), "captions.style.font")
+    _num(style.get("size"), "captions.style.size", 0.01, 0.2)
+    for key in ("spoken", "active", "upcoming", "stroke"):
+        _color(style.get(key), f"captions.style.{key}")
+    _color(style.get("box"), "captions.style.box", none=True)
+    _num(style.get("stroke_width"), "captions.style.stroke_width", 0, 0.05)
+    for key in ("shadow", "uppercase"):
+        if not isinstance(style.get(key), bool):
+            raise ValueError(f"captions.style.{key} must be true or false.")
+    words = t.get("words")
+    if not isinstance(words, list) or len(words) > WORDS_MAX:
+        raise ValueError(f"The subtitles can have at most {WORDS_MAX} words.")
+    for w in words:
+        _text(_dict(w, "A word").get("text"), "A word")
+        start = _num(w.get("start"), "A word's start", 0, duration + 1)
+        _num(w.get("end"), "A word's end", start, duration + 1)
+        if w.get("style") is not None:
+            ws = _dict(w["style"], "A word's style")
+            if "color" in ws:
+                _color(ws["color"], "A word's colour")
+            if "scale" in ws:
+                _num(ws["scale"], "A word's scale", 0.5, 2)
+
+
+def _text_track(t: dict) -> None:
+    _text(t.get("text"), "A text", 80 if t.get("role") == "headline" else TEXT_MAX)
+    start = _num(t.get("start", 0), "A text's start", 0)
+    if t.get("end") is not None:
+        _num(t["end"], "A text's end", start)
+    if t.get("transform") is not None:
+        tr = _dict(t["transform"], "A text's transform")
+        _num(tr.get("x", 0.5), "A text's x", 0, 1)
+        _num(tr.get("y", 0.5), "A text's y", 0, 1)
+        _num(tr.get("scale", 1), "A text's scale", 0.1, 5)
+        _num(tr.get("rotate", 0), "A text's rotation", -360, 360)
+    if t.get("style") is not None:
+        style = _dict(t["style"], "A text's style")
+        if "font" in style:
+            _font(style["font"], "A text's font")
+        if "size" in style:
+            _num(style["size"], "A text's size", 0.01, 0.3)
+        for key in ("color", "stroke"):
+            if key in style:
+                _color(style[key], f"A text's {key}")
+
+
+def _tracks(tracks: object, duration: float) -> None:
+    if not isinstance(tracks, list) or len(tracks) > TRACKS_MAX:
+        raise ValueError(f"The recipe can have at most {TRACKS_MAX} tracks.")
+    ids: set[str] = set()
+    roles: set[str | None] = set()
+    for t in tracks:
+        t = _dict(t, "A track")
+        track_id = _text(t.get("id"), "A track id", 40)
+        role = t.get("role")
+        if not track_id or track_id in ids:
+            raise ValueError(f"The track id {track_id!r} is empty or used twice.")
+        if role is not None and (role not in ROLES or role in roles):
+            raise ValueError(f"The role {role!r} is unknown or used twice.")
+        ids.add(track_id)
+        roles.add(role)
+        kind = t.get("type")
+        if kind == "captions":
+            if "captions" in roles:
+                raise ValueError("The recipe can have only one subtitle track.")
+            roles.add("captions")
+            _caption_track(t, duration)
+        elif kind == "text" and role != "campaign_overlay":
+            _text_track(t)
+        elif kind == "image" and role == "campaign_overlay":
+            _text(t.get("src"), "The overlay")
+        else:
+            raise ValueError(f"The track {track_id!r} has an unknown type.")
+
+
+def validate(recipe: dict) -> dict:
+    """Receptet, kontrollerat. ValueError med text vid fel. Okända nycklar får vara kvar."""
+    recipe = copy.deepcopy(_dict(recipe, "The recipe"))
+    _int(recipe.get("version"), "version", 1, 10**9)
+    _int(recipe.get("clip_id"), "clip_id", 1, 10**12)
+    source = _dict(recipe.get("source"), "source")
+    if source.get("kind") not in ("vod", "raw"):
+        raise ValueError("source.kind must be vod or raw.")
+    low, high = _num(source.get("min"), "source.min", 0), _num(source.get("max"), "source.max", 0)
+    start = _num(source.get("in"), "The start", low, high)
+    _num(source.get("out"), "The end", start + 0.1, high)
+    _num(source.get("fps"), "source.fps", 1, 240)
+    fmt = _dict(recipe.get("format"), "format")
+    _int(fmt.get("width"), "format.width", 16, 4096)
+    _int(fmt.get("height"), "format.height", 16, 4096)
+    _num(fmt.get("fps"), "format.fps", 1, 120)
+    layout = _dict(recipe.get("layout"), "layout")
+    if layout.get("mode") not in LAYOUTS:
+        raise ValueError(f"layout.mode must be one of {', '.join(LAYOUTS)}.")
+    _rect(layout.get("webcam"), "layout.webcam")
+    _rect(layout.get("game"), "layout.game")
+    _num(layout.get("split"), "layout.split", 0.01, 0.99)
+    duration = _duration(recipe)
+    cuts = recipe.get("cuts")
+    if not isinstance(cuts, list) or len(cuts) > CUTS_MAX:
+        raise ValueError(f"The recipe can have at most {CUTS_MAX} cuts.")
+    for cut in cuts:
+        a = _num(_dict(cut, "A cut").get("start"), "A cut's start")
+        _num(cut.get("end"), "A cut's end", a)
+        if cut.get("why") not in WHYS:
+            raise ValueError(f"A cut's why must be one of {', '.join(WHYS)}.")
+    cold = recipe.get("cold_open")
+    if cold is not None:
+        if not isinstance(cold, list) or len(cold) != 2:
+            raise ValueError("cold_open must be [start, end] or null.")
+        a = _num(cold[0], "The cold open's start", 0, duration)
+        _num(cold[1], "The cold open's end", a + 0.1, duration)
+    _tracks(recipe.get("tracks"), duration)
+    return recipe
+
+
+# ---------- regelpanelen ----------
+
+GREEN = {
+    "length": "The length is within the campaign's limits.",
+    "headline": "The headline follows the rules.",
+    "swear": "No swear words in the texts.",
+    "campaign_text": "The campaign text is there.",
+    "overlay": "The campaign overlay is there.",
+    "safe_zone": "All text is inside the safe zone.",
+    "words": "All subtitle words are fine.",
+}
+
+
+def _rule(rule_id: str, text: str, target: str | None) -> dict:
+    return {"id": rule_id, "level": "red", "text": text, "target": target}
+
+
+def _outside(x: float, y: float) -> bool:
+    return not (SAFE["x"][0] <= x <= SAFE["x"][1] and SAFE["y"][0] <= y <= SAFE["y"][1])
+
+
+def headline_shown(profile: Profile) -> bool:
+    """Rubriken syns bara när kampanjen visar den (finish_clip ritar den då)."""
+    return bool(profile.hook_text)
+
+
+def headline(recipe: dict, clip: dict) -> str | None:
+    """Rubrikens text i bilden: Robins text, annars titeln (caption.headline_text). None utan rubrikspår.
+    Samma text i regelpanelen och renderingen."""
+    head = next((t for t in recipe["tracks"] if t.get("role") == "headline"), None)
+    if head is None:
+        return None
+    return head["text"].strip() or headline_text({"title": clip.get("title")})
+
+
+def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
+    """Regelpanelen: rött per fel, grönt för varje regel utan fel."""
+    red: list[dict] = []
+    seconds = length(recipe)
+    if not profile.min_seconds <= seconds <= profile.max_seconds:
+        red.append(
+            _rule(
+                "length",
+                f"The clip is {seconds:.1f} s. The campaign allows "
+                f"{profile.min_seconds:g}–{profile.max_seconds:g} s.",
+                "cuts",
+            )
+        )
+    roles = {t["role"]: t for t in recipe["tracks"] if t.get("role")}
+    head, text = roles.get("headline"), headline(recipe, clip)
+    if head is not None and text is not None and headline_shown(profile):
+        said = " ".join(w["text"] for w in output_words(recipe))
+        red += [
+            _rule("headline", problem, head["id"]) for problem in headline_problems(text, said, ())
+        ]
+    for t in recipe["tracks"]:
+        if t.get("type") == "text" and t.get("role") in (None, "headline"):
+            for match in SWEAR.finditer(t["text"]):
+                red.append(_rule("swear", f"The text has a swear word: {match.group()}.", t["id"]))
+            tr = t.get("transform") or {}
+            if t.get("role") is None and _outside(tr.get("x", 0.5), tr.get("y", 0.5)):
+                red.append(
+                    _rule("safe_zone", f"The text {t['text']!r} is outside the safe zone.", t["id"])
+                )
+    if profile.text:
+        own = roles.get("campaign_text")
+        if own is None:
+            red.append(
+                _rule(
+                    "campaign_text", "The campaign text is missing. The campaign requires it.", None
+                )
+            )
+        elif own["text"] != profile.text:
+            red.append(
+                _rule(
+                    "campaign_text",
+                    f"The campaign text was changed. It must be: {profile.text}",
+                    own["id"],
+                )
+            )
+    if editor._has_overlay(profile, settings) and "campaign_overlay" not in roles:
+        red.append(
+            _rule("overlay", "The campaign overlay is missing. The campaign requires it.", None)
+        )
+    captions = _captions(recipe)
+    if captions and captions.get("enabled", True) and captions["words"]:
+        pos = captions["position"]
+        if _outside(pos["x"], pos["y"]):
+            red.append(
+                _rule("safe_zone", "The subtitles are outside the safe zone.", captions["id"])
+            )
+        if any(not w["text"].strip() or len(w["text"]) > WORD_CHARS for w in captions["words"]):
+            red.append(
+                _rule(
+                    "words", f"A subtitle word must be 1–{WORD_CHARS} characters.", captions["id"]
+                )
+            )
+    bad = {r["id"] for r in red}
+    green = [
+        {"id": key, "level": "green", "text": text, "target": None}
+        for key, text in GREEN.items()
+        if key not in bad
+    ]
+    return {"ok": not red, "rules": red + green}
+
+
+# ---------- förvalt recept ----------
+
+
+def _reframe(profile: Profile, settings: Settings) -> ReframeConfig:
+    try:
+        return load_config(settings.root / (profile.clipsmith_config or "")).reframe
+    except Exception:  # ingen eller trasig config: dagens förval
+        return ReframeConfig()
+
+
+def _share(rect: list[int] | None, width: int, height: int) -> list[float] | None:
+    """Pixlar [x, y, w, h] som andelar av källans storlek."""
+    if not rect:
+        return None
+    x, y, w, h = rect
+    # shortcut: en ruta som går utanför bilden (config gjord för en annan storlek) kapas vid kanten
+    return [
+        round(min(1.0, max(0.0, v / size)), 4)
+        for v, size in ((x, width), (y, height), (w, width), (h, height))
+    ]
+
+
+def _cut_why(start: float, end: float, words: list[dict]) -> str:
+    fillers = [
+        w for w in words if is_filler(w) and _overlap(w, (start, end)) * 2 > w["end"] - w["start"]
+    ]
+    return "utfyllnad" if fillers else "tystnad"
+
+
+def _plan_cuts(
+    raw: Path, words: list[dict], data: dict | None, in_s: float, profile: Profile
+) -> tuple[list[dict], list[float] | None]:
+    """Samma plan som timemap.prepare gör för råklippet, som cuts och cold_open. Utan ordfil: ingen plan."""
+    if data is None:
+        return [], None
+    info = probe(raw)
+    found = silences(raw) if profile.cut_silence and info["has_audio"] else []
+    hook = data.get("hook") if profile.cold_open else None
+    keep = [(a - in_s, b - in_s) for a, b in data.get("keep") or []]
+    timed = [{**w, "word": w["text"]} for w in words]
+    result = plan(
+        info["duration"],
+        info["fps"],
+        timed,
+        found,
+        hook and [hook[0] - in_s, hook[1] - in_s],
+        profile.min_seconds,
+        profile.max_seconds,
+        cut_fillers=profile.cut_fillers,
+        keep=keep,
+    )
+    if result is None:
+        return [], None
+    pieces = result["pieces"][1:] if result["cold_open"] else result["pieces"]
+    cuts, at = [], 0.0
+    for a, b in [*pieces, (info["duration"], info["duration"])]:
+        if a > at:
+            cuts.append({"start": at, "end": a, "why": _cut_why(at, a, timed)})
+        at = max(at, b)
+    return cuts, list(result["pieces"][0]) if result["cold_open"] else None
+
+
+def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
+    """Receptet ur ett befintligt klipp: samma bitar, ord och texter som dagens finish (beslut B4 för källan)."""
+    raw = editor.raw_path(clip, settings)
+    if raw is None or not raw.is_file():
+        raise ValueError("The raw clip is missing, so the clip cannot be opened in the editor.")
+    data = load_words(raw, editor.source_path(raw))
+    meta = editor.edit_meta(raw) or {}
+    in_s = float(meta.get("in_s", 0.0))
+    start = meta.get("start_s", clip["start_s"])
+    info = probe(raw)
+    vod = settings.work_dir / clip["vod_id"] / f"{clip['vod_id']}.mp4"
+    if vod.is_file() and start is not None:
+        src, begin, kind, offset = vod, float(start) + in_s, "vod", 0.0
+    else:
+        src, begin, kind, offset = editor.source_path(raw), in_s, "raw", start
+    src_info = info if src == raw else probe(src)
+
+    words = [
+        {"text": w["word"], "start": round(w["start"] - in_s, 3), "end": round(w["end"] - in_s, 3)}
+        for w in (data or {}).get("words", [])
+    ]
+    if profile.mask_swears:  # som timemap.prepare: undertexten maskeras
+        words = [
+            {**w, "text": m["word"]}
+            for w, m in zip(words, mask_words([{"word": w["text"]} for w in words]))
+        ]
+    cuts, cold_open = _plan_cuts(raw, words, data, in_s, profile)
+
+    reframe = _reframe(profile, settings)
+    shape = (data or {}).get("reframe") or {}
+    mode = shape.get("mode") or reframe.mode
+    split = float(shape.get("split_ratio") or reframe.split_ratio)
+    mode = mode if mode in LAYOUTS else "center"
+    on_vod = kind == "vod"
+    style = ((data or {}).get("caption") or {}).get("style", "box")
+    preset = "box" if style == "box" else "vit-klassisk"
+    y = (
+        round(1 - split, 3) if mode == "stacked" and preset == "box" else 0.75
+    )  # på skarven, som clipsmith
+
+    tracks: list[dict] = [
+        {
+            "id": "captions",
+            "type": "captions",
+            "enabled": data is not None,
+            "preset": preset,
+            **copy.deepcopy(PRESETS[preset]),
+            "position": {"x": 0.5, "y": y},
+            "words": words,
+        },
+        {"id": "rubrik", "type": "text", "role": "headline", "text": headline_text(clip)},
+    ]
+    if profile.text:
+        tracks.append(
+            {"id": "kampanjtext", "type": "text", "role": "campaign_text", "text": profile.text}
+        )
+    if editor._has_overlay(profile, settings):
+        tracks.append(
+            {
+                "id": "overlay",
+                "type": "image",
+                "role": "campaign_overlay",
+                "src": profile.overlay_file,
+            }
+        )
+    return {
+        "version": 1,
+        "rendered_version": None,
+        "clip_id": clip["id"],
+        "source": {
+            "kind": kind,
+            "file": os.path.relpath(src, settings.root),
+            "in": begin,
+            "out": begin + info["duration"],
+            "min": 0.0,
+            "max": max(src_info["duration"], begin + info["duration"]),
+            "offset": offset,
+            "width": src_info["width"],
+            "height": src_info["height"],
+            "fps": src_info["fps"],
+        },
+        "format": {"width": 1080, "height": 1920, "fps": int(round(info["fps"])) or 30},
+        "layout": {
+            "mode": mode,
+            "webcam": _share(reframe.webcam_rect, src_info["width"], src_info["height"])
+            if on_vod
+            else None,
+            "game": _share(reframe.gameplay_rect, src_info["width"], src_info["height"])
+            if on_vod
+            else None,
+            "split": split,
+        },
+        "cuts": normalize_cuts(cuts, info["duration"]),
+        "cold_open": cold_open,
+        "tracks": tracks,
+    }
+
+
+# ---------- PUT ----------
+
+
+def _source_words(
+    recipe: dict, clip: dict, profile: Profile, settings: Settings
+) -> list[dict] | None:
+    """Orden i källan mellan in och out, med tider från in. VOD: ur transkriptet. Råklipp: ur ordfilen.
+    None när transkriptet eller ordfilen inte går att läsa."""
+    s = recipe["source"]
+    if s["kind"] == "vod":
+        try:
+            path = settings.work_dir / clip["vod_id"] / "transcript.json"
+            transcript = Transcript.from_json(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        found = pick_words(transcript, s["in"], s["out"])
+    else:
+        raw = editor.raw_path(clip, settings)
+        data = (
+            load_words(raw, editor.source_path(raw)) if raw is not None and raw.is_file() else None
+        )
+        if data is None:
+            return None
+        found = [
+            {**w, "start": round(w["start"] - s["in"], 3), "end": round(w["end"] - s["in"], 3)}
+            for w in data.get("words", [])
+            if s["in"] <= w["start"] and w["end"] <= s["out"] + 0.5
+        ]
+    if profile.mask_swears:
+        found = mask_words(found)
+    return [{"text": w["word"], "start": w["start"], "end": w["end"]} for w in found]
+
+
+def _new_words(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> None:
+    """in eller out har ändrats: orden tas om ur källan. Webben har redan flyttat cuts, cold_open, ord och
+    textlager så att de ligger kvar i källan. Ett ord med samma tid i källan (source.in + start) som ett ord i
+    receptet behåller Robins text och stil."""
+    captions = _captions(recipe)
+    if captions is None:
+        return
+    old = captions["words"]  # tider från det nya in, som orden ur källan: källtiden jämförs direkt
+    words = _source_words(recipe, clip, profile, settings)
+    if words is None:  # källan går inte att läsa: Robins ord inom det nya intervallet behålls
+        captions["words"] = [
+            w for w in old if 0 <= w["start"] and w["end"] <= _duration(recipe) + 0.5
+        ]
+        return
+    for w in words:
+        same = next((o for o in old if abs(o["start"] - w["start"]) <= SAME_WORD_S), None)
+        if same is not None:
+            w["text"] = same["text"]
+            if same.get("style"):
+                w["style"] = same["style"]
+    captions["words"] = words
+
+
+def _trim(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> None:
+    """in eller out har ändrats: ord ur källan, cold_open inom 0..längd (null om den hamnar utanför) och inga
+    textlager helt utanför. Före validate, så att ett kortare klipp inte ger 400."""
+    duration = _duration(recipe)
+    _new_words(recipe, clip, profile, settings)
+    cold = recipe.get("cold_open")
+    if cold is not None:
+        a, b = max(0.0, cold[0]), min(duration, cold[1])
+        recipe["cold_open"] = [a, b] if b - a >= 0.1 else None
+    recipe["tracks"] = [
+        t
+        for t in recipe["tracks"]
+        if t.get("type") != "text"
+        or t.get("role")
+        or ((t.get("start") or 0) < duration and (t.get("end") is None or t["end"] > 0))
+    ]
+    for t in recipe["tracks"]:
+        if t.get("type") == "text" and not t.get("role") and (t.get("start") or 0) < 0:
+            t["start"] = 0.0
+
+
+def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
+    """Ett nytt recept från webben, normaliserat och med nästa version. Källans fil, gränser och storlek,
+    formatet, klippets id, rendered_version och overlayns bild tas från det sparade receptet."""
+    new = copy.deepcopy(_dict(new, "The recipe"))
+    source = _dict(new.get("source"), "source")
+    new["source"] = {**saved["source"], "in": source.get("in"), "out": source.get("out")}
+    new.update(
+        clip_id=saved["clip_id"],
+        rendered_version=saved.get("rendered_version"),
+        version=saved["version"],
+        format=saved["format"],
+    )
+    overlay = next(
+        (t["src"] for t in saved["tracks"] if t.get("type") == "image"), profile.overlay_file
+    )
+    for t in new.get("tracks") or []:
+        if isinstance(t, dict) and t.get("type") == "image":
+            t["src"] = overlay
+    old = saved["source"]
+    if (new["source"]["in"], new["source"]["out"]) != (old["in"], old["out"]):
+        try:
+            _num(new["source"]["out"] - new["source"]["in"], "The length", 0.1)
+            _trim(new, clip, profile, settings)
+        except (TypeError, KeyError, AttributeError, IndexError, ValueError):
+            pass  # trasigt recept: validate säger vad som är fel
+    recipe = validate(new)
+    recipe["cuts"] = normalize_cuts(recipe["cuts"], _duration(recipe))
+    recipe["version"] = saved["version"] + 1
+    return recipe
+
+
+# ---------- fil ----------
+
+
+def path(clip_id: int, settings: Settings) -> Path:
+    return settings.data_dir / "recept" / f"{int(clip_id)}.json"
+
+
+def load(clip_id: int, settings: Settings) -> dict | None:
+    try:
+        data = json.loads(path(clip_id, settings).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def save(recipe: dict, settings: Settings) -> None:
+    target = path(recipe["clip_id"], settings)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.tmp")
+    try:
+        tmp.write_text(json.dumps(recipe, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def source_path(recipe: dict, settings: Settings) -> Path | None:
+    """Receptets källfil, bara om den finns och ligger under KLIPP_ROOT."""
+    file = (settings.root / recipe["source"]["file"]).resolve()
+    return file if file.is_relative_to(settings.root.resolve()) and file.is_file() else None
+
+
+def remove(clip_id: int, settings: Settings) -> None:
+    path(clip_id, settings).unlink(missing_ok=True)

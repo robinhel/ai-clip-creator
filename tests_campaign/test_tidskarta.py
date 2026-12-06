@@ -202,10 +202,10 @@ def test_the_filter_joins_the_pieces_before_subtitles_overlay_and_sound() -> Non
                                 pieces=[(0.0, 2.0), (2.4, 5.0)])
     assert graph.startswith(
         "[0:v]trim=start=0.000000:end=2.000000,setpts=PTS-STARTPTS[v0];"
-        "[0:a]atrim=start=0.000000:end=2.000000,asetpts=PTS-STARTPTS[a0];"
+        "[0:a]atrim=start=0.000000:end=2.000000,asetpts=PTS-STARTPTS,afade=t=in:d=0.005,afade=t=out:st=1.995000:d=0.005[a0];"
         "[0:v]trim=start=2.400000:end=5.000000,setpts=PTS-STARTPTS[v1];"
-        "[0:a]atrim=start=2.400000:end=5.000000,asetpts=PTS-STARTPTS[a1];"
-        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[cv][ca];[cv]setsar=1,subtitles=filename='/tmp/a.ass'[base];")
+        "[0:a]atrim=start=2.400000:end=5.000000,asetpts=PTS-STARTPTS,afade=t=in:d=0.005,afade=t=out:st=2.595000:d=0.005[a1];"
+        "[v0][a0][v1][a1]concat=n=2:v=1:a=1[cv][ca];[cv]setsar=1,subtitles=filename='/tmp/a.ass':fontsdir=")
     assert "[1:v]scale=" in graph and "[ca]loudnorm=" in graph and "[0:a]loudnorm" not in graph
 
 
@@ -213,7 +213,7 @@ def test_the_hook_is_read_from_its_own_input_so_nothing_waits_in_memory() -> Non
     profile = Profile(name="x", streamer="y", hook_text=False)
     graph = finish.build_filter(profile, True, True, None, pieces=[(10.0, 13.0), (0.0, 20.0)], cold_open=True)
     assert graph.startswith("[1:v]trim=duration=3.000000,setpts=PTS-STARTPTS[v0];"
-                            "[1:a]atrim=duration=3.000000,asetpts=PTS-STARTPTS[a0];")
+                            "[1:a]atrim=duration=3.000000,asetpts=PTS-STARTPTS,afade=t=in:d=0.005,afade=t=out:st=2.995000:d=0.005[a0];")
     assert "[2:v]scale=" in graph and "[1:v]scale=" not in graph  # overlayen är tredje ingången
 
 

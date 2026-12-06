@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { byNewest, byScore, bySubmitTime, defaultStep, SORTS, sortClips, fixHint, rejectedFix, stepCount, stepOf, stepOrder, submitDeadline } from "./steps";
+import { byNewest, byScore, bySubmitTime, defaultStep, isStep, SORTS, sortClips, fixHint, rejectedFix, stepCount, stepOf, stepOrder, submitDeadline } from "./steps";
 import type { CampaignClip, ClipPost } from "./types";
 
 const MIN = 60_000;
@@ -15,16 +15,17 @@ describe("stegen i Klippen", () => {
     expect(stepOf("postad")).toBe("skicka-in");
     expect(stepOf("nekad")).toBeNull();
     expect(stepOf("inskickad")).toBeNull();
+    expect(stepOf("redigeras")).toBe("redigera");
     expect(stepCount({ renderad: 2, underkand: 1, godkand: 5 }, "granska")).toBe(3);
   });
 
   it("Skicka in kommer först och öppnas utan ?tab när något väntar", () => {
-    expect(stepOrder({ renderad: 4, postad: 1 })).toEqual(["skicka-in", "granska", "posta"]);
+    expect(stepOrder({ renderad: 4, postad: 1 })).toEqual(["redigera", "skicka-in", "granska", "posta"]);
     expect(defaultStep({ renderad: 4, postad: 1 })).toBe("skicka-in");
   });
 
   it("utan något att skicka in står Skicka in sist, och första fliken med klipp öppnas", () => {
-    expect(stepOrder({ godkand: 2 })).toEqual(["granska", "posta", "skicka-in"]);
+    expect(stepOrder({ godkand: 2 })).toEqual(["redigera", "granska", "posta", "skicka-in"]);
     expect(defaultStep({ godkand: 2, nekad: 9 })).toBe("posta");
     expect(defaultStep({})).toBe("granska");
   });
@@ -32,6 +33,14 @@ describe("stegen i Klippen", () => {
   it("tar emot ordningen utan Skicka in, som i General", () => {
     expect(defaultStep({ postad: 1, godkand: 1 }, ["granska", "posta"])).toBe("posta");
     expect(defaultStep({ postad: 1 }, ["granska", "posta"])).toBe("granska");
+  });
+
+  it("Editing står först men öppnas bara med ?tab=redigera: utan ?tab öppnas samma flik som förut", () => {
+    expect(isStep("redigera")).toBe(true);
+    expect(stepCount({ redigeras: 2, renderad: 1 }, "redigera")).toBe(2);
+    expect(defaultStep({ redigeras: 2, renderad: 1 })).toBe("granska");
+    expect(defaultStep({ redigeras: 2 })).toBe("granska");
+    expect(defaultStep({ redigeras: 2, godkand: 1 })).toBe("posta");
   });
 });
 

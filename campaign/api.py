@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import editor, estimate, link, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
+from . import cleanup, editor, estimate, link, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
@@ -52,6 +52,7 @@ NEXT_STATUS: dict[str, set[str]] = {
     "inskickad": {"analytics_inskickad", "betald", "postad"},
     "analytics_inskickad": {"betald", "inskickad"},
     "betald": {"inskickad", "analytics_inskickad"},
+    "redigeras": set(),  # i Editing: bara editorns vägar flyttar klippet
 }
 
 # Postlänkens domän per plattform.
@@ -666,6 +667,8 @@ def delete_run_vod(run_id: int, request: Request, db: Session = Depends(get_db),
     with _start_lock:  # ingen körning startar medan filerna tas bort
         if _vod_in_use(meta["vod_id"], run_id, request, db):
             raise HTTPException(409, "The project is using the VOD file right now. Wait until it is done.")
+        if cleanup._in_editing(meta["vod_id"], settings):
+            raise HTTPException(409, cleanup.EDITING)
         try:
             freed = vodfiles.remove(meta["vod_id"], settings)
         except vodfiles.UnsafeVod as error:
