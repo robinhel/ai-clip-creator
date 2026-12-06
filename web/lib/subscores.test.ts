@@ -28,7 +28,7 @@ describe("shownSubscores", () => {
     expect(shownSubscores(fresh).find((s) => s.label === "Story")?.title).toBe("The lowest of hook (20), story (18) and payoff (14).");
   });
   it("names the arc, but not when it is none", () => {
-    expect(shownSubscores(fresh).find((s) => s.label === "Arc")?.hint).toBe("Cocky fail");
+    expect(shownSubscores(fresh).find((s) => s.label === "Arc")?.hint).toBe("Cocky to fail");
     expect(shownSubscores({ ...fresh, arc_type: "none" }).find((s) => s.label === "Arc")?.hint).toBeUndefined();
   });
   it("shows only the new parts that exist", () => {
@@ -37,11 +37,12 @@ describe("shownSubscores", () => {
 });
 
 describe("arcName", () => {
-  it("names each arc in plain words", () => {
-    expect(arcName("underdog_comeback")).toBe("Underdog comeback");
+  it("names each arc as in the plan's table", () => {
+    expect(arcName("underdog_comeback")).toBe("Underdog to comeback");
+    expect(arcName("cocky_fail")).toBe("Cocky to fail");
     expect(arcName("calm_chaos")).toBe("Calm to chaos");
     expect(arcName("frustration_breakthrough")).toBe("Frustration to breakthrough");
-    expect(arcName("expectation_shock")).toBe("Expectation shock");
+    expect(arcName("expectation_shock")).toBe("Expectation to shock");
   });
   it("gives null for none, a missing or an unknown arc", () => {
     expect(arcName("none")).toBeNull();

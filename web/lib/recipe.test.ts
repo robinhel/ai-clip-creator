@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  adviceAfterSave,
   cutWords,
   fillerCuts,
   historyReducer,
@@ -254,3 +255,13 @@ describe("A5: sidor", () => {
   });
 });
 
+
+describe("adviceAfterSave", () => {
+  it("shows the advice from the save answer", () => {
+    expect(adviceAfterSave(["Old advice."], { advice: ["New advice."] })).toEqual(["New advice."]);
+    expect(adviceAfterSave(["Old advice."], { advice: [] })).toEqual([]);
+  });
+  it("keeps the shown advice when the answer has none (older server)", () => {
+    expect(adviceAfterSave(["Old advice."], {})).toEqual(["Old advice."]);
+  });
+});
