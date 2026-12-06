@@ -72,6 +72,15 @@ def _template_exists(template_id: str, settings: Settings) -> bool:
     return any(str(t["id"]) == template_id for t in edit_templates.load(settings))
 
 
+def _check_template(body: MomentIds, settings: Settings) -> None:
+    if body.template_id is None:
+        return
+    if not body.edit:
+        raise HTTPException(400, "A template can only be used when the clips open in the editor.")
+    if not _template_exists(body.template_id, settings):
+        raise HTTPException(404, "The template does not exist.")
+
+
 def _vod_length(meta: dict, settings: Settings) -> float:
     """VOD:ens längd i sekunder, 0 när den inte är känd."""
     if meta.get("duration_s"):
@@ -128,7 +137,21 @@ def add_moment(run_id: int, body: OwnMoment, settings: Settings = Depends(get_se
     meta = _log(settings).run(run_id)
     if meta is None:
         raise HTTPException(404, "The project does not exist.")
-    start_s, end_s = body.start_s, body.end_s
+    _check_times(meta, body.start_s, body.end_s, settings)
+    try:
+        transcript = chat._transcript(settings, meta["vod_id"])
+    except FileNotFoundError:
+        transcript = None  # utan transkript blir citatet tomt
+    store = _store(settings)
+    pick = _own_pick(body.start_s, body.end_s, (body.title or "").strip() or OWN_TITLE)
+    (moment_id,) = store.add(run_id, meta["vod_id"], [pick], transcript, source="manuell")
+    row = store.get(moment_id)
+    assert row is not None
+    return public(row, _mp4(meta["vod_id"], settings).exists())
+
+
+def _check_times(meta: dict, start_s: float, end_s: float, settings: Settings) -> None:
+    """400 när tiderna inte ligger i VOD:en eller längden inte följer kampanjens gränser."""
     if not 0 <= start_s < end_s:
         raise HTTPException(400, "The start must be 0 or more and before the end.")
     length = _vod_length(meta, settings)
@@ -142,22 +165,16 @@ def add_moment(run_id: int, body: OwnMoment, settings: Settings = Depends(get_se
         raise HTTPException(
             400, f"The moment must be {clip.min_seconds}-{clip.max_seconds} seconds long."
         )
-    title = (body.title or "").strip() or OWN_TITLE
-    result = PickResult(  # som chattens träffar (chat._clip_vod)
+
+
+def _own_pick(start_s: float, end_s: float, title: str) -> PickResult:
+    """Som chattens träffar (chat._clip_vod): ingen kandidat från signalerna, källan manuell."""
+    return PickResult(
         candidate=CandidateMoment(
             t_center=(start_s + end_s) / 2, score=0.0, sources=["manuell"], reasons=[]
         ),
         pick=ClipPick(include=True, start_offset_s=start_s, end_offset_s=end_s, title=title),
     )
-    try:
-        transcript = chat._transcript(settings, meta["vod_id"])
-    except FileNotFoundError:
-        transcript = None  # utan transkript blir citatet tomt
-    store = _store(settings)
-    (moment_id,) = store.add(run_id, meta["vod_id"], [result], transcript, source="manuell")
-    row = store.get(moment_id)
-    assert row is not None
-    return public(row, _mp4(meta["vod_id"], settings).exists())
 
 
 @router.post(
@@ -250,10 +267,7 @@ def clip_these(
         raise HTTPException(404, "The project does not exist.")
     if _running(run_id, db):  # urvalet ersätter sina rader när det är klart
         raise HTTPException(409, STILL_CHOOSING)
-    if body.template_id is not None and not body.edit:
-        raise HTTPException(400, "A template can only be used when the clips open in the editor.")
-    if body.template_id is not None and not _template_exists(body.template_id, settings):
-        raise HTTPException(404, "The template does not exist.")
+    _check_template(body, settings)
     store = _store(settings)
     rows = {row["id"]: row for row in store.of_run(run_id)}
     wanted = list(dict.fromkeys(body.moment_ids))
@@ -400,7 +414,7 @@ def _open_in_editor(
 
     moment_of: dict[int, int] = {}
     for row in rows:
-        if row is None or row["clip_id"] is None or row["status"] != "klippt":
+        if not row or row["status"] != "klippt":  # klippt har alltid clip_id
             continue
         try:
             editor_api.start_editing(row["clip_id"], settings)
