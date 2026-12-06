@@ -30,6 +30,13 @@ LAST_FILE = "visningar_senast.txt"  # dygnets hämtning (JSON): datumet i Stockh
 MAX_TRIES = 3  # försök per dygn när inget gick att läsa, till exempel vid ett nätavbrott
 RETRY_GAP = timedelta(minutes=10)
 STALE_RUN = timedelta(minutes=15)  # running så länge: appen startades om mitt i hämtningen
+EARLY_FILE = "visningar_tidigt.txt"  # senaste starten av den tidiga mätningen (UTC)
+EARLY_GAP = timedelta(minutes=10)
+EARLY_MARKS = (
+    timedelta(hours=1),
+    timedelta(hours=3),
+)  # en mätning när inlägget är minst så gammalt
+EARLY_MAX = timedelta(hours=4)
 YTDLP_KEYS = {
     "views": "view_count",
     "likes": "like_count",
@@ -67,7 +74,8 @@ def _ytdlp(url: str) -> dict:
     return {key: info.get(name) for key, name in YTDLP_KEYS.items()}
 
 
-def _read(settings: Settings, post: dict) -> dict:
+def _read(settings: Settings, post: dict, apify: bool = True) -> dict:
+    """apify=False: aldrig Apify-reserven, som kostar pengar (den tidiga mätningen)."""
     if post["platform"] == "youtube_shorts":
         vid = video_id(post["url"])
         if vid:
@@ -82,7 +90,7 @@ def _read(settings: Settings, post: dict) -> dict:
     try:
         return _ytdlp(post["url"])
     except RuntimeError as blocked:
-        if post["platform"] != "tiktok" or "blocked" not in str(blocked).lower():
+        if not apify or post["platform"] != "tiktok" or "blocked" not in str(blocked).lower():
             raise
         from . import samling  # samling leder via viral tillbaka till schedule
 
@@ -221,3 +229,59 @@ def claim_today(settings: Settings, now: datetime | None = None) -> bool:
         state = {"day": today, "tries": 1}
     _save_state(settings, {**state, "last": now.isoformat(), "state": "running"})
     return True
+
+
+# ---------- tät mätning de första timmarna (vinnare.check läser den) ----------
+
+
+def claim_early(settings: Settings, now: datetime | None = None) -> bool:
+    """Sant högst var EARLY_GAP. Starten sparas före mätningen, så att en omstart inte ger en ny var 30:e sekund."""
+    now = now or _utcnow()
+    path = settings.data_dir / EARLY_FILE
+    try:
+        last = datetime.fromisoformat(path.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        last = None
+    if last is not None and timedelta(0) <= now - last < EARLY_GAP:
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(now.isoformat(), encoding="utf-8")
+    return True
+
+
+def _early_due(post: dict, history: list, now: datetime) -> bool:
+    """YouTube eller TikTok, mellan 1 och 4 timmar gammalt, och ingen sparad mätning efter dess senaste gräns."""
+    created = _created(post)
+    if not _wanted(post, now) or not post["url"].startswith("https://") or created is None:
+        return False
+    age = now - created
+    if not EARLY_MARKS[0] <= age <= EARLY_MAX:
+        return False
+    mark = created + max(m for m in EARLY_MARKS if m <= age)
+    return not any(datetime.fromisoformat(at).astimezone(UTC) >= mark for _, at in history)
+
+
+def fetch_early(settings: Settings, now: datetime | None = None) -> str:
+    """Mät YouTube- och TikTok-inlägg en gång när de är minst 1 timme och en gång när de är minst 3 timmar
+    gamla, högst 4 timmar. Bara gratis vägar: YouTube-API:t och yt-dlp, aldrig Apify. En lika siffra sparas som
+    en ny rad i post_views, så att farten får sin punkt. En lägre sparas inte. Ett fel loggas och hoppas över."""
+    now = now or _utcnow()
+    clips = ClipLog(settings.data_dir / "klipp.db")
+    tried = saved = 0
+    for post in clips.posts():
+        if not _early_due(post, clips.views_history(post["id"]), now):
+            continue
+        tried += 1
+        try:
+            new = _read(settings, post, apify=False)
+            current = clips.get_post(post["id"])
+            fields = _better(current, new)
+            views = new.get("views")
+            if isinstance(views, int | float) and int(views) == current["views"]:
+                fields["views"] = int(views)
+            if fields:
+                clips.update_post(post["id"], **fields)
+                saved += 1
+        except (Exception, SystemExit) as error:  # som i fetch: blockerat, borttaget, nätfel
+            log.warning("Tidig mätning av inlägg %s gick inte: %s", post["id"], _one_line(error))
+    return f"Tidig mätning: {tried} försökta, {saved} sparade"

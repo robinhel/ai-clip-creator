@@ -23,13 +23,34 @@ def _iso(moment: datetime) -> str:
     return moment.isoformat(timespec="seconds")
 
 
-def _post(log: ClipLog, profile="skiimasktimmy", platform="tiktok", account="a1", created=NOW - timedelta(hours=3),
-          headline: str | None = "Han missar allt", url: str | None = None) -> int:
-    clip_id = log.add(vod_id="123", profile=profile, file="x.mp4", title="t", caption="c", status="postad",
-                      start_s=10.0, end_s=40.0, headline=headline)
+def _post(
+    log: ClipLog,
+    profile="skiimasktimmy",
+    platform="tiktok",
+    account="a1",
+    created=NOW - timedelta(hours=3),
+    headline: str | None = "Han missar allt",
+    url: str | None = None,
+) -> int:
+    clip_id = log.add(
+        vod_id="123",
+        profile=profile,
+        file="x.mp4",
+        title="t",
+        caption="c",
+        status="postad",
+        start_s=10.0,
+        end_s=40.0,
+        headline=headline,
+    )
     n = len(log.posts()) + 1
-    return log.add_post(clip_id, platform, url or f"https://www.tiktok.com/@r/video/{n}", created=_iso(created),
-                        account=account)
+    return log.add_post(
+        clip_id,
+        platform,
+        url or f"https://www.tiktok.com/@r/video/{n}",
+        created=_iso(created),
+        account=account,
+    )
 
 
 def _views(log: ClipLog, post_id: int, *points: tuple[float, int]) -> None:
@@ -37,8 +58,10 @@ def _views(log: ClipLog, post_id: int, *points: tuple[float, int]) -> None:
     created = datetime.fromisoformat(log.get_post(post_id)["created"])
     with sqlite3.connect(log.db_path) as db:
         for hours, views in points:
-            db.execute("INSERT INTO post_views (post_id, views, at) VALUES (?, ?, ?)",
-                       (post_id, views, _iso(created + timedelta(hours=hours))))
+            db.execute(
+                "INSERT INTO post_views (post_id, views, at) VALUES (?, ?, ?)",
+                (post_id, views, _iso(created + timedelta(hours=hours))),
+            )
 
 
 def _campaign(log: ClipLog, speeds=(200, 100, 100, 100, 100), profile="skiimasktimmy") -> list[int]:
@@ -66,8 +89,19 @@ def test_double_speed_against_the_median_is_a_winner(settings):
     for other in ids[1:]:
         assert rows[other]["ratio"] == pytest.approx(1.0)
         assert rows[other]["winner"] is False
-    assert {"post_id", "clip_id", "profile", "account", "platform", "url", "age_h", "speed", "ratio", "against",
-            "winner"} <= rows[ids[0]].keys()
+    assert {
+        "post_id",
+        "clip_id",
+        "profile",
+        "account",
+        "platform",
+        "url",
+        "age_h",
+        "speed",
+        "ratio",
+        "against",
+        "winner",
+    } <= rows[ids[0]].keys()
 
 
 def test_one_measurement_counts_from_the_publishing(settings):
@@ -200,17 +234,32 @@ def no_apify(monkeypatch):
 def test_fetch_early_measures_at_one_and_three_hours(settings, ytdlp, no_apify):
     log = _log(settings)
     now = datetime.now(UTC)
-    young = _post(log, created=now - timedelta(minutes=30), url="https://www.tiktok.com/@r/video/young")
-    one = _post(log, created=now - timedelta(hours=1, minutes=5), url="https://www.tiktok.com/@r/video/one")
-    three = _post(log, created=now - timedelta(hours=3, minutes=5), url="https://www.tiktok.com/@r/video/three")
+    young = _post(
+        log, created=now - timedelta(minutes=30), url="https://www.tiktok.com/@r/video/young"
+    )
+    one = _post(
+        log, created=now - timedelta(hours=1, minutes=5), url="https://www.tiktok.com/@r/video/one"
+    )
+    three = _post(
+        log,
+        created=now - timedelta(hours=3, minutes=5),
+        url="https://www.tiktok.com/@r/video/three",
+    )
     old = _post(log, created=now - timedelta(hours=5), url="https://www.tiktok.com/@r/video/old")
-    insta = _post(log, platform="instagram_reels", created=now - timedelta(hours=2),
-                  url="https://www.instagram.com/reel/abc")
+    insta = _post(
+        log,
+        platform="instagram_reels",
+        created=now - timedelta(hours=2),
+        url="https://www.instagram.com/reel/abc",
+    )
     _views(log, three, (1.1, 40))  # mätt efter 1 timme
     for url in ("young", "one", "three", "old"):
         ytdlp.answers[f"https://www.tiktok.com/@r/video/{url}"] = {"view_count": 40}
     visningar.fetch_early(settings, now=now)
-    assert sorted(ytdlp.calls) == ["https://www.tiktok.com/@r/video/one", "https://www.tiktok.com/@r/video/three"]
+    assert sorted(ytdlp.calls) == [
+        "https://www.tiktok.com/@r/video/one",
+        "https://www.tiktok.com/@r/video/three",
+    ]
     assert len(log.views_history(one)) == 1
     assert len(log.views_history(three)) == 2  # lika siffra sparas ändå
     assert log.views_history(young) == log.views_history(old) == log.views_history(insta) == []
@@ -222,7 +271,9 @@ def test_fetch_early_measures_at_one_and_three_hours(settings, ytdlp, no_apify):
 def test_fetch_early_does_not_save_a_lower_number(settings, ytdlp, no_apify):
     log = _log(settings)
     now = datetime.now(UTC)
-    post_id = _post(log, created=now - timedelta(hours=1, minutes=5), url="https://www.tiktok.com/@r/video/low")
+    post_id = _post(
+        log, created=now - timedelta(hours=1, minutes=5), url="https://www.tiktok.com/@r/video/low"
+    )
     log.update_post(post_id, views=500)
     with sqlite3.connect(log.db_path) as db:  # Robins siffra skrevs in före 1-timmesgränsen
         db.execute("UPDATE post_views SET at = ?", (_iso(now - timedelta(hours=1, minutes=4)),))
@@ -235,7 +286,9 @@ def test_fetch_early_does_not_save_a_lower_number(settings, ytdlp, no_apify):
 def test_fetch_early_never_calls_apify_when_tiktok_blocks(settings, ytdlp, no_apify):
     log = _log(settings)
     now = datetime.now(UTC)
-    post_id = _post(log, created=now - timedelta(hours=1, minutes=5), url="https://www.tiktok.com/@r/video/b")
+    post_id = _post(
+        log, created=now - timedelta(hours=1, minutes=5), url="https://www.tiktok.com/@r/video/b"
+    )
     ytdlp.answers["https://www.tiktok.com/@r/video/b"] = "Your IP address is blocked"
     visningar.fetch_early(settings, now=now)
     assert log.views_history(post_id) == []
@@ -246,8 +299,13 @@ def test_fetch_early_reads_youtube_with_the_api(settings, ytdlp, no_apify, monke
 
     log = _log(settings)
     now = datetime.now(UTC)
-    post_id = _post(log, platform="youtube_shorts", account="UC1", created=now - timedelta(hours=1, minutes=5),
-                    url="https://www.youtube.com/shorts/abcDEF12345")
+    post_id = _post(
+        log,
+        platform="youtube_shorts",
+        account="UC1",
+        created=now - timedelta(hours=1, minutes=5),
+        url="https://www.youtube.com/shorts/abcDEF12345",
+    )
     monkeypatch.setattr(youtube.YouTube, "statistics", lambda self, vid, channel: {"views": 321})
     visningar.fetch_early(settings, now=now)
     assert log.get_post(post_id)["views"] == 321
@@ -315,7 +373,9 @@ def test_hook_type(headline, cold_open, kind):
 def test_add_post_saves_features(settings):
     log = _log(settings)
     with sqlite3.connect(log.db_path) as db:
-        db.execute("INSERT INTO runs (run_id, vod_id, profile, game) VALUES (1, '123', 'skiimasktimmy', 'GTA V')")
+        db.execute(
+            "INSERT INTO runs (run_id, vod_id, profile, game) VALUES (1, '123', 'skiimasktimmy', 'GTA V')"
+        )
     created = datetime(2026, 12, 7, 19, 30, tzinfo=UTC)  # måndag 20:30 i Stockholm
     post_id = _post(log, headline="Vad hände?", created=created)
     clip_id = log.get_post(post_id)["clip_id"]
@@ -324,8 +384,16 @@ def test_add_post_saves_features(settings):
         db.execute("UPDATE posts SET features = NULL")
     features = log.post_features(post_id)
     assert features == {
-        "genre": None, "game": "GTA V", "arc": "build_payoff", "hook_type": "cold_open", "length_s": 30.0,
-        "cold_open": True, "hour": 20, "weekday": 0, "account": "a1", "platform": "tiktok",
+        "genre": None,
+        "game": "GTA V",
+        "arc": "build_payoff",
+        "hook_type": "cold_open",
+        "length_s": 30.0,
+        "cold_open": True,
+        "hour": 20,
+        "weekday": 0,
+        "account": "a1",
+        "platform": "tiktok",
     }
     with sqlite3.connect(log.db_path) as db:  # ifylld en gång
         assert json.loads(db.execute("SELECT features FROM posts").fetchone()[0]) == features
@@ -335,7 +403,9 @@ def test_add_post_fills_features_at_once(settings):
     log = _log(settings)
     post_id = _post(log, headline="Vad hände?")
     with sqlite3.connect(log.db_path) as db:
-        saved = json.loads(db.execute("SELECT features FROM posts WHERE id = ?", (post_id,)).fetchone()[0])
+        saved = json.loads(
+            db.execute("SELECT features FROM posts WHERE id = ?", (post_id,)).fetchone()[0]
+        )
     assert saved["hook_type"] == "question"
     assert saved["cold_open"] is None
 
@@ -368,11 +438,28 @@ def test_traits_give_shares_at_thirty(settings):
     result = vinnare.traits(log, "skiimasktimmy")
     assert result["n"] == 30
     platform = [t for t in result["traits"] if t["feature"] == "platform"]
-    assert platform == [{"feature": "platform", "value": "tiktok", "winners": 2, "total": 30,
-                         "share": pytest.approx(2 / 30, abs=0.001)}]
+    assert platform == [
+        {
+            "feature": "platform",
+            "value": "tiktok",
+            "winners": 2,
+            "total": 30,
+            "share": pytest.approx(2 / 30, abs=0.001),
+        }
+    ]
     features = {t["feature"] for t in result["traits"]}
-    assert features == {"genre", "game", "arc", "hook_type", "length", "cold_open", "hour", "weekday", "account",
-                        "platform"}
+    assert features == {
+        "genre",
+        "game",
+        "arc",
+        "hook_type",
+        "length",
+        "cold_open",
+        "hour",
+        "weekday",
+        "account",
+        "platform",
+    }
     length = [t for t in result["traits"] if t["feature"] == "length"]
     assert [t["value"] for t in length] == ["20-34"]
 
@@ -386,7 +473,14 @@ def test_fast_winners_counts_variants(settings, variants):
     winner_clip = log.get_post(ids[0])["clip_id"]
     vinnare.check(settings, now=NOW)
     for _ in range(2):
-        log.add(vod_id="123", profile="skiimasktimmy", file="v.mp4", title="v", caption="c", version_of=winner_clip)
+        log.add(
+            vod_id="123",
+            profile="skiimasktimmy",
+            file="v.mp4",
+            title="v",
+            caption="c",
+            version_of=winner_clip,
+        )
     [winner] = log.fast_winners("skiimasktimmy")
     assert winner["variants"] == 2
     assert winner["title"] == "t"

@@ -608,12 +608,27 @@ def _loop(settings: Settings) -> None:
                 threading.Thread(target=visningar.fetch, args=(settings,), name="visningar", daemon=True).start()
         except Exception:
             log.exception("Visningar")
+        try:  # var 10:e minut: visningar de första timmarna och nya vinnare, i en egen tråd som visningar
+            if visningar.claim_early(settings):
+                threading.Thread(target=_early, args=(settings,), name="vinnare", daemon=True).start()
+        except Exception:
+            log.exception("Tidig mätning")
         try:  # första varvet varje dygn: återskapa toppklipp, i en egen tråd som visningar
             if aterskapa.due(settings):
                 threading.Thread(target=_recreate, args=(settings,), name="aterskapa", daemon=True).start()
         except Exception:
             log.exception("Återskapa")
         time.sleep(STEP_S)
+
+
+def _early(settings: Settings) -> None:
+    from . import vinnare  # vinnare -> samling -> viral leder tillbaka till schedule
+
+    for job in (visningar.fetch_early, vinnare.check):
+        try:
+            log.info("%s", job(settings))
+        except Exception:  # tråden får aldrig dö med ett fel som ingen ser; check körs ändå
+            log.exception("Tidig mätning")
 
 
 def _recreate(settings: Settings) -> None:
