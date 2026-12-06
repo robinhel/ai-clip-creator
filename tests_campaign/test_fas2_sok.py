@@ -479,3 +479,23 @@ def test_i1_search_ideas_from_titles_hashtags_genre_and_general(
     assert ideas.index("bodycam") < ideas.index("ace") < ideas.index("rage")
     assert len(ideas) <= 8 and len(set(ideas)) == len(ideas)
     assert client.get("/campaign/profiles/finnsinte/search-ideas").status_code in (400, 404)
+
+
+# ---------- G8: grunden i urvalets prompt ----------
+
+
+def test_g8_the_base_comes_before_the_taste_and_the_memory(settings, monkeypatch) -> None:
+    from campaign import grund
+    from campaign.profile import load_profile
+
+    monkeypatch.setattr(grund, "prompt_text", lambda profile, data_dir=None: "VIRAL BASE")
+    monkeypatch.setattr(pipeline, "selection_memory", lambda *a: "MEMORY")
+    monkeypatch.setattr("campaign.taste.taste_text", lambda *a: "TASTE")
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    text = pipeline._with_memory("jump scares", profile, settings)
+    assert text.index("jump scares") < text.index("VIRAL BASE") < text.index(pipeline.WINS)
+    assert text.index(pipeline.WINS) < text.index("TASTE") < text.index("MEMORY")
+    monkeypatch.setattr(grund, "prompt_text", lambda profile, data_dir=None: "")  # KLIPP_GRUND=0
+    assert (
+        pipeline._with_memory("jump scares", profile, settings) == "jump scares\n\nTASTE\n\nMEMORY"
+    )

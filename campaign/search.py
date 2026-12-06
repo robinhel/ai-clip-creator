@@ -15,6 +15,7 @@ import json
 import logging
 import re
 from collections import Counter
+from dataclasses import dataclass
 from pathlib import Path
 
 from clipsmith.candidates.builder import load_candidates
@@ -134,6 +135,11 @@ def text_search(
         for term, p in patterns.items()
         if (n := len(p.findall(text)))
     )
+    return _group(found)
+
+
+def _group(found: list[tuple[float, str, int]]) -> list[dict]:
+    """Träffar (tid, sökord, antal) i tidsordning blir fönster, bäst först."""
     windows: list[dict] = []
     for t, term, n in found:
         if not windows or t - windows[-1]["end"] > GAP_S:
@@ -184,15 +190,7 @@ def _window_text(window: dict, transcript: Transcript, chat_log: list[dict]) -> 
 
 
 def _rank(
-    b: Brain,
-    query: str,
-    terms: list[str],
-    windows: list[dict],
-    transcript: Transcript,
-    chat_log: list[dict],
-    settings: Settings,
-    min_s: int,
-    max_s: int,
+    b: Brain, query: str, terms: list[str], windows: list[dict], src: _Source, settings: Settings
 ) -> list[dict] | None:
     """Haikus val av fönster, bäst först. None vid fel."""
     parts = [f"Search: {query}\nSearch words: {', '.join(terms)}"]
@@ -200,13 +198,13 @@ def _rank(
         matched = ", ".join(f"{term} ×{count}" for term, count in w["hits"].items())
         parts.append(
             f"## {n} ({w['start']:.0f}-{w['end']:.0f} s, matches: {matched})\n"
-            f"{_window_text(w, transcript, chat_log)}"
+            f"{_window_text(w, src.transcript, src.chat_log)}"
         )
     try:
         answer = b.ask(
             purpose="sok-ranka",
             model=settings.review_model,
-            system=RANK.format(min_s=min_s, max_s=max_s),
+            system=RANK.format(min_s=src.min_s, max_s=src.max_s),
             content="\n\n".join(parts),
             schema=RANK_SCHEMA,
             max_tokens=4000,
@@ -262,83 +260,128 @@ def _lines(path: Path) -> list[dict]:
     ]
 
 
+@dataclass
+class _Source:
+    """Det en körning söks i."""
+
+    run_id: int
+    vod_id: str
+    transcript: Transcript
+    chat_log: list[dict]
+    lines: list[dict]
+    candidates: list[CandidateMoment]
+    min_s: int
+    max_s: int
+    first: float  # körningens del av VOD:en; last 0 är till slutet
+    last: float
+
+    @property
+    def total(self) -> float | None:
+        return max((s.end for s in self.transcript.segments), default=None)
+
+    def windows(self, terms: list[str]) -> list[dict]:
+        found = text_search(terms, self.transcript, self.chat_log, self.lines, self.candidates)
+        inside = [
+            w
+            for w in found
+            if w["end"] >= self.first and (not self.last or w["start"] <= self.last)
+        ]
+        return inside[:MAX_WINDOWS]
+
+
+def _source(settings: Settings, run_id: int) -> _Source:
+    meta = ClipLog(settings.data_dir / "klipp.db").run(run_id)
+    if meta is None:
+        raise LookupError(run_id)
+    folder = settings.work_dir / meta["vod_id"]
+    transcript = Transcript.from_json((folder / "transcript.json").read_text(encoding="utf-8"))
+    cfg = pipeline.clipsmith_config(load_profile(meta["profile"], settings.profiles_dir), settings)
+    run_file = (
+        settings.out_dir / meta["vod_id"] / f"run_{run_id}" / "candidates.json"
+    )  # work/:s skrivs över
+    return _Source(
+        run_id=run_id,
+        vod_id=meta["vod_id"],
+        transcript=transcript,
+        chat_log=explain.load_chat(folder),
+        lines=_lines(folder / "repliker.json"),
+        candidates=load_candidates(run_file) if run_file.exists() else [],
+        min_s=meta.get("min_s") or cfg.clip.min_seconds,
+        max_s=meta.get("max_s") or cfg.clip.max_seconds,
+        first=meta.get("start_s") or 0.0,
+        last=meta.get("end_s") or 0.0,
+    )
+
+
+def _span(vod_id: str, start: float, end: float) -> dict:
+    return {"vod_id": vod_id, "start_s": start, "end_s": end}
+
+
+def _new_pick(choice: dict, window: dict, src: _Source) -> PickResult:
+    """Valet som en pick inom kampanjens min och max. Utan tider: runt fönstret."""
+    start = max(0.0, float(choice.get("start_s") or window["start"] - PRE_S))
+    end = float(choice.get("end_s") or window["end"] + POST_S)
+    start, end = chat._fit(start, end, src.min_s, src.max_s, src.total)
+    return PickResult(
+        candidate=_candidate(window, start, end, src.candidates),
+        pick=ClipPick(
+            include=True,
+            start_offset_s=start,
+            end_offset_s=end,
+            title=str(choice.get("title") or "")[:100],
+            reason=str(choice.get("reason") or "")[:500],
+            score=max(0, min(100, int(choice.get("score") or 0))),
+        ),
+    )
+
+
+def _choose(
+    choices: list[dict], windows: list[dict], src: _Source, existing: list[dict]
+) -> tuple[list[int | PickResult], list[list[str]]]:
+    """Träffarna i ordning: ett befintligt ögonblicks id eller en ny pick, och förklaringen per ny pick."""
+    shown: list[int | PickResult] = []
+    whys: list[list[str]] = []
+    valid = (c for c in choices if 1 <= int(c.get("id") or 0) <= len(windows))
+    for choice in valid:
+        window = windows[int(choice["id"]) - 1]
+        result = _new_pick(choice, window, src)
+        hit = _span(src.vod_id, result.pick.start_offset_s, result.pick.end_offset_s)
+        old = next((row["id"] for row in existing if chat._overlap(hit, row)), None)
+        taken = [
+            _span(src.vod_id, p.pick.start_offset_s, p.pick.end_offset_s)
+            for p in shown
+            if isinstance(p, PickResult)
+        ]
+        if old is None and not any(chat._overlap(hit, other) for other in taken):
+            shown.append(result)
+            whys.append(
+                explain.why(
+                    result.candidate, hit["start_s"], hit["end_s"], src.chat_log, window["hits"]
+                )
+            )
+        elif old is not None and old not in shown:
+            shown.append(old)
+    return shown[:MAX_HITS], whys[: sum(isinstance(p, PickResult) for p in shown[:MAX_HITS])]
+
+
 def search_run(settings: Settings, run_id: int, query: str) -> dict:
     """Sök i en körning och spara nya träffar som ögonblick. Ett befintligt ögonblick som träffen till mer än
     hälften täcker läggs inte till igen; det visas som träff. Kastar LookupError när körningen saknas och
     FileNotFoundError när transkriptet saknas. rows: träffarna som moments-rader, i rankad ordning."""
-    meta = ClipLog(settings.data_dir / "klipp.db").run(run_id)
-    if meta is None:
-        raise LookupError(run_id)
-    vod_id = meta["vod_id"]
-    folder = settings.work_dir / vod_id
-    transcript = Transcript.from_json((folder / "transcript.json").read_text(encoding="utf-8"))
-    cfg = pipeline.clipsmith_config(load_profile(meta["profile"], settings.profiles_dir), settings)
-    min_s = meta.get("min_s") or cfg.clip.min_seconds
-    max_s = meta.get("max_s") or cfg.clip.max_seconds
-    chat_log = explain.load_chat(folder)
-    run_file = (
-        settings.out_dir / vod_id / f"run_{run_id}" / "candidates.json"
-    )  # work/:s skrivs över
-    candidates = load_candidates(run_file) if run_file.exists() else []
-    first, last = meta.get("start_s") or 0.0, meta.get("end_s") or 0.0
+    src = _source(settings, run_id)
     b = chat.brain(settings)
     with run_scope(run_id):  # kostnaden per körning
         terms, alternatives, stopped = _interpret(b, query, settings)
-        windows = [
-            w
-            for w in text_search(
-                terms, transcript, chat_log, _lines(folder / "repliker.json"), candidates
-            )
-            if w["end"] >= first and (not last or w["start"] <= last)
-        ][:MAX_WINDOWS]
-        ranked = (
-            None
-            if stopped or not windows
-            else _rank(b, query, terms, windows, transcript, chat_log, settings, min_s, max_s)
-        )
-    total = max((s.end for s in transcript.segments), default=None)
+        windows = src.windows(terms)
+        ranked = None if stopped or not windows else _rank(b, query, terms, windows, src, settings)
     store = Moments(settings.data_dir / "klipp.db")
-    existing = store.of_run(run_id)
-    shown: list[int | PickResult] = []  # ett befintligt ögonblicks id, eller en ny pick
-    whys: list[list[str]] = []
-    for choice in ranked if ranked is not None else _text_order(windows):
-        if len(shown) >= MAX_HITS or not 1 <= int(choice.get("id") or 0) <= len(windows):
-            continue
-        window = windows[int(choice["id"]) - 1]
-        start = max(0.0, float(choice.get("start_s") or window["start"] - PRE_S))
-        end = float(choice.get("end_s") or window["end"] + POST_S)
-        start, end = chat._fit(start, end, min_s, max_s, total)
-        hit = {"vod_id": vod_id, "start_s": start, "end_s": end}
-        old = next((row for row in existing if chat._overlap(hit, row)), None)
-        if old is not None:
-            if old["id"] not in shown:
-                shown.append(old["id"])
-            continue
-        picked = [p.pick for p in shown if isinstance(p, PickResult)]
-        if any(
-            chat._overlap(
-                hit, {"vod_id": vod_id, "start_s": p.start_offset_s, "end_s": p.end_offset_s}
-            )
-            for p in picked
-        ):
-            continue
-        candidate = _candidate(window, start, end, candidates)
-        shown.append(
-            PickResult(
-                candidate=candidate,
-                pick=ClipPick(
-                    include=True,
-                    start_offset_s=start,
-                    end_offset_s=end,
-                    title=str(choice.get("title") or "")[:100],
-                    reason=str(choice.get("reason") or "")[:500],
-                    score=max(0, min(100, int(choice.get("score") or 0))),
-                ),
-            )
-        )
-        whys.append(explain.why(candidate, start, end, chat_log, window["hits"]))
+    shown, whys = _choose(
+        ranked if ranked is not None else _text_order(windows), windows, src, store.of_run(run_id)
+    )
     new = [p for p in shown if isinstance(p, PickResult)]
-    ids = iter(store.add(run_id, vod_id, new, transcript, source="sok", whys=whys) if new else [])
+    ids = iter(
+        store.add(run_id, src.vod_id, new, src.transcript, source="sok", whys=whys) if new else []
+    )
     rows = [store.get(item if isinstance(item, int) else next(ids)) for item in shown]
     return {
         "query": query,
@@ -366,37 +409,33 @@ def _hashtags(settings: Settings, profile: str) -> Counter:
         )
     except (OSError, ValueError):
         return Counter()
-    tags: Counter = Counter()
-    for clip in clips if isinstance(clips, list) else []:
-        if isinstance(clip, dict):
-            found = [
-                *(clip.get("hashtags") or []),
-                *re.findall(r"#(\w+)", str(clip.get("title") or "")),
-            ]
-            tags.update(
-                list(dict.fromkeys(str(t).lstrip("#").lower() for t in found if str(t).strip("#")))
-            )
-    return tags
+    return Counter(
+        tag for clip in (clips if isinstance(clips, list) else []) for tag in _tags(clip)
+    )
+
+
+def _approved_words(clip_log: ClipLog, profile: str, game: str | None) -> Counter:
+    """Orden i titlarna på kampanjens godkända klipp; bara spelets när spelet har några."""
+    games = {
+        r["vod_id"]: (r["game"] or "").lower() for r in clip_log.runs() if r["profile"] == profile
+    }
+    approved = [c for c in clip_log.list() if c["profile"] == profile and c["status"] in APPROVED]
+    same = [c for c in approved if game and games.get(c["vod_id"]) == game.strip().lower()]
+    return Counter(w for c in same or approved for w in _title_words(c["title"] or ""))
+
+
+def _tags(clip: object) -> list[str]:
+    if not isinstance(clip, dict):
+        return []
+    found = [*(clip.get("hashtags") or []), *re.findall(r"#(\w+)", str(clip.get("title") or ""))]
+    return list(dict.fromkeys(str(t).lstrip("#").lower() for t in found if str(t).strip("#")))
 
 
 def ideas(settings: Settings, profile_name: str, game: str | None = None) -> list[str]:
     """Högst 8 förslag, utan dubbletter: vanliga ord i titlarna på kampanjens godkända klipp (spelets när det
     finns), hashtags från kampanjens virala klipp, genrens förslag och sist allmänna. Inget AI-anrop."""
     profile = load_profile(profile_name, settings.profiles_dir)
-    clip_log = ClipLog(settings.data_dir / "klipp.db")
-    games = {
-        r["vod_id"]: (r["game"] or "").lower()
-        for r in clip_log.runs()
-        if r["profile"] == profile.name
-    }
-    approved = [
-        c for c in clip_log.list() if c["profile"] == profile.name and c["status"] in APPROVED
-    ]
-    if game:
-        approved = [
-            c for c in approved if games.get(c["vod_id"]) == game.strip().lower()
-        ] or approved
-    words = Counter(w for c in approved for w in _title_words(c["title"] or ""))
+    words = _approved_words(ClipLog(settings.data_dir / "klipp.db"), profile.name, game)
     out = [
         *(w for w, _ in words.most_common(MAX_PER_SOURCE)),
         *(t for t, _ in _hashtags(settings, profile.name).most_common(MAX_PER_SOURCE)),

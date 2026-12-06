@@ -56,6 +56,7 @@ Emit = Callable[[str, float, str], None]
 log = logging.getLogger(__name__)
 
 CANCELLED = "Du avbröt."  # projektsidan visar "Avbruten", inte ett fel
+WINS = "When the campaign's own taste below disagrees with the viral base above, follow the campaign's taste."
 DOWNLOAD_STEP_BYTES = 50_000_000  # okänd storlek: en händelse per 50 MB som hämtas
 # Körningar i den här processen som går att avbryta, med en flagga som Avbryt sätter. Körningen läser
 # flaggan mellan stegen, före varje anrop till Claude och före varje klipp, och stoppar där.
@@ -198,17 +199,24 @@ def _channel(cfg, profile: Profile, meta: dict, vod_id: str = "") -> str:
 
 
 def _with_memory(focus: str, profile: Profile, settings: Settings) -> str:
-    """Körningens focus, minnet om kampanjens tidigare klipp (campaign/memory.py), smaken från virala klipp
-    (campaign/taste.py) och sist smakfilen (campaign/smak.py)."""
+    """Körningens focus, viral-grunden (campaign/grund.py), smaken från virala klipp (campaign/taste.py),
+    smakfilen (campaign/smak.py) och sist minnet om kampanjens tidigare klipp (campaign/memory.py).
+    Kampanjens smak vinner när den säger emot grunden (beslut 20 i planen för fas 2)."""
+    from . import grund
     from .taste import taste_text
 
+    base = grund.prompt_text(profile, settings.data_dir)
+    style = load_taste(profile.style, settings.root)
     memory = selection_memory(ClipLog(settings.data_dir / "klipp.db"), profile.name, profile.min_views or 2000)
-    text = ", and ".join(part for part in (focus.strip(), memory, taste_text(profile, settings.data_dir)) if part)
-    taste = load_taste(profile.style, settings.root)
-    if not taste:
-        return text
-    head = f"{text}\n\n" if text else ""
-    return f"{head}What makes clips in this style spread:\n{taste}"
+    parts = (
+        focus.strip(),
+        base,
+        WINS if base else "",
+        taste_text(profile, settings.data_dir),
+        f"What makes clips in this style spread:\n{style}" if style else "",
+        memory,
+    )
+    return "\n\n".join(part for part in parts if part)
 
 
 def make_clips(
