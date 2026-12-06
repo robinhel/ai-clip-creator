@@ -27,7 +27,7 @@ SHADOW = 0.004  # skuggans avstånd, andel av höjden
 BOX_PAD = 0.25  # rutans luft runt ordet, andel av textens storlek
 _SPECIAL = re.compile(r"[{}\\]")  # skulle starta en tagg i ASS
 # libass hittar Montserrat-filen bara på dess fullständiga namn; "Montserrat" ger systemets Helvetica.
-LIBASS_NAMES = {"Montserrat": "Montserrat ExtraBold"}
+LIBASS_NAMES = {"Montserrat": "Montserrat ExtraBold", "Poppins": "Poppins Bold"}
 LOOK = {"x": 0.5, "y": 0.5, "scale": 1.0, "rotate": 0.0, "opacity": 1.0}  # transformens förval
 STEPS = 8  # en kurva delas i så många raka steg, eftersom move och t i ASS är raka
 SLIDE = 0.05  # slide-up och slide-down: så långt texten glider, andel av höjden
