@@ -30,6 +30,7 @@ from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .config import Settings
 from .profile import Profile
+from .vinnare import traits as winner_traits  # överst: test_viral_api byter ut viral, som samling behöver
 
 router = APIRouter()
 log = logging.getLogger(__name__)
@@ -153,6 +154,8 @@ def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) ->
         "reject_reasons": metrics.reject_reasons(clips),
         "views": metrics.campaign_views(clips, log.posts()),
         "recreated": metrics.recreated(clips),
+        "own_winners": log.fast_winners(profile.name),
+        "winner_traits": winner_traits(log, profile.name),
     }
 
 

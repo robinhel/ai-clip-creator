@@ -36,7 +36,7 @@ TAG_SHARE = 0.30  # en tagg måste finnas i minst så stor del av toppen
 FIELDS = ("length_s", "cold_open", "hook_style", "hashtags")  # måtten; None = okänt för klippet
 TAG = re.compile(r"#(\w+)")
 WORD = re.compile(r"^\w+$")
-SOURCES = ("content_rewards", "apify")  # topp och låg räknas per källa
+SOURCES = ("content_rewards", "apify", "own")  # topp och låg räknas per källa
 
 Proposal = tuple[str, object, str]  # nyckel, nytt värde, varför
 
@@ -99,12 +99,44 @@ def _general(settings: Settings) -> list[dict]:
     ]
 
 
+def _own(profile: Profile, settings: Settings) -> list[dict]:
+    """Kampanjens egna inlägg med en dom (kvot mot kampanjens median), med längd och cold open ur features.
+    Hook-stil och hashtags finns inte per inlägg."""
+    from . import vinnare
+    from .cliplog import ClipLog
+
+    posts = ClipLog(settings.data_dir / "klipp.db")
+    out = []
+    for row in vinnare.measure(posts, profile.name):
+        if row["ratio"] is None:
+            continue
+        features = posts.post_features(row["post_id"]) or {}
+        cold = features.get("cold_open")
+        out.append(
+            {
+                "source": "own",
+                "ratio": row["ratio"],
+                "length_s": features.get("length_s"),
+                "cold_open": cold if isinstance(cold, bool) else None,
+                "hook_style": None,
+                "hashtags": None,
+            }
+        )
+    return out
+
+
 def _clips(profile: Profile, settings: Settings) -> list[dict]:
-    return [
+    viral = [
         c
         for c in _cr_clips(profile, settings) + _general(settings)
         if isinstance(c["views_per_day"], int | float)
     ]
+    return viral + _own(profile, settings)
+
+
+def _rank(clip: dict) -> float:
+    """Egna inlägg rangordnas efter kvoten, virala klipp efter visningar per dygn."""
+    return clip["ratio"] if clip["source"] == "own" else clip["views_per_day"]
 
 
 def progress(profile: Profile, settings: Settings) -> dict:
@@ -132,14 +164,14 @@ def base(profile: Profile, settings: Settings) -> dict | None:
 
 def _split(clips: list[dict], field: str) -> tuple[list[dict], list[dict]] | None:
     """Topp och låg bland klippen med måttet, eller None under MIN_CLIPS. Varje källa delas för sig och slås
-    sedan ihop, så att TikTok-hits inte jämförs mot kampanjens egna klipp."""
+    sedan ihop, så att TikTok-hits inte jämförs mot kampanjens egna klipp eller inlägg."""
     have = [c for c in clips if c[field] is not None]
     if len(have) < MIN_CLIPS:
         return None
     top: list[dict] = []
     low: list[dict] = []
     for source in SOURCES:
-        part = sorted((c for c in have if c["source"] == source), key=lambda c: -c["views_per_day"])
+        part = sorted((c for c in have if c["source"] == source), key=lambda c: -_rank(c))
         third = len(part) // 3
         if third:  # part[-0:] vore hela listan
             top += part[:third]

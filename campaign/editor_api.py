@@ -473,6 +473,11 @@ def list_editing(profile: str | None = None, settings: Settings = Depends(get_se
     return out
 
 
+@router.get("/fast-winners", summary="Own posts at least twice as fast as the campaign's median, newest first")
+def list_fast_winners(profile: str | None = None, settings: Settings = Depends(get_settings)) -> list[dict]:
+    return _log(settings).fast_winners(profile)
+
+
 # ---------- version 2: musik, media, automatiska klipp och ansiktet ----------
 
 PAUSE_S = 0.6  # som web/lib/recipe.ts pauseCuts
