@@ -12,6 +12,8 @@ import pytest
 from campaign import api, schedule, versions, vinnare, visningar  # noqa: F401  api först: cirkelimporten
 from campaign.cliplog import ClipLog
 
+from .conftest import PAKET, make_clip, needs_ffmpeg
+
 NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
 
@@ -128,14 +130,37 @@ def test_a_post_in_another_campaign_does_not_change_the_median(settings):
     assert rows[ids[0]]["ratio"] == pytest.approx(2.0)
 
 
-def test_a_winner_older_than_four_hours_is_not_a_winner(settings):
+def test_a_post_first_measured_after_four_hours_has_no_ratio(settings):
     log = _log(settings)
     for i, speed in enumerate((200, 100, 100, 100)):
         post_id = _post(log, account=f"x{i}", created=NOW - timedelta(hours=6))
-        _views(log, post_id, (3, 0), (5, 2 * speed))
+        _views(log, post_id, (5, 2 * speed))
     rows = vinnare.measure(log, now=NOW)
-    assert rows[0]["ratio"] == pytest.approx(2.0)
-    assert rows[0]["winner"] is False
+    assert all(r["ratio"] is None and r["winner"] is False for r in rows)
+
+
+def test_later_measurements_do_not_change_the_early_ratio(settings):
+    """Fixrunda 1, punkt 1: dygnets hämtning efter 13 timmar flyttar inte inlägget ur fönstret."""
+    log = _log(settings)
+    ids = _campaign(log)
+    for post_id in ids:
+        _views(log, post_id, (13, 5000))
+    rows = {r["post_id"]: r for r in vinnare.measure(log, now=NOW + timedelta(hours=11))}
+    assert rows[ids[0]]["ratio"] == pytest.approx(2.0)
+    assert rows[ids[0]]["age_h"] == pytest.approx(3)
+    assert rows[ids[0]]["winner"] is True
+
+
+def test_the_mac_slept_and_the_first_measurement_came_after_three_hours(settings):
+    log = _log(settings)
+    ids = []
+    for i, views in enumerate((1200, 600, 600, 600, 600)):
+        post_id = _post(log, account=f"s{i}")
+        _views(log, post_id, (3, views))
+        ids.append(post_id)
+    rows = {r["post_id"]: r for r in vinnare.measure(log, now=NOW)}
+    assert rows[ids[0]]["ratio"] == pytest.approx(2.0)
+    assert rows[ids[0]]["winner"] is True
 
 
 # ---------- 4: check sparar vinnare och gör varianter ----------
@@ -169,33 +194,90 @@ def test_check_saves_a_new_winner_once_and_makes_two_variants(settings, variants
     assert saved[0]["ratio"] == pytest.approx(2.0)
 
 
-def test_at_most_three_winners_a_day_get_variants_and_an_error_does_not_stop(settings, variants):
-    calls, fail = variants
-    fail.add(1)  # den första varianten faller
-    log = _log(settings)
-    for profile in ("k1", "k2", "k3", "k4"):
-        _campaign(log, profile=profile)
-    vinnare.check(settings, now=NOW)
-    assert len(log.fast_winners()) == 4
-    assert len(calls) == 6  # 3 vinnare x 2, och felet i den första stoppade inte den andra
-    assert len(set(calls)) == 3
+def _winners(log: ClipLog, tops: dict[str, int]) -> dict[str, int]:
+    """En vinnare per kampanj (kvot tops[k] / 100). Klippets id per kampanj."""
+    clips = {}
+    for profile, top in tops.items():
+        ids = _campaign(log, speeds=(top, 100, 100, 100, 100), profile=profile)
+        clips[profile] = log.get_post(ids[0])["clip_id"]
+    return clips
 
 
-def test_a_new_day_in_stockholm_gives_new_variants(settings, variants):
+def test_three_places_a_day_highest_ratio_first_and_the_fourth_waits_for_the_next_day(
+    settings, variants
+):
     calls, _ = variants
     log = _log(settings)
-    for profile in ("k1", "k2", "k3"):
-        _campaign(log, profile=profile)
+    clips = _winners(log, {"k4": 200, "k1": 300, "k2": 300, "k3": 300})
     vinnare.check(settings, now=NOW)
-    assert len(calls) == 6
-    _campaign(log, profile="k4")
-    vinnare.check(settings, now=NOW + timedelta(minutes=5))
-    assert len(calls) == 6  # samma dygn: ingen
-    with sqlite3.connect(log.db_path) as db:  # gårdagens vinnare
-        db.execute("UPDATE fast_winners SET at = ?", (_iso(NOW - timedelta(days=1)),))
-        db.execute("DELETE FROM fast_winners WHERE profile = 'k4'")
+    assert len(log.fast_winners()) == 4
+    assert sorted(calls) == sorted([clips["k1"], clips["k2"], clips["k3"]] * 2)
+    vinnare.check(settings, now=NOW + timedelta(minutes=10))
+    assert len(calls) == 6  # samma dygn: platserna är tagna
+    vinnare.check(
+        settings, now=NOW + timedelta(hours=13)
+    )  # 02:00 nästa dygn i Stockholm, k4 under 24 h
+    assert calls[6:] == [clips["k4"], clips["k4"]]
+    vinnare.check(settings, now=NOW + timedelta(hours=13, minutes=10))
+    assert len(calls) == 8
+
+
+def test_a_winner_whose_variants_all_fail_takes_no_place_and_is_not_tried_again(settings, variants):
+    calls, fail = variants
+    fail.update({1, 2})  # båda varianterna av den första vinnaren faller
+    log = _log(settings)
+    clips = _winners(log, {"k1": 400, "k2": 300, "k3": 300, "k4": 300})
+    vinnare.check(settings, now=NOW)
+    assert calls[:2] == [clips["k1"], clips["k1"]]
+    assert len(calls) == 8  # k1 tog ingen plats: k2, k3 och k4 fick sina
     vinnare.check(settings, now=NOW + timedelta(minutes=10))
     assert len(calls) == 8
+
+
+def test_a_winner_older_than_a_day_gets_no_variants(settings, variants):
+    calls, _ = variants
+    log = _log(settings)
+    _campaign(log)
+    row = next(r for r in vinnare.measure(log, now=NOW) if r["winner"])
+    assert log.add_fast_winner(row, _iso(NOW - timedelta(hours=25)))
+    vinnare.check(settings, now=NOW)
+    assert calls == []
+
+
+class _BusyLock:
+    def acquire(self, blocking=True):
+        if blocking:
+            raise AssertionError("check får inte vänta på editorn")
+        return False
+
+    def locked(self):
+        return True
+
+    def __enter__(self):
+        raise AssertionError("check får inte vänta på editorn")
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_check_waits_while_a_project_runs_or_the_editor_is_busy(settings, variants, monkeypatch):
+    from campaign import aterskapa, editor
+
+    calls, _ = variants
+    log = _log(settings)
+    _campaign(log)
+    monkeypatch.setattr(aterskapa, "_busy", lambda: True)
+    vinnare.check(settings, now=NOW)
+    assert calls == []
+    assert len(log.fast_winners()) == 1  # vinnaren sparas ändå
+    monkeypatch.setattr(aterskapa, "_busy", lambda: False)
+    real = editor.lock
+    monkeypatch.setattr(editor, "lock", _BusyLock())
+    vinnare.check(settings, now=NOW + timedelta(minutes=10))
+    assert calls == []
+    monkeypatch.setattr(editor, "lock", real)
+    vinnare.check(settings, now=NOW + timedelta(minutes=20))
+    assert len(calls) == 2  # platsen gick inte åt när editorn var upptagen
 
 
 # ---------- 5-6: tät mätning ----------
@@ -322,13 +404,15 @@ class _Stop(Exception):
     pass
 
 
-def test_the_schedule_thread_starts_the_early_fetch_and_check(settings, monkeypatch):
+def _loop_twice(settings, monkeypatch, fetch=None) -> list[str]:
     done: list[str] = []
     monkeypatch.setattr(schedule.Schedule, "run_due", lambda self: None)
     monkeypatch.setattr(schedule.Instagram, "follow", lambda self: None)
     monkeypatch.setattr(schedule.visningar, "claim_today", lambda s: False)
     monkeypatch.setattr(schedule.aterskapa, "due", lambda s: False)
-    monkeypatch.setattr(schedule.visningar, "fetch_early", lambda s: done.append("fetch") or "")
+    monkeypatch.setattr(
+        schedule.visningar, "fetch_early", fetch or (lambda s: done.append("fetch") or "")
+    )
     monkeypatch.setattr(vinnare, "check", lambda s: done.append("check") or "")
 
     class Thread:
@@ -349,7 +433,30 @@ def test_the_schedule_thread_starts_the_early_fetch_and_check(settings, monkeypa
     monkeypatch.setattr(schedule.time, "sleep", sleep)
     with pytest.raises(_Stop):
         schedule._loop(settings)
-    assert done == ["fetch", "check"]  # två varv inom 10 minuter: en gång
+    return done
+
+
+def test_the_schedule_thread_starts_the_early_fetch_and_check(settings, monkeypatch):
+    assert _loop_twice(settings, monkeypatch) == [
+        "fetch",
+        "check",
+    ]  # två varv inom 10 minuter: en gång
+
+
+def test_the_early_thread_does_nothing_while_the_last_one_runs(settings, monkeypatch):
+    assert schedule._early_lock.acquire(blocking=False)
+    try:
+        assert _loop_twice(settings, monkeypatch) == []
+    finally:
+        schedule._early_lock.release()
+
+
+def test_check_runs_even_when_fetch_early_fails(settings, monkeypatch):
+    def broken(_s):
+        raise RuntimeError("nätet")
+
+    assert _loop_twice(settings, monkeypatch, fetch=broken) == ["check"]
+    assert not schedule._early_lock.locked()
 
 
 # ---------- 7: egenskaper per inlägg ----------
@@ -422,6 +529,57 @@ def test_an_error_in_features_does_not_stop_add_post(settings, monkeypatch):
         assert db.execute("SELECT features FROM posts").fetchone()[0] is None
 
 
+def test_a_post_whose_clip_is_deleted_gets_empty_features_without_a_traceback(settings, caplog):
+    log = _log(settings)
+    post_id = _post(log)
+    with sqlite3.connect(log.db_path) as db:
+        db.execute("UPDATE posts SET features = NULL")
+        db.execute("DELETE FROM clips")
+    log.fill_features()
+    assert log.post_features(post_id) == {}
+    assert not any(record.exc_info for record in caplog.records)
+    log.fill_features()  # {} är sparat: inget görs om
+
+
+def test_length_s_is_the_files_length(settings, monkeypatch):
+    from campaign import metrics
+
+    monkeypatch.setattr(metrics, "clip_seconds", lambda clip, path: 27.5)
+    log = _log(settings)
+    post_id = _post(log)
+    assert log.post_features(post_id)["length_s"] == 27.5
+
+
+def test_check_fills_in_old_posts_and_reading_features_writes_nothing(settings, variants):
+    log = _log(settings)
+    _campaign(log, speeds=(400, 400, *[100] * 28))
+    with sqlite3.connect(log.db_path) as db:
+        db.execute("UPDATE posts SET features = NULL")
+    vinnare.traits(log, "skiimasktimmy")
+    assert log.post_features(1) is None  # traits läser bara
+    with sqlite3.connect(log.db_path) as db:
+        assert (
+            db.execute("SELECT COUNT(*) FROM posts WHERE features IS NOT NULL").fetchone()[0] == 0
+        )
+    vinnare.check(settings, now=NOW)
+    with sqlite3.connect(log.db_path) as db:
+        assert db.execute("SELECT COUNT(*) FROM posts WHERE features IS NULL").fetchone()[0] == 0
+
+
+def test_an_old_database_gets_the_new_columns_and_table(settings):
+    log = _log(settings)
+    with sqlite3.connect(log.db_path) as db:
+        db.execute("ALTER TABLE posts DROP COLUMN features")
+        db.execute("ALTER TABLE clips DROP COLUMN cold_open")
+        db.execute("DROP TABLE fast_winners")
+    log = _log(settings)
+    with sqlite3.connect(log.db_path) as db:
+        assert "features" in {r[1] for r in db.execute("PRAGMA table_info(posts)")}
+        assert "cold_open" in {r[1] for r in db.execute("PRAGMA table_info(clips)")}
+        assert db.execute("SELECT COUNT(*) FROM fast_winners").fetchone()[0] == 0
+    assert log.fast_winners() == []
+
+
 # ---------- 8: egenskaper som ger vinnare ----------
 
 
@@ -457,11 +615,21 @@ def test_traits_give_shares_at_thirty(settings):
         "cold_open",
         "hour",
         "weekday",
-        "account",
         "platform",
     }
     length = [t for t in result["traits"] if t["feature"] == "length"]
     assert [t["value"] for t in length] == ["20-34"]
+    # ett konto per inlägg: färre än MIN_PER_VALUE inlägg per värde visas inte
+    assert not [t for t in result["traits"] if t["feature"] == "account"]
+    assert all(t["total"] >= vinnare.MIN_PER_VALUE for t in result["traits"])
+
+
+def test_traits_judge_only_posts_with_an_early_ratio(settings):
+    log = _log(settings)
+    _campaign(log)
+    late = _post(log, account="late", created=NOW - timedelta(hours=6))
+    _views(log, late, (5, 1000))
+    assert vinnare.traits(log, "skiimasktimmy")["n"] == 5
 
 
 # ---------- 9: listan med vinnare ----------
@@ -489,3 +657,63 @@ def test_fast_winners_counts_variants(settings, variants):
     assert winner["url"] == log.get_post(ids[0])["url"]
     assert winner["speed"] == pytest.approx(200)
     assert log.fast_winners("annan") == []
+
+
+def test_a_winner_that_is_a_version_counts_the_variants_of_its_original(settings):
+    """Fixrunda 1, punkt 2: versions.variant sätter version_of till originalet (roten)."""
+    log = _log(settings)
+    root = log.add(vod_id="123", profile="skiimasktimmy", file="r.mp4", title="r", caption="c")
+    ids = _campaign(log)
+    winner_clip = log.get_post(ids[0])["clip_id"]
+    with sqlite3.connect(log.db_path) as db:
+        db.execute("UPDATE clips SET version_of = ? WHERE id = ?", (root, winner_clip))
+    row = next(r for r in vinnare.measure(log, now=NOW) if r["winner"])
+    assert log.add_fast_winner(row, _iso(NOW))
+    for _ in range(2):
+        log.add(
+            vod_id="123",
+            profile="skiimasktimmy",
+            file="v.mp4",
+            title="v",
+            caption="c",
+            version_of=root,
+        )
+    [winner] = log.fast_winners()
+    assert winner["variants"] == 2  # vinnaren själv räknas inte
+
+
+# ---------- fixrunda 1, punkt 8-9: cold_open när klippet görs klart ----------
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("cold_open_s", "saved"), [(1.2, 1), (0.0, 0), (None, 0)])
+def test_finish_vod_saves_cold_open(settings, monkeypatch, cold_open_s, saved):
+    import shutil
+
+    from campaign import workflow
+    from campaign.profile import load_profile
+
+    real = workflow.finish_clip
+    monkeypatch.setattr(
+        workflow, "finish_clip", lambda *a, **k: {**real(*a, **k), "cold_open_s": cold_open_s}
+    )
+    shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
+    make_clip(settings.out_dir / "123" / "clip_01_no_way.mp4")
+    picks = settings.work_dir / "123" / "picks.json"
+    picks.parent.mkdir(parents=True)
+    picks.write_text(
+        json.dumps(
+            [
+                {
+                    "candidate": {},
+                    "pick": {"start_offset_s": 10, "end_offset_s": 30, "title_es": "No way"},
+                }
+            ]
+        )
+    )
+    log = _log(settings)
+    workflow.finish_vod(
+        "123", load_profile("skiimasktimmy", settings.profiles_dir), settings, log, review=False
+    )
+    with sqlite3.connect(log.db_path) as db:
+        assert db.execute("SELECT cold_open FROM clips").fetchone()[0] == saved

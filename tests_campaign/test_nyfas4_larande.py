@@ -182,6 +182,7 @@ def test_thirty_own_posts_where_the_winners_are_short_give_a_shorter_length(sett
     }
     assert _config_clip(settings) == (10, 30)
     assert all("20" in c["why"] for c in changes)
+    assert all(c["why"].startswith("Your fastest posts") for c in changes)  # källan syns i texten
 
 
 def test_twenty_nine_own_posts_change_nothing(settings, setup):
@@ -204,6 +205,37 @@ def test_own_posts_without_a_ratio_or_in_another_campaign_do_not_count(settings,
     own = [c for c in clips if c["source"] == "own"]
     assert len(own) == 30
     assert all(c["hook_style"] is None and c["hashtags"] is None for c in own)
+
+
+def test_a_clip_with_two_posts_counts_once_with_its_highest_ratio(settings, setup):
+    from campaign import vinnare
+
+    log = _log(settings)
+    _own_posts(log)
+    post_id = 1
+    clip_id = log.get_post(post_id)["clip_id"]
+    created = NOW - timedelta(hours=3)
+    second = log.add_post(
+        clip_id,
+        "youtube_shorts",
+        "https://www.youtube.com/shorts/abcDEF12345",
+        created=_iso(created),
+        account="UC1",
+    )
+    with sqlite3.connect(log.db_path) as db:
+        for hours, views in ((1, 50), (3, 50 + 2 * 1000)):
+            db.execute(
+                "INSERT INTO post_views (post_id, views, at) VALUES (?, ?, ?)",
+                (second, views, _iso(created + timedelta(hours=hours))),
+            )
+    ratios = {r["post_id"]: r["ratio"] for r in vinnare.measure(log, P)}
+    own = [
+        c
+        for c in larande._clips(load_profile(P, settings.profiles_dir), settings)
+        if c["source"] == "own"
+    ]
+    assert len(own) == 30
+    assert max(c["ratio"] for c in own) == pytest.approx(max(ratios[post_id], ratios[second]))
 
 
 # ---------- 4. Dagsvalet ----------
@@ -234,3 +266,34 @@ def test_a_variant_of_a_fast_winner_comes_before_other_variants_and_new_clips(se
 
     planner = dagsplan._Planner(settings, load_profile(P, settings.profiles_dir))
     assert [c["id"] for c in planner.candidates()] == [winner_variant, plain_variant, new]
+
+
+def test_a_variant_of_a_winner_that_is_itself_a_version_comes_first(settings):
+    """Fixrunda 1, punkt 2: varianten har roten i version_of, inte vinnaren."""
+    log = _log(settings)
+    root = log.add(vod_id="v", profile=P, file="r.mp4", title="root", caption="", status="renderad")
+    winner_post = _post(log, 300)
+    winner = log.get_post(winner_post)["clip_id"]
+    with sqlite3.connect(log.db_path) as db:
+        db.execute("UPDATE clips SET version_of = ? WHERE id = ?", (root, winner))
+    _winner(log, winner_post)
+
+    def approved(title: str, score: int, version_of: int | None = None) -> int:
+        return log.add(
+            vod_id="v",
+            profile=P,
+            file="x.mp4",
+            title=title,
+            caption="",
+            status="godkand",
+            start_s=10.0,
+            end_s=40.0,
+            score=score,
+            version_of=version_of,
+        )
+
+    new = approved("new", 99)
+    winner_variant = approved("winner variant", 10, version_of=root)
+
+    planner = dagsplan._Planner(settings, load_profile(P, settings.profiles_dir))
+    assert [c["id"] for c in planner.candidates()] == [winner_variant, new]
