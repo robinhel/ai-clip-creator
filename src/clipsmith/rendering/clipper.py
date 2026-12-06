@@ -10,7 +10,7 @@ import sys
 import unicodedata
 from pathlib import Path
 
-from . import detect
+from . import detect, face
 from .captions import _write_ass
 from ..models.transcript import Transcript
 from ..selection.selector import PickResult
@@ -120,7 +120,8 @@ def _build_ffmpeg_cmd(
     elif reframe.mode == "stacked":
         cmd += _stacked_encode_args(reframe, ass_path)
     else:
-        vf = _video_filter(reframe, ass_path)
+        face_crop = _face_crop(mp4_path, start, end) if reframe.mode == "face" else None
+        vf = _video_filter(reframe, ass_path, face_crop)
         cmd += [
             "-vf",
             vf,
@@ -134,12 +135,28 @@ def _build_ffmpeg_cmd(
     return cmd
 
 
+def _face_crop(mp4_path: Path, start: float, end: float) -> str | None:
+    """9:16-beskärning vars x följer ansiktet. None (mittbeskärning) utan cv2 eller ansikte."""
+    points = face.smooth(face.track(mp4_path, start, end))
+    dims = face.size(mp4_path) if points else None
+    if dims is None:
+        return None
+    src_w, src_h = dims
+    crop_w = src_h * 9 // 16 // 2 * 2
+    if crop_w > src_w:
+        return None
+    x = face.crop_x_expr(points, src_w, crop_w, start)
+    return f"crop={crop_w}:{src_h}:'{x}':0,scale=1080:1920:flags=lanczos"
+
+
 # zoom: the picture's top edge. Its bottom (ZOOM_TOP + 1000) leaves one caption line (about 110 px)
 # above the bottom safe zone (20 %, y 1536), where the captions stand.
 ZOOM_TOP = 416
 
 
-def _video_filter(reframe: ReframeConfig, ass_path: Path | None) -> str:
+def _video_filter(
+    reframe: ReframeConfig, ass_path: Path | None, face_crop: str | None = None
+) -> str:
     parts: list[str] = []
 
     if reframe.mode == "fit":
@@ -162,6 +179,8 @@ def _video_filter(reframe: ReframeConfig, ass_path: Path | None) -> str:
     elif reframe.mode == "webcam" and reframe.webcam_rect:
         x, y, w, h = reframe.webcam_rect
         parts.append(f"crop={w}:{h}:{x}:{y},scale=1080:1920:flags=lanczos")
+    elif reframe.mode == "face" and face_crop:
+        parts.append(face_crop)
     elif reframe.mode != "none":
         parts.append("crop=ih*9/16:ih,scale=1080:1920:flags=lanczos")
 

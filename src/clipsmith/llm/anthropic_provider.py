@@ -272,7 +272,7 @@ class AnthropicProvider:
                         {"type": "text", "text": candidate_prompt},
                     ],
                     candidate_id=candidate_id,
-                    purpose="valja",
+                    purpose="valja+bilder" if images else "valja",  # bilderna kostar: eget syfte
                 )
                 pick = ClipPick.from_json(text)
                 subscores = [getattr(pick, key) for key in SUBSCORES]
