@@ -620,7 +620,8 @@ export default function RunDetailPage() {
   const canRedo = (clips ?? []).some((c) => rejectedFix(c)?.kind === "projekt");
   const formats = profiles.find((p) => p.name === run.profile)?.formats ?? [];
   // I läget ogonblick fylls listan på medan körningen pågår, så länken syns redan då.
-  const moments = listsMoments(run.mode) && (run.status === "done" || (run.mode === "ogonblick" && run.status === "running"));
+  // Efter Avbryt (failed) ligger sparade val kvar och ska gå att klippa.
+  const moments = listsMoments(run.mode) && (run.status === "done" || (run.mode === "ogonblick" && run.status === "running") || (run.status === "failed" && (run.moments ?? 0) > 0));
 
   return (
     <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">

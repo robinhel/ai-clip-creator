@@ -126,7 +126,7 @@ function MomentRow({
       )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className={cn("text-lg font-semibold tabular-nums", scoreTone(moment.score))}>{Math.round(moment.score)}</span>
+          <span className={cn("text-lg font-semibold tabular-nums", scoreTone(moment.score))}>{moment.source === "manuell" ? "–" : Math.round(moment.score)}</span>
           <h3 className="font-medium" title={moment.reason || undefined}>
             {title}
           </h3>
@@ -327,7 +327,8 @@ export function MomentsList({ runId }: { runId: number }) {
           onSelect={(ids) => setChecked(new Set(ids))}
         />
       )}
-      {shown.length === 0 ? (
+      {/* Under körningen säger statusraden ovan att Claude fortfarande väljer. */}
+      {shown.length === 0 && running && moments.length === 0 ? null : shown.length === 0 ? (
         <p className="mt-3 rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted-foreground">
           {moments.length === 0 ? "Claude found no moments in this project." : "No moments match the filter."}
         </p>
