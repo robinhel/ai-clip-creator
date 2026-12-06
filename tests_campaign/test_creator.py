@@ -527,11 +527,15 @@ def test_a_content_rewards_creator_is_assessed_from_the_top_clips(
 
 
 def test_a_twitch_channel_that_does_not_exist_goes_on_to_content_rewards(
-    settings, chain, helix, monkeypatch  # noqa: F811
+    settings,
+    chain,
+    helix,  # noqa: F811
+    monkeypatch,
 ) -> None:
     monkeypatch.setattr(content_views, "twitch_top_clips", REAL_TOP_CLIPS)  # Helix svarar via helix
     sources = [{"source": "twitch", "login": "nobody_here"}, *_cr()[0]["sources"]]
-    assert creator.assess_next(settings, [{"key": "cr-timmy-brand", "sources": sources}], NOW) == "cr-timmy-brand"
+    candidate = {"key": "cr-timmy-brand", "sources": sources}
+    assert creator.assess_next(settings, [candidate], NOW) == "cr-timmy-brand"
     saved = creator.load(settings)["cr-timmy-brand"]
     assert (saved["source"], saved["clips"]) == ("content_rewards", 3)
 
