@@ -204,6 +204,8 @@ def _placement(config: CaptionConfig, reframe: ReframeConfig | None) -> tuple[in
     if reframe is not None and reframe.mode == "stacked":
         # bottom-aligned, so the line's middle sits on the seam between facecam and gameplay
         return 2, int(1920 * (1 - reframe.split_ratio) - config.font_size / 2)
+    if reframe is not None and reframe.mode == "square":
+        return 5, 80  # middle-centre: y 960, the middle of the square
     alignment = _alignment(config.position)
     return alignment, int(1920 * _SAFE_BOTTOM) if alignment == 2 else 80
 

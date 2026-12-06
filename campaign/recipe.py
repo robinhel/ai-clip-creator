@@ -32,7 +32,7 @@ MIN_CUT_S = 0.02  # kortare intervall tas bort
 TOUCH_S = 0.001  # intervall närmare än så slås ihop
 SAME_WORD_S = 0.05  # ett ord med samma tid i källan behåller sin ändrade text och stil
 WHYS = ("ord", "utfyllnad", "paus", "tystnad", "hand")
-LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face")
+LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face", "square")
 EASES = ("linear", "in", "out", "in-out")
 TRANSITIONS = ("none", "fade", "flash")
 TEXT_IN = ("none", "fade", "pop", "slide-up", "typewriter")
@@ -823,6 +823,8 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
     y = (
         round(1 - split, 3) if mode == "stacked" and preset == "box" else 0.75
     )  # på skarven, som clipsmith
+    if mode == "square":  # ord för ord mitt i kvadraten
+        preset, y = "ord-for-ord", 0.5
 
     tracks: list[dict] = [
         {
