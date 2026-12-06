@@ -10,12 +10,14 @@ import { Examples } from "@/components/learning/Examples";
 import { HowItIsGoing } from "@/components/learning/HowItIsGoing";
 import { useChanges, useLearning, useTaste } from "@/components/learning/hooks";
 import { LearningLoop } from "@/components/learning/LearningLoop";
+import { OwnWinners } from "@/components/learning/OwnWinners";
 import { Recreate } from "@/components/learning/Recreate";
 import { Alert, type Busy, JobStatus, Loading, message, whenText } from "@/components/learning/shared";
 import { TopClips } from "@/components/learning/TopClips";
 import { ViralClips } from "@/components/learning/ViralClips";
 import { WhatChanged } from "@/components/learning/WhatChanged";
 import { WhatLearned } from "@/components/learning/WhatLearned";
+import { WinnerTraits } from "@/components/learning/WinnerTraits";
 import type { Genre, CampaignTaste as TasteData } from "@/lib/types";
 
 /** Felet från ett anrop, och knappen det hör till. */
@@ -108,6 +110,8 @@ export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre 
         <>
           <HowItIsGoing learning={learning} />
           <TopClips views={learning.views} />
+          {learning.own_winners && <OwnWinners winners={learning.own_winners} />}
+          {learning.winner_traits && <WinnerTraits traits={learning.winner_traits} />}
         </>
       )}
       <FormatTable campaign={id} />

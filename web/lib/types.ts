@@ -1538,5 +1538,6 @@ export interface FastWinner {
 export interface WinnerTraits {
   n: number;
   needed: number;
+  /** share: winners/total som 0-1. */
   traits: { feature: string; value: string; winners: number; total: number; share: number }[];
 }
