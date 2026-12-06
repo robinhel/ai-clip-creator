@@ -30,7 +30,7 @@ from clipsmith.selection import selector
 from clipsmith.selection.selector import PickResult, select_clips
 from clipsmith.twitch.client import TwitchClient
 
-from . import explain, repliker
+from . import berattelse, explain, repliker
 from .brain import Brain
 from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog
@@ -398,6 +398,7 @@ def make_clips(
                                      video_end_s=video_end_s)
             finally:
                 selector.WINDOW_PRE_S = window_pre_s
+        berattelse.weak_start(picks, profile.cold_open)  # efter kalibreringen, för båda sätten att välja
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format

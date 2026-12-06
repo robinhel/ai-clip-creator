@@ -364,9 +364,14 @@ def _calibrate(
             for seg in transcript.segments
             if seg.start < p.end_offset_s and seg.end > p.start_offset_s
         )
+        story = "".join(
+            f", {name} {grade}"
+            for name, grade in (("narrative", p.narrative), ("arc", p.arc), ("opening", p.opening))
+            if grade is not None
+        )
         lines.append(
             f"{p.title} | hook {p.hook}, engagement {p.engagement}, value {p.value}, "
-            f"shareability {p.shareability}, total {p.score} | starts: {said[:300]}"
+            f"shareability {p.shareability}{story}, total {p.score} | starts: {said[:300]}"
         )
     scores = rank(lines, stream_context)
     if scores is None:

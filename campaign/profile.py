@@ -11,7 +11,7 @@ from .smak import check_style
 
 PLATFORMS = ("tiktok", "youtube_shorts", "instagram_reels")
 HOOK_STYLES = ("sans", "serif")
-GENRES = ("fps", "gta", "prat")  # viral-grundens genrer (campaign/grund.py)
+GENRES = ("fps", "gta", "prat", "irl")  # viral-grundens genrer (campaign/grund.py)
 
 
 @dataclass
@@ -67,7 +67,7 @@ class Profile:
     search_default_scope: str = "latest"  # chatten letar i: latest = senaste materialet, all = allt
     style: str = ""  # smakfilen smak/<style>.md som går in i Claudes val; tom = ingen
     max_candidates: int = 20  # så många kandidater som Claude får se (clip.max_candidates, 10-60; under 10 får replikerna inga platser)
-    genre: str | None = None  # fps | gta | prat: viral-grunden i urvalet; None = bara det gemensamma lagret
+    genre: str | None = None  # fps | gta | prat | irl: viral-grunden i urvalet; None = bara det gemensamma lagret
     window_before_s: float = 60  # sekunder transkript före kandidatens mitt till Claude (clip.window_before_s, 30-120)
     raw: dict = field(default_factory=dict)
 
@@ -135,7 +135,7 @@ class Profile:
         if self.style and not (Path(root) / "smak" / f"{self.style}.md").is_file():
             found.append(f"The taste file is missing: smak/{self.style}.md. Create the file or change style in the campaign.")
         if self.genre is not None and self.genre not in GENRES:
-            found.append(f"genre must be fps, gta or prat, not {self.genre!r}.")
+            found.append(f"genre must be fps, gta, prat or irl, not {self.genre!r}.")
         return found
 
 

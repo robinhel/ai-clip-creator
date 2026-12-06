@@ -3,7 +3,8 @@ import { baseText, GENRES, genreLabel, suggestionFits } from "./genre";
 
 describe("genreLabel", () => {
   it("names each genre and None", () => {
-    expect(GENRES.map((g) => g.label)).toEqual(["None", "FPS", "GTA", "Talk and reactions"]);
+    expect(GENRES.map((g) => g.label)).toEqual(["None", "FPS", "GTA", "Talk and reactions", "IRL and lifestyle"]);
+    expect(genreLabel("irl")).toBe("IRL and lifestyle");
     expect(genreLabel("prat")).toBe("Talk and reactions");
     expect(genreLabel(null)).toBe("None");
   });

@@ -186,6 +186,19 @@ def test_render_a_raw_clip_with_cuts_gives_the_kept_length_atomically(settings, 
     ]
 
 
+def test_render_shows_the_cut_start_as_head_cut_s(settings, profile) -> None:
+    """En borttagen början (cut från 0, tystnad) visas som head_cut_s, inte som silence_cut_s."""
+    _video(settings.root / "out" / "1" / "clip_01.mp4", "1080x1920", 4)
+    recipe = _recipe("out/1/clip_01.mp4", words=[{"text": "hej", "start": 1.2, "end": 1.6}])
+    recipe["cuts"] = [
+        {"start": 0.0, "end": 1.0, "why": "tystnad"},
+        {"start": 2.0, "end": 2.5, "why": "tystnad"},
+    ]
+    out = settings.root / "out" / "1" / "klara" / "clip_01.mp4"
+    manifest = recipe_render.render(recipe, {"id": 1}, profile, settings, out)
+    assert (manifest["head_cut_s"], manifest["silence_cut_s"]) == (1.0, 0.5)
+
+
 def test_a_removed_campaign_text_and_overlay_are_not_drawn(settings, profile) -> None:
     _video(settings.root / "raw.mp4", "1080x1920", 2)
     recipe = _recipe("raw.mp4", out_s=2.0)

@@ -6,6 +6,7 @@ export const GENRES: { id: Genre | null; label: string }[] = [
   { id: "fps", label: "FPS" },
   { id: "gta", label: "GTA" },
   { id: "prat", label: "Talk and reactions" },
+  { id: "irl", label: "IRL and lifestyle" },
 ];
 
 export const genreLabel = (genre: Genre | null) => GENRES.find((g) => g.id === genre)?.label ?? genre ?? "None";

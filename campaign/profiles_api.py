@@ -624,7 +624,7 @@ class CampaignSettings(NoControl):
     formats: list[SettingsFormat] | None = None
     platforms: list[PlatformName] | None = None
     accounts: dict[Literal["tiktok", "youtube_shorts"], list[str]] | None = None
-    genre: Literal["fps", "gta", "prat"] | None = None  # viral-grunden; null tar bort genren
+    genre: Literal["fps", "gta", "prat", "irl"] | None = None  # viral-grunden; null tar bort genren
 
 
 _TEXT_FIELDS = ("streamer", "campaign", "language")

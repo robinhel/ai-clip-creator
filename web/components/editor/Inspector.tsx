@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, XCircle } from "lucide-react";
 import { captionTrack, clipDuration, type PresetList, type Recipe, type Rule, type RuleCheck, type TextTrack } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
 import { WordFields } from "./CaptionsPanel";
@@ -69,6 +69,24 @@ function TextFields({ recipe, track, presets, apply }: { recipe: Recipe; track: 
         <ColorField label="Outline" value={st.stroke} onChange={(stroke) => setStyle({ stroke }, key("stroke"))} />
       </div>
     </div>
+  );
+}
+
+/** Gula råd under reglerna. De stoppar aldrig Done. */
+export function AdvicePanel({ advice }: { advice: string[] }) {
+  if (!advice.length) return null;
+  return (
+    <ul className="mt-2 space-y-1" aria-label="Advice">
+      {advice.map((text, i) => (
+        <li key={i} className="flex items-start gap-2 rounded-lg px-2 py-1.5 text-sm text-warn">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>
+            <span className="sr-only">Advice: </span>
+            {text}
+          </span>
+        </li>
+      ))}
+    </ul>
   );
 }
 

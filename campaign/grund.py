@@ -40,12 +40,15 @@ COMMON = (
     "Hook the viewer within the first second.",
     "No empty pauses: cut dead air and slow build-up.",
     "Clear subtitles in English that are easy to read.",
+    "Show a change from one state to another (underdog to comeback, cocky to fail, calm to chaos, frustration "
+    "to breakthrough, expectation to shock): start so the before state shows, and end right after the after state.",
 )
-LABELS = {"fps": "FPS", "gta": "GTA", "prat": "Talk and reactions"}
+LABELS = {"fps": "FPS", "gta": "GTA", "prat": "Talk and reactions", "irl": "IRL and lifestyle"}
 HASHTAGS = {
     "fps": ["valorant", "cs2", "fortnite", "apexlegends", "warzone"],
     "gta": ["gta", "gtarp", "gta5", "gtaonline", "nopixel"],
     "prat": ["streamerclips", "twitchclips", "justchatting", "reaction"],
+    "irl": ["irl", "irlstream", "vlog", "dayinmylife"],
 }
 SYSTEM = (
     "You study measurements of viral short vertical clips cut from Twitch streams in one genre. Write at most 8 "
@@ -334,8 +337,8 @@ def refresh(
 
 SUGGEST_SYSTEM = (
     "You get the title, channel and description of a short gaming or streamer clip. Pick its genre: fps "
-    "(shooters like Valorant, CS2, Fortnite, Apex, Warzone), gta (GTA and GTA RP) or prat (talk, just chatting "
-    "and reactions). Give a short reason in English."
+    "(shooters like Valorant, CS2, Fortnite, Apex, Warzone), gta (GTA and GTA RP), prat (talk, just chatting "
+    "and reactions) or irl (IRL streams, vlogs and lifestyle). Give a short reason in English."
 )
 SUGGEST_SCHEMA = {
     "type": "object",

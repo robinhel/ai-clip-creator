@@ -90,6 +90,7 @@ HEADLINE_RULES = """\
 - Main form: pick the strongest line spoken in the clip and write it short, best with a reaction of 1 to 3 words. Examples: "trust me, the brakes work 💀", "I know a shortcut, no way".
 - The line must be found in what is said in the clip, between its start and its end: word for word, or clearly reworded with the same meaning. Shorten it, but never change what it says.
 - The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
+- Show the before state or tease the after state, so the viewer waits for the change.
 - Pick the line that makes a stranger feel something at once: a laugh, shock, cringe or awe. Set up the payoff, never give it away (bad: "...it was a car the whole time").
 - Do not interpret the picture. Never claim an intent, a feeling or a fact that is not said in the clip. A feeling given to the streamer, such as panic, counts as a claim. No invented facts, numbers or names.
 - If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip title and reason; describe nothing you cannot read.
@@ -99,8 +100,21 @@ HEADLINE_RULES = """\
 - No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". At most 2 emoji, at the end. No hashtags.
 """
 
+# The new parts (nya fas 2), the same text in the selection and in campaign.viralpoang.
+STORY_GRADES = """\
+- story: the setup and the tension. A stranger understands what is going on and wants to see how
+  it ends. Small talk or a moment that needs earlier context gets 10 or less.
+- payoff: the turn, the reaction or the laugh the clip builds up to. No payoff gets 5 or less.
+- arc: a clear before state and after state that you can see and hear, such as a quiet chat that
+  explodes, sound that goes from low to high, or lines that change tone. No change gets 10 or less.
+- opening: only the first 3 seconds. 20 or more ONLY when something happens within 2 seconds.
+  Silence, loading, a greeting or empty talk at the start gets 10 or less.
+- arc_type: the kind of change, or none when there is no clear one.
+"""
+
 # selection_mode "v2": four part grades instead of one score, plus the payoff. Own text, nothing copied.
-_SCORED_HEAD = """\
+_SCORED_HEAD = (
+    """\
 Respond ONLY with a valid JSON object matching this schema (no markdown, no extra text):
 {
   "include": <bool>,           // true = make a clip, false = skip
@@ -116,7 +130,12 @@ Respond ONLY with a valid JSON object matching this schema (no markdown, no extr
   "hook": <integer>,           // 0-25
   "engagement": <integer>,     // 0-25
   "value": <integer>,          // 0-25
-  "shareability": <integer>    // 0-25
+  "shareability": <integer>,   // 0-25
+  "story": <integer>,          // 0-25
+  "payoff": <integer>,         // 0-25
+  "arc": <integer>,            // 0-25
+  "opening": <integer>,        // 0-25
+  "arc_type": <string>         // underdog_comeback, cocky_fail, calm_chaos, frustration_breakthrough, expectation_shock or none
 }
 
 Grade each part from 0 to 25:
@@ -127,7 +146,11 @@ Grade each part from 0 to 25:
 - engagement: the clip holds attention to the end with rising tension, a reaction or a payoff.
 - value: the viewer gets something: a laugh, a surprise, a skill, a strong opinion.
 - shareability: someone would send it to a friend or comment on it.
+"""
+    + STORY_GRADES
+    + """\
 Be strict. Most moments total 40-60. A total of 80 or more is rare.
+The story counts most: a clip is only as strong as the weakest of hook, story and payoff.
 
 Rules:
 - Times are absolute VOD seconds. The transcript lines show offsets relative to the candidate center.
@@ -137,7 +160,10 @@ Rules:
 - headline is shown on screen for the whole clip, in the language of the title. Follow the
   headline rules below. The campaign's rules for title also apply to headline.
 - Make the clip as long as the moment needs: end right after the payoff, with no wind-down, outro or next topic.
+- Start early enough that the before state is seen, and end right after the after state.
+- Something must happen within 2 seconds of the start: never start on silence or empty talk.
 """
+)
 
 _HEADLINE_BLOCK = "\nHeadline rules:\n" + HEADLINE_RULES
 
@@ -154,6 +180,9 @@ Use a fixed scale, the same for every stream:
 - 60-84: good clips with a clear hook and a payoff.
 - 40-59: usable but ordinary.
 - below 40: weak. The hook needs context or the payoff is missing.
+The story counts most: the narrative grade, the weakest of hook, story and payoff. A clip without a
+payoff stays under 40, whatever its other grades. A clear before and after (arc) and a strong opening
+lift a clip within its band.
 Spread the scores so the order is clear, but do not lift weak clips: if all are weak, all stay low.
 Respond ONLY with JSON, one score per clip in the given order: {"scores": [<integer>, ...]}\
 """
