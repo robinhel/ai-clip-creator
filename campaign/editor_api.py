@@ -19,7 +19,7 @@ from pydantic import BaseModel, Field
 from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
 
-from . import edit_templates, editor, recipe, recipe_render
+from . import edit_templates, editor, rad, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -42,6 +42,7 @@ def get_edit(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
     info = editor.edit_info(clip, profile, settings)
     r = recipe.load(clip_id, settings) if clip["status"] == "redigeras" else None
     return {**info, "headline_shown": recipe.headline_shown(profile), "recipe": r,
+            "advice": rad.advice(clip, r, profile, settings),
             **({"check": recipe.check(r, clip, profile, settings)} if r else {})}
 
 

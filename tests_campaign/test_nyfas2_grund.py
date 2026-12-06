@@ -5,13 +5,13 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from campaign import (
-    api,
+    api,  # noqa: F401  (först: annars cirkulär import)
     grund,
     profile,
     profiles_api,
     search,
     taste_api,
-)  # api först: cirkulär import
+)
 from campaign.profile import Profile
 
 

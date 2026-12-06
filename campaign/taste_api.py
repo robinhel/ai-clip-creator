@@ -44,7 +44,7 @@ EFTERLIKNA: dict[str, dict] = {}
 NOTHING_MADE = "Nothing made: already recreated or overlaps another clip."
 
 
-Genre = Literal["fps", "gta", "prat"]
+Genre = Literal["fps", "gta", "prat", "irl"]
 
 
 class ViralLink(BaseModel):

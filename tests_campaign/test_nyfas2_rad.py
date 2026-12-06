@@ -103,8 +103,8 @@ def test_e1_the_genres_rules_are_advice(settings) -> None:
 
 
 def test_e1_e2_get_edit_gives_advice_and_done_works_with_advice_left(
-    setup, settings, monkeypatch
-) -> None:  # noqa: F811
+    setup, settings, monkeypatch  # noqa: F811
+) -> None:
     client, log, clip_id = setup
     log.update(clip_id, subscores={"hook": 20, "arc": 5})
     _fake_render(settings, monkeypatch)
