@@ -219,3 +219,35 @@ def test_without_words_the_sound_is_read_only_as_far_as_can_be_cut(tmp_path, mon
     _, _, calls = _prepare(tmp_path, monkeypatch, [], [(0.0, math.inf)])
     (limit,) = [limit for db, limit in calls if db == timemap.LOUD_DB]
     assert limit is not None and 7.0 < limit < 8.0
+
+
+# ---------- fixrunda 2 ----------
+
+
+def _tone_after_silence(tmp_path):
+    """6 s: 3 s tystnad och sedan en ton. Kortare än profilens min_seconds 17."""
+    src = tmp_path / "kort.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=black:s=64x64:r=25",
+         "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000", "-af", "adelay=3000",
+         "-t", "6", "-c:v", "libx264", "-threads", "4", "-c:a", "aac", str(src)],
+        check=True,
+    )
+    return src
+
+
+@needs_ffmpeg
+def test_first_sound_on_a_clip_shorter_than_min_seconds(tmp_path) -> None:
+    """Ingen början kan tas bort (longest <= 0): ljudet mäts inte, och inget kastar."""
+    src = _tone_after_silence(tmp_path)
+    assert timemap.first_sound(src, [], True, -11.0) == 0.0
+    assert timemap.first_sound(src, [], True, 0.0) == 0.0
+
+
+@needs_ffmpeg
+def test_prepare_on_a_clip_shorter_than_min_seconds(tmp_path, monkeypatch) -> None:
+    src = _tone_after_silence(tmp_path)
+    monkeypatch.setattr(timemap, "write_ass", lambda *a: None)
+    profile = Profile(name="x", streamer="y", min_seconds=17.0)
+    result = timemap.prepare(src, {"words": []}, 0.0, 6.0, profile, tmp_path / "s.ass")
+    assert result is None or result["head_cut_s"] == 0.0
