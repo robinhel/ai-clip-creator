@@ -1,10 +1,28 @@
 "use client";
 
-import { CheckCircle2, XCircle } from "lucide-react";
-import { captionTrack, clipDuration, type PresetList, type Recipe, type Rule, type RuleCheck, type TextTrack } from "@/lib/recipe";
+import { CheckCircle2, Plus, Trash2, XCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  captionTrack,
+  clipDuration,
+  MAX_KEYFRAMES,
+  removeKeyframe,
+  setKeyframe,
+  valueAt,
+  type Ease,
+  type Keyframe,
+  type MediaTrack,
+  type PresetList,
+  type Recipe,
+  type Rule,
+  type RuleCheck,
+  type TextTrack,
+  type Track,
+  type Transition,
+} from "@/lib/recipe";
 import { cn } from "@/lib/utils";
 import { WordFields } from "./CaptionsPanel";
-import { clamp, place, TEXT_STYLE, TEXT_TRANSFORM, updateTrack } from "./editorMath";
+import { clamp, fmtTime, keyframesOf, placeAt, placeOf, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, withKeyframes } from "./editorMath";
 import { ColorField, NumberField, RangeField, SelectField, TextField } from "./fields";
 import type { Apply, Selection } from "./types";
 
@@ -13,10 +31,38 @@ interface Props {
   presets: PresetList;
   selection: Selection;
   apply: Apply;
+  /** Spelhuvudet i receptets tid, där nya nyckelbilder hamnar. */
+  rel: number;
 }
 
+const EASES: { value: Ease; label: string }[] = [
+  { value: "linear", label: "Linear" },
+  { value: "in", label: "Ease in" },
+  { value: "out", label: "Ease out" },
+  { value: "in-out", label: "Ease in and out" },
+];
+const TRANSITIONS: { value: Transition; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "fade", label: "Fade through black" },
+  { value: "flash", label: "White flash" },
+];
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
+
 /** Höger panel: inställningar för det som är markerat. */
-export function Inspector({ recipe, presets, selection, apply }: Props) {
+export function Inspector({ recipe, presets, selection, apply, rel }: Props) {
+  if (selection?.kind === "cut") {
+    const cut = recipe.cuts[selection.index];
+    if (!cut) return <p className="text-sm text-muted-foreground">Select a cut on the timeline to change its transition.</p>;
+    const setTransition = (transition: Transition) =>
+      apply({ ...recipe, cuts: recipe.cuts.map((c, i) => (i === selection.index ? { ...c, transition } : c)) });
+    return (
+      <div className="space-y-3">
+        <h3 className="text-sm font-medium">Cut at {fmtTime(cut.start)}</h3>
+        <SelectField label="Transition" value={cut.transition ?? "none"} options={TRANSITIONS} onChange={setTransition} />
+        <p className="text-xs text-muted-foreground">The transition does not change the length of the clip.</p>
+      </div>
+    );
+  }
   if (selection?.kind === "words") {
     if (selection.indices.length !== 1) {
       return <p className="text-sm text-muted-foreground">{selection.indices.length} words selected. Press Delete to remove them.</p>;
@@ -30,23 +76,103 @@ export function Inspector({ recipe, presets, selection, apply }: Props) {
       <div className="space-y-3">
         <h3 className="text-sm font-medium">Captions</h3>
         <div className="grid grid-cols-2 gap-2">
-          <NumberField label="X" value={cap.position.x} min={0} max={1} step={0.01} onChange={(x) => apply(place(recipe, cap.id, { x }), "cap-x")} />
-          <NumberField label="Y" value={cap.position.y} min={0} max={1} step={0.01} onChange={(y) => apply(place(recipe, cap.id, { y }), "cap-y")} />
+          <NumberField label="X" value={cap.position.x} min={0} max={1} step={0.01} onChange={(x) => apply(placeAt(recipe, cap.id, { x }, rel), "cap-x")} />
+          <NumberField label="Y" value={cap.position.y} min={0} max={1} step={0.01} onChange={(y) => apply(placeAt(recipe, cap.id, { y }, rel), "cap-y")} />
         </div>
-        <RangeField label="Size" value={cap.style.size} min={0.02} max={0.15} step={0.001} onChange={(scale) => apply(place(recipe, cap.id, { scale }), "cap-size")} />
+        <RangeField label="Size" value={cap.style.size} min={0.02} max={0.15} step={0.001} onChange={(scale) => apply(placeAt(recipe, cap.id, { scale }, rel), "cap-size")} />
+        <Keyframes recipe={recipe} track={cap} rel={rel} apply={apply} />
         <p className="text-xs text-muted-foreground">Style and colors are in the Captions tab.</p>
       </div>
     );
   }
-  if (track?.type === "text" && !track.role) return <TextFields recipe={recipe} track={track} presets={presets} apply={apply} />;
+  if (track?.type === "text" && !track.role) return <TextFields recipe={recipe} track={track} presets={presets} apply={apply} rel={rel} />;
+  if (track?.type === "media") return <MediaFields recipe={recipe} track={track} apply={apply} rel={rel} />;
+  if (track?.type === "music" || track?.type === "sfx") {
+    return <p className="text-sm text-muted-foreground">Change the volume and timing in the Music tab. Drag it on the timeline to move it.</p>;
+  }
   if (track?.type === "text" || track?.type === "image") {
     return <p className="text-sm text-muted-foreground">The campaign places this layer. Change or remove it in the Text tab.</p>;
   }
   return <p className="text-sm text-muted-foreground">Select captions, a text layer or a word to change it.</p>;
 }
 
-function TextFields({ recipe, track, presets, apply }: { recipe: Recipe; track: TextTrack; presets: PresetList; apply: Apply }) {
-  const tf = track.transform ?? TEXT_TRANSFORM;
+/** Ett värde vid spelhuvudet: med nyckelbilder ändras (eller läggs) nyckelbilden där, annars spårets transform. */
+function setValue(recipe: Recipe, track: TextTrack | MediaTrack, rel: number, patch: Partial<Keyframe>): Recipe {
+  const list = keyframesOf(track) ?? [];
+  const tf = { opacity: 1, ...(track.transform ?? TEXT_TRANSFORM) };
+  if (!list.length) return updateTrack<Track>(recipe, track.id, (tr) => ({ ...tr, transform: { ...tf, ...patch } }) as Track);
+  const old = list.find((k) => Math.abs(k.t - rel) < 1e-3) ?? { t: round3(rel), ...valueAt(list, tf, rel) };
+  return withKeyframes(recipe, track.id, setKeyframe(list, { ...old, ...patch }));
+}
+
+/** Nyckelbilderna för spåret: lägg till vid spelhuvudet, välj kurva, ta bort. */
+function Keyframes({ recipe, track, rel, apply }: { recipe: Recipe; track: Track; rel: number; apply: Apply }) {
+  const list = keyframesOf(track) ?? [];
+  const at = placeOf(track);
+  if (!at) return null;
+  const caption = track.type === "captions";
+  const tf = track.type === "text" || track.type === "media" ? { opacity: 1, ...(track.transform ?? TEXT_TRANSFORM) } : null;
+  const base = tf ?? { x: at.x, y: at.y, scale: 1, opacity: 1 };
+  const set = (next: Keyframe[]) => apply(withKeyframes(recipe, track.id, next));
+  function add() {
+    const now = valueAt(list, base, rel) as Record<string, number>;
+    const kf: Keyframe = { t: round3(rel), ease: "linear" };
+    for (const key of caption ? ["x", "y", "scale", "opacity"] : ["x", "y", "scale", "rotate", "opacity"]) {
+      if (typeof now[key] === "number") (kf as unknown as Record<string, number>)[key] = round3(now[key]);
+    }
+    set(setKeyframe(list, kf));
+  }
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <div className="flex items-center justify-between">
+        <h4 className="text-sm font-medium">Keyframes</h4>
+        <Button size="sm" variant="outline" onClick={add} disabled={list.length >= MAX_KEYFRAMES} title="Add a keyframe at the playhead">
+          <Plus aria-hidden /> Add at {fmtTime(rel)}
+        </Button>
+      </div>
+      {list.length === 0 && <p className="text-xs text-muted-foreground">No keyframes. Add one to animate position, size and opacity.</p>}
+      {list.length > 0 && <p className="text-xs text-muted-foreground">Moving the layer changes the keyframe at the playhead, or adds one there.</p>}
+      <ul className="space-y-1">
+        {list.map((k) => (
+          <li key={k.t} className="flex items-end gap-2">
+            <span className="w-14 pb-2 text-xs tabular-nums">{fmtTime(k.t)}</span>
+            <div className="flex-1">
+              <SelectField label="Curve" value={k.ease ?? "linear"} options={EASES} onChange={(e) => set(list.map((x) => (x === k ? { ...x, ease: e } : x)))} />
+            </div>
+            <Button size="icon-sm" variant="ghost" aria-label={`Remove the keyframe at ${fmtTime(k.t)}`} onClick={() => set(removeKeyframe(list, k.t))}>
+              <Trash2 aria-hidden />
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function MediaFields({ recipe, track, apply, rel }: { recipe: Recipe; track: MediaTrack; apply: Apply; rel: number }) {
+  const duration = clipDuration(recipe);
+  const now = valueAt(track.keyframes, { opacity: 1, ...track.transform }, rel);
+  const key = (k: string) => `${k}-${track.id}`;
+  const set = (patch: Partial<MediaTrack>, merge?: string) => apply(updateTrack<MediaTrack>(recipe, track.id, (tr) => ({ ...tr, ...patch })), merge);
+  return (
+    <div className="space-y-3">
+      <h3 className="text-sm font-medium">{track.kind === "video" ? "Video" : "Image"}: {track.src.split("/").at(-1)}</h3>
+      <div className="grid grid-cols-2 gap-2">
+        <NumberField label="Start (s)" value={track.start} min={0} onChange={(v) => set({ start: clamp(v, 0, track.end - 0.1) }, key("start"))} />
+        <NumberField label="End (s)" value={track.end} min={0} onChange={(v) => set({ end: clamp(v, track.start + 0.1, duration) }, key("end"))} />
+        <NumberField label="X" value={now.x} min={0} max={1} step={0.01} onChange={(x) => apply(placeAt(recipe, track.id, { x }, rel), key("x"))} />
+        <NumberField label="Y" value={now.y} min={0} max={1} step={0.01} onChange={(y) => apply(placeAt(recipe, track.id, { y }, rel), key("y"))} />
+        <RangeField label="Scale" value={now.scale} min={0.05} max={4} step={0.05} onChange={(scale) => apply(placeAt(recipe, track.id, { scale }, rel), key("scale"))} />
+        <RangeField label="Rotate" value={now.rotate} min={-45} max={45} step={1} onChange={(rotate) => apply(setValue(recipe, track, rel, { rotate }), key("rotate"))} />
+        <RangeField label="Opacity" value={now.opacity} min={0} max={1} step={0.05} onChange={(opacity) => apply(setValue(recipe, track, rel, { opacity }), key("opacity"))} />
+      </div>
+      <Keyframes recipe={recipe} track={track} rel={rel} apply={apply} />
+    </div>
+  );
+}
+
+function TextFields({ recipe, track, presets, apply, rel }: { recipe: Recipe; track: TextTrack; presets: PresetList; apply: Apply; rel: number }) {
+  const tf = valueAt(track.keyframes, { opacity: 1, ...(track.transform ?? TEXT_TRANSFORM) }, rel);
   const st = track.style ?? TEXT_STYLE;
   const duration = clipDuration(recipe);
   const set = (patch: Partial<TextTrack>, merge?: string) => apply(updateTrack<TextTrack>(recipe, track.id, (tr) => ({ ...tr, ...patch })), merge);
@@ -59,15 +185,17 @@ function TextFields({ recipe, track, presets, apply }: { recipe: Recipe; track: 
       <div className="grid grid-cols-2 gap-2">
         <NumberField label="Start (s)" value={track.start ?? 0} min={0} onChange={(v) => set({ start: clamp(v, 0, (track.end ?? duration) - 0.1) }, key("start"))} />
         <NumberField label="End (s)" value={track.end ?? duration} min={0} onChange={(v) => set({ end: clamp(v, (track.start ?? 0) + 0.1, duration) }, key("end"))} />
-        <NumberField label="X" value={tf.x} min={0} max={1} step={0.01} onChange={(x) => apply(place(recipe, track.id, { x }), key("x"))} />
-        <NumberField label="Y" value={tf.y} min={0} max={1} step={0.01} onChange={(y) => apply(place(recipe, track.id, { y }), key("y"))} />
-        <RangeField label="Scale" value={tf.scale} min={0.3} max={4} step={0.05} onChange={(scale) => apply(place(recipe, track.id, { scale }), key("scale"))} />
-        <RangeField label="Rotate" value={tf.rotate} min={-45} max={45} step={1} onChange={(rotate) => set({ transform: { ...tf, rotate } }, key("rotate"))} />
+        <NumberField label="X" value={tf.x} min={0} max={1} step={0.01} onChange={(x) => apply(placeAt(recipe, track.id, { x }, rel), key("x"))} />
+        <NumberField label="Y" value={tf.y} min={0} max={1} step={0.01} onChange={(y) => apply(placeAt(recipe, track.id, { y }, rel), key("y"))} />
+        <RangeField label="Scale" value={tf.scale} min={0.3} max={4} step={0.05} onChange={(scale) => apply(placeAt(recipe, track.id, { scale }, rel), key("scale"))} />
+        <RangeField label="Rotate" value={tf.rotate} min={-45} max={45} step={1} onChange={(rotate) => apply(setValue(recipe, track, rel, { rotate }), key("rotate"))} />
+        <RangeField label="Opacity" value={tf.opacity} min={0} max={1} step={0.05} onChange={(opacity) => apply(setValue(recipe, track, rel, { opacity }), key("opacity"))} />
         <SelectField label="Font" value={st.font} options={presets.fonts.map((f) => ({ value: f.name, label: f.name }))} onChange={(font) => setStyle({ font })} />
         <RangeField label="Size" value={st.size} min={0.02} max={0.15} step={0.001} onChange={(size) => setStyle({ size }, key("size"))} />
         <ColorField label="Color" value={st.color} onChange={(color) => setStyle({ color }, key("color"))} />
         <ColorField label="Outline" value={st.stroke} onChange={(stroke) => setStyle({ stroke }, key("stroke"))} />
       </div>
+      <Keyframes recipe={recipe} track={track} rel={rel} apply={apply} />
     </div>
   );
 }

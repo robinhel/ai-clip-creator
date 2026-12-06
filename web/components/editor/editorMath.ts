@@ -1,5 +1,5 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
-import type { Box, Cut, Recipe, RecipeWord, TextTrack, Track } from "@/lib/recipe";
+import { setKeyframe, valueAt, type Box, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
 
 type Span = { start: number; end: number };
 type Piece = readonly [number, number];
@@ -123,10 +123,11 @@ export function placeOf(track: Track): { x: number; y: number; scale: number } |
     const tf = track.transform ?? TEXT_TRANSFORM;
     return { x: tf.x, y: tf.y, scale: tf.scale };
   }
+  if (track.type === "media") return { x: track.transform.x, y: track.transform.y, scale: track.transform.scale };
   return null;
 }
 
-/** Flytta eller skala undertexten eller ett fritt textlager. Undertextens storlek 0,02-0,15, skalan 0,3-4. */
+/** Flytta eller skala undertexten, ett fritt textlager eller media. Undertextens storlek 0,02-0,15, textens skala 0,3-4, mediets 0,05-4. */
 export function place(recipe: Recipe, id: string, next: { x?: number; y?: number; scale?: number }): Recipe {
   return updateTrack<Track>(recipe, id, (tr) => {
     if (tr.type === "captions") {
@@ -148,6 +149,10 @@ export function place(recipe: Recipe, id: string, next: { x?: number; y?: number
         },
       };
     }
+    if (tr.type === "media") {
+      const tf = tr.transform;
+      return { ...tr, transform: { ...tf, x: clamp(next.x ?? tf.x, 0, 1), y: clamp(next.y ?? tf.y, 0, 1), scale: clamp(next.scale ?? tf.scale, 0.05, 4) } };
+    }
     return tr;
   });
 }
@@ -166,3 +171,104 @@ export function fitBox(box: Box, aspect: number, srcW: number, srcH: number): Bo
 
 /** Panelens form i pixlar i 9:16 (1080 x 1920): kameran överst (split) och spelet under. */
 export const panelAspect = (kind: "webcam" | "game", split: number) => 1080 / (1920 * (kind === "webcam" ? split : 1 - split));
+
+// --- Version 2: lager på tidslinjen, ljud, face, zoom och textanimationer ---
+
+/** Dra ett lager på tidslinjen d sekunder: hela lagret, starten eller slutet. Inom 0..duration, minst min långt. */
+export function moveSpan(span: Span, op: "move" | "start" | "end", d: number, duration: number, min = 0.1): Span {
+  const round = (t: number) => Math.round(t * 1000) / 1000;
+  if (op === "move") {
+    const len = span.end - span.start;
+    const start = clamp(span.start + d, 0, Math.max(0, duration - len));
+    return { start: round(start), end: round(start + len) };
+  }
+  if (op === "start") return { start: round(clamp(span.start + d, 0, span.end - min)), end: span.end };
+  return { start: span.start, end: round(clamp(span.end + d, span.start + min, duration)) };
+}
+
+/** Tiden på det färdiga klippet för tiden rel i receptet. I ett cut: där nästa bit börjar. cold: första biten är cold open. */
+export function relToOutput(pieces: Piece[], rel: number, cold: boolean): number {
+  const first = cold && pieces.length > 1 ? 1 : 0;
+  let i = pieces.findIndex(([a, b], k) => k >= first && a <= rel && rel < b);
+  if (i < 0) i = pieces.findIndex(([a], k) => k >= first && a > rel);
+  if (i < 0) return pieces.reduce((sum, [a, b]) => sum + b - a, 0);
+  return outputAt(pieces, i, rel);
+}
+
+const DUCK = 10 ** (-18 / 20);
+const SPEECH_GAP_S = 0.35;
+
+/** Musikens ducking: -18 dB när ett ord sägs, och i taluppehåll under 0,35 s. shortcut: ingen mjuk övergång på 0,1 s i förhandsvisningen. */
+export function duckGain(words: Span[], t: number): number {
+  for (const [i, w] of words.entries()) {
+    const next = words[i + 1];
+    const end = next && next.start - w.end < SPEECH_GAP_S ? next.start : w.end;
+    if (w.start <= t && t < end) return DUCK;
+  }
+  return 1;
+}
+
+/** Ansiktets mitt (andel av källans bredd) vid källans tid t, linjärt mellan punkterna. null utan punkter. */
+export function faceXAt(points: { t: number; x: number }[], t: number): number | null {
+  if (!points.length) return null;
+  const i = points.findIndex((p) => p.t > t);
+  if (i === 0) return points[0].x;
+  if (i < 0) return points.at(-1)!.x;
+  const [a, b] = [points[i - 1], points[i]];
+  return a.x + ((b.x - a.x) * (t - a.t)) / (b.t - a.t);
+}
+
+/** Zoom 1-4 med mitten flyttad så att det som visas ligger inom bilden. */
+export function zoomView(v: { zoom: number; x: number; y: number }): { zoom: number; x: number; y: number } {
+  const zoom = clamp(v.zoom, 1, 4);
+  const half = 0.5 / zoom;
+  return { zoom, x: clamp(v.x, half, 1 - half), y: clamp(v.y, half, 1 - half) };
+}
+
+type Anim = { in: string; out: string; duration: number };
+
+/** Textens in- och utanimation ungefär som ASS ritar den: opacity, skala, förflyttning (andel av höjden) och andel tecken. */
+export function textAnim(anim: Anim | undefined, rel: number, start: number, end: number) {
+  const state = { opacity: 1, scale: 1, dy: 0, chars: 1 };
+  if (!anim || anim.duration <= 0) return state;
+  const u = clamp((rel - start) / anim.duration, 0, 1); // 0 vid start, 1 när inanimationen är klar
+  const v = clamp((end - rel) / anim.duration, 0, 1); // 1 tills utanimationen börjar, 0 vid slutet
+  if (anim.in === "fade") state.opacity *= u;
+  if (anim.in === "pop") state.scale *= 0.5 + 0.5 * u;
+  if (anim.in === "slide-up") state.dy += 0.05 * (1 - u);
+  if (anim.in === "typewriter") state.chars = u;
+  if (anim.out === "fade") state.opacity *= v;
+  if (anim.out === "pop") state.scale *= 0.5 + 0.5 * v;
+  if (anim.out === "slide-down") state.dy += 0.05 * (1 - v);
+  return state;
+}
+
+const round3 = (t: number) => Math.round(t * 1000) / 1000;
+
+/** Nyckelbilderna för ett spår som kan ha dem (undertext, fri text, media). */
+export function keyframesOf(track: Track | undefined): Keyframe[] | undefined {
+  if (!track) return undefined;
+  if (track.type === "captions" || track.type === "media" || (track.type === "text" && !track.role)) return track.keyframes;
+  return undefined;
+}
+
+/** Spåret med nya nyckelbilder. */
+export function withKeyframes(recipe: Recipe, id: string, keyframes: Keyframe[]): Recipe {
+  return updateTrack<Track>(recipe, id, (tr) => ({ ...tr, keyframes }) as Track);
+}
+
+/** Som place, men har spåret nyckelbilder ändras nyckelbilden vid rel (eller en ny läggs till där).
+ * Undertextens storlek ändras alltid i stilen, eftersom dess nyckelbilders scale är en faktor. */
+export function placeAt(recipe: Recipe, id: string, next: { x?: number; y?: number; scale?: number }, rel: number): Recipe {
+  const track = recipe.tracks.find((tr) => tr.id === id);
+  const list = keyframesOf(track);
+  const at = track && placeOf(track);
+  if (!list?.length || !at) return place(recipe, id, next);
+  const old = list.find((k) => Math.abs(k.t - rel) < 1e-3) ?? { t: round3(rel) };
+  const now = valueAt(list, { x: at.x, y: at.y }, rel);
+  const kf: Keyframe = { ...old, x: clamp(next.x ?? now.x, 0, 1), y: clamp(next.y ?? now.y, 0, 1) };
+  const caption = track.type === "captions";
+  if (next.scale !== undefined && !caption) kf.scale = clamp(next.scale, track.type === "media" ? 0.05 : 0.3, 4);
+  const keyed = withKeyframes(recipe, id, setKeyframe(list, kf));
+  return caption && next.scale !== undefined ? place(keyed, id, { scale: next.scale }) : keyed;
+}

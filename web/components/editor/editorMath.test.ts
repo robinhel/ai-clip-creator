@@ -8,6 +8,7 @@ import {
   duckGain,
   faceXAt,
   moveSpan,
+  placeAt,
   relToOutput,
   textAnim,
   zoomView,
@@ -200,5 +201,22 @@ describe("textAnim", () => {
     expect(textAnim({ in: "pop", out: "none", duration: 0.4 }, 1, 1, 5).scale).toBeLessThan(1);
     expect(textAnim({ in: "none", out: "slide-down", duration: 0.4 }, 5, 1, 5).dy).toBeGreaterThan(0);
     expect(textAnim(undefined, 3, 1, 5)).toEqual({ opacity: 1, scale: 1, dy: 0, chars: 1 });
+  });
+});
+
+describe("placeAt", () => {
+  const recipe = {
+    tracks: [
+      { id: "t1", type: "text", text: "x", transform: { x: 0.5, y: 0.3, scale: 1, rotate: 0 }, keyframes: [{ t: 1, x: 0.2 }] },
+      { id: "t2", type: "text", text: "y" },
+    ],
+  } as unknown as Recipe;
+  it("ändrar nyckelbilden vid spelhuvudet när spåret har nyckelbilder, annars spårets transform", () => {
+    const keyed = placeAt(recipe, "t1", { x: 0.7 }, 1) as unknown as { tracks: { keyframes?: unknown[]; transform?: unknown }[] };
+    expect(keyed.tracks[0].keyframes).toEqual([{ t: 1, x: 0.7, y: 0.3 }]);
+    const added = placeAt(recipe, "t1", { y: 0.9, scale: 2 }, 3) as unknown as { tracks: { keyframes?: unknown[] }[] };
+    expect(added.tracks[0].keyframes).toEqual([{ t: 1, x: 0.2 }, { t: 3, x: 0.2, y: 0.9, scale: 2 }]);
+    const plain = placeAt(recipe, "t2", { x: 0.1 }, 3) as unknown as { tracks: { transform?: unknown }[] };
+    expect(plain.tracks[1].transform).toMatchObject({ x: 0.1 });
   });
 });

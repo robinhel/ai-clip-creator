@@ -2,15 +2,56 @@
 
 import { useEffect, useRef, useState } from "react";
 import { getChat, getWaveform } from "@/lib/api";
-import { captionTrack, normalizeCuts, clipDuration, type Recipe, type TextTrack } from "@/lib/recipe";
+import {
+  captionTrack,
+  normalizeCuts,
+  clipDuration,
+  removeKeyframe,
+  setKeyframe,
+  type Keyframe,
+  type LayoutKeyframe,
+  type MediaTrack,
+  type MusicTrack,
+  type Recipe,
+  type SfxTrack,
+  type TextTrack,
+  type Track,
+} from "@/lib/recipe";
 import { cn } from "@/lib/utils";
-import { clamp, fmtTime, isCut, moveIn } from "./editorMath";
+import { clamp, fmtTime, isCut, keyframesOf, moveIn, moveSpan, updateTrack, withKeyframes } from "./editorMath";
 import type { Apply, Selection } from "./types";
 
 const MIN_LEN = 1;
 const STEP = 0.1;
+// En ljudeffekt har ingen längd i receptet: så bred syns den.
+const SFX_S = 1;
+/** Nyckelbilderna för zoom och panorering ligger i layouten, inte i ett spår. */
+const LAYOUT = "layout";
 
-type Drag = "in" | "out" | "seek" | null;
+type SpanOp = "move" | "start" | "end";
+type Drag =
+  | "in"
+  | "out"
+  | "seek"
+  | { kind: "layer"; id: string; op: SpanOp; x: number; start: number; end: number; key: string }
+  | { kind: "keyframe"; id: string; x: number; t0: number; t: number; key: string }
+  | null;
+
+/** Lagrets tider på tidslinjen (från source.in). null: lagret går inte att dra. */
+function spanOf(tr: Track, duration: number): { start: number; end: number } | null {
+  if (tr.type === "text") return tr.role ? null : { start: tr.start ?? 0, end: tr.end ?? duration };
+  if (tr.type === "media") return { start: tr.start, end: tr.end };
+  if (tr.type === "music") return { start: tr.start, end: tr.end ?? duration };
+  if (tr.type === "sfx") return { start: tr.start, end: Math.min(duration, tr.start + SFX_S) };
+  return null;
+}
+
+/** Lagret med nya tider. En ljudeffekt flyttas bara. Musik som slutar vid klippets slut behåller end null. */
+function withSpan(tr: Track, span: { start: number; end: number }, duration: number): Track {
+  if (tr.type === "sfx") return { ...tr, start: span.start };
+  if (tr.type === "music") return { ...tr, start: span.start, end: tr.end == null && span.end >= duration ? null : span.end };
+  return { ...tr, ...span } as Track;
+}
 
 interface Props {
   id: number;
@@ -80,8 +121,42 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
     if (what !== "seek") setFrozen(view);
     if (what === "seek") seekRel(timeAt(e.clientX) - source.in);
   }
+  function grab(e: React.PointerEvent, next: Exclude<Drag, string | null>) {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    drags.current += 1;
+    drag.current = { ...next, key: `${next.key}-${drags.current}` };
+    setFrozen(view);
+  }
+  function downLayer(e: React.PointerEvent, tr: Track, op: SpanOp) {
+    const span = spanOf(tr, duration);
+    onSelect({ kind: "track", id: tr.id });
+    if (span) grab(e, { kind: "layer", id: tr.id, op, x: e.clientX, ...span, key: `layer-${tr.id}` });
+  }
+  function downKeyframe(e: React.PointerEvent, id: string, t: number) {
+    if (id !== LAYOUT) onSelect({ kind: "track", id });
+    seekRel(t);
+    grab(e, { kind: "keyframe", id, x: e.clientX, t0: t, t, key: `keyframe-${id}` });
+  }
+  function moveKeyframe(d: Extract<Drag, { kind: "keyframe" }>, t: number) {
+    const move = <K extends Keyframe | LayoutKeyframe>(list: K[] | undefined): K[] => {
+      const old = list?.find((k) => Math.abs(k.t - d.t) < 1e-3);
+      return old ? setKeyframe(removeKeyframe(list, d.t), { ...old, t }) : (list ?? []);
+    };
+    if (d.id === LAYOUT) apply({ ...recipe, layout: { ...recipe.layout, keyframes: move(recipe.layout.keyframes) } }, d.key);
+    else apply(withKeyframes(recipe, d.id, move(keyframesOf(recipe.tracks.find((tr) => tr.id === d.id)))), d.key);
+    d.t = t;
+  }
   function move(e: React.PointerEvent) {
     const abs = timeAt(e.clientX);
+    const d = drag.current;
+    if (d && typeof d === "object") {
+      const delta = abs - timeAt(d.x);
+      if (d.kind === "keyframe") return moveKeyframe(d, Math.round(clamp(d.t0 + delta, 0, duration) * 1000) / 1000);
+      const span = moveSpan(d, d.op, delta, duration);
+      return apply(updateTrack<Track>(recipe, d.id, (tr) => withSpan(tr, span, duration)), d.key);
+    }
     if (drag.current === "seek") seekRel(clamp(abs, source.in, source.out) - source.in);
     else if (drag.current === "in") setIn(abs, `trim-in-${drags.current}`);
     else if (drag.current === "out") setOut(abs, `trim-out-${drags.current}`);
@@ -99,9 +174,41 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
     else setOut(source.out + d, "trim-out-key");
   }
 
-  const cuts = normalizeCuts(recipe.cuts, clipDuration(recipe));
+  const duration = clipDuration(recipe);
+  const cuts = normalizeCuts(recipe.cuts, duration);
   const words = captionTrack(recipe)?.words ?? [];
   const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text");
+  const layers = (type: "media" | "music" | "sfx") => recipe.tracks.filter((tr): tr is MediaTrack | MusicTrack | SfxTrack => tr.type === type);
+  const selCut = selection?.kind === "cut" ? recipe.cuts[selection.index] : undefined;
+  const diamonds = (id: string, list: { t: number }[] | undefined) =>
+    (list ?? []).map((k) => (
+      <button
+        key={k.t}
+        type="button"
+        aria-label={`Keyframe at ${fmtTime(k.t)}. Drag to move.`}
+        title={`Keyframe ${fmtTime(k.t)}`}
+        onPointerDown={(e) => downKeyframe(e, id, k.t)}
+        className="absolute top-1/2 z-10 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 cursor-ew-resize border border-black bg-warn outline-none focus-visible:ring-2 focus-visible:ring-white"
+        style={{ left: pct(source.in + k.t) }}
+      />
+    ));
+  const bar = (tr: Track, text: string, color: string) => {
+    const span = spanOf(tr, duration);
+    if (!span) return null;
+    const edges = tr.type !== "sfx";
+    return (
+      <div
+        className={cn("absolute inset-y-1 cursor-grab truncate rounded-sm px-1.5 text-[10px] leading-4", color)}
+        style={{ left: pct(source.in + span.start), width: width(span.start, span.end) }}
+        onPointerDown={(e) => downLayer(e, tr, "move")}
+        title={`${text}. Drag to move${edges ? ", drag an edge to change start or end" : ""}.`}
+      >
+        {edges && <span aria-hidden onPointerDown={(e) => downLayer(e, tr, "start")} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/30" />}
+        {text}
+        {edges && <span aria-hidden onPointerDown={(e) => downLayer(e, tr, "end")} className="absolute inset-y-0 right-0 w-1.5 cursor-ew-resize bg-white/30" />}
+      </div>
+    );
+  };
   const maxChat = Math.max(1, ...chat);
   const sel = selection?.kind === "track" ? selection.id : null;
   const at = source.in + rel;
@@ -127,14 +234,27 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
             ))}
           </svg>
           <div className="absolute inset-y-0 border-y-2 border-brand bg-brand/15" style={clipBox} />
-          {cuts.map((c, i) => (
-            <div
-              key={i}
-              title={`Removed (${c.why})`}
-              className="absolute inset-y-0 bg-[#3a3a42]/90"
-              style={{ left: pct(source.in + c.start), width: width(c.start, c.end) }}
-            />
-          ))}
+          {cuts.map((c, i) => {
+            const index = recipe.cuts.findIndex((x) => Math.abs(x.start - c.start) < 1e-6);
+            const transition = c.transition ?? "none";
+            return (
+              <div
+                key={i}
+                title={`Removed (${c.why}). Transition: ${transition}. Click to change it.`}
+                className={cn("absolute inset-y-0 cursor-pointer bg-[#3a3a42]/90", selCut && selCut.start === c.start && "ring-1 ring-brand")}
+                style={{ left: pct(source.in + c.start), width: width(c.start, c.end) }}
+                onPointerDown={() => index >= 0 && onSelect({ kind: "cut", index })}
+              >
+                {/* Skarvens övergång: svart för fade, vitt för flash. */}
+                {transition !== "none" && (
+                  <span
+                    aria-label={`Transition ${transition}`}
+                    className={cn("absolute inset-y-0 -right-1 w-2 rounded-sm border border-white/60", transition === "flash" ? "bg-white" : "bg-black")}
+                  />
+                )}
+              </div>
+            );
+          })}
           {recipe.cold_open && (
             <div
               title="Cold open: plays first"
@@ -151,7 +271,13 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
             ))}
           </svg>
         </div>
+        {(recipe.layout.keyframes?.length ?? 0) > 0 && (
+          <Lane label="Zoom and pan" active={false} onClick={() => {}}>
+            {diamonds(LAYOUT, recipe.layout.keyframes)}
+          </Lane>
+        )}
         <Lane label="Captions" active={sel === "captions"} onClick={() => onSelect({ kind: "track", id: "captions" })}>
+          {diamonds("captions", captionTrack(recipe)?.keyframes)}
           {words.map((w, i) => (
             <div
               key={i}
@@ -160,20 +286,38 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
             />
           ))}
         </Lane>
-        {texts.map((tr) => {
-          const s = tr.role ? 0 : (tr.start ?? 0);
-          const e = tr.role ? clipDuration(recipe) : (tr.end ?? clipDuration(recipe));
-          return (
-            <Lane key={tr.id} label={label(tr)} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
-              <div
-                className={cn("absolute inset-y-1 truncate rounded-sm px-1 text-[10px] leading-4", tr.role ? "bg-good/40" : "bg-brand/50")}
-                style={{ left: pct(source.in + s), width: width(s, e) }}
-              >
+        {texts.map((tr) => (
+          <Lane key={tr.id} label={label(tr)} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
+            {tr.role ? (
+              <div className="absolute inset-y-1 truncate rounded-sm bg-good/40 px-1 text-[10px] leading-4" style={{ left: pct(source.in), width: width(0, duration) }}>
                 {tr.text}
               </div>
-            </Lane>
-          );
-        })}
+            ) : (
+              bar(tr, tr.text, "bg-brand/50")
+            )}
+            {diamonds(tr.id, tr.keyframes)}
+          </Lane>
+        ))}
+        {layers("media").map((tr) => (
+          <Lane key={tr.id} label={`Media: ${tr.src.split("/").at(-1)}`} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
+            {bar(tr, `${tr.type === "media" && tr.kind === "video" ? "Video" : "Image"}: ${tr.src.split("/").at(-1)}`, "bg-[#0e7490]/70")}
+            {diamonds(tr.id, keyframesOf(tr))}
+          </Lane>
+        ))}
+        {layers("music").map((tr) => (
+          <Lane key={tr.id} label={`Music: ${tr.src}`} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
+            {bar(tr, `Music: ${tr.src}`, "bg-[#7c3aed]/60")}
+          </Lane>
+        ))}
+        {layers("sfx").length > 0 && (
+          <Lane label="Sound effects" active={layers("sfx").some((tr) => tr.id === sel)} onClick={() => {}}>
+            {layers("sfx").map((tr) => (
+              <span key={tr.id} className="contents">
+                {bar(tr, `SFX: ${tr.src}`, cn("bg-[#b45309]/70", sel === tr.id && "ring-1 ring-white"))}
+              </span>
+            ))}
+          </Lane>
+        )}
 
         {/* Spelhuvudet och handtagen för in och ut. */}
         <span className="pointer-events-none absolute -inset-y-1 w-0.5 rounded bg-white" style={{ left: pct(at) }} aria-hidden />

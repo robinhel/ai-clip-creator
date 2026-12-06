@@ -60,7 +60,7 @@ import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUploa
 // Videolänk var som helst (valfri-lank).
 import type { LinkInfo } from "./types";
 // Editorn (fas 3).
-import type { EditingItem, EditTemplate, PresetList, Recipe, RecipeResponse } from "./recipe";
+import type { EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
 import type { Timeline } from "./timeline";
 // Demoläget (NEXT_PUBLIC_DEMO=1): påhittad data ur lib/demo i stället för API:t. Växlas bara här och i de andra fetch-hjälparna.
 import { DEMO, DEMO_OFF, demoFetch, picture } from "./demo";
@@ -491,3 +491,45 @@ export const editFrameUrl = (id: number, t: number, w?: number, h?: number) =>
 
 /** Typsnittsfilen ur campaign/fonts/. url från getPresets är redan en sökväg på servern: använd api.campaign.proxied. */
 export const fontUrl = (file: string) => `${PROXY}/campaign/edit/fonts/${encodeURIComponent(file)}`;
+
+// --- Editorn version 2 (fas 5): musikbiblioteket, media, automatiska klipp och face ---
+
+/** Låtarna i biblioteket och stämningarna. */
+export const listMusic = () => apiFetch<MusicLibrary>("/campaign/music");
+
+/** Lägg till en låt. form: file, title, mood, bpm (valfri), license, source_url (valfri). 400 utan licens. */
+export const addMusic = (form: FormData) => apiFetch<MusicTrackInfo>("/campaign/music", { method: "POST", body: form });
+
+export const deleteMusic = (id: string) => apiFetch<unknown>(`/campaign/music/${encodeURIComponent(id)}`, { method: "DELETE" });
+
+/** Låtens ljudfil med Range, för förhandslyssning och spelaren. */
+export const musicFileUrl = (id: string) => `${PROXY}/campaign/music/${encodeURIComponent(id)}/file`;
+
+/** Claude Haikus låtförslag för klippet (kostar lite budget). 400 när biblioteket är tomt. */
+export const suggestMusic = (clipId: number) =>
+  apiFetch<{ track_id: string; why: string }>(`/campaign/clips/${clipId}/edit/music-suggest`, { method: "POST" });
+
+/** Klippets uppladdade bilder och videor. Servern svarar {"files": [...]}. */
+export const listMedia = async (clipId: number) =>
+  (await apiFetch<{ files: MediaFile[] }>(`/campaign/clips/${clipId}/edit/media`)).files;
+
+/** Ladda upp en bild eller video (png, jpg, webp, mp4, mov, webm, högst 200 MB). */
+export const uploadMedia = (clipId: number, file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return apiFetch<MediaFile>(`/campaign/clips/${clipId}/edit/media`, { method: "POST", body: form });
+};
+
+/** Mediafilen i receptet (editor_media/<clip_id>/<fil>) som en adress via proxyn. */
+export const mediaUrl = (src: string) => `${PROXY}/campaign/edit/media/${src.replace(/^\/*editor_media\//, "")}`;
+
+/** Lägg till automatiska klipp (utfyllnadsord eller pauser). Sparar en ny version. 409 när base_version är fel. */
+export const autoCuts = (clipId: number, kind: "fillers" | "pauses", baseVersion: number) =>
+  apiFetch<RecipeResponse>(`/campaign/clips/${clipId}/edit/auto-cuts`, {
+    method: "POST",
+    body: JSON.stringify({ kind, base_version: baseVersion }),
+  });
+
+/** Ansiktets mitt över källans tid start-end: t i källans tid, x andel av källans bredd. Tom lista utan ansikte. */
+export const getFaceTrack = async (clipId: number, start: number, end: number) =>
+  (await apiFetch<{ points: { t: number; x: number }[] }>(`/campaign/clips/${clipId}/edit/face?start=${start}&end=${end}`)).points;

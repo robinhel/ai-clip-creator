@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { cn } from "@/lib/utils";
+import { getFaceTrack, mediaUrl } from "@/lib/api";
 import {
   captionTrack,
   clipDuration,
@@ -10,14 +11,16 @@ import {
   pages,
   pageTimes,
   SAFE_ZONES,
+  valueAt,
   wordColor,
   type CaptionTrack,
   type ImageTrack,
+  type MediaTrack,
   type Recipe,
   type TextTrack,
 } from "@/lib/recipe";
 import { drawLayout, useCanvasLoop } from "./drawLayout";
-import { place, placeOf, snapCenter, TEXT_STYLE, TEXT_TRANSFORM, updateTrack } from "./editorMath";
+import { faceXAt, keyframesOf, placeAt, placeOf, snapCenter, textAnim, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, zoomView } from "./editorMath";
 import { overlayUrl, type Apply, type Selection, type Zone } from "./types";
 
 // Rubriken som finish ritar den: 64 px i 1920, vit, under övre säkra zonen (ungefär).
@@ -31,7 +34,13 @@ const BOX_PAD = 0.25; // som recipe_ass: rutans luft runt ordet, andel av Fontsi
 
 type Drag = { id: string; op: "move" | "scale"; px: number; py: number; x: number; y: number; scale: number; cx: number; cy: number; key: string };
 
+const NO_ZOOM = { zoom: 1, x: 0.5, y: 0.5 };
+// Mer fel än så mellan B-roll-videon och spelhuvudet: hoppa.
+const MEDIA_DRIFT_S = 0.25;
+
 interface Props {
+  /** Klippets id, för ansiktets punkter (face). */
+  id: number;
   recipe: Recipe;
   t: number;
   rel: number;
@@ -47,7 +56,7 @@ interface Props {
 }
 
 /** Klippet i 9:16: videon beskuren som layouten säger, och lagren ovanpå. */
-export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone, headlineShown, title }: Props) {
+export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, zone, headlineShown, title }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 360, h: 640 });
@@ -66,13 +75,29 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone,
     return () => obs.disconnect();
   }, []);
 
+  // face: ansiktets mitt över klippet, hämtad en gång per in och ut. Tom lista: mittbeskärning som servern.
+  const face = layout.mode === "face" && !raw;
+  const [points, setPoints] = useState<{ t: number; x: number }[]>([]);
+  useEffect(() => {
+    if (!face) return;
+    let live = true;
+    getFaceTrack(id, recipe.source.in, recipe.source.out)
+      .then((p) => live && setPoints(p))
+      .catch(() => live && setPoints([]));
+    return () => {
+      live = false;
+    };
+  }, [face, id, recipe.source.in, recipe.source.out]);
+
   const draw = useCallback(
     (ctx: CanvasRenderingContext2D) => {
-      if (video.current) drawLayout(ctx, video.current, layout, raw);
+      const v = video.current;
+      if (v) drawLayout(ctx, v, layout, raw, face ? faceXAt(points, v.currentTime) : null);
     },
-    [video, layout, raw]
+    [video, layout, raw, face, points]
   );
   useCanvasLoop(canvas, draw);
+  const zoom = zoomView(valueAt(layout.keyframes, NO_ZOOM, rel));
 
   const cap = captionTrack(recipe);
   const words = useMemo(() => outputWords(recipe), [recipe]);
@@ -89,12 +114,16 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone,
   const pieces = useMemo(() => keptPieces(recipe), [recipe]);
   const coldEnd = recipe.cold_open && pieces[0] ? pieces[0][1] - pieces[0][0] : 0;
   const free = t < coldEnd ? [] : texts.filter((tr) => !tr.role && (tr.start ?? 0) <= rel && rel < (tr.end ?? duration));
+  const media = t < coldEnd ? [] : recipe.tracks.filter((tr): tr is MediaTrack => tr.type === "media" && tr.start <= rel && rel < tr.end);
+  const capAt = cap && valueAt(cap.keyframes, { ...cap.position, scale: 1, opacity: 1 }, rel);
   const selectedId = selection?.kind === "track" ? selection.id : null;
 
   function startDrag(e: React.PointerEvent, id: string, op: Drag["op"]) {
     const track = recipe.tracks.find((tr) => tr.id === id);
-    const at = track && placeOf(track);
-    if (!at || editing === id) return;
+    const base = track && placeOf(track);
+    if (!base || editing === id) return;
+    // Med nyckelbilder börjar dragningen där lagret syns nu.
+    const at = { ...base, ...valueAt(keyframesOf(track), { x: base.x, y: base.y }, rel) };
     e.preventDefault();
     e.stopPropagation();
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -120,10 +149,10 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone,
       const x = snapCenter(d.x + (e.clientX - d.px) / size.w);
       const y = snapCenter(d.y + (e.clientY - d.py) / size.h);
       setGuides({ x: x.snapped, y: y.snapped });
-      apply(place(recipe, d.id, { x: x.value, y: y.value }), d.key);
+      apply(placeAt(recipe, d.id, { x: x.value, y: y.value }, rel), d.key);
     } else {
       const dist = (x: number, y: number) => Math.max(4, Math.hypot(x - d.cx, y - d.cy));
-      apply(place(recipe, d.id, { scale: (d.scale * dist(e.clientX, e.clientY)) / dist(d.px, d.py) }), d.key);
+      apply(placeAt(recipe, d.id, { scale: (d.scale * dist(e.clientX, e.clientY)) / dist(d.px, d.py) }, rel), d.key);
     }
   }
 
@@ -150,7 +179,27 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone,
       onPointerCancel={endDrag}
       onPointerDown={() => onSelect(null)}
     >
-      <canvas ref={canvas} width={540} height={960} className="absolute inset-0 h-full w-full" aria-label="Preview of the clip" />
+      <canvas
+        ref={canvas}
+        width={540}
+        height={960}
+        className="absolute inset-0 h-full w-full"
+        aria-label="Preview of the clip"
+        style={zoom.zoom > 1 ? { transform: `scale(${zoom.zoom}) translate(${(0.5 - zoom.x) * 100}%, ${(0.5 - zoom.y) * 100}%)` } : undefined}
+      />
+
+      {/* B-roll och bilder: på videon, under texten. */}
+      {media.map((tr) => (
+        <MediaLayer
+          key={tr.id}
+          track={tr}
+          rel={rel}
+          playing={!!video.current && !video.current.paused}
+          selected={selectedId === tr.id}
+          onPointerDown={(e) => startDrag(e, tr.id, "move")}
+          onScale={(e) => startDrag(e, tr.id, "scale")}
+        />
+      ))}
 
       {hook && (
         <div
@@ -172,9 +221,10 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone,
         </div>
       )}
 
-      {cap?.enabled && page && (
+      {cap?.enabled && page && capAt && (
         <Captions
-          track={cap}
+          track={{ ...cap, position: { x: capAt.x, y: capAt.y }, style: { ...cap.style, size: cap.style.size * capAt.scale } }}
+          opacity={capAt.opacity}
           page={page}
           t={t}
           H={H}
@@ -185,9 +235,11 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone,
       )}
 
       {free.map((tr) => {
-        const tf = tr.transform ?? TEXT_TRANSFORM;
+        const tf = valueAt(tr.keyframes, { opacity: 1, ...(tr.transform ?? TEXT_TRANSFORM) }, rel);
+        const anim = textAnim(tr.animation, rel, tr.start ?? 0, tr.end ?? duration);
         const st = tr.style ?? TEXT_STYLE;
         const fontSize = st.size * H * tf.scale * em(st.font);
+        const shown = anim.chars < 1 ? tr.text.slice(0, Math.round(tr.text.length * anim.chars)) : tr.text;
         return (
           <div
             key={tr.id}
@@ -203,8 +255,9 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone,
             )}
             style={{
               left: tf.x * size.w,
-              top: tf.y * H,
-              transform: `translate(-50%, -50%) rotate(${tf.rotate}deg)`,
+              top: (tf.y + anim.dy) * H,
+              transform: `translate(-50%, -50%) rotate(${tf.rotate}deg) scale(${anim.scale})`,
+              opacity: tf.opacity * anim.opacity,
               fontSize,
               fontFamily: st.font,
               fontWeight: 800,
@@ -227,7 +280,7 @@ export function Stage({ recipe, t, rel, video, selection, onSelect, apply, zone,
                 style={{ font: "inherit", color: "inherit" }}
               />
             ) : (
-              tr.text
+              shown
             )}
             {selectedId === tr.id && editing !== tr.id && <ScaleHandle onPointerDown={(e) => startDrag(e, tr.id, "scale")} />}
           </div>
@@ -268,9 +321,63 @@ function ScaleHandle({ onPointerDown }: { onPointerDown: (e: React.PointerEvent)
   );
 }
 
+/** En bild eller tyst video ovanpå videon. scale 1 är hela bildens bredd. Videon följer spelhuvudet från sin början vid start. */
+function MediaLayer({
+  track,
+  rel,
+  playing,
+  selected,
+  onPointerDown,
+  onScale,
+}: {
+  track: MediaTrack;
+  rel: number;
+  playing: boolean;
+  selected: boolean;
+  onPointerDown: (e: React.PointerEvent) => void;
+  onScale: (e: React.PointerEvent) => void;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const tf = valueAt(track.keyframes, { opacity: 1, ...track.transform }, rel);
+  const at = rel - track.start;
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (Math.abs(v.currentTime - at) > MEDIA_DRIFT_S) v.currentTime = at;
+    if (playing && v.paused) v.play().catch(() => {});
+    if (!playing && !v.paused) v.pause();
+  }, [at, playing]);
+  const style: CSSProperties = { width: "100%", display: "block" };
+  return (
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`Media: ${track.src.split("/").at(-1)}`}
+      onPointerDown={onPointerDown}
+      className={cn("absolute cursor-move outline-none focus-visible:ring-2 focus-visible:ring-white", selected && "ring-1 ring-brand")}
+      style={{
+        left: `${tf.x * 100}%`,
+        top: `${tf.y * 100}%`,
+        width: `${tf.scale * 100}%`,
+        transform: `translate(-50%, -50%) rotate(${tf.rotate}deg)`,
+        opacity: tf.opacity,
+      }}
+    >
+      {track.kind === "video" ? (
+        <video ref={ref} src={mediaUrl(track.src)} muted playsInline preload="auto" style={style} />
+      ) : (
+        // eslint-disable-next-line @next/next/no-img-element -- en uppladdad fil från servern.
+        <img src={mediaUrl(track.src)} alt="" draggable={false} style={style} />
+      )}
+      {selected && <ScaleHandle onPointerDown={onScale} />}
+    </div>
+  );
+}
+
 /** Sidan av undertexten som syns vid t, med färgerna som animationen säger. */
 function Captions({
   track,
+  opacity,
   page,
   t,
   H,
@@ -279,6 +386,7 @@ function Captions({
   onScale,
 }: {
   track: CaptionTrack;
+  opacity: number;
   page: CaptionTrack["words"][];
   t: number;
   H: number;
@@ -304,6 +412,7 @@ function Captions({
         left: `${track.position.x * 100}%`,
         top: `${track.position.y * 100}%`,
         transform: "translate(-50%, -50%)",
+        opacity,
         fontFamily: st.font,
         fontSize: size * em(st.font), // radavstånd och mellanslag i samma storlek som orden
         fontWeight: 800,
