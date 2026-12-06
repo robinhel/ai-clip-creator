@@ -177,8 +177,9 @@ def add_viral_link(profile_id: str, body: ViralLink, tasks: BackgroundTasks,
     url = body.url.strip()
     with _errors():
         viral.check_link(url)
+    extra = {} if body.genre is None else {"genre": body.genre}  # None: add_link tar kampanjens genre
     return _start(profile, settings, tasks,
-                  lambda: viral.add_link(profile, url, views=body.views, genre=body.genre))
+                  lambda: viral.add_link(profile, url, views=body.views, **extra))
 
 
 @router.post("/profiles/{profile_id}/viral/link/genre", summary="Haiku's genre suggestion for a link",
