@@ -157,6 +157,8 @@ def test_tiktok_three_and_instagram_five_hours_after_youtube(settings, packs):
     add_clip(settings, "a", 90)
     add_clip(settings, "b", 80)
     slots = _slots(settings)
+    # Förslaget: TikTok utan privacy_level blir en påminnelse, som i schemat.
+    assert [p["reminder"] for p in slots["Later"]["posts"]] == [False, True, False]
     # 11:00 svensk tid är 10:00 UTC i december.
     assert [p["at"] for p in slots["Later"]["posts"]] == [
         "2026-12-06T11:00:00+01:00",
@@ -306,6 +308,7 @@ def test_schedule_creates_waiting_posts_and_uploads_nothing(settings, packs):
     assert slots["One"]["state"] == "scheduled" and slots["One"]["clip_id"] == clip
     assert [p["status"] for p in slots["One"]["posts"]] == ["waiting", "waiting"]
     assert all(p["post_id"] for p in slots["One"]["posts"])
+    assert [p["reminder"] for p in slots["One"]["posts"]] == [False, True]  # schemats värde
     assert slots["Empty"]["state"] == "no_clip"
     # Samma knapp en gång till schemalägger inget nytt.
     assert dagsplan.schedule_plan(settings, P)["scheduled"] == []

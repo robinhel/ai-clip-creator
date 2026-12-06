@@ -198,3 +198,19 @@ def test_name_length_campaign_name_and_missing_pack(packs):
         with pytest.raises(PackMissing) as error:
             call()
         assert not isinstance(error.value, LookupError)
+
+
+def test_a_start_date_at_most_a_year_ahead(packs):
+    """Fixrunda 2: högst 365 dagar fram, kontrollerat före INSERT och UPDATE."""
+    pack = packs.create(
+        "skiimasktimmy", {"name": "Main", "youtube": "UC1", "youtube_start": "2027-12-06"}
+    )
+    assert pack["youtube_start"] == "2027-12-06"  # i dag plus 365 dagar går
+    for start in ("2027-12-07", "9999-12-28"):
+        with pytest.raises(ValueError, match="at most a year ahead"):
+            packs.create(
+                "skiimasktimmy", {"name": "Other", "youtube": "UC2", "youtube_start": start}
+            )
+        with pytest.raises(ValueError, match="at most a year ahead"):
+            packs.update(pack["id"], {"tiktok": "tt1", "tiktok_start": start})
+    assert [p["name"] for p in packs.list("skiimasktimmy")] == ["Main"]

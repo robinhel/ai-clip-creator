@@ -149,6 +149,23 @@ def test_far_dates_unknown_campaigns_and_long_names_are_400(client):
         assert answer.status_code == 400 and answer.json()["detail"]
 
 
+def test_a_start_date_more_than_a_year_ahead_is_400_and_the_packs_still_load(client):
+    """Fixrunda 2. 9999-12-28 gav förut 500, och sedan gav GET /campaign/packs 500."""
+    far = "9999-12-28"
+    answer = client.post(
+        "/campaign/packs",
+        json={"profile": P, "name": "Main", "youtube": "UC1", "youtube_start": far},
+    )
+    assert answer.status_code == 400
+    assert answer.json()["detail"] == "The start date can be at most a year ahead."
+    pack = client.post(
+        "/campaign/packs", json={"profile": P, "name": "Main", "youtube": "UC1"}
+    ).json()
+    answer = client.patch(f"/campaign/packs/{pack['id']}", json={"youtube_start": far})
+    assert answer.status_code == 400
+    assert client.get("/campaign/packs", params={"profile": P}).status_code == 200
+
+
 def test_changes_need_the_api_key(client, monkeypatch):
     monkeypatch.setenv("CLIPSMITH_API_KEY", "hemlig")
     for answer in (

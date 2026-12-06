@@ -114,6 +114,8 @@ def test_no_genre_keyword_gives_null_and_no_twitch_gives_own_videos(settings):
         ("Clips must not contain banners.", False),
         ("No overlay.", False),
         ("Never add an overlay.", False),
+        ("Don't forget the overlay.", True),
+        ("Never forget the overlay at the top.", True),
     ],
 )
 def test_negations_in_the_overlay_rule(settings, text, required):
