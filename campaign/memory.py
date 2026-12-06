@@ -7,6 +7,7 @@ och kostar tokens i varje val, så den hålls kort: några titlar per grupp, nya
 from __future__ import annotations
 
 from .cliplog import POST_STATUSES, ClipLog
+from .moments import Moments
 
 PER_GROUP = 3  # titlar per grupp
 TITLE_MAX = 60  # tecken per titel
@@ -36,6 +37,9 @@ def selection_memory(log: ClipLog, profile: str, min_views: int = 2000) -> str:
     approved = [c for c in newest if c["status"] == "godkand"
                 or (c["status"] in POST_STATUSES and c["views"] is None)][:PER_GROUP]
     rejected = [c for c in newest if c["status"] == "nekad"][:PER_GROUP]
+    store = Moments(log.db_path)  # ögonblickslistan: Robin valde eller avfärdade själv
+    picked = [m for m in store.for_profile(profile, ("vald", "klippt")) if (m["title"] or "").strip()][:PER_GROUP]
+    dismissed = [m for m in store.for_profile(profile, ("avfardad",)) if (m["title"] or "").strip()][:PER_GROUP]
 
     parts = []
     if hits:
@@ -47,6 +51,10 @@ def selection_memory(log: ClipLog, profile: str, min_views: int = 2000) -> str:
         parts.append("The user approved: " + ", ".join(map(_title, approved)) + ".")
     if rejected:
         parts.append("The user rejected: " + ", ".join(map(_rejected, rejected)) + ".")
+    if picked:
+        parts.append("The user picked these moments: " + ", ".join(map(_title, picked)) + ".")
+    if dismissed:
+        parts.append("The user dismissed these moments: " + ", ".join(map(_title, dismissed)) + ".")
     if not parts:
         return ""
     return "moments like the earlier clips that worked. Earlier clips for this campaign, as a guide and not " \

@@ -117,7 +117,7 @@ Typsnitt från start (Google Fonts, öppen licens): Montserrat (finns redan i `c
 ### Musik i version 2
 
 - Ett nytt spår av typen `music` i receptet: `{ "type": "music", "src": "musik/hype-03.mp3", "start": 0, "volume": 0.25, "duck": true }`.
-- Biblioteket ligger i en egen mapp med fri musik. Varje låt har stämning, BPM och licens sparad i en `musik/index.json`.
+- Biblioteket bygger på den befintliga mappen `musik/<kampanj>/` (se `musik/LAS-MIG.md`) och knappen Lägg till musik. Varje låt får stämning, BPM och licens sparad i en `musik/index.json`.
 - `duck: true` sänker musiken när orden i `clip_NN.words.json` sägs. Det görs i ffmpeg med en volymkurva byggd från ordtiderna, eller med `sidechaincompress` mot röstspåret.
 - Claude föreslår låt utifrån transkriptet och genren. Du väljer i Musik-fliken med förhandslyssning.
 - Automatisk musik bara när kampanjens profil har `music: auto`. Avstängt från början.

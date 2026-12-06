@@ -41,6 +41,7 @@ from .link import download_link
 from .local_whisper import loading_message, transcribe_local
 from .media import probe
 from .memory import selection_memory
+from .moments import Moments
 from .profile import Profile, load_profile
 from .prompts import examples_block
 from .rules import is_general
@@ -230,8 +231,10 @@ def make_clips(
     run_id: int | None = None,
     local: bool = False,
     url: str = "",
+    mode: str = "klipp",
 ):
-    """Hela kedjan för en VOD. local: en egen fil som redan ligger i work/<id>/, utan Twitch. url: en länk till
+    """Hela kedjan för en VOD. mode ogonblick: stannar efter Claudes urval och sparar valen som ögonblick
+    (campaign/moments.py), utan att klippa. local: en egen fil som redan ligger i work/<id>/, utan Twitch. url: en länk till
     en video var som helst; den hämtas till work/<id>/ och går sedan samma väg som en egen fil. Returnerar clipsmiths inställningar, som behövs efteråt, och en förklaring
     när körningen inte gav några nya klipp (annars None).
 
@@ -384,6 +387,11 @@ def make_clips(
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format
+        if picks and mode == "ogonblick":  # Robin väljer själv i ögonblickslistan; inget klipps här
+            found = Moments(settings.data_dir / "klipp.db").add(run_id, vod_id, picks, transcript)
+            run_dir.mkdir(parents=True, exist_ok=True)  # tidslinjen läser valen här, inte i work/<vod>/
+            save_picks(picks, run_dir / "picks.json")
+            return cfg, f"{found} moment{'' if found == 1 else 's'} found. Choose the ones to clip."
         if picks:
             report("clip", 85.0, "")
             cut_picks(mp4, transcript, picks, run_dir, cfg, settings.encoder)
@@ -489,6 +497,7 @@ def run_campaign_vod(
     app: Any = None,
     local: bool = False,
     url: str = "",
+    mode: str = "klipp",
 ) -> None:
     """Bakgrundsjobb för POST /campaign/runs, och för python -m campaign local. Skriver förloppet som clipsmiths händelser."""
     db = get_session()
@@ -502,8 +511,10 @@ def run_campaign_vod(
         with run_scope(run_id):  # kostnaden per körning; smaken ovan hör till kampanjen
             cfg, why_none = make_clips(vod_id, profile, settings, game=game, start_s=start_s, end_s=end_s,
                                        focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local,
-                                       url=url, emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
-        _harvest_clips(db, run_id, vod_id, cfg)
+                                       url=url, mode=mode,
+                                       emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
+        if mode != "ogonblick":  # work/<vod>/picks.json är då förra körningens
+            _harvest_clips(db, run_id, vod_id, cfg)
         _emit(db, run_id, "done", 100.0, why_none or "Klart", status=RunStatus.done)
     except BaseException as error:  # SystemExit från kampanjlagret ska också synas i appen
         _fail(db, run_id, error)
