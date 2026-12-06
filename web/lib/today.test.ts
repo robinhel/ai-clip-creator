@@ -112,6 +112,12 @@ describe("nextStep", () => {
   it("says done when nothing waits", () => {
     expect(nextStep(today({ plan: [slot("scheduled", 1)] }))).toEqual({ text: "All done for today." });
   });
+  it("asks Robin to post the reminders himself", () => {
+    const post = (status: string, reminder: boolean) => ({ platform: "tiktok" as const, account: "t", label: "T", at: "2026-12-06T14:00:00+01:00", status, post_id: 1, reminder });
+    const reminded = { ...slot("scheduled", 1), posts: [post("reminded", true), post("waiting", false)] };
+    expect(nextStep(today({ plan: [reminded, { ...slot("scheduled", 2), posts: [post("waiting", true)] }] }))).toEqual({ text: "Post 2 reminders yourself." });
+    expect(nextStep(today({ plan: [{ ...reminded, posts: [post("done", true)] }] }))).toEqual({ text: "All done for today." });
+  });
 });
 
 describe("expectedPairs", () => {

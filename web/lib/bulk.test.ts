@@ -104,9 +104,11 @@ describe("scheduleResults", () => {
 });
 
 describe("scheduleQuestion", () => {
-  it("frågar med kampanjens plattformar", () => {
-    expect(scheduleQuestion(3, ["tiktok", "youtube_shorts", "instagram_reels"])).toBe("Schedule 3 clips on YouTube, TikTok and Instagram?");
-    expect(scheduleQuestion(1, ["youtube_shorts"])).toBe("Schedule 1 clip on YouTube?");
+  it("nämner inte plattformar som paketet kanske saknar", () => {
+    expect(scheduleQuestion(3)).toBe(
+      "Schedule 3 clips in the channel packs? YouTube first, then TikTok and Instagram where the pack has them. TikTok becomes a reminder.",
+    );
+    expect(scheduleQuestion(1)).toMatch(/^Schedule 1 clip in the channel packs\?/);
   });
 });
 
