@@ -160,6 +160,7 @@ def _detail(profile_id: str, settings: Settings) -> dict:
         payment={key: profile.payment.get(key) for key in ("cpm_usd", "min_views", "max_payout_per_clip_usd")},
         clipsmith_config=profile.clipsmith_config,
         search_default_scope=profile.search_default_scope,
+        genre=profile.genre,
         rules=_only_texts(profile.raw.get("other_rules")),
         approval=_as_text(profile.raw.get("approval")),
         links={key: _https(links.get(key)) for key in ("content_rewards", "analytics_form")},
@@ -629,6 +630,7 @@ class CampaignSettings(NoControl):
     frames: int | None = Field(default=None, ge=0, le=8)  # bildrutor per ögonblick till Claude
     music: Literal["off", "auto", "forbidden"] | None = None
     music_mood: str | None = Field(default=None, min_length=1, max_length=40)
+    genre: Literal["fps", "gta", "prat"] | None = None  # viral-grunden; null tar bort genren
 
     @field_validator("music_mood")
     @classmethod
@@ -679,6 +681,8 @@ def _field_changes(body: CampaignSettings, sent: set[str]) -> dict[str, object]:
         wanted["formats"] = edit.format_ids([f.model_dump() for f in body.formats])
     if body.platforms is not None:
         wanted["platforms"] = list(dict.fromkeys(body.platforms))
+    if "genre" in sent:
+        wanted["genre"] = body.genre or edit.DELETE
     return wanted
 
 
@@ -911,7 +915,8 @@ def get_changes(profile_id: str, settings: Settings = Depends(get_settings)) -> 
     from . import larande
 
     profile = _load(profile_id, settings)
-    return {"progress": larande.progress(profile, settings), "changes": _change_log(settings).list(profile_id)}
+    return {"progress": larande.progress(profile, settings), "changes": _change_log(settings).list(profile_id),
+            "base": larande.base(profile, settings)}
 
 
 @router.post("/profiles/{profile_id}/changes/{change_id}/undo", summary="Undo one of the app's own changes",

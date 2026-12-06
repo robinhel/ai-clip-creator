@@ -59,7 +59,8 @@ def describe(meta: dict, db: Session, clips: list[dict], settings: Settings) -> 
     own = run_clips(meta, clips)
     out = {key: meta[key] for key in FIELDS}
     out.update(start_s=meta.get("start_s") or 0, end_s=meta.get("end_s") or 0)  # 0 för gamla körningar
-    out["mode"] = meta.get("mode") or "klipp"  # ogonblick: körningen gav en ögonblickslista, inga klipp
+    out["mode"] = meta.get("mode") or "klipp"  # ogonblick eller sok: körningen gav en ögonblickslista, inga klipp
+    out["query"] = meta.get("query")  # det läget sok sökte efter, annars None
     out["source_url"] = meta.get("source_url")  # länken till videon för en körning från en länk, annars None
     out.update(created=meta["created"] or created, status=status, stage=progress["stage"],
                pct=progress["pct"], message=progress["message"], error=error,

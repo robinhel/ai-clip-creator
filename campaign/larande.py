@@ -15,6 +15,7 @@ import json
 import logging
 import math
 import re
+import threading
 from collections import Counter
 from collections.abc import Callable
 from statistics import median
@@ -111,6 +112,19 @@ def progress(profile: Profile, settings: Settings) -> dict:
     clips = _clips(profile, settings)
     most = max(sum(1 for c in clips if c[f] is not None) for f in FIELDS)
     return {"measured": min(most, MIN_CLIPS), "needed": MIN_CLIPS}
+
+
+def base(profile: Profile, settings: Settings) -> dict | None:
+    """Genrens grund för fliken Learning: {genre, label, rules} när kampanjen har färre än MIN_CLIPS egna mätta
+    klipp och genren har regler, annars None."""
+    from . import grund, viral
+
+    try:
+        clips = viral.load(profile)
+    except (OSError, ValueError):
+        clips = []
+    own = sum(1 for c in clips if isinstance(c, dict) and c.get("taste"))
+    return grund.base(profile.genre, settings.data_dir) if own < MIN_CLIPS else None
 
 
 # ---------- mönstren ----------
@@ -253,6 +267,31 @@ def _notify(profile: Profile, count: int, settings: Settings) -> None:
         f"The app changed {count} settings for {profile.name}. Open Learning to see or undo them.",
         f"{settings.web_url}/campaigns/{profile.name}?tab=smak",
     )  # smak är fliken Learning
+
+
+_base_locks: dict[str, threading.Lock] = {}
+
+
+def refresh_base(profile: Profile, settings: Settings) -> None:
+    """Veckans kontroll av genrens grund (grund.refresh går bara en gång i veckan per genre). Körs efter att
+    smakens lås har släppts, eftersom Apify och mätningen tar minuter. Är genren redan i gång hoppas den över."""
+    from . import grund
+    from .brain import Brain
+    from .budget import budget_from_settings
+
+    if profile.genre not in grund.GENRES:
+        return
+    lock = _base_locks.setdefault(profile.genre, threading.Lock())
+    if not lock.acquire(blocking=False):
+        log.info("The %s base is already running. Skipped.", profile.genre)
+        return
+    try:
+        brain = Brain(settings, budget_from_settings(settings))
+        log.info("Viral base: %s", grund.refresh(settings, profile.genre, brain=brain))
+    except Exception as error:  # grunden stoppar inget annat
+        log.warning("The viral base failed: %s: %s", type(error).__name__, error)
+    finally:
+        lock.release()
 
 
 def run_round(profile: Profile, settings: Settings) -> list[dict]:

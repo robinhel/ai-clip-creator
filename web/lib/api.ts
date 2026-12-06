@@ -64,6 +64,8 @@ import type { LinkInfo } from "./types";
 import type { EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
 // Ögonblickslistan (fas 1).
 import type { Moment, RunMoments } from "./types";
+// Sökningen och genren (fas 2).
+import type { Genre, GenreStatus, MomentSearch } from "./types";
 import type { Timeline } from "./timeline";
 // Demoläget (NEXT_PUBLIC_DEMO=1): påhittad data ur lib/demo i stället för API:t. Växlas bara här och i de andra fetch-hjälparna.
 import { DEMO, DEMO_OFF, demoFetch, picture } from "./demo";
@@ -159,11 +161,21 @@ export const api = {
       // Smaken från virala klipp: alla vägar svarar med smaken och klippen.
       taste: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/taste`),
       collectViral: (id: string) => apiFetch<CampaignTaste>(`/campaign/profiles/${id}/viral/collect`, { method: "POST" }),
-      addViralLink: (id: string, url: string, views?: number) =>
+      /** genre "" är ingen genre. Utan genre (null) gäller kampanjens. */
+      addViralLink: (id: string, url: string, views?: number, genre?: Genre | "" | null) =>
         apiFetch<CampaignTaste>(`/campaign/profiles/${id}/viral/link`, {
           method: "POST",
-          body: JSON.stringify({ url, views: views ?? null }),
+          body: JSON.stringify({ url, views: views ?? null, genre: genre ?? null }),
         }),
+      /** Haikus förslag på genre för en länk. Kampanjens genre om AI:n inte svarar. */
+      suggestGenre: (id: string, url: string) =>
+        apiFetch<{ genre: Genre | null; reason: string }>(`/campaign/profiles/${id}/viral/link/genre`, {
+          method: "POST",
+          body: JSON.stringify({ url }),
+        }),
+      /** Förslag på sökningar, högst 8, utan AI. */
+      searchIdeas: (id: string, game?: string | null) =>
+        apiFetch<{ ideas: string[] }>(`/campaign/profiles/${id}/search-ideas${game ? `?game=${encodeURIComponent(game)}` : ""}`),
       learning: (id: string) => apiFetch<CampaignLearning>(`/campaign/profiles/${id}/learning`),
       /** 202: toppklippet återskapas i bakgrunden. */
       recreate: (id: string, url: string) =>
@@ -186,6 +198,8 @@ export const api = {
         DEMO ? picture(0, "Sample frame") : `${PROXY}/campaign/profiles/${id}/frame${vodId ? `?vod_id=${vodId}` : ""}`,
     },
     vod: (vodId: string) => apiFetch<VodInfo>(`/campaign/vod/${vodId}`),
+    /** Genrens grund: mätta klipp och reglerna. 404 för en okänd genre. */
+    genre: (genre: Genre) => apiFetch<GenreStatus>(`/campaign/genres/${genre}`),
     // En video från en länk var som helst. 400 med texten när länken inte är en video, 502 när sidan inte svarar.
     link: (url: string) => apiFetch<LinkInfo>(`/campaign/link?url=${encodeURIComponent(url)}`),
     streams: () => apiFetch<StreamInfo[]>("/campaign/streams"),
@@ -208,6 +222,9 @@ export const api = {
       /** Signalerna i VOD:en och AI:ns val. 404 med text när kandidaterna inte är sparade än. */
       timeline: (runId: number) => apiFetch<Timeline>(`/campaign/runs/${runId}/timeline`),
       moments: (runId: number) => apiFetch<RunMoments>(`/campaign/runs/${runId}/moments`),
+      /** Sök i en färdig körning. 404 utan körning, 409 utan transkript, 422 för en tom eller för lång fråga. */
+      searchMoments: (runId: number, query: string) =>
+        apiFetch<MomentSearch>(`/campaign/runs/${runId}/moments/search`, { method: "POST", body: JSON.stringify({ query }) }),
       /** Klipper de valda ögonblicken i en ny körning. 202 med den nya körningen, 400 eller 409 med text. */
       clipMoments: (runId: number, momentIds: number[]) =>
         apiFetch<{ run_id: number }>(`/campaign/runs/${runId}/moments/clip`, {

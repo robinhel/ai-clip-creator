@@ -39,7 +39,8 @@ def selection_memory(log: ClipLog, profile: str, min_views: int = 2000) -> str:
     rejected = [c for c in newest if c["status"] == "nekad"][:PER_GROUP]
     store = Moments(log.db_path)  # ögonblickslistan: Robin valde eller avfärdade själv
     picked = [m for m in store.for_profile(profile, ("vald", "klippt")) if (m["title"] or "").strip()][:PER_GROUP]
-    dismissed = [m for m in store.for_profile(profile, ("avfardad",)) if (m["title"] or "").strip()][:PER_GROUP]
+    dismissed = [m for m in store.for_profile(profile, ("avfardad",))  # en avfärdad sökträff: "inte det jag sökte"
+                 if (m["title"] or "").strip() and m["source"] != "sok"][:PER_GROUP]
 
     parts = []
     if hits:
@@ -57,5 +58,5 @@ def selection_memory(log: ClipLog, profile: str, min_views: int = 2000) -> str:
         parts.append("The user dismissed these moments: " + ", ".join(map(_title, dismissed)) + ".")
     if not parts:
         return ""
-    return "moments like the earlier clips that worked. Earlier clips for this campaign, as a guide and not " \
-           "as templates. " + " ".join(parts)
+    return "Look for moments like the earlier clips that worked. The earlier clips for this campaign are a " \
+           "guide, not templates. " + " ".join(parts)

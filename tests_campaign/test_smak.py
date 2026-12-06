@@ -37,16 +37,17 @@ def _remember(settings) -> None:
     log.update(clip_id, views=9000)
 
 
-def test_style_puts_taste_last_after_focus_and_memory(settings) -> None:
+def test_style_comes_after_focus_and_before_memory(settings) -> None:
     shutil.copytree(PAKET / "smak", settings.root / "smak")
     _remember(settings)
     focus = _with_memory("funny NPC moments", _profile(settings, "gta"), settings)
     taste = load_taste("gta", settings.root)
     assert taste and taste in focus
-    assert focus.index("funny NPC moments") < focus.index("Huge clutch") < focus.index(taste)
+    assert focus.index("funny NPC moments") < focus.index(taste) < focus.index("Huge clutch")  # fas 2, G8
 
 
-def test_no_style_gives_todays_focus(settings) -> None:
+def test_no_style_gives_todays_focus(settings, monkeypatch) -> None:
+    monkeypatch.setenv("KLIPP_GRUND", "0")  # utan viral-grunden
     _remember(settings)
     profile = _profile(settings, None)
     assert profile.style == ""
@@ -56,7 +57,7 @@ def test_no_style_gives_todays_focus(settings) -> None:
     memory = selection_memory(
         ClipLog(settings.data_dir / "klipp.db"), "skiimasktimmy", profile.min_views or 2000
     )
-    assert focus == f"funny NPC moments, and {memory}"
+    assert focus == f"funny NPC moments\n\n{memory}"
     assert _with_memory("", profile, settings) == memory
 
 
@@ -92,7 +93,8 @@ def test_missing_taste_file_shows_in_problems(settings) -> None:
     assert not any("smak/" in problem for problem in profile.problems(settings.root))
 
 
-def test_heading_comes_first_also_without_focus_and_memory(settings) -> None:
+def test_heading_comes_first_also_without_focus_and_memory(settings, monkeypatch) -> None:
+    monkeypatch.setenv("KLIPP_GRUND", "0")  # utan viral-grunden
     shutil.copytree(PAKET / "smak", settings.root / "smak")
     focus = _with_memory("", _profile(settings, "gta"), settings)
     assert focus.startswith("What makes clips in this style spread:\n")

@@ -12,9 +12,6 @@ export default async function MomentsPage({ params }: { params: Promise<{ id: st
         ← Back to the project
       </Link>
       <h1 className="mt-2 mb-1 text-2xl font-semibold">Moments</h1>
-      <p className="mb-5 text-sm text-muted-foreground">
-        Claude picked these moments. Check the ones you want and press Clip these.
-      </p>
       <MomentsList runId={Number(id)} />
     </main>
   );

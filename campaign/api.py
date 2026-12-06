@@ -386,7 +386,15 @@ class CampaignRunCreate(BaseModel):
     focus: str = Field(default="", max_length=300)
     min_s: int | None = None
     max_s: int | None = None
-    mode: Literal["klipp", "ogonblick"] = "klipp"  # ogonblick: stannar efter urvalet, Robin väljer själv
+    mode: Literal["klipp", "ogonblick", "sok"] = "klipp"  # ogonblick: stannar efter urvalet, Robin väljer själv
+    query: str | None = Field(default=None, max_length=200)  # det läget sok söker efter
+
+    @model_validator(mode="after")
+    def _query_for_sok(self) -> CampaignRunCreate:
+        self.query = ((self.query or "").strip() or None) if self.mode == "sok" else None
+        if self.mode == "sok" and not self.query:
+            raise ValueError("Write what to search for.")
+        return self
 
     @model_validator(mode="after")
     def _vod_or_url(self) -> CampaignRunCreate:
@@ -502,7 +510,7 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
                                min_s=min_s, max_s=max_s, title=facts["title"],
                                channel_name=facts["channel_name"], thumbnail_url=facts["thumbnail_url"],
                                duration_s=facts["duration_s"], start_s=body.start_s, end_s=body.end_s,
-                               source_url=source_url, mode=body.mode)
+                               source_url=source_url, mode=body.mode, query=body.query)
     except Exception:  # annars står körningen som pågående, och appen säger 429 tills servern startas om
         run.status, run.error = RunStatus.failed, "The project could not be saved in the clip log. Try again."
         db.commit()
@@ -512,6 +520,7 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
                               start_s=body.start_s, end_s=body.end_s, focus=focus, min_s=min_s,
                               max_s=max_s, local=own_file is not None,
                               url="" if own_file is not None else (source_url or ""), mode=body.mode,
+                              query=body.query or "",
                               app=request.app)
     return run.to_dict()
 
@@ -543,7 +552,8 @@ def retry_run(
         raise HTTPException(400, "Only a project that failed or was cancelled can run again.")
     values = dict(profile=meta["profile"], vod_id=meta["vod_id"], game=meta["game"],
                   start_s=meta.get("start_s") or 0.0, end_s=meta.get("end_s") or 0.0,
-                  focus=meta["focus"] or "", min_s=meta["min_s"], max_s=meta["max_s"], mode=meta["mode"] or "klipp")
+                  focus=meta["focus"] or "", min_s=meta["min_s"], max_s=meta["max_s"], mode=meta["mode"] or "klipp",
+                  query=meta.get("query"))
     if meta["vod_id"].isdigit():
         return _create_run(CampaignRunCreate(**values), request, background_tasks, db, settings)
     # En egen fil: VOD-id är filens namn och klarar inte kontrollen för Twitch-id. En länk körs från filen
@@ -624,7 +634,7 @@ def get_run(run_id: int, db: Session = Depends(get_db),
     out.update(runinfo.steps_and_cost(progress, meta["duration_s"], _berget_price(settings),
                                       runinfo.fast(meta["profile"], settings)))
     out["retry_problem"] = _own_file_missing(meta["vod_id"], settings, meta.get("source_url"))  # varför Kör igen inte går
-    out["moments"] = Moments(log.db_path).count(run_id) if meta["mode"] == "ogonblick" else 0
+    out["moments"] = Moments(log.db_path).count(run_id) if meta["mode"] in ("ogonblick", "sok") else 0
     return out
 
 
@@ -695,7 +705,7 @@ def refinish_run(
     run = db.get(Run, run_id)
     if run is not None and run.status == RunStatus.failed:
         raise HTTPException(400, "The project failed. Press Run again.")
-    if meta["mode"] == "ogonblick":  # finish skulle läsa work/<vod>/picks.json, som är en annan körnings
+    if meta["mode"] in ("ogonblick", "sok"):  # finish skulle läsa work/<vod>/picks.json, som är en annan körnings
         raise HTTPException(400, "This project shows moments and has no clips to finish. Choose moments to clip.")
     with _start_lock:
         if request.app.state.active_run_id is not None:

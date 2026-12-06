@@ -18,6 +18,7 @@ import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from functools import partial
+from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -43,9 +44,17 @@ EFTERLIKNA: dict[str, dict] = {}
 NOTHING_MADE = "Nothing made: already recreated or overlaps another clip."
 
 
+Genre = Literal["fps", "gta", "prat"]
+
+
 class ViralLink(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     views: int | None = Field(default=None, ge=0)
+    genre: Genre | Literal[""] | None = None  # viral-grunden; None ger kampanjens genre, "" ingen genre
+
+
+class LinkGenre(BaseModel):
+    url: str = Field(min_length=1, max_length=2000)
 
 
 class Recreate(BaseModel):
@@ -168,7 +177,30 @@ def add_viral_link(profile_id: str, body: ViralLink, tasks: BackgroundTasks,
     url = body.url.strip()
     with _errors():
         viral.check_link(url)
-    return _start(profile, settings, tasks, lambda: viral.add_link(profile, url, views=body.views))
+    extra = {} if body.genre is None else {"genre": body.genre}  # None: add_link tar kampanjens genre
+    return _start(profile, settings, tasks,
+                  lambda: viral.add_link(profile, url, views=body.views, **extra))
+
+
+@router.post("/profiles/{profile_id}/viral/link/genre", summary="Haiku's genre suggestion for a link",
+             dependencies=[Depends(verify_api_key)])
+def suggest_link_genre(profile_id: str, body: LinkGenre, settings: Settings = Depends(get_settings)) -> dict:
+    from . import grund, viral
+
+    profile = _load(profile_id, settings)
+    url = body.url.strip()
+    with _errors():
+        viral.check_link(url)
+    return grund.suggest(url, profile.genre, Brain(settings, budget_from_settings(settings)))
+
+
+@router.get("/genres/{genre}", summary="The genre's viral base: measured clips and rules")
+def get_genre(genre: str, settings: Settings = Depends(get_settings)) -> dict:
+    from . import grund
+
+    if genre not in grund.GENRES:
+        raise HTTPException(404, f"The genre {genre} does not exist.")
+    return grund.status(settings, genre)
 
 
 @router.post("/profiles/{profile_id}/viral/recreate", status_code=202,

@@ -250,7 +250,7 @@ export function CampaignDetailClient({ id, section: tab, part: partParam, chat, 
           <CampaignChat profile={profile} material={material} chatId={chat} onOpen={openChat} />
         </>
       )}
-      {tab === "smak" && <CampaignTaste key={profile.name} id={profile.name} />}
+      {tab === "smak" && <CampaignTaste key={profile.name} id={profile.name} genre={profile.genre ?? null} />}
       {tab === "material" && (
         <>
           <CampaignMaterial profile={profile} material={material} error={materialError} />
