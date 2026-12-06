@@ -371,10 +371,13 @@ def make_clips(
         # alla kandidater efter replikerna, med poängen; Claude ser topp max_candidates
         save_candidates(candidates, mp4.parent / "candidates.valda.json")
 
+        asked_lock = threading.Lock()  # select_clips kör clip.parallel_picks anrop samtidigt
+
         def ask(*args):
             nonlocal asked
             stop()  # inget nytt anrop till Claude efter Avbryt
-            asked += 1
+            with asked_lock:
+                asked += 1
             return picker.pick(*args)
 
         def rank(*args):
