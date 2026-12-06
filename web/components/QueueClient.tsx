@@ -615,8 +615,7 @@ export function QueueClient({ tab: tabParam, profile }: { tab?: string; profile:
               label: `Schedule ${n}`,
               variant: "default",
               run: () => {
-                const platforms = details.find((d) => d.name === profile)?.platforms ?? ["youtube_shorts"];
-                if (!window.confirm(scheduleQuestion(n, platforms))) return;
+                if (!window.confirm(scheduleQuestion(n))) return;
                 void bulk("scheduled", async () => scheduleResults(chosenIds(), await todayApi.schedule(profile, { clip_ids: chosenIds() })));
               },
             },

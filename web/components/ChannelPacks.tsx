@@ -194,7 +194,7 @@ export function ChannelPacks({ profile }: { profile: string }) {
       <div>
         <h2 className="text-lg font-semibold">Channel packs</h2>
         <p className="text-sm text-muted-foreground">
-          A pack is one YouTube channel, and if you want a TikTok and an Instagram account. The app plans one clip a day per pack. A new
+          A pack is one YouTube channel, and if you want a TikTok and an Instagram account. The app plans clips per pack up to the campaign's posting.channel_max_per_day, 1 a day by default. A new
           account warms up first: YouTube is ready the same day, TikTok the day after and Instagram after 5 days.
         </p>
       </div>

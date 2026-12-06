@@ -1,5 +1,5 @@
 import type { ScheduleResult } from "./todayApi";
-import type { CampaignClip, Platform } from "./types";
+import type { CampaignClip } from "./types";
 
 // Massåtgärder i kön: urvalet, anropen ett i taget och sammanräkningen per klipp.
 
@@ -55,18 +55,9 @@ export function scheduleResults(ids: number[], answer: ScheduleResult): BulkResu
   });
 }
 
-const SCHEDULE_NAMES: [Platform, string][] = [
-  ["youtube_shorts", "YouTube"],
-  ["tiktok", "TikTok"],
-  ["instagram_reels", "Instagram"],
-];
-
-/** Frågan innan valda klipp schemaläggs, med kampanjens plattformar. */
-export function scheduleQuestion(n: number, platforms: Platform[]): string {
-  const names = SCHEDULE_NAMES.filter(([p]) => platforms.includes(p)).map(([, name]) => name);
-  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "YouTube");
-  return `Schedule ${n} clip${n === 1 ? "" : "s"} on ${list}?`;
-}
+/** Frågan innan valda klipp schemaläggs. Paketen avgör plattformarna, så frågan lovar inga. */
+export const scheduleQuestion = (n: number): string =>
+  `Schedule ${n} clip${n === 1 ? "" : "s"} in the channel packs? YouTube first, then TikTok and Instagram where the pack has them. TikTok becomes a reminder.`;
 
 /** Vad Mark as submitted gör för ett klipp: inläggen som väntar, klippet självt (äldre servrar) eller ett skäl att hoppa över. */
 export function submitStep(clip: CampaignClip): { posts: number[] } | { clip: true } | { skip: string } {

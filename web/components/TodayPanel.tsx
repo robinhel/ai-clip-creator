@@ -36,7 +36,8 @@ function SlotRow({ slot }: { slot: PlanSlot }) {
         <ul className="mt-1 flex flex-wrap gap-1.5 text-xs">
           {slot.posts.map((p) => (
             <li key={`${p.platform}-${p.account}`} className="rounded-md border border-line px-2 py-0.5">
-              {PLATFORM[p.platform] ?? p.platform} · {p.label} · {timeText(p.at)}
+              {p.reminder ? `Reminder: post on ${PLATFORM[p.platform] ?? p.platform} yourself` : (PLATFORM[p.platform] ?? p.platform)} · {p.label} ·{" "}
+              {timeText(p.at)}
             </li>
           ))}
         </ul>
@@ -101,6 +102,12 @@ export function TodayPanel({ profile }: { profile: string }) {
     load();
     return pollWhileVisible(load, 60_000);
   }, [load]);
+
+  // Klockan går var 30:e sekund, så att tiden kvar till Whop stämmer mellan omläsningarna.
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, []);
 
   async function schedule(slots: PlanSlot[]) {
     setBusy(true);

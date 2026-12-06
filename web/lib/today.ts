@@ -65,5 +65,7 @@ export function nextStep(t: TodayResponse, now = Date.now()): { text: string; hr
   // En plats med reason väntar på något annat än klipp, till exempel uppvärmning.
   const empty = t.plan.filter((s) => s.state === "no_clip" && !s.reason).length;
   if (empty > 0) return { text: `Make more clips: ${plural(empty, "pack")} ${empty === 1 ? "has" : "have"} no clip today.`, href: "/create" };
+  const reminders = t.plan.flatMap((s) => s.posts).filter((p) => p.reminder && p.status !== "done").length;
+  if (reminders > 0) return { text: `Post ${plural(reminders, "reminder")} yourself.` };
   return { text: "All done for today." };
 }

@@ -53,6 +53,8 @@ export interface PlanPost {
   /** null för ett förslag. */
   status: string | null;
   post_id: number | null;
+  /** true: schemat påminner bara Robin, och appen postar inte själv. */
+  reminder: boolean;
 }
 
 export interface PlanSlot {

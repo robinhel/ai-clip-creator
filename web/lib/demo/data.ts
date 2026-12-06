@@ -586,8 +586,9 @@ export function makePlan(profile: string, clips: CampaignClip[]): PlanSlot[] {
       title: clip?.title ?? null,
       score: clip?.score ?? null,
       reason: null,
+      // Ett förslag har inget privacy_level, så TikTok blir en påminnelse som i schemat.
       posts: clip
-        ? pack.accounts.filter((a) => a.ready).map((a) => ({ platform: a.platform, account: a.account, label: a.label, at: at(a.platform), status: null, post_id: null }))
+        ? pack.accounts.filter((a) => a.ready).map((a) => ({ platform: a.platform, account: a.account, label: a.label, at: at(a.platform), status: null, post_id: null, reminder: a.platform === "tiktok" }))
         : [],
     };
   });
