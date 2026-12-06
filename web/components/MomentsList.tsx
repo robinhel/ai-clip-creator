@@ -1,12 +1,17 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, Play, Scissors, Search } from "lucide-react";
+import { Loader2, Play, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { scoreTone } from "@/components/ClipResultRow";
-import { api } from "@/lib/api";
+import { AddMoment } from "@/components/AddMoment";
+import { BulkBar } from "@/components/BulkBar";
+import { api, listTemplates } from "@/lib/api";
+import { DEMO } from "@/lib/demo";
+import { pollWhileVisible } from "@/lib/poll";
+import type { EditTemplate } from "@/lib/recipe";
 import { stepOf } from "@/lib/steps";
 import { scoreTitle, shownSubscores } from "@/lib/subscores";
 import { NO_CAMPAIGN } from "@/lib/campaignName";
@@ -55,6 +60,13 @@ const queueTab = (status: Moment["clip_status"]) => (status ? (stepOf(status) ??
 
 /** Ögonblickets läge: avfärda, ångra, länk till klippet eller att det klipps. */
 function RowAction({ moment, name, onStatus }: { moment: Moment; name: string; onStatus: (status: "ny" | "avfardad") => void }) {
+  if (moment.clip_status === "redigeras" && moment.clip_id != null && !DEMO) {
+    return (
+      <Link href={`/edit/${moment.clip_id}`} className="text-sm text-good underline-offset-4 hover:underline">
+        Open in editor
+      </Link>
+    );
+  }
   if (moment.status === "klippt" && moment.clip_id != null) {
     return (
       <Link href={`/queue?tab=${queueTab(moment.clip_status)}#klipp-${moment.clip_id}`} className="text-sm text-good underline-offset-4 hover:underline">
@@ -84,6 +96,7 @@ function MomentRow({
   onCheck,
   onStatus,
   error,
+  readOnly,
 }: {
   moment: Moment;
   /** Träff i den senaste sökningen. */
@@ -92,20 +105,24 @@ function MomentRow({
   onCheck: (on: boolean) => void;
   onStatus: (status: "ny" | "avfardad") => void;
   error?: string;
+  /** Körningen pågår: ingen kryssruta och inga åtgärder, bara Preview. */
+  readOnly: boolean;
 }) {
   const [preview, setPreview] = useState(false);
   const title = moment.title || "Untitled moment";
   const name = moment.title || span(moment); // skärmläsarens namn på knapparna: rubriken, annars tiden
   return (
     <li className={cn("flex gap-3 border-b border-line py-3 last:border-b-0", moment.status === "avfardad" && "opacity-60")}>
-      <input
-        type="checkbox"
-        aria-label={`Choose ${title}`}
-        checked={checked}
-        disabled={moment.status !== "ny"}
-        onChange={(e) => onCheck(e.target.checked)}
-        className="mt-1 size-4 accent-[#7c5cff]"
-      />
+      {!readOnly && (
+        <input
+          type="checkbox"
+          aria-label={`Choose ${title}`}
+          checked={checked}
+          disabled={moment.status !== "ny"}
+          onChange={(e) => onCheck(e.target.checked)}
+          className="mt-1 size-4 accent-[#7c5cff]"
+        />
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <span className={cn("text-lg font-semibold tabular-nums", scoreTone(moment.score))}>{Math.round(moment.score)}</span>
@@ -152,7 +169,7 @@ function MomentRow({
           <Play aria-hidden />
           Preview
         </Button>
-        <RowAction moment={moment} name={name} onStatus={onStatus} />
+        {!readOnly && <RowAction moment={moment} name={name} onStatus={onStatus} />}
       </div>
     </li>
   );
@@ -171,6 +188,9 @@ export function MomentsList({ runId }: { runId: number }) {
   const [clipError, setClipError] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
   const [hitIds, setHitIds] = useState<number[]>([]);
+  const [adding, setAdding] = useState(false);
+  /** Mallarna för "Open in editor with template". null: listan är stängd. */
+  const [templates, setTemplates] = useState<EditTemplate[] | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -184,6 +204,20 @@ export function MomentsList({ runId }: { runId: number }) {
     load();
   }, [load]);
 
+  // Medan körningen pågår fylls listan på: läs om var 3:e sekund. När den är klar, en sista läsning.
+  const running = data?.running ?? false;
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (running) {
+      wasRunning.current = true;
+      return pollWhileVisible(load, 3_000);
+    }
+    if (wasRunning.current) {
+      wasRunning.current = false;
+      void load();
+    }
+  }, [running, load]);
+
   if (!data) {
     return (
       <p role={error ? "alert" : "status"} className={cn("text-sm", error ? "text-bad" : "text-muted-foreground")}>
@@ -195,7 +229,9 @@ export function MomentsList({ runId }: { runId: number }) {
   const moments = data.moments;
   const shown = hitsFirst(shownMoments(moments, { sort, signal, dismissed }), hitIds);
   const dismissedCount = moments.filter((m) => m.status === "avfardad").length;
-  const toClip = clippable(moments, checked);
+  const selectable = shown.filter((m) => m.status === "ny").map((m) => m.id);
+  // Bara de valda som syns och går att klippa, så att antalet stämmer med raderna.
+  const toClip = clippable(shown, checked);
 
   function check(id: number, on: boolean) {
     setChecked((prev) => {
@@ -217,11 +253,11 @@ export function MomentsList({ runId }: { runId: number }) {
     }
   }
 
-  async function clipThese() {
+  async function clipThese(opts: { edit?: boolean; templateId?: string | null } = {}) {
     setClipping(true);
     setClipError(null);
     try {
-      const { run_id } = await api.campaign.runs.clipMoments(runId, toClip);
+      const { run_id } = await api.campaign.runs.clipMoments(runId, toClip, opts);
       router.push(`/runs/${run_id}`);
     } catch (err) {
       setClipError(errorText(err, "Could not start the clipping. Try again."));
@@ -231,6 +267,26 @@ export function MomentsList({ runId }: { runId: number }) {
 
   const signals = signalsIn(moments);
 
+  async function pickTemplate() {
+    if (templates) return setTemplates(null);
+    setClipError(null);
+    try {
+      setTemplates(await listTemplates());
+    } catch (err) {
+      setClipError(errorText(err, "Could not load the templates. Try again."));
+    }
+  }
+
+  const actions = [
+    { label: "Clip these", variant: "default" as const, run: () => void clipThese() },
+    ...(DEMO
+      ? []
+      : [
+          { label: "Open in editor", run: () => void clipThese({ edit: true }) },
+          { label: "Open in editor with template", run: () => void pickTemplate() },
+        ]),
+  ];
+
   function found(result: MomentSearch) {
     setData((d) => d && { ...d, moments: mergeHits(d.moments, result.moments) });
     setHitIds(result.moments.map((m) => m.id));
@@ -239,7 +295,26 @@ export function MomentsList({ runId }: { runId: number }) {
   return (
     <section>
       <p className="mb-5 text-sm text-muted-foreground">{momentsIntro(data.mode)}</p>
-      <MomentSearchBox runId={runId} profile={data.profile} game={data.game} onFound={found} onClear={() => setHitIds([])} />
+      {running ? (
+        <p role="status" className="mb-4 flex items-center gap-2 rounded-xl border border-line bg-panel px-3 py-2 text-sm">
+          <Loader2 className="size-4 animate-spin" aria-hidden />
+          Claude is still choosing. New moments show up here.
+        </p>
+      ) : (
+        <MomentSearchBox runId={runId} profile={data.profile} game={data.game} onFound={found} onClear={() => setHitIds([])} />
+      )}
+      {adding && (
+        <AddMoment
+          runId={runId}
+          vodId={data.vod_id}
+          hasVideo={moments[0]?.has_video ?? true}
+          onClose={() => setAdding(false)}
+          onAdded={(m) => {
+            setData((d) => d && { ...d, moments: [...d.moments, m] });
+            setAdding(false);
+          }}
+        />
+      )}
       <div className="mb-3 flex flex-wrap items-center gap-3 text-[13px]">
         <span className="text-muted-foreground">Sort:</span>
         <div className="flex overflow-hidden rounded-[9px] border border-line">
@@ -272,22 +347,54 @@ export function MomentsList({ runId }: { runId: number }) {
           </button>
         )}
         <span className="flex-1" />
-        <Button onClick={clipThese} disabled={toClip.length === 0 || clipping}>
-          {clipping ? <Loader2 className="animate-spin" aria-hidden /> : <Scissors aria-hidden />}
-          Clip these ({toClip.length})
-        </Button>
+        {!running && !adding && !DEMO && (
+          <Button variant="outline" onClick={() => setAdding(true)}>
+            <Plus aria-hidden />
+            Add moment
+          </Button>
+        )}
       </div>
+      {!running && (
+        <BulkBar
+          selected={toClip.length}
+          total={selectable.length}
+          actions={actions}
+          busy={clipping}
+          result={null}
+          titleOf={(id) => moments.find((m) => m.id === id)?.title || "Untitled moment"}
+          onSelectAll={() => setChecked(new Set(selectable))}
+          onClear={() => setChecked(new Set())}
+          onCloseResult={() => {}}
+        />
+      )}
+      {templates && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm" aria-label="Templates">
+          <span className="text-muted-foreground">Template:</span>
+          {templates.length === 0 && <span className="text-muted-foreground">No templates yet. Save one in the editor.</span>}
+          {templates.map((t) => (
+            <Button
+              key={t.id}
+              size="sm"
+              variant="outline"
+              disabled={clipping || toClip.length === 0}
+              onClick={() => void clipThese({ edit: true, templateId: String(t.id) })}
+            >
+              {t.name}
+            </Button>
+          ))}
+        </div>
+      )}
       {clipError && (
-        <p role="alert" className="mb-3 text-sm text-bad">
+        <p role="alert" className="mt-2 text-sm text-bad">
           {clipError}
         </p>
       )}
       {shown.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted-foreground">
+        <p className="mt-3 rounded-2xl border border-dashed border-line px-4 py-8 text-center text-sm text-muted-foreground">
           {moments.length === 0 ? "Claude found no moments in this project." : "No moments match the filter."}
         </p>
       ) : (
-        <ul className="rounded-2xl border border-line px-4">
+        <ul className="mt-3 rounded-2xl border border-line px-4">
           {shown.map((m) => (
             <MomentRow
               key={m.id}
@@ -297,6 +404,7 @@ export function MomentsList({ runId }: { runId: number }) {
               onCheck={(on) => check(m.id, on)}
               onStatus={(status) => setStatus(m.id, status)}
               error={rowErrors[m.id] || undefined}
+              readOnly={running}
             />
           ))}
         </ul>
