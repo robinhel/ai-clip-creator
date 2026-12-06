@@ -65,7 +65,12 @@ export interface CampaignRunCreate {
   focus?: string;
   min_s?: number;
   max_s?: number;
+  /** "klipp" gör klippen (förval). "ogonblick" stannar efter urvalet och visar ögonblicken. */
+  mode?: RunMode;
 }
+
+/** Körningens läge. Fas 2 lägger till "sok". */
+export type RunMode = "klipp" | "ogonblick";
 
 /** GET /campaign/vod/{id}: fakta om en Twitch-VOD innan körningen. */
 export interface VodInfo {
@@ -1261,6 +1266,51 @@ export interface CampaignRunInfo {
 export interface CampaignRunDetail {
   /** Snabbläget: signalerna väljer klippen, utan Claude. */
   fast?: boolean;
+  /** Läget. Äldre servrar saknar det, och då är det "klipp". */
+  mode?: RunMode;
+  /** Antal ögonblick i körningen. */
+  moments?: number;
+}
+
+// --- Ögonblickslistan (fas 1). ---
+
+export type MomentStatus = "ny" | "vald" | "klippt" | "avfardad";
+
+/** Ett ögonblick som Claude valde. Tiderna är sekunder i hela VOD:en. */
+export interface Moment {
+  id: number;
+  run_id: number;
+  vod_id: string;
+  start_s: number;
+  end_s: number;
+  /** Claudes poäng 0-100. */
+  score: number;
+  /** Andel per signal 0-1, till exempel {"chatt": 0.3, "twitch_clip": 0.7}. */
+  signals: Record<string, number>;
+  /** Claudes fyra delbetyg 0-25 var, eller null. */
+  subscores: { hook: number; engagement: number; value: number; shareability: number } | null;
+  title: string;
+  reason: string;
+  /** En rad ur transkriptet. */
+  quote: string;
+  source: "auto" | "sok" | "manuell";
+  status: MomentStatus;
+  clip_id: number | null;
+  /** Klippets status i klipploggen, så att länken går till rätt flik i kön. null utan klipp. */
+  clip_status: CampaignStatus | null;
+  /** Varför klippet inte blev av. */
+  problem: string | null;
+  /** VOD-filen finns kvar, så förhandsvisningen går. */
+  has_video: boolean;
+}
+
+/** GET /campaign/runs/{id}/moments. */
+export interface RunMoments {
+  run_id: number;
+  vod_id: string;
+  game: string | null;
+  mode: RunMode;
+  moments: Moment[];
 }
 
 export interface VodInfo {

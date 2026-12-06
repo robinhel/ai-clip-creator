@@ -16,7 +16,7 @@ import { runningCampaigns, setSelectedCampaign } from "@/lib/selectedCampaign";
 import { finishCost } from "@/lib/transcription";
 import { parseLinkInput } from "@/lib/linkInput";
 import { clock, cn, duration, parseClock, serverTime } from "@/lib/utils";
-import type { CampaignProfile, CampaignRunInfo, LinkInfo, StreamInfo, VodInfo } from "@/lib/types";
+import type { CampaignProfile, CampaignRunInfo, LinkInfo, RunMode, StreamInfo, VodInfo } from "@/lib/types";
 
 const FOCUS_MAX = 300;
 const RUNS_POLL_MS = 5000;
@@ -233,6 +233,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [focus, setFocus] = useState("");
+  const [mode, setMode] = useState<RunMode>("klipp");
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
 
@@ -432,6 +433,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
         focus: fast ? undefined : focus.trim() || undefined,
         min_s: minS ? min : undefined,
         max_s: maxS ? max : undefined,
+        mode,
       });
       router.push(`/runs/${run.id}`);
     } catch (err) {
@@ -684,6 +686,27 @@ export function NewClipBox({ campaign }: { campaign: string }) {
                   />
                 </label>
               )}
+
+              <div role="radiogroup" aria-label="What the app does" className="mt-3 grid gap-2 text-left sm:grid-cols-2">
+                {([
+                  ["klipp", "Make clips for me", "The app picks the moments and makes the clips."],
+                  ["ogonblick", "Show me the moments", "The app picks the moments. You choose which ones to clip."],
+                ] as const).map(([id, label, hint]) => (
+                  <label
+                    key={id}
+                    className={cn(
+                      "flex cursor-pointer gap-3 rounded-xl border px-3 py-2.5 text-sm",
+                      mode === id ? "border-brand bg-brand/10" : "border-line hover:border-[#3a3a44]"
+                    )}
+                  >
+                    <input type="radio" name="mode" checked={mode === id} onChange={() => setMode(id)} className="mt-0.5 accent-[#7c5cff]" />
+                    <span>
+                      {label}
+                      <span className="block text-xs text-muted-foreground">{hint}</span>
+                    </span>
+                  </label>
+                ))}
+              </div>
             </>
           )}
 
@@ -693,7 +716,7 @@ export function NewClipBox({ campaign }: { campaign: string }) {
             className="mt-3 flex w-full items-center justify-center gap-2 rounded-[10px] bg-[#fafafa] p-4 text-[17px] font-semibold text-[#111] transition-opacity focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-40"
           >
             {starting && <Loader2 className="size-4 animate-spin" aria-hidden />}
-            {starting ? "Starting…" : existing ? "Get more clips" : "Get clips"}
+            {starting ? "Starting…" : mode === "ogonblick" ? "Find moments" : existing ? "Get more clips" : "Get clips"}
           </button>
 
           {/* Hindren står direkt under knappen, så att Robin ser varför den är grå. */}
