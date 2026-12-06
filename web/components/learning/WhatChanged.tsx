@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { ProfileChange, ProfileChanges } from "@/lib/types";
+import { changesProgressText } from "@/lib/winners";
 import { valueText } from "./numbers";
 import { Alert, CARD, message, whenText } from "./shared";
 
@@ -81,9 +82,7 @@ function Collecting({ measured, needed }: { measured: number; needed: number }) 
   const pct = needed > 0 ? Math.min(100, (measured / needed) * 100) : 0;
   return (
     <div className="text-sm">
-      <p>
-        Collecting, {measured} of {needed} clips.
-      </p>
+      <p>{changesProgressText(measured, needed)}</p>
       <div className="mt-2 h-2 overflow-hidden rounded-full bg-line" aria-hidden>
         <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
       </div>
