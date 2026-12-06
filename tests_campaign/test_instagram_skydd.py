@@ -439,14 +439,15 @@ def test_post_routes_need_the_api_key(client, settings, fake, monkeypatch) -> No
     assert response.status_code == 202
 
 
-def test_the_schedule_does_not_take_instagram(settings, fake) -> None:
-    """Schemat känner bara YouTube och TikTok. Utan spärren skulle Instagram gå vidare som TikTok."""
+def test_the_schedule_refuses_a_platform_it_does_not_know(settings, fake) -> None:
+    """Schemat känner YouTube, TikTok och Instagram (nya fas 3). Utan spärren skulle en annan plattform gå vidare
+    som TikTok."""
     from campaign.schedule import Schedule, ScheduleError
 
     _connect(settings)
     clip_id = _clip(settings)
-    with pytest.raises(ScheduleError, match="Only YouTube and TikTok"):
-        Schedule(settings).add(clip_id, "instagram", datetime.now(UTC) + timedelta(hours=1), IG, {})
+    with pytest.raises(ScheduleError, match="Only YouTube, TikTok and Instagram"):
+        Schedule(settings).add(clip_id, "facebook", datetime.now(UTC) + timedelta(hours=1), IG, {})
     assert fake.requests == []
 
 
