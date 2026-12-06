@@ -7,7 +7,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from clipsmith.llm.base import SUBSCORES
+from clipsmith.llm.base import subscores
 from clipsmith.selection.selector import SIGNALS_REASON
 
 from .brain import Brain
@@ -53,9 +53,8 @@ def load_picks(path: Path) -> list[dict]:
                 # None för picks från före betyget och för snabbläget: inget betyg från Claude att visa
                 "score": None if forced or reason.startswith(SIGNALS_REASON) else pick.get("score"),
                 "reason": FORCED_REASON if forced else reason,
-                # Claudes delpoäng 0-25 (val v2). None när svaret saknade dem: då sparade clipsmith nollor.
-                "subscores": None if forced or not any(pick.get(key) for key in SUBSCORES)
-                else {key: pick.get(key) or 0 for key in SUBSCORES},
+                # Claudes delpoäng 0-25 (val v2, nya fas 2). None när svaret saknade dem: då sparade clipsmith nollor.
+                "subscores": None if forced else subscores(pick),
             }
         )
     return picks

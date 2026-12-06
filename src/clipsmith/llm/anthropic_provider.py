@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from ..models.candidates import CandidateMoment
 from ..telemetry import LLM_CALL_DURATION, llm_call_duration, llm_calls_total, tracer
-from .base import SUBSCORES, ClipPick, LLMUnavailable, _bounded
+from .base import ClipPick, LLMUnavailable, _bounded, subscores, total
 from .prompts import RANK_PROMPT, build_candidate_prompt, get_system_prompt
 from .retry import RetryConfig, build_retry
 
@@ -275,10 +275,10 @@ class AnthropicProvider:
                     purpose="valja",
                 )
                 pick = ClipPick.from_json(text)
-                subscores = [getattr(pick, key) for key in SUBSCORES]
+                grades = subscores(pick.to_dict())
                 # no part grades: Claude's own score stays
-                if self._mode == "v2" and any(subscores):
-                    pick.score = sum(subscores)
+                if self._mode == "v2" and grades:
+                    pick.score = total(grades)
                 elapsed = time.monotonic() - t0
                 llm_call_duration.record(elapsed, {"provider": "anthropic"})
                 LLM_CALL_DURATION.labels(provider="anthropic").observe(elapsed)

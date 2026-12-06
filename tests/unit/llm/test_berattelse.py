@@ -31,7 +31,7 @@ def test_from_dict_reads_the_new_parts_and_the_arc_type() -> None:
     assert pick.arc_type == "cocky_fail"
 
 
-@pytest.mark.parametrize(("given", "expected"), [("abc", 0), (None, 0), (-3, 0), (40, 25), (12.6, 13)])
+@pytest.mark.parametrize(("given", "expected"), [("abc", 0), (-3, 0), (40, 25), (12.6, 13)])
 def test_a_wrong_new_part_becomes_0_to_25(given: object, expected: int) -> None:
     assert _pick({**NEW, "story": given}).story == expected
 
@@ -44,6 +44,8 @@ def test_an_unknown_arc_type_becomes_none(given: object) -> None:
 def test_an_old_answer_has_no_new_parts() -> None:
     pick = _pick(OLD)
     assert pick.story is None and pick.opening is None and pick.arc_type == "none"
+    # null is read as missing: an old pick in picks.json has "story": null and keeps the old score
+    assert _pick({**OLD, "story": None}).story is None
 
 
 # ---------- B2 ----------
@@ -61,7 +63,15 @@ def test_narrative_is_the_lowest_of_hook_story_and_payoff() -> None:
 def test_total_uses_the_new_formula() -> None:
     # (2 * 14 + 15 + 10 + 12 + 16) * 100 / 150 = 81 * 100 / 150 = 54
     assert total(NEW) == 54
-    assert total({key: 25 for key in ("hook", "engagement", "value", "shareability", "story", "payoff", "arc")}) == 100
+    assert (
+        total(
+            {
+                key: 25
+                for key in ("hook", "engagement", "value", "shareability", "story", "payoff", "arc")
+            }
+        )
+        == 100
+    )
 
 
 def test_total_without_the_new_keys_is_the_sum_of_the_four_old() -> None:
@@ -82,7 +92,13 @@ def test_from_dict_scores_with_total_and_keeps_a_saved_score() -> None:
 def test_the_new_parts_survive_picks_json() -> None:
     pick = _pick(NEW)
     again = ClipPick.from_dict(pick.to_dict())
-    assert (again.story, again.payoff, again.arc, again.opening, again.arc_type) == (18, 14, 16, 9, "cocky_fail")
+    assert (again.story, again.payoff, again.arc, again.opening, again.arc_type) == (
+        18,
+        14,
+        16,
+        9,
+        "cocky_fail",
+    )
     assert ClipPick.from_dict(_pick(OLD).to_dict()).story is None
 
 
@@ -91,8 +107,15 @@ def test_the_new_parts_survive_picks_json() -> None:
 
 def test_subscores_has_the_old_four_and_the_new_parts_when_given() -> None:
     assert subscores(_pick(OLD).to_dict()) == OLD
-    assert subscores(_pick(NEW).to_dict()) == {**OLD, "story": 18, "payoff": 14, "arc": 16, "opening": 9,
-                                               "narrative": 14, "arc_type": "cocky_fail"}
+    assert subscores(_pick(NEW).to_dict()) == {
+        **OLD,
+        "story": 18,
+        "payoff": 14,
+        "arc": 16,
+        "opening": 9,
+        "narrative": 14,
+        "arc_type": "cocky_fail",
+    }
 
 
 def test_subscores_is_none_without_any_grade() -> None:
@@ -112,7 +135,13 @@ def test_the_answer_format_asks_for_the_new_parts(field: str) -> None:
 
 
 def test_the_answer_format_lists_every_arc_type_and_the_rules() -> None:
-    for arc in ("underdog_comeback", "cocky_fail", "calm_chaos", "frustration_breakthrough", "expectation_shock"):
+    for arc in (
+        "underdog_comeback",
+        "cocky_fail",
+        "calm_chaos",
+        "frustration_breakthrough",
+        "expectation_shock",
+    ):
         assert arc in SCORED_ANSWER_FORMAT
     text = SCORED_ANSWER_FORMAT.lower()
     assert "before state" in text and "within 2 seconds" in text and "first 3 seconds" in text
@@ -140,9 +169,17 @@ def test_the_calibration_line_shows_narrative_arc_and_opening() -> None:
         lines.append(given)
         return [60, 50]
 
-    transcript = Transcript(video_id="v", language="en", segments=[Segment(start=10, end=30, text="here we go", words=[])])
-    picks = [PickResult(candidate=CandidateMoment(t_center=20, score=1.0, sources=[], reasons=[]), pick=p)
-             for p in (_pick(NEW), _pick(OLD))]
+    transcript = Transcript(
+        video_id="v",
+        language="en",
+        segments=[Segment(start=10, end=30, text="here we go", words=[])],
+    )
+    picks = [
+        PickResult(
+            candidate=CandidateMoment(t_center=20, score=1.0, sources=[], reasons=[]), pick=p
+        )
+        for p in (_pick(NEW), _pick(OLD))
+    ]
     _calibrate(picks, transcript, SimpleNamespace(rank=rank), "ctx")
     assert "narrative 14, arc 16, opening 9" in lines[0][0]
     assert "narrative" not in lines[0][1]  # gamla svar: samma rad som förut

@@ -10,7 +10,7 @@ import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
-from clipsmith.llm.base import ClipPick
+from clipsmith.llm.base import ClipPick, subscores
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.models.transcript import Transcript
 from clipsmith.selection.selector import PickResult
@@ -19,7 +19,6 @@ TABLE = """CREATE TABLE IF NOT EXISTS moments (
     id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, vod_id TEXT, start_s REAL, end_s REAL, score INTEGER,
     signals TEXT, subscores TEXT, title TEXT, reason TEXT, quote TEXT, source TEXT, status TEXT,
     clip_id INTEGER, problem TEXT, pick TEXT, updated TEXT, why TEXT)"""
-SUBSCORES = ("hook", "engagement", "value", "shareability")
 QUOTE_CHARS = 160
 PUBLIC = (
     "id",
@@ -112,7 +111,7 @@ class Moments:
         rows = []
         for n, result in enumerate(picks):
             pick = result.pick
-            grades = {key: getattr(pick, key) for key in SUBSCORES}
+            grades = subscores(pick.to_dict())
             rows.append(
                 (
                     run_id,
@@ -121,7 +120,7 @@ class Moments:
                     pick.end_offset_s,
                     pick.score,
                     json.dumps(shares(result.candidate)),
-                    json.dumps(grades) if any(grades.values()) else None,
+                    json.dumps(grades) if grades else None,
                     pick.title,
                     pick.reason,
                     quote(transcript, pick.start_offset_s, pick.end_offset_s),

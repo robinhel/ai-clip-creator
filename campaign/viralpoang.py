@@ -1,6 +1,6 @@
 """Viralpoäng på varje klipp: hur troligt det är att klippet sprids, 0-100, med en mening om varför.
 
-Samma skala som clipsmiths urval (SCORED_SYSTEM_PROMPT): fyra delar 0-25, summan är poängen. Klipp som saknar
+Samma skala som clipsmiths urval (SCORED_SYSTEM_PROMPT): delar 0-25, poängen räknas med clipsmiths total(). Klipp som saknar
 poäng (till exempel från efterlikna, eller äldre klipp) får den av Haiku via Brain, så att budgeten loggas.
 Meningen (why) räknas utan anrop ur delpoängen, rubriken och längden. Rubrik och längd ändrar inte talet.
 
@@ -18,6 +18,8 @@ import argparse
 import json
 from pathlib import Path
 
+from clipsmith.llm.base import ARC_TYPES, STORY_PARTS, subscores, total
+
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import headline_text
@@ -28,7 +30,8 @@ from .smak import load_taste
 
 MODEL = "claude-haiku-5-5"  # samma Haiku som viral_analys.py och repliker.py
 PARTS = ("hook", "engagement", "value", "shareability")
-NAMES = {"hook": "hook", "engagement": "engagemang", "value": "värde", "shareability": "delbarhet"}
+NAMES = {"hook": "hook", "engagement": "engagemang", "value": "värde", "shareability": "delbarhet",
+         "narrative": "berättelse"}
 NEUTER = {"engagement", "value"}  # ett engagemang, ett värde: starkt, svagt
 STRONG, WEAK = 18, 12  # delpoäng från 18 är stark, till och med 12 svag
 VIRAL_MIN_S, VIRAL_MAX_S = 16, 32  # de flesta virala klipp är 16-32 s (smak/gta.md)
@@ -46,13 +49,24 @@ Grade each part from 0 to 25:
 - engagement: the clip holds attention to the end with rising tension, a reaction or a payoff.
 - value: the viewer gets something: a laugh, a surprise, a skill, a strong opinion.
 - shareability: someone would send it to a friend or comment on it.
+- story: the setup and the tension. A stranger understands what is going on and wants to see how
+  it ends. Small talk or a moment that needs earlier context gets 10 or less.
+- payoff: the turn, the reaction or the laugh the clip builds up to. No payoff gets 5 or less.
+- arc: a clear before state and after state, such as a quiet moment that explodes or lines that
+  change tone. No change gets 10 or less.
+- opening: only the first 3 seconds. 20 or more ONLY when something happens within 2 seconds.
+  Silence, a greeting or empty talk at the start gets 10 or less.
+- arc_type: the kind of change, or none when there is no clear one.
 Be strict. Most moments total 40-60. A total of 80 or more is rare.
 Grade only what is said and shown in the text you get. Do not guess at things that are not there."""
 
 SCHEMA = {
     "type": "object",
-    "properties": {part: {"type": "integer", "minimum": 0, "maximum": 25} for part in PARTS},
-    "required": list(PARTS),
+    "properties": {
+        **{part: {"type": "integer", "minimum": 0, "maximum": 25} for part in (*PARTS, *STORY_PARTS)},
+        "arc_type": {"type": "string", "enum": list(ARC_TYPES)},
+    },
+    "required": [*PARTS, *STORY_PARTS, "arc_type"],
 }
 
 
@@ -90,6 +104,8 @@ def why(clip: dict) -> str:
         parts = f"{_part(best, values[best])}, inga svaga delar"
     else:
         parts = f"{_part(best, values[best])}, {_part(worst, values[worst])}"
+    if subs.get("narrative") is not None:  # nya fas 2: berättelsen först
+        parts = f"{_part('narrative', int(subs['narrative']))}; {parts[0].lower()}{parts[1:]}"
     # texten i bilden: rubriken, annars titeln (caption.headline_text)
     extra = ["Rubrik finns" if headline_text(clip) else "Ingen rubrik"]
     length = _length(clip)
@@ -134,7 +150,7 @@ def _problem(clip: dict, settings: Settings) -> str | None:
 
 
 def grade(clip: dict, brain: Brain, settings: Settings) -> dict:
-    """Haikus fyra delpoäng för klippet: {"score": summan, "subscores": {...}}. Kastar ValueError när klippet
+    """Haikus delpoäng för klippet: {"score": total(), "subscores": {...}}. Kastar ValueError när klippet
     inte går att betygsätta, och Brains fel när anropet misslyckas."""
     problem = _problem(clip, settings)
     if problem:
@@ -163,10 +179,10 @@ def grade(clip: dict, brain: Brain, settings: Settings) -> dict:
         system=SYSTEM,
         content=content,
         schema=SCHEMA,
-        max_tokens=200,
+        max_tokens=300,
     )
-    subscores = {part: max(0, min(25, int(answer.get(part) or 0))) for part in PARTS}
-    return {"score": sum(subscores.values()), "subscores": subscores}
+    grades = subscores(answer) or dict.fromkeys(PARTS, 0)
+    return {"score": total(grades), "subscores": grades}
 
 
 def _ranks(values: list[float]) -> list[float]:

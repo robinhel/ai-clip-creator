@@ -22,20 +22,39 @@ from clipsmith.selection.selector import PickResult
 from .conftest import PAKET, FakeClient, set_profile
 from .test_natt_korning import FakePicker, _make, _no, vod  # noqa: F401  (fixture)
 
-NEW = {"hook": 20, "engagement": 15, "value": 10, "shareability": 12,
-       "story": 18, "payoff": 14, "arc": 16, "opening": 9, "arc_type": "calm_chaos"}
+NEW = {
+    "hook": 20,
+    "engagement": 15,
+    "value": 10,
+    "shareability": 12,
+    "story": 18,
+    "payoff": 14,
+    "arc": 16,
+    "opening": 9,
+    "arc_type": "calm_chaos",
+}
 
 
 def _pick(opening: int | None = 5, payoff_at: float | None = None, score: int = 80) -> ClipPick:
-    pick = ClipPick(include=True, start_offset_s=100.0, end_offset_s=120.0, title="Big play", reason="Hype.",
-                    score=score, opening=opening)
+    pick = ClipPick(
+        include=True,
+        start_offset_s=100.0,
+        end_offset_s=120.0,
+        title="Big play",
+        reason="Hype.",
+        score=score,
+        opening=opening,
+    )
     if payoff_at is not None:  # payoff minst 3 s in: klippet kan få cold open
         pick.payoff_start_s, pick.payoff_end_s = payoff_at, payoff_at + 2.0
     return pick
 
 
 def _result(pick: ClipPick) -> PickResult:
-    return PickResult(candidate=CandidateMoment(t_center=110.0, score=1.0, sources=["chat"], reasons=[]), pick=pick)
+    return PickResult(
+        candidate=CandidateMoment(t_center=110.0, score=1.0, sources=["chat"], reasons=[]),
+        pick=pick,
+    )
 
 
 # ---------- B7 ----------
@@ -73,7 +92,9 @@ def test_the_score_never_goes_below_0() -> None:
 
 
 def _saved(settings) -> dict:
-    saved = json.loads((settings.out_dir / "123" / "run_7" / "picks.json").read_text(encoding="utf-8"))
+    saved = json.loads(
+        (settings.out_dir / "123" / "run_7" / "picks.json").read_text(encoding="utf-8")
+    )
     return saved[0]["pick"]
 
 
@@ -87,8 +108,11 @@ def test_the_run_lowers_a_weak_start_when_choosing_per_candidate(settings, vod) 
 def test_the_run_lowers_a_weak_start_with_the_whole_transcript(settings, vod, monkeypatch) -> None:  # noqa: F811
     settings.selection = "full"
     vod.picker = FakePicker([])
-    monkeypatch.setattr(full, "select_full", lambda transcript, candidates, *a, **k: [
-        PickResult(candidate=candidates[0], pick=_pick())])
+    monkeypatch.setattr(
+        full,
+        "select_full",
+        lambda transcript, candidates, *a, **k: [PickResult(candidate=candidates[0], pick=_pick())],
+    )
     _make(settings, vod)
     pick = _saved(settings)
     assert pick["score"] == 70 and pick["reason"].endswith("Weak start.")
@@ -107,6 +131,7 @@ def test_load_picks_brings_the_new_parts_to_the_cliplog(tmp_path) -> None:
 def test_moments_save_the_new_parts(settings) -> None:
     pick = ClipPick.from_dict({"include": True, "start_offset_s": 100, "end_offset_s": 120, **NEW})
     transcript = Transcript(video_id="123", language="en", segments=[])
+    settings.data_dir.mkdir(parents=True, exist_ok=True)
     moments = Moments(settings.data_dir / "klipp.db")
     moments.add(9, "123", [_result(pick)], transcript)
     assert json.loads(moments.of_run(9)[0]["subscores"]) == {**NEW, "narrative": 14}
@@ -128,17 +153,38 @@ def test_viralpoang_scores_with_total(settings, budget) -> None:
     folder = settings.work_dir / "123"
     folder.mkdir(parents=True)
     (folder / "transcript.json").write_text(
-        json.dumps({"segments": [{"start": 9.0, "text": "", "words": [{"word": " banned", "start": 12.0}]}]}))
+        json.dumps(
+            {
+                "segments": [
+                    {"start": 9.0, "text": "", "words": [{"word": " banned", "start": 12.0}]}
+                ]
+            }
+        )
+    )
     log = ClipLog(settings.data_dir / "klipp.db")
-    clip_id = log.add(vod_id="123", profile="skiimasktimmy", file="x.mp4", title="Banned", caption="c",
-                      start_s=10.0, end_s=37.0, score=0)
-    result = viralpoang.grade(log.get(clip_id), Brain(settings, budget, client=FakeClient(NEW)), settings)
+    clip_id = log.add(
+        vod_id="123",
+        profile="skiimasktimmy",
+        file="x.mp4",
+        title="Banned",
+        caption="c",
+        start_s=10.0,
+        end_s=37.0,
+        score=0,
+    )
+    result = viralpoang.grade(
+        log.get(clip_id), Brain(settings, budget, client=FakeClient(NEW)), settings
+    )
     assert result["score"] == 54  # (2 * 14 + 15 + 10 + 12 + 16) * 100 / 150
     assert result["subscores"] == {**NEW, "narrative": 14}
 
 
 def test_why_names_the_story_when_it_is_there() -> None:
-    text = viralpoang.why({"subscores": {**NEW, "narrative": 14}, "headline": "x", "length_s": 20.0})
+    text = viralpoang.why(
+        {"subscores": {**NEW, "narrative": 14}, "headline": "x", "length_s": 20.0}
+    )
     assert "berättelse (14/25)" in text
-    old = viralpoang.why({"subscores": {"hook": 22, "engagement": 15, "value": 16, "shareability": 12}})
+    old = viralpoang.why(
+        {"subscores": {"hook": 22, "engagement": 15, "value": 16, "shareability": 12}}
+    )
     assert "berättelse" not in old
