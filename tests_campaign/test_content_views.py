@@ -249,6 +249,17 @@ def test_twitch_down_gives_none(helix) -> None:
     assert content_views.twitch_clip_views("irubyana", NOW) is None
 
 
+def test_top_clips_of_a_channel_that_does_not_exist_is_an_empty_list(helix) -> None:
+    # B33: Twitch säger att kanalen inte finns, så delen Kreatören går till nästa källa direkt
+    assert content_views.twitch_top_clips("nobody_here", NOW) == []
+    assert helix.paths("/helix/clips") == []
+
+
+def test_top_clips_when_twitch_is_down_is_none(helix) -> None:
+    helix.down = True  # ett HTTP-fel ska provas igen nästa dygn, inte räknas som en borttagen kanal
+    assert content_views.twitch_top_clips("irubyana", NOW) is None
+
+
 @pytest.mark.parametrize("clips", [[{"view_count": "x"}], "x", [None]])
 def test_an_unexpected_clips_answer_gives_none(helix, clips) -> None:
     helix.clips = clips  # Helix svarar 200, men i en annan form
