@@ -20,6 +20,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from campaign import api, content_views, preferences, scout, scout_api, scout_score
+from campaign import creator as real_creator
+from campaign import organizer as real_organizer
 from campaign.cliplog import ClipLog
 
 NOW = datetime(2026, 11, 13, 12, 0, tzinfo=UTC)
@@ -1976,17 +1978,47 @@ def test_no_assessment_without_candidates(settings, people) -> None:
     assert people.assessed == []
 
 
-def test_a_run_assesses_before_it_scores_and_reads_the_people_once(settings, fake, people, monkeypatch) -> None:
+def _order(s: scout.Scout, monkeypatch, assessed) -> list[str]:
+    """Ordningen för bedömningen, betygen och notiserna i en körning."""
     order: list[str] = []
-    s = scout.Scout(settings)
-    monkeypatch.setattr(s, "_assess_creators", lambda now: order.append("assess"))
-    rescore = s._rescore
+    rescore, notify = s._rescore, s._notify
+    monkeypatch.setattr(s, "_assess_one", lambda now: (order.append("assess"), assessed(now))[1])
     monkeypatch.setattr(s, "_rescore", lambda now: (order.append("score"), rescore(now)))
+    monkeypatch.setattr(s, "_notify", lambda now: (order.append("notify"), notify(now)))
+    return order
+
+
+def test_a_run_assesses_last_and_reads_the_people_once(settings, fake, notes, people, monkeypatch) -> None:
+    s = scout.Scout(settings)
+    order = _order(s, monkeypatch, lambda now: False)
     fake.add("timmy/streams")
     fake.add("other/streams")
     s.run_once()
-    assert order == ["assess", "score"]
+    assert order == ["score", "notify", "assess"]
     assert people.loads == 1  # _details och _rescore delar det som lästs
+
+
+def test_a_new_assessment_scores_and_notifies_again(settings, fake, notes, monkeypatch) -> None:
+    s = scout.Scout(settings)
+    before: list[int] = []
+    order = _order(s, monkeypatch, lambda now: before.append(len(fake.requests)) or True)
+    fake.add("timmy/streams")
+    s.run_once()
+    assert order == ["score", "notify", "assess", "score", "notify"]
+    assert before == [len(fake.requests)]  # inga nya anrop till ClippingAlpha efter bedömningen
+
+
+def test_an_error_in_the_assessment_stops_nothing(settings, fake, notes, monkeypatch) -> None:
+    s = scout.Scout(settings)
+
+    def broken(now):
+        raise RuntimeError("whisper")
+
+    order = _order(s, monkeypatch, broken)
+    fake.add("timmy/streams")
+    s.run_once()
+    assert order == ["score", "notify", "assess"]
+    assert s.overview()["error"] is None
 
 
 def test_a_new_assessment_counts_in_the_same_run(settings, people, monkeypatch) -> None:
@@ -2042,3 +2074,23 @@ def test_the_rescore_uses_the_extras(settings, people, monkeypatch) -> None:
     with scout.Scout(settings)._db() as db:
         excluded = dict(db.execute("SELECT ref, excluded FROM scout_campaigns").fetchall())
     assert excluded == {"timmy/streams": None, "other/streams": "Less than 3 days of budget left."}
+
+
+def test_the_scout_works_with_the_real_creator_and_organizer(settings, monkeypatch) -> None:
+    """Kontraktet: de riktiga modulerna i stället för People, med en tom databas i tmp_path."""
+    for name, module in {"creator": real_creator, "organizer": real_organizer}.items():
+        monkeypatch.setitem(sys.modules, f"campaign.{name}", module)
+        monkeypatch.setattr(campaign, name, module)
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    _seed_row(settings, "timmy/streams", 50, twitch_login="timmy_tv")
+    s = scout.Scout(settings)
+    s.rescore()  # tomma tabeller
+    real_creator.set_override(settings, "timmy_tv", 15)
+    real_organizer.save(settings, "timmy", rejected=1)
+    scout.Scout(settings).rescore()
+    (view,) = scout.Scout(settings).overview()["campaigns"]
+    creator_part = next(p for p in view["parts"] if p["key"] == "creator")
+    assert (creator_part["points"], creator_part["fact"], creator_part["details"]) == (15, "Set by you", [])
+    assert (view["creator_login"], view["creator_override"], view["organizer"]) == ("timmy_tv", 15, "timmy")
+    assert view["organizer_experience"] == {"paid": 0, "rejected": 1, "unpaid": 0, "banned": False}
+    assert view["flag"] == "1 rejected and 0 unpaid posts with this organizer."

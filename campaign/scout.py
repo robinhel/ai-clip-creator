@@ -321,11 +321,14 @@ class Scout:
             raise
         self._after_alpha(now, alpha_failed=False)
         self._notify(now)
+        if self._assess_creators(now):  # sist: en bedömning kan ta minuter. Sedan inga anrop till ClippingAlpha
+            self._rescore(now)
+            self._notify(now)
 
     def _after_alpha(self, now: datetime, alpha_failed: bool) -> None:
         """Nya klipp och nya betyg. Efter ett fel från ClippingAlpha loggas deras fel och kastas inte, så att de inte
         ersätter det felet."""
-        for step in (self._refresh_clip_views, self._assess_creators, self._rescore, self._save_general):
+        for step in (self._refresh_clip_views, self._rescore, self._save_general):
             try:
                 step(now)
             except Exception:
@@ -502,9 +505,17 @@ class Scout:
                            "own_brand": own, "spend_median": spend}
         return extras
 
-    def _assess_creators(self, now: datetime) -> None:
+    def _assess_creators(self, now: datetime) -> bool:
         """Högst en kreatör bedöms per körning (B11): kampanjer som syns, inte är bortsorterade, har en Twitch-kanal
-        och har minst 50 poäng utan delen Kreatören. Bäst först. creator.assess_next kastar aldrig."""
+        och har minst 50 poäng utan delen Kreatören. Bäst först. Sant när en kreatör bedömdes. Kastar aldrig: ett fel
+        loggas, så att det aldrig stoppar betygen eller notiserna."""
+        try:
+            return self._assess_one(now)
+        except Exception:
+            log.exception("Kampanjbevakningen: kreatören bedömdes inte")
+            return False
+
+    def _assess_one(self, now: datetime) -> bool:
         found = []
         for row in self._shown(now):
             login = json.loads(row["data"]).get("twitch_login")
@@ -515,11 +526,13 @@ class Scout:
                 found.append((without, login))
         logins = list(dict.fromkeys(login for _, login in sorted(found, key=lambda pair: -pair[0])))
         if not logins:
-            return
+            return False
         from . import creator
 
-        if creator.assess_next(self.settings, logins, now):
-            self._people = None  # den nya bedömningen räknas in direkt i _rescore
+        if not creator.assess_next(self.settings, logins, now):
+            return False
+        self._people = None  # den nya bedömningen räknas in direkt i _rescore
+        return True
 
     def _rescore(self, now: datetime) -> None:
         median, cpm = self.median()[0], float(self._get("cpm_median") or DEFAULT_CPM)

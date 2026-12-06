@@ -392,6 +392,7 @@ def _creator_part(data: dict, creator: dict | None, now: datetime) -> dict:
     """Kreatören (B8, B13): Robins rättelse vinner, annars Claudes bedömning, annars okänt med en fjärdedel."""
     most = PART_MAX["creator"]
     creator = creator or {}
+    details: list[dict]
     if creator.get("override") is not None:
         points, fact, details = creator["override"], "Set by you", []
     elif creator.get("points") is not None:
@@ -423,8 +424,10 @@ def _experience_part(experience: dict) -> dict | None:
 
 
 def _proof_part(f: dict, data: dict, texts: str, experience: dict | None, now: datetime) -> dict:
-    """Pålitlighet (B14): på skalan 10, skalad till 8. Utbetalning 5, tydlighet 3 och regeländringar 2. Egen
-    erfarenhet ersätter allt."""
+    """Pålitlighet (B14): på skalan 10, skalad till 8. Utbetalning 5 (verifierad 2, betalat nyligen 2, inte
+    stillastående 1), tydlighet 3 (briefGrade minus 1 för vaga krav) och regeländringar 2. Robins erfarenhet (B15)
+    ersätter allt när han är avstängd eller har minst ett inlägg hos arrangören. Okänd när ClippingAlpha varken säger
+    om arrangören är verifierad eller ger några justeringar."""
     if experience and (own := _experience_part(experience)):
         return own
     if f["verified"] is None and f["adjustments"] is None:

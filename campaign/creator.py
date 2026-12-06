@@ -2,7 +2,8 @@
 
 Underlaget är titel, visningar och transkript för kanalens 5 bästa Twitch-klipp de senaste 30 dagarna. Klippen
 laddas ner med twitch-dl till en tillfällig mapp och transkriberas med den lokala faster-whisper (ingen kostnad).
-Bedömningen sparas per kreatör i 30 dagar i klipp.db. Robins rättelse (override) vinner över Claudes poäng.
+Bedömningen sparas per kreatör i 30 dagar i klipp.db. Robins rättelse (override) vinner över Claudes poäng, och en
+kreatör med rättelse bedöms inte alls.
 """
 
 from __future__ import annotations
@@ -15,8 +16,10 @@ import sqlite3
 import subprocess  # nosec B404 - twitch-dl körs som modul med en klipplänk från Helix
 import sys
 import tempfile
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
+from time import monotonic
+from typing import Any
 
 from clipsmith.config.models import TranscribeConfig
 
@@ -24,14 +27,14 @@ from . import content_views
 from .brain import Brain
 from .budget import budget_from_settings
 from .config import Settings
-from .local_whisper import transcribe_local
+from .local_whisper import _model_path
 
 log = logging.getLogger(__name__)
 
 LOGIN = re.compile(r"[a-z0-9_]{1,25}")
 TABLE = (
     "CREATE TABLE IF NOT EXISTS scout_creators (login TEXT PRIMARY KEY, points REAL, questions TEXT, "
-    "clips INTEGER, assessed_at TEXT, error_at TEXT, override INTEGER, override_at TEXT)"
+    "clips INTEGER, assessed_at TEXT, error_at TEXT, override INTEGER)"
 )
 KEEP_DAYS = 30  # en bedömning gäller så här länge
 RETRY_DAYS = 1  # ett fel provas igen tidigast efter ett dygn
@@ -39,6 +42,10 @@ CLIPS = 5
 MIN_CLIPS = 3
 MAX_POINTS = 20
 WHY_CHARS = 200
+# bara klipplänkar från Twitch laddas ner
+URLS = ("https://www.twitch.tv/", "https://clips.twitch.tv/")
+DOWNLOAD_TIMEOUT_S = 120  # per försök med twitch-dl
+ASSESS_LIMIT_S = 15 * 60  # en bedömning får ta högst så här lång tid, sedan sparas ett fel
 QUALITIES = ("360", "480", "720", "source")  # minsta kvaliteten först; klipp har ingen ljudkvalitet
 WHISPER_MODEL = "small"  # den minsta och snabbaste av de lokala modellerna (config.LOCAL_MODELS)
 QUESTIONS = {
@@ -117,38 +124,57 @@ def set_override(settings: Settings, login: str, points: int | None) -> None:
     _check_login(login)
     if points is not None and (type(points) is not int or not 0 <= points <= MAX_POINTS):
         raise ValueError(f"The points must be a whole number from 0 to {MAX_POINTS}.")
-    at = datetime.now().astimezone().isoformat(timespec="seconds") if points is not None else None
     with _db(settings) as db, db:
         db.execute(
-            "INSERT INTO scout_creators (login, override, override_at) VALUES (?, ?, ?) ON CONFLICT(login) "
-            "DO UPDATE SET override = excluded.override, override_at = excluded.override_at",
-            (login, points, at),
+            "INSERT INTO scout_creators (login, override) VALUES (?, ?) ON CONFLICT(login) "
+            "DO UPDATE SET override = excluded.override",
+            (login, points),
         )
+
+
+def _aware(moment: datetime) -> datetime:
+    """En tid utan tidszon räknas som UTC, som _time i scout_score."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
 
 
 def _older(value: str | None, now: datetime, days: int) -> bool:
     """Saknas tiden, eller är den minst så många dygn gammal?"""
-    return value is None or (now - datetime.fromisoformat(value)).total_seconds() >= days * 86400
+    if value is None:
+        return True
+    return (_aware(now) - _aware(datetime.fromisoformat(value))).total_seconds() >= days * 86400
+
+
+def _due(row: sqlite3.Row | None, now: datetime) -> bool:
+    """Ska kreatören bedömas: ingen rättelse, ingen färsk bedömning och inget fel det senaste dygnet?"""
+    if row is None:
+        return True
+    return (
+        row["override"] is None
+        and _older(row["assessed_at"], now, KEEP_DAYS)
+        and _older(row["error_at"], now, RETRY_DAYS)
+    )
+
+
+def _next(rows: dict[str, sqlite3.Row], logins: list[str], now: datetime) -> str | None:
+    """Den första kreatören som ska bedömas. En trasig rad hoppas över och stoppar inte de andra."""
+    for login in logins:
+        if not isinstance(login, str) or not LOGIN.fullmatch(login):
+            continue
+        try:
+            if _due(rows.get(login), now):
+                return login
+        except Exception:
+            log.exception("Kreatören: could not read the saved times for %s", login)
+    return None
 
 
 def assess_next(settings: Settings, logins: list[str], now: datetime) -> str | None:
-    """Bedömer högst en kreatör: den första i listan som saknar bedömning eller har en äldre än 30 dagar, och som
-    inte fick fel det senaste dygnet. Kastar aldrig: fel loggas och error_at sparas. Returnerar login som bedömdes,
-    annars None (också när försöket gav fel)."""
+    """Bedömer högst en kreatör: den första i listan som saknar rättelse, saknar bedömning eller har en äldre än
+    30 dagar, och som inte fick fel det senaste dygnet. Kastar aldrig: fel loggas och error_at sparas. Returnerar
+    login som bedömdes, annars None (också när försöket gav fel)."""
     try:
-        rows = _rows(settings)
-        login = next(
-            (
-                login
-                for login in logins
-                if isinstance(login, str)
-                and LOGIN.fullmatch(login)
-                and _older(rows[login]["assessed_at"] if login in rows else None, now, KEEP_DAYS)
-                and _older(rows[login]["error_at"] if login in rows else None, now, RETRY_DAYS)
-            ),
-            None,
-        )
-    except Exception:  # trasig databas eller tid: scouten ska köra vidare
+        login = _next(_rows(settings), logins, now)
+    except Exception:  # trasig databas: scouten ska köra vidare
         log.exception("Kreatören: could not choose the next creator")
         return None
     if login is None:
@@ -157,7 +183,7 @@ def assess_next(settings: Settings, logins: list[str], now: datetime) -> str | N
         return login if _assess(settings, login, now) else None
     except (
         Exception
-    ) as error:  # Twitch, twitch-dl, whisper, Claude, budget: provas igen om ett dygn
+    ) as error:  # Twitch, twitch-dl, whisper, Claude, budget, tiden: provas igen om ett dygn
         log.warning(
             "Kreatören: the assessment of %s failed (%s): %s", login, type(error).__name__, error
         )
@@ -166,12 +192,16 @@ def assess_next(settings: Settings, logins: list[str], now: datetime) -> str | N
 
 
 def _save_error(settings: Settings, login: str, now: datetime) -> None:
-    with _db(settings) as db, db:
-        db.execute(
-            "INSERT INTO scout_creators (login, error_at) VALUES (?, ?) "
-            "ON CONFLICT(login) DO UPDATE SET error_at = excluded.error_at",
-            (login, now.isoformat()),
-        )
+    """Spara felet. Kastar aldrig: en låst databas får inte stoppa scouten."""
+    try:
+        with _db(settings) as db, db:
+            db.execute(
+                "INSERT INTO scout_creators (login, error_at) VALUES (?, ?) "
+                "ON CONFLICT(login) DO UPDATE SET error_at = excluded.error_at",
+                (login, now.isoformat()),
+            )
+    except Exception:
+        log.exception("Kreatören: could not save the error for %s", login)
 
 
 def _assess(settings: Settings, login: str, now: datetime) -> bool:
@@ -183,14 +213,14 @@ def _assess(settings: Settings, login: str, now: datetime) -> bool:
         log.info("Kreatören: %s has only %d Twitch clips from the last 30 days", login, len(top))
         _save_error(settings, login, now)
         return False
-    with tempfile.TemporaryDirectory(dir=settings.data_dir) as tmp:
-        texts = [
-            _transcribe(_download_clip(clip["url"], Path(tmp) / f"{n}.mp4"))
-            for n, clip in enumerate(top)
-        ]
+    texts = _texts(settings, login, top)
+    done = sum(text is not None for text in texts)
+    if done < MIN_CLIPS:
+        raise RuntimeError(f"only {done} of {len(top)} clips could be downloaded and transcribed")
     content = "\n\n".join(
         f"Clip {n + 1}: {clip['title']}\nViews: {clip['view_count']}\nTranscript: {text}"
         for n, (clip, text) in enumerate(zip(top, texts))
+        if text is not None
     )
     answer = Brain(settings, budget_from_settings(settings)).ask(
         purpose="kreatoren",
@@ -210,11 +240,37 @@ def _assess(settings: Settings, login: str, now: datetime) -> bool:
                 login,
                 float(sum(q["points"] for q in questions)),
                 json.dumps(questions),
-                len(top),
+                done,
                 now.isoformat(),
             ),
         )
     return True
+
+
+def _texts(settings: Settings, login: str, clips: list[dict]) -> list[str | None]:
+    """Texten för varje klipp, None för ett klipp som inte gick att ladda ner eller transkribera. Whisper-modellen
+    laddas en gång. TimeoutError när bedömningen har tagit längre än ASSESS_LIMIT_S."""
+    start = monotonic()
+    model = _whisper()
+    texts: list[str | None] = []
+    with tempfile.TemporaryDirectory(dir=settings.data_dir) as tmp:
+        for n, clip in enumerate(clips):
+            if monotonic() - start > ASSESS_LIMIT_S:
+                raise TimeoutError(f"the assessment took more than {ASSESS_LIMIT_S} seconds")
+            try:
+                texts.append(
+                    _transcribe(model, _download_clip(clip["url"], Path(tmp) / f"{n}.mp4"))
+                )
+            except Exception as error:  # ett trasigt klipp fäller inte hela bedömningen
+                log.warning(
+                    "Kreatören: clip %d of %s was skipped (%s): %s",
+                    n + 1,
+                    login,
+                    type(error).__name__,
+                    error,
+                )
+                texts.append(None)
+    return texts
 
 
 def _questions(answer: dict) -> list[dict]:
@@ -238,10 +294,13 @@ def _questions(answer: dict) -> list[dict]:
 
 
 def _download_clip(url: str, out: Path) -> Path:
-    """Ladda ner ett Twitch-klipp med twitch-dl i den minsta kvaliteten som finns."""
+    """Ladda ner ett Twitch-klipp med twitch-dl i den minsta kvaliteten som finns. ValueError för en länk som inte
+    går till Twitch."""
+    if not isinstance(url, str) or not url.startswith(URLS):
+        raise ValueError(f"not a Twitch clip link: {url!r}")
     output = ""
     for quality in QUALITIES:
-        result = subprocess.run(  # nosec B603 - fast kommando, url kommer från Helix
+        result = subprocess.run(  # nosec B603 - fast kommando, url kommer från Helix och är kollad
             [
                 sys.executable,
                 "-m",
@@ -254,9 +313,10 @@ def _download_clip(url: str, out: Path) -> Path:
                 str(out),
                 "--overwrite",
             ],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=300,
+            timeout=DOWNLOAD_TIMEOUT_S,
         )
         if result.returncode == 0 and out.exists():
             return out
@@ -264,14 +324,19 @@ def _download_clip(url: str, out: Path) -> Path:
     raise RuntimeError(f"twitch-dl could not download {url}: {output}")
 
 
-def _transcribe(video: Path) -> str:
-    """Klippets text med den lokala faster-whisper. Språket gissas."""
-    transcript = transcribe_local(
-        video,
-        video.stem,
-        video.with_suffix(".json"),
-        TranscribeConfig(),
-        model=WHISPER_MODEL,
-        language=None,
+def _whisper() -> Any:
+    """Den lokala faster-whisper-modellen, laddad en gång per bedömning."""
+    from clipsmith.transcription.transcriber import _detect_device
+    from faster_whisper import WhisperModel
+
+    return WhisperModel(
+        _model_path(WHISPER_MODEL),
+        device=_detect_device(),
+        compute_type=TranscribeConfig().compute_type,
     )
-    return " ".join(segment.text.strip() for segment in transcript.segments)
+
+
+def _transcribe(model: Any, video: Path) -> str:
+    """Klippets text. Språket gissas. Inga tider per ord: bara texten behövs."""
+    segments, _ = model.transcribe(str(video), language=None, beam_size=5, vad_filter=True)
+    return " ".join(segment.text.strip() for segment in segments)

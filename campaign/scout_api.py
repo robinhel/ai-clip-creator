@@ -92,7 +92,7 @@ def scout_set_creator(
 class OrganizerBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     banned: bool | None = None
-    rejected: int | None = Field(default=None, ge=0)
+    rejected: int | None = Field(default=None, ge=0, le=10_000)
 
 
 @router.put(

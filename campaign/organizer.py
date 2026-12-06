@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import re
 import sqlite3
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 
 import yaml
@@ -22,7 +23,7 @@ TABLE = """CREATE TABLE IF NOT EXISTS scout_organizers (
 
 
 @contextlib.contextmanager
-def _db(settings: Settings):
+def _db(settings: Settings) -> Iterator[sqlite3.Connection]:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     with contextlib.closing(sqlite3.connect(settings.data_dir / "klipp.db")) as db:
         db.row_factory = sqlite3.Row
@@ -63,7 +64,7 @@ def experience(settings: Settings) -> dict[str, dict]:
     with _db(settings) as db:
         try:
             rows = db.execute(
-                "SELECT c.profile, p.status, COALESCE(p.updated, p.created) AS changed FROM posts p "
+                "SELECT c.profile, p.status, p.created FROM posts p "
                 "JOIN clips c ON c.id = p.clip_id WHERE p.status IN ('betald', 'inskickad', 'analytics_inskickad')"
             ).fetchall()
         except sqlite3.OperationalError:  # en tom databas har inga clips eller posts än
@@ -74,7 +75,7 @@ def experience(settings: Settings) -> dict[str, dict]:
                 continue
             if row["status"] == "betald":
                 found.setdefault(brand, _empty())["paid"] += 1
-            elif row["changed"] and row["changed"] < cutoff:
+            elif row["created"] and row["created"] < cutoff:  # updated ändras när visningar sparas
                 found.setdefault(brand, _empty())["unpaid"] += 1
         for row in db.execute("SELECT brand, banned, rejected FROM scout_organizers"):
             entry = found.setdefault(row["brand"], _empty())

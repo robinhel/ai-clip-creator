@@ -79,6 +79,14 @@ def test_experience_counts_paid_unpaid_and_saved_rejected(settings) -> None:
     }
 
 
+def test_an_old_post_with_new_views_is_still_unpaid(settings) -> None:
+    _profile(settings, "timmy", "acme/timmy-streams")
+    _posts(settings, [("timmy", "inskickad", _ago(40))])
+    with sqlite3.connect(settings.data_dir / "klipp.db") as db:  # Robin sparar visningar i dag
+        db.execute("UPDATE posts SET updated = ?", (_ago(0),))
+    assert organizer.experience(settings)["acme"]["unpaid"] == 1
+
+
 def test_only_organizers_with_something(settings) -> None:
     _profile(settings, "timmy", "acme/timmy")
     _posts(settings, [("timmy", "postad", _ago(1))])
@@ -190,6 +198,8 @@ def test_put_organizer_saves_and_rescores(client, settings) -> None:
         ("Bad_Brand", {"banned": True}),
         ("acme", {"rejected": -1}),
         ("acme", {"banned": True, "x": 1}),
+        ("acme", {"rejected": 10**400}),  # gav OverflowError och 500
+        ("acme", {"rejected": 10_001}),
     ],
 )
 def test_put_organizer_422(client, brand, body) -> None:

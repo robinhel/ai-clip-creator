@@ -58,7 +58,13 @@ class FakeBrain:
 @pytest.fixture
 def chain(monkeypatch, settings):
     """Mockar Twitch, nedladdning, whisper och Brain. Ger en dict där testet kan ändra svaren."""
-    state: dict = {"clips": _clips(), "downloaded": [], "tmp_dirs": []}
+    state: dict = {
+        "clips": _clips(),
+        "downloaded": [],
+        "tmp_dirs": [],
+        "models": 0,
+        "broken": set(),
+    }
     FakeBrain.calls = []
     FakeBrain.answer = _answer()
 
@@ -75,9 +81,20 @@ def chain(monkeypatch, settings):
         out.write_bytes(b"x")
         return out
 
+    def whisper():
+        state["models"] += 1
+        return "model"
+
+    def transcribe(model, path):
+        assert model == "model"
+        if path.name in state["broken"]:
+            raise IndexError("list index out of range")  # som find_alignment i faster-whisper
+        return f"words from {path.name}"
+
     monkeypatch.setattr(content_views, "twitch_top_clips", top_clips)
     monkeypatch.setattr(creator, "_download_clip", download)
-    monkeypatch.setattr(creator, "_transcribe", lambda path: f"words from {path.name}")
+    monkeypatch.setattr(creator, "_whisper", whisper)
+    monkeypatch.setattr(creator, "_transcribe", transcribe)
     monkeypatch.setattr(creator, "Brain", FakeBrain)
     return state
 
@@ -251,9 +268,9 @@ def test_set_override_rejects_a_wrong_login_or_points(settings, login, points) -
         creator.set_override(settings, login, points)
 
 
-def test_the_override_survives_a_new_assessment(settings, chain) -> None:
-    creator.set_override(settings, "timmy", 17)
+def test_the_override_keeps_the_old_assessment(settings, chain) -> None:
     creator.assess_next(settings, ["timmy"], NOW)
+    creator.set_override(settings, "timmy", 17)
     saved = creator.load(settings)["timmy"]
     assert (saved["override"], saved["points"]) == (17, 14.0)
     creator.set_override(settings, "timmy", None)
@@ -265,6 +282,10 @@ def test_download_falls_back_to_the_next_quality(monkeypatch, tmp_path) -> None:
     calls: list[list[str]] = []
 
     def run(cmd, **kwargs):
+        assert (kwargs["stdin"], kwargs["timeout"]) == (
+            subprocess.DEVNULL,
+            creator.DOWNLOAD_TIMEOUT_S,
+        )
         calls.append(cmd)
         quality = cmd[cmd.index("--quality") + 1]
         if quality == "360":
@@ -277,6 +298,87 @@ def test_download_falls_back_to_the_next_quality(monkeypatch, tmp_path) -> None:
     assert out.exists()
     assert [cmd[cmd.index("--quality") + 1] for cmd in calls] == ["360", "480"]
     assert all("twitchdl" in cmd and "https://clips.twitch.tv/Slug" in cmd for cmd in calls)
+
+
+def test_a_broken_clip_is_skipped_and_the_model_is_loaded_once(settings, chain) -> None:
+    chain["broken"] = {"1.mp4"}  # det näst bästa klippet, Slug4
+    assert creator.assess_next(settings, ["timmy"], NOW) == "timmy"
+    assert chain["models"] == 1
+    (call,) = FakeBrain.calls
+    assert "words from 1.mp4" not in call["content"] and "words from 0.mp4" in call["content"]
+    assert creator.load(settings)["timmy"]["clips"] == 4
+
+
+def test_too_few_clips_with_text_is_an_error(settings, chain) -> None:
+    chain["broken"] = {"0.mp4", "1.mp4", "2.mp4"}
+    assert creator.assess_next(settings, ["timmy"], NOW) is None
+    assert FakeBrain.calls == []
+    assert creator.load(settings)["timmy"]["points"] is None
+    assert (
+        creator.assess_next(settings, ["timmy"], NOW + timedelta(hours=1)) is None
+    )  # felet sparades
+
+
+def test_a_link_that_is_not_twitch_is_not_downloaded(settings, monkeypatch) -> None:
+    called: list = []
+    monkeypatch.setattr(creator.subprocess, "run", lambda *a, **k: called.append(a))
+    for url in (
+        "https://evil.example/x",
+        "http://clips.twitch.tv/Slug",
+        "file:///etc/passwd",
+        None,
+    ):
+        with pytest.raises(ValueError):
+            creator._download_clip(url, settings.data_dir / "0.mp4")
+    assert called == []
+
+
+def test_the_time_limit_stops_the_assessment(settings, chain, monkeypatch) -> None:
+    clock = iter([0, 10, creator.ASSESS_LIMIT_S + 1])
+    monkeypatch.setattr(creator, "monotonic", lambda: next(clock))
+    assert creator.assess_next(settings, ["timmy"], NOW) is None
+    assert len(chain["downloaded"]) == 1
+    assert FakeBrain.calls == []
+    assert (
+        creator.assess_next(settings, ["timmy"], NOW + timedelta(hours=1)) is None
+    )  # felet sparades
+
+
+def test_a_naive_time_counts_as_utc_and_a_broken_row_does_not_stop_the_others(
+    settings, chain
+) -> None:
+    _set(
+        settings,
+        "naive",
+        assessed_at=(NOW - timedelta(days=2)).replace(tzinfo=None).isoformat(),
+        points=8,
+    )
+    _set(settings, "broken", error_at="not a time")
+    assert creator.assess_next(settings, ["naive", "broken", "next_one"], NOW) == "next_one"
+
+
+def test_a_creator_that_robin_has_set_is_not_assessed(settings, chain) -> None:
+    creator.set_override(settings, "timmy", 12)
+    assert creator.assess_next(settings, ["timmy", "other"], NOW) == "other"
+    assert chain["top_login"] == "other"
+
+
+def test_a_locked_database_when_saving_the_error_is_not_raised(
+    settings, chain, monkeypatch
+) -> None:
+    chain["clips"] = None  # Twitch svarar inte: felet ska sparas
+    real = creator._db
+    calls = {"n": 0}
+
+    def db(settings):
+        calls["n"] += 1
+        if calls["n"] > 1:  # den första läser raderna, nästa sparar felet
+            raise sqlite3.OperationalError("database is locked")
+        return real(settings)
+
+    monkeypatch.setattr(creator, "_db", db)
+    assert creator.assess_next(settings, ["timmy"], NOW) is None
+    assert calls["n"] == 2
 
 
 def test_twitch_top_clips_gives_the_fields(helix) -> None:  # noqa: F811
