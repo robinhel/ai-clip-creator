@@ -296,9 +296,9 @@ def add_link(
 ) -> dict:
     """Lägg till ett klipp från en länk som Robin ger: hämta fakta och video med yt-dlp, mät klippet, leta
     stället i strömmen och radera videon. views ersätter visningarna från sidan. genre märker klippet för
-    viral-grunden; utan genre gäller kampanjens."""
+    viral-grunden; None ger kampanjens genre och "" ingen genre."""
     check_link(url)
-    genre = genre or _profile(profile).genre
+    genre = (_profile(profile).genre if genre is None else genre) or None
     from .taste import measure
 
     with (

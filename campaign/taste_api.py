@@ -50,7 +50,7 @@ Genre = Literal["fps", "gta", "prat"]
 class ViralLink(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     views: int | None = Field(default=None, ge=0)
-    genre: Genre | None = None  # viral-grunden; utan genre gäller kampanjens
+    genre: Genre | Literal[""] | None = None  # viral-grunden; None ger kampanjens genre, "" ingen genre
 
 
 class LinkGenre(BaseModel):

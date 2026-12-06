@@ -117,11 +117,10 @@ def progress(profile: Profile, settings: Settings) -> dict:
 def base(profile: Profile, settings: Settings) -> dict | None:
     """Genrens grund för fliken Learning: {genre, label, rules} när kampanjen har färre än MIN_CLIPS egna mätta
     klipp och genren har regler, annars None."""
-    from . import grund
+    from . import grund, viral
 
-    path = settings.data_dir / "viral" / f"{profile.name}.json"
     try:
-        clips = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+        clips = viral.load(profile)
     except (OSError, ValueError):
         clips = []
     own = sum(1 for c in clips if isinstance(c, dict) and c.get("taste"))

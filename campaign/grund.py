@@ -24,7 +24,7 @@ import httpx
 from . import samling
 from .brain import Brain
 from .config import Settings, load_settings
-from .profile import GENRES
+from .profile import GENRES, load_profile
 
 log = logging.getLogger(__name__)
 
@@ -46,11 +46,6 @@ HASHTAGS = {
     "fps": ["valorant", "cs2", "fortnite", "apexlegends", "warzone"],
     "gta": ["gta", "gtarp", "gta5", "gtaonline", "nopixel"],
     "prat": ["streamerclips", "twitchclips", "justchatting", "reaction"],
-}
-IDEAS = {  # genrens fasta förslag på sökningar (beslut 12)
-    "fps": ["clutch", "ace", "headshot", "1v5"],
-    "gta": ["chase", "crash", "cops", "chaos"],
-    "prat": ["story", "rant", "reaction", "laughing"],
 }
 SYSTEM = (
     "You study measurements of viral short vertical clips cut from Twitch streams in one genre. Write at most 8 "
@@ -128,18 +123,29 @@ def _read_list(path: Path) -> list:
     return clips if isinstance(clips, list) else []
 
 
-def _in_genre(clip: object, genre: str) -> bool:
-    return isinstance(clip, dict) and clip.get("genre") == genre and bool(clip.get("taste"))
+def _campaign_genre(settings: Settings, name: str) -> str | None:
+    try:
+        return load_profile(name, settings.profiles_dir).genre
+    except (SystemExit, Exception):  # en trasig eller borttagen kampanj har ingen genre
+        return None
 
 
-def _viral_clips(data_dir: Path, genre: str) -> list[dict]:
+def _in_genre(clip: object, genre: str, campaign_genre: str | None) -> bool:
+    """Ett klipp utan fältet genre (tillagt före fas 2) räknas med kampanjens genre."""
+    if not isinstance(clip, dict) or not clip.get("taste"):
+        return False
+    return (clip["genre"] if "genre" in clip else campaign_genre) == genre
+
+
+def _viral_clips(settings: Settings, genre: str) -> list[dict]:
     """Mätta Content Rewards-klipp och länkar i kampanjernas listor, märkta med genren."""
-    paths = [p for p in sorted((data_dir / "viral").glob("*.json")) if not p.stem.startswith("_")]
+    folder = settings.data_dir / "viral"
+    paths = [p for p in sorted(folder.glob("*.json")) if not p.stem.startswith("_")]
     return [
         {"source": c.get("source"), "views_per_day": c.get("views_per_day"), **c["taste"]}
-        for path in paths
+        for path, own in ((p, _campaign_genre(settings, p.stem)) for p in paths)
         for c in _read_list(path)
-        if _in_genre(c, genre)
+        if _in_genre(c, genre, own)
     ]
 
 
@@ -147,7 +153,7 @@ def measured(settings: Settings, genre: str) -> list[dict]:
     """Genrens mätta klipp: Apify-klippen i samlingen och kampanjernas egna listor."""
     path = settings.data_dir / "samling.db"
     posts = samling.genre_measured(samling.connect(path), genre) if path.exists() else []
-    return posts + _viral_clips(settings.data_dir, genre)
+    return posts + _viral_clips(settings, genre)
 
 
 def status(settings: Settings, genre: str) -> dict:
@@ -208,7 +214,7 @@ def measure_new(settings: Settings, genre: str, now: datetime) -> str:
                 _, video = viral._download(url, tmp)
                 result = taste.measure(video)
             done += 1
-        except (RuntimeError, ValueError, OSError, ImportError) as error:
+        except Exception as error:  # ett klipp som inte går att mäta stoppar inte de andra
             log.warning(
                 "Could not measure %s for the %s base (%s)", url, genre, type(error).__name__
             )
@@ -305,13 +311,15 @@ def refresh(
         clips = measured(settings, genre)
         found, note = _new_rules(brain, genre, clips, list(saved.get("rules") or []))
         lines += [note] if note else []
+        failed = note is not None or lines[0].startswith("Apify not fetched")
         data = {
             "genre": genre,
             "label": LABELS[genre],
             "measured": len(clips),
             "needed": NEEDED,
             "rules": found,
-            "updated": now.isoformat(timespec="seconds"),
+            # ett fel ger inget nytt updated, så att nästa runda försöker igen
+            "updated": saved.get("updated") if failed else now.isoformat(timespec="seconds"),
         }
         _save(settings.data_dir, data)
     return f"{LABELS[genre]} base: " + "; ".join(lines)
@@ -329,6 +337,10 @@ SUGGEST_SCHEMA = {
     "properties": {"genre": {"type": "string", "enum": list(GENRES)}, "reason": {"type": "string"}},
     "required": ["genre", "reason"],
 }
+
+
+def _fallback(genre: str | None) -> dict:
+    return {"genre": genre, "reason": "The campaign's genre." if genre else "No guess."}
 
 
 def suggest(url: str, fallback: str | None, brain: Brain) -> dict:
@@ -349,8 +361,8 @@ def suggest(url: str, fallback: str | None, brain: Brain) -> dict:
         )
     except Exception as error:  # förslaget är en hjälp; kampanjens genre är förval
         log.info("No genre suggestion for the link (%s)", type(error).__name__)
-        return {"genre": fallback, "reason": "The campaign's genre."}
+        return _fallback(fallback)
     genre = answer.get("genre")
     if genre not in GENRES:
-        return {"genre": fallback, "reason": "The campaign's genre."}
+        return _fallback(fallback)
     return {"genre": genre, "reason": str(answer.get("reason") or "")[:200]}
