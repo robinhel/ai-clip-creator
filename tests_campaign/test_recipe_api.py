@@ -457,7 +457,15 @@ def test_presets_and_fonts(setup) -> None:
     assert {"box", "gul-aktiv", "vit-klassisk", "karaoke", "ord-for-ord"} <= {
         p["id"] for p in body["presets"]
     }
-    assert {f["name"] for f in body["fonts"]} == {"Montserrat", "DM Serif Display"}
+    assert {f["name"] for f in body["fonts"]} == {
+        "Montserrat",
+        "DM Serif Display",
+        "Poppins",
+        "Anton",
+        "Bebas Neue",
+        "Luckiest Guy",
+        "Bangers",
+    }
     font = client.get(body["fonts"][0]["url"])
     assert font.status_code == 200 and len(font.content) > 1000
 

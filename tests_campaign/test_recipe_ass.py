@@ -356,4 +356,5 @@ def test_the_google_fonts_can_be_chosen_with_licence_and_widths() -> None:
     for name in ("Poppins", "Anton", "Bebas Neue", "Luckiest Guy", "Bangers"):
         file = recipe.fonts()[name]
         assert file in widths
-        assert list(recipe.FONTS_DIR.glob(file.split("-")[0] + "-*.txt")), name  # licensen ligger bredvid
+        # licensen ligger bredvid
+        assert list(recipe.FONTS_DIR.glob(file.split("-")[0] + "-*.txt")), name
