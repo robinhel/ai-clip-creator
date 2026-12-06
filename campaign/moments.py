@@ -80,8 +80,49 @@ def public(row: dict, has_video: bool, clip_status: str | None = None) -> dict:
         "signals": json.loads(row["signals"] or "{}"),
         "subscores": json.loads(row["subscores"]) if row["subscores"] else None,
         "has_video": has_video,
-        "why": json.loads(row["why"] or "[]"),  # kort text per signal (explain.py), tom för äldre ögonblick
+        "why": json.loads(
+            row["why"] or "[]"
+        ),  # kort text per signal (explain.py), tom för äldre ögonblick
     }
+
+
+def _insert(
+    db: sqlite3.Connection,
+    run_id: int | None,
+    vod_id: str,
+    picks: list[PickResult],
+    transcript: Transcript | None,
+    source: str,
+    whys: list[list[str]] | None,
+) -> list[int]:
+    ids = []
+    for n, result in enumerate(picks):
+        pick = result.pick
+        grades = subscores(pick.to_dict())
+        row = (
+            run_id,
+            vod_id,
+            pick.start_offset_s,
+            pick.end_offset_s,
+            pick.score,
+            json.dumps(shares(result.candidate)),
+            json.dumps(grades) if grades else None,
+            pick.title,
+            pick.reason,
+            quote(transcript, pick.start_offset_s, pick.end_offset_s),
+            source,
+            json.dumps(result.to_dict(), ensure_ascii=False),
+            _now(),
+            json.dumps(whys[n]) if whys else None,
+        )
+        cursor = db.execute(
+            """INSERT INTO moments (run_id, vod_id, start_s, end_s, score, signals, subscores, title, reason,
+                          quote, source, status, pick, updated, why)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ny', ?, ?, ?)""",
+            row,
+        )
+        ids.append(cursor.lastrowid or 0)  # aldrig None efter INSERT
+    return ids
 
 
 class Moments:
@@ -107,40 +148,24 @@ class Moments:
         whys: list[list[str]] | None = None,
     ) -> list[int]:
         """Spara picks som ögonblick med status ny. Tiderna är picks egna: sekunder i hela VOD:en. source: auto
-        (urvalet) eller sok (sökningen). whys: förklaringen per pick (explain.why). Ger de nya id:na."""
-        rows = []
-        for n, result in enumerate(picks):
-            pick = result.pick
-            grades = subscores(pick.to_dict())
-            rows.append(
-                (
-                    run_id,
-                    vod_id,
-                    pick.start_offset_s,
-                    pick.end_offset_s,
-                    pick.score,
-                    json.dumps(shares(result.candidate)),
-                    json.dumps(grades) if grades else None,
-                    pick.title,
-                    pick.reason,
-                    quote(transcript, pick.start_offset_s, pick.end_offset_s),
-                    source,
-                    json.dumps(result.to_dict(), ensure_ascii=False),
-                    _now(),
-                    json.dumps(whys[n]) if whys else None,
-                )
-            )
+        (urvalet), sok (sökningen) eller manuell (Robins eget). whys: förklaringen per pick (explain.why). Ger de
+        nya id:na."""
         with self._db() as db:
-            return [
-                db.execute(
-                    """INSERT INTO moments (run_id, vod_id, start_s, end_s, score, signals, subscores, title,
-                                  reason, quote, source, status, pick, updated, why)
-                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ny', ?, ?, ?)""",
-                    row,
-                ).lastrowid
-                or 0  # aldrig None efter INSERT
-                for row in rows
-            ]
+            return _insert(db, run_id, vod_id, picks, transcript, source, whys)
+
+    def replace_auto(
+        self,
+        run_id: int | None,
+        vod_id: str,
+        picks: list[PickResult],
+        transcript: Transcript | None,
+        whys: list[list[str]] | None = None,
+    ) -> list[int]:
+        """Urvalets slutliga ögonblick i stället för de som sparades under valet (kalibreringen ändrar poäng och
+        tider). Raderna från sökningen och Robins egna rörs inte. En transaktion: listan blir aldrig halv."""
+        with self._db() as db:
+            db.execute("DELETE FROM moments WHERE run_id IS ? AND source = 'auto'", (run_id,))
+            return _insert(db, run_id, vod_id, picks, transcript, "auto", whys)
 
     def of_run(self, run_id: int) -> list[dict]:
         with self._db() as db:

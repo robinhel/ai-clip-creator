@@ -31,8 +31,10 @@ def _set_status(run_id: int, status: str) -> None:
 
 
 def test_m1_each_pick_is_saved_at_once_and_replaced_by_the_final_ones(
-    client, settings, monkeypatch
-) -> None:  # noqa: F811
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+) -> None:
     early = [_pick(100, 120, "Roof jump", score=50), _pick(500, 530, "Outro", score=40)]
     final = [_pick(100, 118, "Roof jump", score=90), _pick(500, 530, "Outro", score=60)]
     _make_clips_setup(settings, monkeypatch, final)
@@ -149,8 +151,10 @@ def test_m7_template_without_edit_is_refused(client, settings) -> None:  # noqa:
 
 
 def test_m8_edit_moves_the_clips_to_editing_and_puts_the_template_on(
-    client, settings, monkeypatch
-) -> None:  # noqa: F811
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+) -> None:
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     _work(settings)
     run_id = _moment_run(
