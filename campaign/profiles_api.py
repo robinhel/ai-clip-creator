@@ -630,7 +630,7 @@ class CampaignSettings(NoControl):
     frames: int | None = Field(default=None, ge=0, le=8)  # bildrutor per ögonblick till Claude
     music: Literal["off", "auto", "forbidden"] | None = None
     music_mood: str | None = Field(default=None, min_length=1, max_length=40)
-    genre: Literal["fps", "gta", "prat"] | None = None  # viral-grunden; null tar bort genren
+    genre: Literal["fps", "gta", "prat", "irl"] | None = None  # viral-grunden; null tar bort genren
 
     @field_validator("music_mood")
     @classmethod

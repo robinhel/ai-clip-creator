@@ -484,6 +484,7 @@ def finish_clip(
         "subtitles_applied": subtitles is not None,
         "sticker_applied": sticker is not None,
         "silence_cut_s": plan["silence_cut_s"] if plan else 0.0,
+        "head_cut_s": plan["head_cut_s"] if plan else 0.0,
         "fillers_cut": plan["fillers_cut"] if plan else 0,
         "cold_open_s": plan["cold_open_s"] if plan else 0.0,
         "text_applied": bool(profile.text),

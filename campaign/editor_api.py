@@ -21,7 +21,7 @@ from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.rendering import face
 
-from . import edit_templates, editor, editor_media, music_library, recipe, recipe_render
+from . import edit_templates, editor, editor_media, music_library, rad, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -45,6 +45,7 @@ def get_edit(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
     info = editor.edit_info(clip, profile, settings)
     r = recipe.load(clip_id, settings) if clip["status"] == "redigeras" else None
     return {**info, "headline_shown": recipe.headline_shown(profile), "recipe": r,
+            "advice": rad.advice(clip, r, profile, settings),
             **({"check": recipe.check(r, clip, profile, settings)} if r else {})}
 
 
@@ -200,7 +201,8 @@ def put_recipe(clip_id: int, body: RecipeBody, settings: Settings = Depends(get_
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
         recipe.save(new, settings)
-    return {"recipe": new, "check": recipe.check(new, clip, profile, settings)}
+    return {"recipe": new, "check": recipe.check(new, clip, profile, settings),
+            "advice": rad.advice(clip, new, profile, settings)}
 
 
 def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: ClipLog) -> str:

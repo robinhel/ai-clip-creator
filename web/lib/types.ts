@@ -377,6 +377,15 @@ export interface ClipSubscores {
   engagement: number;
   value: number;
   shareability: number;
+  /** Nya fas 2, 0-25. Saknas hos gamla klipp. */
+  story?: number;
+  payoff?: number;
+  arc?: number;
+  opening?: number;
+  /** Berättelsebetyget: det lägsta av hook, story och payoff. */
+  narrative?: number;
+  /** Förändringsbågen, till exempel "cocky_fail". "none" när klippet saknar båge. */
+  arc_type?: string;
 }
 
 export type PostStatus = "postad" | "inskickad" | "analytics_inskickad" | "betald";
@@ -1304,8 +1313,8 @@ export interface Moment {
   score: number;
   /** Andel per signal 0-1, till exempel {"chatt": 0.3, "twitch_clip": 0.7}. */
   signals: Record<string, number>;
-  /** Claudes fyra delbetyg 0-25 var, eller null. */
-  subscores: { hook: number; engagement: number; value: number; shareability: number } | null;
+  /** Claudes delbetyg 0-25 var, eller null. */
+  subscores: ClipSubscores | null;
   title: string;
   reason: string;
   /** En rad ur transkriptet. */
@@ -1338,7 +1347,7 @@ export interface MomentSearch {
 
 // --- Genre och viral-grunden (fas 2). ---
 
-export type Genre = "fps" | "gta" | "prat";
+export type Genre = "fps" | "gta" | "prat" | "irl";
 
 export interface GenreRule {
   text: string;
@@ -1475,6 +1484,8 @@ export interface ClipEditInfo {
   recipe?: Recipe | null;
   /** Regelpanelen när receptet finns. */
   check?: RuleCheck;
+  /** Gula råd på engelska. De stoppar aldrig Done. Saknas hos äldre servrar. */
+  advice?: string[];
   /** false: kampanjen har ingen hook_text, så rubriken ritas inte i bilden. Saknas hos äldre servrar. */
   headline_shown?: boolean;
 }

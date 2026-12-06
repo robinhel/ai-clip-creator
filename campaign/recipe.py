@@ -26,7 +26,7 @@ from .media import probe
 from .profile import Profile
 from .rubrik import SWEAR, headline_problems
 from .subtitles import WORD_CHARS, load_words, mask_words, pick_words
-from .timemap import _frame, is_filler, plan, silences
+from .timemap import _frame, first_sound, is_filler, plan, silences
 
 MIN_CUT_S = 0.02  # kortare intervall tas bort
 TOUCH_S = 0.001  # intervall närmare än så slås ihop
@@ -743,6 +743,9 @@ def _plan_cuts(
         profile.max_seconds,
         cut_fillers=profile.cut_fillers,
         keep=keep,
+        start_s=first_sound(raw, timed, info["has_audio"], info["duration"] - profile.min_seconds)
+        if profile.cut_silence and not keep
+        else 0.0,
     )
     if result is None:
         return [], None

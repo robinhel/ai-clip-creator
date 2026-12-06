@@ -328,12 +328,19 @@ def _render(
         )
         moved = [(round(x - first, 6), round(y - first, 6)) for x, y in pieces]
         cuts = recipe["cuts"]
+        # borttagen början (timemap.plan via _plan_cuts): den enda tystnaden som börjar vid 0
+        head = next(
+            (c["end"] for c in cuts if c["start"] <= 0 and c.get("why") == "tystnad"), 0.0
+        )
         plan = {
             "pieces": moved,
             "cold_open": cold_open,
             "silence_cut_s": round(
-                sum(c["end"] - c["start"] for c in cuts if c.get("why") in ("paus", "tystnad")), 2
+                sum(c["end"] - c["start"] for c in cuts if c.get("why") in ("paus", "tystnad"))
+                - head,
+                2,
             ),
+            "head_cut_s": round(head, 2),
             "fillers_cut": sum(1 for c in cuts if c.get("why") == "utfyllnad"),
             "cold_open_s": round(moved[0][1] - moved[0][0], 3) if cold_open else 0.0,
         }

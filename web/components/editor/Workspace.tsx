@@ -7,6 +7,7 @@ import { ArrowLeft, Camera, CheckCircle2, Loader2, Pause, Play, Redo2, Undo2, X,
 import { Button } from "@/components/ui/button";
 import { api, editFrameUrl, editSourceUrl, finishRecipe, getEdit, saveRecipe } from "@/lib/api";
 import {
+  adviceAfterSave,
   clipDuration,
   cutWords,
   historyReducer,
@@ -23,7 +24,7 @@ import { cn } from "@/lib/utils";
 import { CaptionsPanel, withPreset } from "./CaptionsPanel";
 import { fmtTime, splitTrack } from "./editorMath";
 import { SelectField } from "./fields";
-import { Inspector, RulesPanel } from "./Inspector";
+import { AdvicePanel, Inspector, RulesPanel } from "./Inspector";
 import { LayoutPanel } from "./LayoutPanel";
 import { MediaPanel } from "./MediaPanel";
 import { MusicPanel } from "./MusicPanel";
@@ -57,7 +58,7 @@ function whyReview(clip: Pick<CampaignClip, "problems" | "format">): string[] {
 interface Props {
   id: number;
   title: string;
-  initial: { recipe: Recipe; check: RuleCheck };
+  initial: { recipe: Recipe; check: RuleCheck; advice: string[] };
   presets: PresetList;
   /** false: kampanjen ritar ingen rubrik i bilden. */
   headlineShown: boolean;
@@ -69,6 +70,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
   const [history, dispatch] = useReducer(historyReducer, initial.recipe, newHistory);
   const recipe = history.present;
   const [check, setCheck] = useState(initial.check);
+  const [advice, setAdvice] = useState(initial.advice);
   const [selection, setSelection] = useState<Selection>(null);
   const [tab, setTab] = useState<Tab>("transcript");
   const [zone, setZone] = useState<Zone>("tiktok");
@@ -111,6 +113,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     try {
       const res = await saveRecipe(id, sent, sent.version);
       setCheck(res.check);
+      setAdvice((shown) => adviceAfterSave(shown, res));
       setError(null);
       const now = present.current;
       if (now === sent) take(res.recipe);
@@ -129,6 +132,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
         if (info?.recipe) {
           take(info.recipe);
           if (info.check) setCheck(info.check);
+          setAdvice(info.advice ?? []);
           setNotice("The clip was changed somewhere else. The editor loaded the saved version.");
         } else setError("The clip was changed somewhere else and could not be loaded again. Reload the page.");
       } else setError(err instanceof Error ? err.message : "Could not save");
@@ -430,6 +434,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
           <div className="border-t border-line pt-3">
             <h2 className="mb-2 text-sm font-medium">Rules</h2>
             <RulesPanel check={check} onPick={pickRule} />
+            <AdvicePanel advice={advice} />
           </div>
         </aside>
       </div>

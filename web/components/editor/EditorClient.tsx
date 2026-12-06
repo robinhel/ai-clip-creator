@@ -95,7 +95,7 @@ export function EditorClient({ id }: { id: number }) {
       key={info.recipe.clip_id}
       id={id}
       title={info.title}
-      initial={{ recipe: info.recipe, check: info.check }}
+      initial={{ recipe: info.recipe, check: info.check, advice: info.advice ?? [] }}
       presets={presets}
       headlineShown={info.headline_shown ?? true}
     />

@@ -100,6 +100,7 @@ GENRE_IDEAS = {
     "fps": ["clutch", "ace", "headshot"],
     "gta": ["chase", "crash", "police"],
     "prat": ["rage", "laughing", "story"],
+    "irl": ["crazy", "fans", "prank", "fail"],
 }
 GENERAL_IDEAS = ["rage", "clutch", "laughing", "!clip"]
 GENERIC_TAGS = frozenset({"fyp", "foryou", "foryoupage", "viral", "fy", "trending"})

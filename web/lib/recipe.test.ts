@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  adviceAfterSave,
   cutWords,
   ease,
   fillerCuts,
@@ -335,5 +336,16 @@ describe("A14: ångra nyckelbild och musikspår", () => {
     h = historyReducer(h, { type: "undo" });
     expect(h.present.tracks.some((tr) => tr.type === "music")).toBe(false);
     expect(h.past).toHaveLength(0);
+    });
+  });
+});
+
+describe("adviceAfterSave", () => {
+  it("shows the advice from the save answer", () => {
+    expect(adviceAfterSave(["Old advice."], { advice: ["New advice."] })).toEqual(["New advice."]);
+    expect(adviceAfterSave(["Old advice."], { advice: [] })).toEqual([]);
+  });
+  it("keeps the shown advice when the answer has none (older server)", () => {
+    expect(adviceAfterSave(["Old advice."], {})).toEqual(["Old advice."]);
   });
 });

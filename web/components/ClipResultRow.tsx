@@ -21,6 +21,7 @@ import { VersionButton } from "@/components/VersionDialog";
 import { englishProblem } from "@/lib/oldProblems";
 import { fixHint, rejectedFix } from "@/lib/steps";
 import { clock, cn, SUMMARY_CHANGED } from "@/lib/utils";
+import { scoreTitle, shownSubscores } from "@/lib/subscores";
 import type { CampaignClip, CampaignClipPatch, CampaignFormat, ClipEditInfo, ClipSubscores, ClipTranscript, Platform } from "@/lib/types";
 
 // Längsta caption på TikTok och Instagram. Rubriken får vara högst 120 tecken (redigeraren).
@@ -35,13 +36,6 @@ const EDITABLE: CampaignClip["status"][] = ["renderad", "underkand", "godkand"];
 // Klippet får laddas ner och captionen kopieras först när Robin har sagt ja.
 const CAN_POST: CampaignClip["status"][] = ["godkand", "postad", "inskickad", "analytics_inskickad", "betald"];
 const POSTED: CampaignClip["status"][] = ["postad", "inskickad", "analytics_inskickad", "betald"];
-// Hook först: de första sekunderna avgör om någon tittar vidare.
-const SUBSCORES: [keyof ClipSubscores, string][] = [
-  ["hook", "Hook"],
-  ["engagement", "Engagement"],
-  ["value", "Value"],
-  ["shareability", "Shareability"],
-];
 
 /** Färg efter betyg, som i skissen: grönt från 80, gult från 60. */
 export function scoreTone(score: number | null): string {
@@ -193,17 +187,15 @@ interface Props {
 /** Claudes delpoäng under motiveringen. */
 function Subscores({ subscores }: { subscores: ClipSubscores }) {
   return (
-    <dl
-      aria-label="Claude's subscores"
-      title="The score is the sum of the subscores, adjusted against the other clips in the same video."
-      className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4"
-    >
-      {SUBSCORES.map(([key, label]) => {
-        const points = subscores[key];
-        const hook = key === "hook";
+    <dl aria-label="Claude's subscores" title={scoreTitle(subscores)} className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-4">
+      {shownSubscores(subscores).map(({ label, points, hint, title }) => {
+        const hook = label === "Hook";
         return (
-          <div key={key} className="min-w-0">
-            <dt className={cn("text-[12px]", hook ? "font-medium text-foreground" : "text-muted-foreground")}>{label}</dt>
+          <div key={label} className="min-w-0" title={title}>
+            <dt className={cn("text-[12px]", hook ? "font-medium text-foreground" : "text-muted-foreground")}>
+              {label}
+              {hint && <span className="ml-1 text-muted-foreground">· {hint}</span>}
+            </dt>
             <dd className="text-[13px] font-semibold tabular-nums">
               {points}
               <span className="font-normal text-muted-foreground">/25</span>

@@ -256,7 +256,12 @@ export interface EditingItem {
 export interface RecipeResponse {
   recipe: Recipe;
   check: RuleCheck;
+  /** Gula råd efter sparandet (PUT /edit). Saknas hos äldre servrar. */
+  advice?: string[];
 }
+
+/** Råden som visas efter en sparning: svarets råd, annars de som redan visas. */
+export const adviceAfterSave = (shown: string[], res: Pick<RecipeResponse, "advice">) => res.advice ?? shown;
 
 /** Säker zon per plattform. rule: snittet, som regeln använder. */
 export const SAFE_ZONES: Record<"tiktok" | "reels" | "shorts" | "rule", SafeZone> = {
