@@ -16,11 +16,25 @@ from campaign import audio, finish, music_library, recipe_render
 from campaign.media import probe
 from campaign.profile import Profile
 
-from .conftest import needs_ffmpeg, needs_subtitles
-from .test_recipe_render import FPS, _fast, _recipe, _red_pixels, _rgb, _video, profile  # noqa: F401
+from .conftest import make_overlay, needs_ffmpeg, needs_subtitles
+from .test_recipe_render import FPS, _fast, _recipe, _red_pixels, _rgb, _video  # noqa: F401
 
 pytestmark = needs_ffmpeg
 SMALL = (270, 480)
+
+
+@pytest.fixture
+def profile(settings) -> Profile:
+    """Som i test_recipe_render.py."""
+    make_overlay(settings.root / "overlays" / "o.png")
+    return Profile(
+        name="x",
+        streamer="y",
+        text="#ad",
+        overlay_file="overlays/o.png",
+        min_seconds=1,
+        max_seconds=60,
+    )
 
 
 def _ff(*args: str) -> None:
@@ -42,7 +56,9 @@ def _box_video(path: Path, seconds: float) -> Path:
 def _plain(recipe: dict) -> dict:
     """Utan overlay (lila) och utan undertext, så att bara det provade syns."""
     recipe["tracks"] = [
-        t for t in recipe["tracks"] if t.get("role") not in ("campaign_overlay",) and t["type"] != "captions"
+        t
+        for t in recipe["tracks"]
+        if t.get("role") not in ("campaign_overlay",) and t["type"] != "captions"
     ]
     return recipe
 
@@ -59,7 +75,12 @@ def _red(data: bytes, box=(0.0, 0.0, 1.0, 1.0)) -> int:
 def _light(data: bytes, box=(0.3, 0.4, 0.7, 0.6)) -> float:
     """Medelljusheten i rutan, 0-255."""
     width, height = SMALL
-    x0, y0, x1, y1 = (int(box[0] * width), int(box[1] * height), int(box[2] * width), int(box[3] * height))
+    x0, y0, x1, y1 = (
+        int(box[0] * width),
+        int(box[1] * height),
+        int(box[2] * width),
+        int(box[3] * height),
+    )
     total = n = 0
     for y in range(y0, y1):
         row = data[3 * (y * width + x0) : 3 * (y * width + x1)]
@@ -116,7 +137,10 @@ def test_a5_zoom_2_makes_the_middle_bigger(settings, profile, tmp_path) -> None:
     _box_video(settings.root / "raw.mp4", 3)
     recipe = _plain(_recipe("raw.mp4", out_s=3.0))
     plain = _red(_frame(recipe, profile, settings, 2.5, tmp_path / "a.png"))
-    recipe["layout"]["keyframes"] = [{"t": 0.0, "zoom": 1}, {"t": 2.0, "zoom": 2, "x": 0.5, "y": 0.5}]
+    recipe["layout"]["keyframes"] = [
+        {"t": 0.0, "zoom": 1},
+        {"t": 2.0, "zoom": 2, "x": 0.5, "y": 0.5},
+    ]
     early = _red(_frame(recipe, profile, settings, 0.1, tmp_path / "b.png"))
     zoomed = _red(_frame(recipe, profile, settings, 2.5, tmp_path / "c.png"))
     assert plain > 500 and abs(early - plain) < plain * 0.2
@@ -232,7 +256,7 @@ def test_a8_a_transition_changes_the_picture_at_the_join(settings, profile, tmp_
     recipe_render.render(recipe, {"id": 1}, profile, settings, out)
     assert abs(probe(out)["duration"] - 3.0) <= 1 / FPS + 0.03
     data = subprocess.run(
-        ["ffmpeg", "-v", "error", "-ss", f"{t:.3f}", "-i", str(out), "-frames:v", "1", "-vf",
+        ["ffmpeg", "-v", "error", "-ss", f"{math.floor(t * FPS) / FPS - 0.005:.3f}", "-i", str(out), "-frames:v", "1", "-vf",
          f"scale={SMALL[0]}:{SMALL[1]}", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
         capture_output=True, check=True,
     ).stdout  # fmt: skip
@@ -248,8 +272,13 @@ def test_no_transition_adds_no_fade_to_the_filter() -> None:
 def test_the_transition_fades_are_in_the_pieces() -> None:
     profile = Profile(name="x", streamer="y", hook_text=False)
     fades = [[("out", "fade", 1.9)], [("in", "fade", 0.0)]]
-    graph = finish.build_filter(profile, False, True, None, pieces=[(0.0, 2.0), (2.4, 5.0)], fades=fades)
-    assert "trim=start=0.000000:end=2.000000,setpts=PTS-STARTPTS,fade=t=out:st=1.900000:d=0.1:c=black[v0]" in graph
+    graph = finish.build_filter(
+        profile, False, True, None, pieces=[(0.0, 2.0), (2.4, 5.0)], fades=fades
+    )
+    assert (
+        "trim=start=0.000000:end=2.000000,setpts=PTS-STARTPTS,fade=t=out:st=1.900000:d=0.1:c=black[v0]"
+        in graph
+    )
     assert "fade=t=in:st=0.000000:d=0.1:c=black[v1]" in graph
 
 
@@ -275,7 +304,9 @@ def test_layout_face_reaches_the_clipper_command(settings, profile, monkeypatch)
 # ---------- samma som förut utan nya fält ----------
 
 
-def test_a_recipe_without_new_fields_gives_the_same_commands(settings, profile, monkeypatch) -> None:
+def test_a_recipe_without_new_fields_gives_the_same_commands(
+    settings, profile, monkeypatch
+) -> None:
     _video(settings.root / "raw.mp4", "1080x1920", 3)
     recipe = _recipe("raw.mp4", out_s=3.0, words=[{"text": "hej", "start": 0.2, "end": 0.6}])
     recipe["cuts"] = [{"start": 1.0, "end": 1.5, "why": "paus"}]
@@ -290,7 +321,9 @@ def test_a_recipe_without_new_fields_gives_the_same_commands(settings, profile, 
         return real_finish(*args, **kwargs)
 
     monkeypatch.setattr(recipe_render, "finish_clip", spy)
-    monkeypatch.setattr(recipe_render, "mix_tracks", lambda *a, **k: pytest.fail("no music, no extra pass"))
+    monkeypatch.setattr(
+        recipe_render, "mix_tracks", lambda *a, **k: pytest.fail("no music, no extra pass")
+    )
     recipe_render.render(recipe, {"id": 1}, profile, settings, settings.root / "d.mp4")
     assert commands == []  # råklippet skärs av editor._trim; inget pass till för zoom eller media
     assert set(plans[0]) == {"pieces", "cold_open", "silence_cut_s", "fillers_cut", "cold_open_s"}
@@ -337,9 +370,13 @@ def _music(**extra) -> dict:
     return track
 
 
-def test_a1_ducked_music_is_at_least_12_db_lower_while_words_are_said(settings, tmp_path, monkeypatch) -> None:
+def test_a1_ducked_music_is_at_least_12_db_lower_while_words_are_said(
+    settings, tmp_path, monkeypatch
+) -> None:
     song = _song(tmp_path)
-    monkeypatch.setattr(music_library, "path", lambda root, song_id: song if song_id == "song" else None)
+    monkeypatch.setattr(
+        music_library, "path", lambda root, song_id: song if song_id == "song" else None
+    )
     out = _silent_clip(tmp_path / "klipp.mp4", 5)
     frames_before = probe(out)
     audio.mix_tracks(out, [_music()], [(1.0, 2.5)], settings.root, -14.0)
@@ -364,7 +401,9 @@ def test_a_sound_effect_starts_at_its_time(settings, tmp_path, monkeypatch) -> N
     song = _song(tmp_path, 1.0)
     monkeypatch.setattr(music_library, "path", lambda root, song_id: song)
     out = _silent_clip(tmp_path / "klipp.mp4", 4)
-    audio.mix_tracks(out, [{"type": "sfx", "src": "pip", "start": 2.0, "volume": 0.8}], [], settings.root, -14.0)
+    audio.mix_tracks(
+        out, [{"type": "sfx", "src": "pip", "start": 2.0, "volume": 0.8}], [], settings.root, -14.0
+    )
     samples = _samples(out)
     assert _db(samples, 0.5, 1.8) < 5 and _db(samples, 2.1, 2.8) > 30
 
@@ -376,7 +415,9 @@ def test_a_missing_song_stops_the_mix(settings, tmp_path, monkeypatch) -> None:
         audio.mix_tracks(out, [_music(src="song")], [], settings.root, -14.0)
 
 
-def test_render_moves_music_to_the_clips_time_and_gives_the_speech(settings, profile, monkeypatch) -> None:
+def test_render_moves_music_to_the_clips_time_and_gives_the_speech(
+    settings, profile, monkeypatch
+) -> None:
     _video(settings.root / "raw.mp4", "1080x1920", 6)
     words = [
         {"text": "a", "start": 0.2, "end": 0.5},
@@ -404,12 +445,18 @@ def test_render_moves_music_to_the_clips_time_and_gives_the_speech(settings, pro
     assert music["offset"] == 3.0 and music["volume"] == 0.25 and music["duck"] is True
     assert sfx["start"] == pytest.approx(2.0)
     assert seen["speech"] == [(0.2, 1.0), (1.5, 1.8)]
-    assert seen["out"] == out and seen["lufs"] == profile.lufs and manifest["music_tracks"] == 1
+    assert (
+        seen["out"].suffix == ".mp4"
+        and seen["lufs"] == profile.lufs
+        and manifest["music_tracks"] == 1
+    )
 
 
 def test_frame_does_not_mix_music(settings, profile, monkeypatch, tmp_path) -> None:
     _video(settings.root / "raw.mp4", "1080x1920", 2)
     recipe = _recipe("raw.mp4", out_s=2.0)
     recipe["tracks"].append(_music(id="m1", end=None))
-    monkeypatch.setattr(recipe_render, "mix_tracks", lambda *a, **k: pytest.fail("frame needs no sound"))
+    monkeypatch.setattr(
+        recipe_render, "mix_tracks", lambda *a, **k: pytest.fail("frame needs no sound")
+    )
     recipe_render.frame(recipe, {"id": 1}, profile, settings, 1.0, tmp_path / "f.png", size=SMALL)

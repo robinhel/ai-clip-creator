@@ -32,6 +32,9 @@ HOOK_LINE_H = int(HOOK_FONT_SIZE * HOOK_LINE)  # en rad hook, med luft
 HOOK_PAD = 24  # det svarta fältets luft ovanför första raden; under sista raden är luften raden ut
 HOOK_SECONDS = 3  # formatmallarna: så länge en rubrik som kampanjen kräver syns (formatrender, formatmall.APP_HOOK)
 FADE_S = 0.005  # ljudets övertoning i varje skarv mellan bitarna
+# Övergången i en skarv (receptets cut.transition): halva tiden ut ur biten före och halva in i biten efter,
+# så att klippets längd inte ändras. fade går genom svart på 0,2 s, flash genom vitt på 0,1 s.
+TRANSITIONS = {"fade": (0.1, "black"), "flash": (0.05, "white")}
 TEXT_LINE = 1.6  # kampanjens vita text: höjden den tar, som del av storleken
 FONTS = Path(__file__).parent / "fonts"
 HOOK_FONTS = {"sans": FONTS / "Montserrat-ExtraBold.ttf", "serif": FONTS / "DMSerifDisplay-Regular.ttf"}
@@ -326,15 +329,27 @@ def _hook(
     return parts
 
 
-def _pieces(pieces: list[tuple[float, float]], has_audio: bool, cold_open: bool) -> list[str]:
+def _fades(fades: list[tuple[str, str, float]]) -> str:
+    """Bildens övergångar i en bit: (in eller out, fade eller flash, starttid i biten)."""
+    out = ""
+    for way, kind, at in fades:
+        half, colour = TRANSITIONS[kind]
+        out += f",fade=t={way}:st={at:.6f}:d={half:g}:c={colour}"
+    return out
+
+
+def _pieces(
+    pieces: list[tuple[float, float]], has_audio: bool, cold_open: bool,
+    fades: list[list[tuple[str, str, float]]] | None = None,
+) -> list[str]:
     """Bitarna ur klippet efter varandra (tidskartan). Ut: [cv] och, med ljud, [ca]. Hooken (cold_open, första
     biten) läses från ingång 1, samma fil från hookens start: ur ingång 0 skulle bildrutorna före den vänta i
-    minnet tills hooken är klar."""
+    minnet tills hooken är klar. fades: övergångarna per bit (_fades), None ger inga."""
     parts, inputs = [], ""
     for i, (start, end) in enumerate(pieces):
         src, span = ("1", f"duration={end - start:.6f}") if cold_open and i == 0 else \
             ("0", f"start={start:.6f}:end={end:.6f}")
-        parts.append(f"[{src}:v]trim={span},setpts=PTS-STARTPTS[v{i}]")
+        parts.append(f"[{src}:v]trim={span},setpts=PTS-STARTPTS{_fades(fades[i] if fades else [])}[v{i}]")
         inputs += f"[v{i}]"
         if has_audio:
             # Med flera bitar tonas ljudet in och ut i varje skarv (FADE_S), så att klippet inte klickar.
@@ -372,7 +387,7 @@ def build_filter(
     profile: Profile, has_overlay: bool, has_audio: bool, font: str | None, title: str = "",
     subtitles: Path | None = None, pieces: list[tuple[float, float]] | None = None, cold_open: bool = False,
     sticker: dict | None = None, look: str = "", speed: float = 1.0, frame: str = "", hook_font: str | None = None,
-    hook_dir: Path | None = None,
+    hook_dir: Path | None = None, fades: list[list[tuple[str, str, float]]] | None = None,
 ) -> str:
     """Filtergrafen. Ingång 0 är klippet, sedan hooken (cold_open), overlay-bilden och klistermärket om de finns.
     Med bitar (tidskartan) sätts de ihop först. Undertexten bränns in sedan, så att overlayen ligger ovanpå den.
@@ -381,10 +396,11 @@ def build_filter(
     snabbare sist, så att undertexten och hooken följer med. frame: råklippets bildläge (ordfilens reframe.mode),
     som bestämmer var hooken står. hook_font: en egen font till hooken; None ger stilens (profile.hook_style).
     font är kampanjens vita text. hook_dir: mappen där hookens rader med emoji sparas som PNG (_hook). En
-    rubrik utan emoji behöver ingen mapp och skriver inga filer; en rubrik med emoji utan mapp ger ValueError."""
+    rubrik utan emoji behöver ingen mapp och skriver inga filer; en rubrik med emoji utan mapp ger ValueError.
+    fades: övergångarna i skarvarna per bit (_pieces)."""
     # fontsdir: libass hittar typsnitten i fonts/ (receptets undertext); systemets typsnitt finns kvar.
     burn = f",subtitles=filename='{_esc(str(subtitles))}':fontsdir='{_esc(str(FONTS))}'" if subtitles else ""
-    parts = _pieces(pieces, has_audio, cold_open) if pieces else []
+    parts = _pieces(pieces, has_audio, cold_open, fades) if pieces else []
     ov = 2 if pieces and cold_open else 1
     video, audio = ("cv", "ca") if pieces else ("0:v", "0:a")
     parts.append(f"[{video}]setsar=1{look}{burn}[base]")
@@ -453,7 +469,7 @@ def finish_clip(
             "-filter_complex",
             build_filter(profile, has_overlay, info["has_audio"], font, title, subtitles,
                          plan["pieces"] if plan else None, cold_open, sticker, look, speed, frame, font_file,
-                         hook_dir=Path(hook_dir)),
+                         hook_dir=Path(hook_dir), fades=plan.get("fades") if plan else None),
             "-map",
             "[vout]",
         ]

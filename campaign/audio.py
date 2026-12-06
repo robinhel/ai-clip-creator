@@ -29,6 +29,9 @@ FOLDER = "musik"
 FADE_IN_S, FADE_OUT_S = 0.5, 1.0
 RULE_WORDS = re.compile(r"musik|ljud|music|audio", re.IGNORECASE)
 NO_SOUND = "The file {} has no sound. Choose an audio file or a video with sound."
+DUCK_DB = -18.0  # musiken sänks så mycket när någon pratar (editorns musikspår med duck)
+DUCK_RAMP_S = 0.1  # övergången ner och upp igen
+SPEECH_GAP_S = 0.35  # ett kortare uppehåll mellan orden räknas som tal
 
 
 def _refuse(message: str) -> NoReturn:
@@ -202,3 +205,71 @@ def add_music(root: Path, profile: str, file: BinaryIO, name: str) -> dict:
     finally:
         tmp.unlink(missing_ok=True)
     return {"file": target.name, **info}
+
+
+def _duck(speech: list[tuple[float, float]]) -> str:
+    """Volymkurvan för ducking: DUCK_DB under talet, med DUCK_RAMP_S övergång före och efter. Talets delar ligger
+    minst SPEECH_GAP_S isär, så övergångarna överlappar inte och kan summeras."""
+    drop = 1 - 10 ** (DUCK_DB / 20)
+    r = DUCK_RAMP_S
+    parts = "+".join(f"clip(min((t-{a - r:.3f})/{r},({b + r:.3f}-t)/{r}),0,1)" for a, b in speech)
+    return f"1-{drop:.4f}*({parts})"
+
+
+def _track_chain(n: int, track: dict, path: Path, length: float, speech: list[tuple[float, float]],
+                 lufs: float) -> tuple[list[str], str]:
+    """Ingången och filterkedjan för ett musik- eller ljudeffektspår, till [m{n}]."""
+    music = track.get("type") == "music"
+    start = max(0.0, float(track["start"]))
+    end = min(length, float(track.get("end") or length)) if music else length
+    played = end - start
+    offset = float(track.get("offset") or 0.0) if music else 0.0
+    chain = f"[{n}:a]" + (f"loudnorm=I={lufs}:TP=-1.5:LRA=11," if music else "")
+    chain += f"aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,volume={float(track['volume']):.3f}"
+    fade_in, fade_out = (float(track.get(k) or 0.0) for k in ("fade_in", "fade_out")) if music else (0.0, 0.0)
+    if fade_in > 0:
+        chain += f",afade=t=in:d={fade_in:.3f}"
+    if fade_out > 0:
+        chain += f",afade=t=out:st={max(played - fade_out, 0):.3f}:d={fade_out:.3f}"
+    chain += f",adelay={round(start * 1000)}:all=1"
+    if music and track.get("duck") and speech:
+        # asetnsamples: loudnorm ger stora ljudbitar, och volume läser kurvan en gång per bit.
+        chain += f",asetnsamples=n=1024,volume='{_duck(speech)}':eval=frame"
+    return ["-ss", f"{offset:.3f}", "-t", f"{played:.3f}", "-i", str(path)], chain + f"[m{n}]"
+
+
+def mix_tracks(out: Path, tracks: list[dict], speech: list[tuple[float, float]], root: Path, lufs: float) -> dict:
+    """Blanda editorns musik- och ljudeffektspår (music_library) med klippets ljud, i ett eget pass efter finish.
+    tracks och speech har tider på det färdiga klippet. Musiken spelar i följd från start, sänks under talet
+    (duck) och tonas in och ut. Bilden kopieras. ValueError när en låt saknas i biblioteket."""
+    from . import music_library  # här: music_library importerar den här modulen
+
+    info = probe(out)
+    length = info["duration"]
+    inputs: list[str] = []
+    parts: list[str] = []
+    mixed = ["[0:a]"] if info["has_audio"] else []
+    for track in tracks:
+        path = music_library.path(root, track["src"])
+        if path is None:
+            raise ValueError(f"The song {track['src']} is missing in the music library.")
+        if float(track["start"]) >= length or (track.get("end") is not None and track["end"] <= track["start"]):
+            continue
+        n = len(parts) + 1
+        found, chain = _track_chain(n, track, path, length, speech, lufs)
+        inputs += found
+        parts.append(chain)
+        mixed.append(f"[m{n}]")
+    if parts:
+        graph = ";".join([*parts, f"{''.join(mixed)}amix=inputs={len(mixed)}:duration=longest:normalize=0,"
+                                  f"apad,atrim=end={length:.3f}[aout]"])
+        tmp = out.with_name(f".{out.stem}.musik.mp4")
+        try:
+            run([need("ffmpeg"), "-y", "-v", "error", "-i", str(out), *inputs, "-filter_complex", graph,
+                 "-map", "0:v:0", "-map", "[aout]", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-ar", "48000",
+                 "-movflags", "+faststart", str(tmp)])
+            os.replace(tmp, out)
+        finally:
+            tmp.unlink(missing_ok=True)
+    kinds = [t.get("type") for t in tracks]
+    return {"music_tracks": kinds.count("music"), "sfx_tracks": kinds.count("sfx")}

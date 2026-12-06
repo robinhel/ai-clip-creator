@@ -73,7 +73,12 @@ def _events(recipe: dict, tmp_path: Path, words: list[dict] | None = None) -> li
         if line.startswith("Dialogue:"):
             parts = line.split(",", 9)
             found.append(
-                {"start": _sec(parts[1]), "end": _sec(parts[2]), "text": parts[9], "layer": parts[0]}
+                {
+                    "start": _sec(parts[1]),
+                    "end": _sec(parts[2]),
+                    "text": parts[9],
+                    "layer": parts[0],
+                }
             )
     return found
 
@@ -98,7 +103,9 @@ def _xy(text: str) -> tuple[float, float, float, float]:
 
 
 def test_a_layer_without_new_fields_is_one_event_as_before(tmp_path) -> None:
-    events = _events(_recipe([_layer()], cuts=[{"start": 1.0, "end": 2.0, "why": "hand"}]), tmp_path)
+    events = _events(
+        _recipe([_layer()], cuts=[{"start": 1.0, "end": 2.0, "why": "hand"}]), tmp_path
+    )
     assert len(events) == 1
     text = events[0]["text"]
     assert "\\pos(540,576)" in text and "\\move" not in text and "\\t(" not in text
