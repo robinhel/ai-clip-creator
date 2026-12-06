@@ -35,7 +35,7 @@ from . import preferences
 from .config import Settings, load_settings
 from .content_views import (USER_AGENT, campaign_page, channel_from_assets, go_link, resolve_join,
                             twitch_clip_views, twitch_login_from_vod, vod_from_assets)
-from .scout_score import (DEFAULT_SPEND, _days, _first, _time, country_note, country_rates, evaluate,
+from .scout_score import (DEFAULT_SPEND, _budget_days, _days, _first, _time, country_note, country_rates, evaluate,
                           excluded_for_country, facts, min_views, organizer_flag, pay_number)
 
 log = logging.getLogger(__name__)
@@ -295,6 +295,11 @@ class Scout:
             self._run()
             # Bara en lyckad körning: en avbruten körning säger inget om vad en hel körning kostar.
             self._put(error=None, updated_at=_iso(_now()), last_cost=str(max(self.calls_today() - before, 1)))
+            # Sist och efter updated_at: en bedömning kan ta minuter och gör inga anrop till ClippingAlpha.
+            now = _now()
+            if self._assess_creators(now):
+                self._rescore(now)
+                self._notify(now)
         except ScoutError as error:
             log.warning("Kampanjbevakningen: %s", error)
             self._put(error=str(error))
@@ -321,9 +326,6 @@ class Scout:
             raise
         self._after_alpha(now, alpha_failed=False)
         self._notify(now)
-        if self._assess_creators(now):  # sist: en bedömning kan ta minuter. Sedan inga anrop till ClippingAlpha
-            self._rescore(now)
-            self._notify(now)
 
     def _after_alpha(self, now: datetime, alpha_failed: bool) -> None:
         """Nya klipp och nya betyg. Efter ett fel från ClippingAlpha loggas deras fel och kastas inte, så att de inte
@@ -576,7 +578,8 @@ class Scout:
         country = preferences.country(self.settings)
         shown = self._shown(now)
         people = self._people_now() if shown else {"creators": {}, "organizers": {}}
-        views = [_view(row, now, country, people) for row in shown]
+        spend = self._spend_now() if shown else DEFAULT_SPEND
+        views = [_view(row, now, country, people, spend) for row in shown]
         return {
             "enabled": os.environ.get("KLIPP_SCOUT") != "0",
             "updated_at": self._get("updated_at"), "error": self._get("error"),
@@ -585,6 +588,11 @@ class Scout:
             "campaigns": [view for view in views if view["excluded"] is None],
             "excluded": [view for view in views if view["excluded"] is not None][:50],
         }
+
+    def _spend_now(self) -> float:
+        """Samma marknadstakt som delen Budget lasts räknar med i _rescore: alla sparade kampanjer."""
+        with self._db() as db:
+            return _spend_median(json.loads(row["data"]) for row in db.execute("SELECT data FROM scout_campaigns"))
 
     def wait_s(self) -> float:
         """Sekunder till nästa körning: minst 10 minuter, och längre när anropen annars tar slut före midnatt UTC
@@ -741,13 +749,13 @@ def _prices(f: dict, data: dict, country: str) -> tuple[float | None, float | No
     return f["rate"], _first(f["net"], round(f["rate"] * (1 - f["fee"]), 2) if f["rate"] is not None else None)
 
 
-def _view(row: sqlite3.Row, now: datetime, country: str, people: dict) -> dict:
+def _view(row: sqlite3.Row, now: datetime, country: str, people: dict, spend: float = DEFAULT_SPEND) -> dict:
     data = json.loads(row["data"])
     f = facts(data)
     brand, login = _brand(row["ref"]), data.get("twitch_login")
     experience = people["organizers"].get(brand) or {}
     age = None if f["launched"] is None else round((now - f["launched"]).total_seconds() / 3600, 1)
-    drain = _days(f["drain"], now)
+    days, forecast = _budget_days(f, _days(f["drain"], now), spend)
     source = f"{f['title']} {f['about']} {' '.join(text for _, text in f['rules'])}".lower()
     rate, net = _prices(f, data, country)
     return {
@@ -756,7 +764,8 @@ def _view(row: sqlite3.Row, now: datetime, country: str, people: dict) -> dict:
         "rate_usd": rate, "net_rate_usd": net,
         "budget_left_usd": f["left"], "budget_total_usd": f["total"], "min_views": min_views(f),
         "max_payout_usd": pay_number(f["pay"], "maxPayoutUsd"),
-        "drain_days": None if drain is None else round(max(drain, 0), 1),
+        "drain_days": None if days is None else round(days, 1),
+        "drain_estimated": days is not None and not forecast,
         "platforms": f["platforms"], "mentions_twitch": "twitch" in source, "open_join": f["open_join"],
         "page_url": _safe(f["page_url"]), "join_url": _safe(f["join_url"]), "first_seen": row["first_seen"],
         "is_new": age is not None and age < NOTIFY_AGE_H,

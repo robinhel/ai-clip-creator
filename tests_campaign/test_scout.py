@@ -280,6 +280,20 @@ def test_the_budget_lasts_is_full_at_21_days_on_a_log_curve(days, points) -> Non
     assert (part["max"], part["label"], part["fact"]) == (8, "Budget lasts", f"Lasts about {days} more days")
 
 
+def test_without_a_forecast_the_card_gets_the_same_days_as_the_budget_part(settings, monkeypatch) -> None:
+    monkeypatch.setattr(scout, "_now", lambda: NOW)
+    estimated = _budget(None, left=4000)
+    estimated["analytics"]["runway"]["spentPerDayUsd"] = 40
+    _seed(settings, "timmy/streams", 60, **estimated)
+    forecast = _budget(10)
+    _seed(settings, "brand/trailer", 50, **forecast)
+    views = {view["ref"]: view for view in scout.Scout(settings).overview()["campaigns"]}
+    fact = _parts(estimated, spend_median=40)[1]["budget"]["fact"]
+    assert fact == "No forecast, 4,000 dollars left, about 100 days at 40.00 dollars a day"
+    assert (views["timmy/streams"]["drain_days"], views["timmy/streams"]["drain_estimated"]) == (100, True)
+    assert (views["brand/trailer"]["drain_days"], views["brand/trailer"]["drain_estimated"]) == (10, False)
+
+
 @pytest.mark.parametrize("days", [0, 2.9])
 def test_less_than_3_days_of_budget_is_excluded_unless_robin_has_the_organizer(days) -> None:
     assert _parts(_budget(days))[2] == "Less than 3 days of budget left."
@@ -569,7 +583,7 @@ def test_a_run_searches_fetches_details_scores_and_lists(client, settings, fake,
     best = answer["campaigns"][0]
     assert set(best) == {"ref", "title", "brand", "score", "parts", "excluded", "age_hours", "rate_usd",
                          "net_rate_usd", "budget_left_usd", "budget_total_usd", "min_views", "max_payout_usd",
-                         "drain_days", "platforms", "mentions_twitch", "open_join", "page_url", "join_url",
+                         "drain_days", "drain_estimated", "platforms", "mentions_twitch", "open_join", "page_url", "join_url",
                          "first_seen", "is_new", "country_note", "creator_login", "creator_override", "organizer",
                          "organizer_experience", "flag"}
     assert (best["rate_usd"], best["net_rate_usd"], best["budget_left_usd"], best["budget_total_usd"]) == (
@@ -2019,6 +2033,18 @@ def test_an_error_in_the_assessment_stops_nothing(settings, fake, notes, monkeyp
     s.run_once()
     assert order == ["score", "notify", "assess"]
     assert s.overview()["error"] is None
+
+
+def test_the_time_and_error_are_saved_before_the_assessment(settings, fake, notes, monkeypatch) -> None:
+    s = scout.Scout(settings)
+    s._put(error="old error")
+    seen: list[tuple] = []
+    _order(s, monkeypatch, lambda now: seen.append((s._get("updated_at"), s._get("error"), s._get("last_cost"))))
+    fake.add("timmy/streams")
+    s.run_once()
+    ((updated, error, cost),) = seen
+    assert (bool(updated), error) == (True, None)  # listan visar rätt tid medan bedömningen pågår
+    assert cost == str(s.calls_today())  # bara anrop till ClippingAlpha, före bedömningen
 
 
 def test_a_new_assessment_counts_in_the_same_run(settings, people, monkeypatch) -> None:

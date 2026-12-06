@@ -23,11 +23,13 @@ export function scoutTone(score: number): string {
 // Ny: yngre än 48 h. Äldre servrar utan ålder: serverns is_new.
 const isNew = (c: ScoutCampaign) => (c.age_hours != null ? c.age_hours < 48 : c.is_new);
 
-function daysLeft(days: number | null): string {
+// Uppskattat (ingen prognos): avrundat som "about N days" i delen Budget lasts.
+function daysLeft(days: number | null, estimated?: boolean): string {
   if (days == null) return "Unknown";
   if (days < 1) return "Under 1 day";
-  const d = Math.floor(days);
-  return d === 1 ? "1 day" : `${d} days`;
+  const d = estimated ? Math.round(days) : Math.floor(days);
+  const text = d === 1 ? "1 day" : `${d} days`;
+  return estimated ? `About ${text}` : text;
 }
 
 function Tag({ children, tone }: { children: React.ReactNode; tone: string }) {
@@ -132,7 +134,7 @@ export function ScoutCard({ campaign: c, onDismiss, busy, existing, onChanged }:
           <Fact label="Minimum for payment">
             {c.min_views != null ? `${views.format(c.min_views)} views` : "No limit"}
           </Fact>
-          <Fact label="Budget lasts">{daysLeft(c.drain_days)}</Fact>
+          <Fact label="Budget lasts">{daysLeft(c.drain_days, c.drain_estimated)}</Fact>
           <Fact label="Platforms">{c.platforms.map((p) => PLATFORM[p] ?? p).join(", ") || "Unknown"}</Fact>
         </dl>
 

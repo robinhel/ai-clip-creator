@@ -742,6 +742,8 @@ export interface ScoutCampaign {
   min_views: number | null;
   max_payout_usd: number | null;
   drain_days: number | null;
+  // Sant när drain_days är räknat ur dollar kvar och marknadens takt, utan prognos.
+  drain_estimated?: boolean;
   platforms: string[];
   mentions_twitch: boolean;
   open_join: boolean | null;
