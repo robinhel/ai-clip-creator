@@ -203,6 +203,10 @@ class UploadRunning(Exception):
     """Ett godkänt klipp laddas upp just nu. Det får inte lämna godkänt förrän uppladdningen är klar. Ger 409."""
 
 
+class _ClipGone(Exception):
+    """Inläggets klipp är borttaget (_features). Bara det felet ger {} i save_features."""
+
+
 # Felet på en Instagram-uppladdning som avbryts för att klippet lämnade godkänt (instagram.py visar det).
 INSTAGRAM_CANCELLED = "The clip was changed or rejected before Instagram was ready. Nothing was posted."
 
@@ -509,7 +513,7 @@ class ClipLog:
         Ett inlägg vars klipp är borttaget får {}, så att det inte räknas om. Ett annat fel loggas och sparar inget."""
         try:
             features = self._features(post_id)
-        except LookupError as gone:
+        except _ClipGone as gone:
             logger.info("Inga egenskaper för inlägg %s: %s", post_id, gone)
             features = {}
         except (Exception, SystemExit):  # noqa: BLE001  en trasig rad eller profil: inga egenskaper
@@ -540,7 +544,7 @@ class ClipLog:
                 "c.subscores, c.cold_open FROM posts p JOIN clips c ON c.id = p.clip_id "
                 "WHERE p.id = ?", (post_id,)).fetchone()
             if row is None:
-                raise LookupError("the clip is deleted")
+                raise _ClipGone("the clip is deleted")
             game = db.execute("SELECT game FROM runs WHERE vod_id = ? AND profile = ? ORDER BY run_id DESC LIMIT 1",
                               (row["vod_id"], row["profile"])).fetchone()
         try:  # klipp.db ligger i <rot>/klippdata och kampanjerna i <rot>/profiles (Settings)

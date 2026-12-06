@@ -113,14 +113,18 @@ def check(settings: Settings, now: datetime | None = None) -> str:
     at = now.isoformat(timespec="seconds")
     clips = ClipLog(settings.data_dir / "klipp.db")
     clips.fill_features()
+    # ett gammalt inlägg vars jämförelser sjönk blir ingen ny vinnare
+    young = now - timedelta(hours=24)
     new = [
-        row for row in measure(clips, now=now) if row["winner"] and clips.add_fast_winner(row, at)
+        row
+        for row in measure(clips, now=now)
+        if row["winner"]
+        and (_created(clips.get_post(row["post_id"])) or now) >= young
+        and clips.add_fast_winner(row, at)
     ]
     day = now.astimezone(STOCKHOLM).replace(hour=0, minute=0, second=0, microsecond=0)
     places = DAILY_VARIANTS - clips.variants_started_since(int(day.timestamp()))
-    waiting = clips.winners_without_variants(
-        (now - timedelta(hours=24)).isoformat(timespec="seconds")
-    )
+    waiting = clips.winners_without_variants(young.isoformat(timespec="seconds"))
     made = 0
     for clip_id in waiting:
         if places <= 0 or aterskapa._busy():

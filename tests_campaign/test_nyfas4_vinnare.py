@@ -194,7 +194,9 @@ def test_check_saves_a_new_winner_once_and_makes_two_variants(settings, variants
     assert saved[0]["ratio"] == pytest.approx(2.0)
 
 
-def test_a_post_two_days_old_with_a_high_early_ratio_is_not_saved_as_a_new_winner(settings, variants):
+def test_a_post_two_days_old_with_a_high_early_ratio_is_not_saved_as_a_new_winner(
+    settings, variants
+):
     calls, _ = variants
     log = _log(settings)
     for i, speed in enumerate((200, 100, 100, 100, 100)):
