@@ -69,7 +69,7 @@ def chain(monkeypatch, settings):
         "tmp_dirs": [],
         "models": 0,
         "broken": set(),
-        "broken_starts": set(),
+        "broken_moments": set(),
     }
     FakeBrain.calls = []
     FakeBrain.answer = _answer()
@@ -90,7 +90,7 @@ def chain(monkeypatch, settings):
     def moment(clip, out):
         assert out.parent.parent == settings.data_dir
         state["downloaded"].append(clip["url"])
-        if clip["start"] in state["broken_starts"]:
+        if (clip["url"], clip["start"]) in state["broken_moments"]:
             raise RuntimeError("twitch-dl failed")
         out.write_bytes(b"x")
         return out
@@ -723,7 +723,10 @@ def test_enough_twitch_clips_uses_twitch_only(settings, chain) -> None:
 
 def test_vod_moments_without_text_go_on_to_youtube(settings, chain) -> None:
     chain["clips"] = None  # Helix svarar inte
-    chain["broken_starts"] = {112.5, 212.5}  # två av tre VOD-moment går inte att hämta
+    chain["broken_moments"] = {
+        (VOD, 112.5),
+        (VOD, 212.5),
+    }  # två av tre VOD-moment går inte att hämta
     assert creator.assess_next(settings, _all(), NOW) == "timmy"
     assert chain["downloaded"] == [VOD] * 3 + [f"{YT}{i}" for i in range(3)]
     saved = creator.load(settings)["timmy"]
