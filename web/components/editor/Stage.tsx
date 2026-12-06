@@ -28,7 +28,15 @@ const HOOK_SIZE = 64 / 1920;
 const CAMPAIGN_SIZE = 48 / 1920;
 // libass sätter Fontsize = typsnittets höjd (OS/2 usWinAscent + usWinDescent), inte em. Faktorn är
 // unitsPerEm / (winAscent + winDescent) ur campaign/fonts/*.ttf, så att förhandsvisningen får serverns storlek.
-const LIBASS_EM: Record<string, number> = { Montserrat: 1000 / (1109 + 453), "DM Serif Display": 1000 / (1036 + 335) };
+const LIBASS_EM: Record<string, number> = {
+  Montserrat: 1000 / (1109 + 453),
+  "DM Serif Display": 1000 / (1036 + 335),
+  Poppins: 1000 / (1135 + 627),
+  Anton: 2048 / (2876 + 674),
+  "Bebas Neue": 1000 / (950 + 350),
+  "Luckiest Guy": 2048 / (2006 + 504),
+  Bangers: 1000 / (1401 + 356),
+};
 const em = (font: string) => LIBASS_EM[font] ?? 1;
 const BOX_PAD = 0.25; // som recipe_ass: rutans luft runt ordet, andel av Fontsize
 
