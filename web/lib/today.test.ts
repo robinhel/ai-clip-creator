@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { goalText, groupPlan, nextStep, readyText, timeLeft } from "./today";
+import { expectedPairs, goalText, groupPlan, nextStep, readyText, timeLeft } from "./today";
 import { DEMO_OFF, demoFetch, resetDemo } from "./demo";
 import type { PlanSlot, TodayResponse } from "./todayApi";
 
@@ -10,6 +10,7 @@ const slot = (state: PlanSlot["state"], pack_id: number): PlanSlot => ({
   clip_id: state === "proposed" || state === "scheduled" ? 500 + pack_id : null,
   title: null,
   score: null,
+  reason: null,
   posts: [],
 });
 
@@ -91,11 +92,34 @@ describe("nextStep", () => {
     const to_submit = [{ post_id: 1, clip_id: 2, platform: "youtube", url: "https://example.com/1", deadline: null }];
     expect(nextStep(today({ plan: [slot("scheduled", 1)], to_submit }))).toEqual({ text: "Submit 1 post on Whop.", href: "/queue?tab=skicka-in" });
   });
+  it("puts a post with a deadline within 30 minutes before scheduling", () => {
+    const now = Date.parse("2026-12-06T12:00:00Z");
+    const soon = { post_id: 1, clip_id: 2, platform: "youtube", url: "https://example.com/1", deadline: "2026-12-06T12:20:00Z" };
+    const later = { ...soon, post_id: 3, deadline: "2026-12-06T15:00:00Z" };
+    expect(nextStep(today({ plan: [slot("proposed", 1)], to_submit: [soon, later] }), now)).toEqual({
+      text: "Submit 1 post on Whop now: the deadline is in under 30 min.",
+      href: "/queue?tab=skicka-in",
+    });
+    expect(nextStep(today({ plan: [slot("proposed", 1)], to_submit: [later] }), now).text).toBe("Schedule today's plan.");
+  });
+  it("does not ask for clips for a slot that waits for another reason", () => {
+    const warming = { ...slot("no_clip", 1), reason: "YouTube is warming up until 2026-12-08." };
+    expect(nextStep(today({ plan: [warming] }))).toEqual({ text: "All done for today." });
+  });
   it("asks for more clips when a pack has none", () => {
     expect(nextStep(today({ plan: [slot("no_clip", 1)] }))).toEqual({ text: "Make more clips: 1 pack has no clip today.", href: "/create" });
   });
   it("says done when nothing waits", () => {
     expect(nextStep(today({ plan: [slot("scheduled", 1)] }))).toEqual({ text: "All done for today." });
+  });
+});
+
+describe("expectedPairs", () => {
+  it("sends the pack and clip of each proposed slot that is shown", () => {
+    expect(expectedPairs([slot("scheduled", 1), slot("proposed", 2), slot("no_clip", 3), slot("proposed", 4)])).toEqual([
+      { pack_id: 2, clip_id: 502 },
+      { pack_id: 4, clip_id: 504 },
+    ]);
   });
 });
 
@@ -106,6 +130,7 @@ describe("demo mode", () => {
     expect(t.plan.length).toBeGreaterThan(0);
     const packs = await demoFetch<{ packs: unknown[] }>("/campaign/packs?profile=nova_plays");
     expect(packs.packs.length).toBe(t.plan.length);
+    expect(t.plan.every((s) => s.reason === null)).toBe(true);
   });
   it("keeps scheduling and pack changes off", async () => {
     await expect(demoFetch("/campaign/plan/schedule", { method: "POST", body: "{}" })).rejects.toThrow(DEMO_OFF);

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { oneByOne, scheduleResults, submitLinks, summary, toggle, visibleSelection } from "./bulk";
+import { oneByOne, scheduleQuestion, scheduleResults, submitLinks, submitStep, summary, toggle, visibleSelection } from "./bulk";
+import type { ScheduleResult } from "./todayApi";
 import type { CampaignClip, ClipPost } from "./types";
 
 describe("urvalet", () => {
@@ -78,7 +79,7 @@ describe("oneByOne", () => {
 describe("scheduleResults", () => {
   it("ger ett resultat per valt klipp", () => {
     const at = "2026-12-06T11:00:00+01:00";
-    const res = {
+    const res: ScheduleResult = {
       scheduled: [
         { clip_id: 1, pack_id: 1, platform: "youtube", account: "a", at, post_id: 10 },
         { clip_id: 1, pack_id: 1, platform: "tiktok", account: "b", at, post_id: 11 },
@@ -90,6 +91,35 @@ describe("scheduleResults", () => {
       { id: 2, ok: false, error: "No free slot in 14 days." },
       { id: 3, ok: false, error: "The server did not schedule the clip." },
     ]);
+  });
+
+  it("visar hoppade poster för ett klipp som annars lyckades", () => {
+    const at = "2026-12-06T11:00:00+01:00";
+    const res: ScheduleResult = {
+      scheduled: [{ clip_id: 1, pack_id: 1, platform: "youtube", account: "a", at, post_id: 10 }],
+      skipped: [{ clip_id: 1, reason: "Instagram is warming up." }],
+    };
+    expect(scheduleResults([1], res)).toEqual([{ id: 1, ok: true, note: "youtube 6 Dec, 11:00; skipped: Instagram is warming up." }]);
+  });
+});
+
+describe("scheduleQuestion", () => {
+  it("frågar med kampanjens plattformar", () => {
+    expect(scheduleQuestion(3, ["tiktok", "youtube_shorts", "instagram_reels"])).toBe("Schedule 3 clips on YouTube, TikTok and Instagram?");
+    expect(scheduleQuestion(1, ["youtube_shorts"])).toBe("Schedule 1 clip on YouTube?");
+  });
+});
+
+describe("submitStep", () => {
+  const post = (id: number, status: ClipPost["status"]) => ({ id, status }) as ClipPost;
+  it("tar inläggen som väntar", () => {
+    expect(submitStep({ posts: [post(1, "postad"), post(2, "inskickad")] } as CampaignClip)).toEqual({ posts: [1] });
+  });
+  it("tar klippet när servern inte har inlägg", () => {
+    expect(submitStep({ posts: [] } as unknown as CampaignClip)).toEqual({ clip: true });
+  });
+  it("hoppar över ett klipp utan inlägg som väntar, med skäl", () => {
+    expect(submitStep({ posts: [post(2, "inskickad")] } as CampaignClip)).toEqual({ skip: "No post waits to be submitted." });
   });
 });
 
