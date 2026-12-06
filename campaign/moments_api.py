@@ -71,6 +71,7 @@ def list_moments(run_id: int, settings: Settings = Depends(get_settings)) -> dic
         "vod_id": meta["vod_id"],
         "game": meta["game"],
         "mode": meta["mode"] or "klipp",
+        "profile": meta["profile"] or None,
         "moments": [public(row, has_video, clips.get(row["clip_id"])) for row in rows],
     }
 
@@ -84,7 +85,7 @@ def search_moments(run_id: int, body: SearchBody, settings: Settings = Depends(g
     """Direkt, utan bakgrundsjobb: högst två anrop till Haiku. Kontraktet i planen för fas 2."""
     try:
         found = search.search_run(settings, run_id, body.query)
-    except LookupError as error:
+    except search.RunMissing as error:
         raise HTTPException(404, "The project does not exist.") from error
     except FileNotFoundError as error:
         raise HTTPException(409, "The project has no transcript yet. Wait until it is transcribed.") from error

@@ -207,12 +207,13 @@ def _with_memory(focus: str, profile: Profile, settings: Settings) -> str:
 
     base = grund.prompt_text(profile, settings.data_dir)
     style = load_taste(profile.style, settings.root)
+    taste = taste_text(profile, settings.data_dir)
     memory = selection_memory(ClipLog(settings.data_dir / "klipp.db"), profile.name, profile.min_views or 2000)
     parts = (
         focus.strip(),
         base,
-        WINS if base else "",
-        taste_text(profile, settings.data_dir),
+        WINS if base and (taste or style) else "",  # bara när det finns en smak som kan säga emot
+        taste,
         f"What makes clips in this style spread:\n{style}" if style else "",
         memory,
     )
@@ -402,7 +403,9 @@ def make_clips(
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format
         if picks and mode == "ogonblick":  # Robin väljer själv i ögonblickslistan; inget klipps här
             chat_log = explain.load_chat(mp4.parent)
-            whys = [explain.why(r.candidate, r.pick.start_offset_s, r.pick.end_offset_s, chat_log) for r in picks]
+            rate = explain.chat_rate(chat_log)  # en gång per VOD
+            whys = [explain.why(r.candidate, r.pick.start_offset_s, r.pick.end_offset_s, chat_log, rate=rate)
+                    for r in picks]
             found = len(Moments(settings.data_dir / "klipp.db").add(run_id, vod_id, picks, transcript, whys=whys))
             run_dir.mkdir(parents=True, exist_ok=True)  # tidslinjen läser valen här, inte i work/<vod>/
             save_picks(picks, run_dir / "picks.json")
@@ -469,6 +472,12 @@ def start_taste_refresh(profile: Profile, settings: Settings) -> threading.Threa
             _learning_round(profile, settings)
         finally:
             taste.release(profile)
+        try:  # efter smakens lås: grunden har ett eget lås per genre
+            from . import larande
+
+            larande.refresh_base(profile, settings)
+        except Exception as error:
+            log.warning("Grunden för %s uppdaterades inte: %s: %s", profile.name, type(error).__name__, error)
 
     thread = threading.Thread(target=work, name=f"smak-{profile.name}", daemon=True)
     try:

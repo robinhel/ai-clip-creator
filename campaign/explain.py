@@ -26,13 +26,18 @@ def load_chat(folder: Path) -> list[dict]:
         return []
 
 
-def _chat_ratio(chat: list[dict], start: float, end: float) -> float:
-    """Meddelanden per minut i fönstret delat med snittet för hela VOD:en (fram till sista meddelandet)."""
+def chat_rate(chat: list[dict]) -> float:
+    """Snittet för hela VOD:en: meddelanden per sekund fram till sista meddelandet. Räknas en gång per VOD."""
     total = max((m["time_in_seconds"] for m in chat), default=0.0)
-    if not chat or total <= 0 or end <= start:
+    return len(chat) / total if total > 0 else 0.0
+
+
+def _chat_ratio(chat: list[dict], start: float, end: float, rate: float) -> float:
+    """Meddelanden per sekund i fönstret delat med snittet för hela VOD:en."""
+    if rate <= 0 or end <= start:
         return 0.0
     inside = sum(1 for m in chat if start <= m["time_in_seconds"] <= end)
-    return (inside / (end - start)) / (len(chat) / total)
+    return (inside / (end - start)) / rate
 
 
 def why(
@@ -41,10 +46,12 @@ def why(
     end: float,
     chat: list[dict],
     matches: dict[str, int] | None = None,
+    rate: float | None = None,
 ) -> list[str]:
-    """Texterna i fast ordning: chatten, Twitch-klipp, !clip, de andra signalerna och sist sökordens träffar."""
+    """Texterna i fast ordning: chatten, Twitch-klipp, !clip, de andra signalerna och sist sökordens träffar.
+    rate: chat_rate(chat), så att den som förklarar många ögonblick räknar snittet en gång."""
     texts = []
-    ratio = _chat_ratio(chat, start, end)
+    ratio = _chat_ratio(chat, start, end, chat_rate(chat) if rate is None else rate)
     if ratio >= CHAT_DENSE:
         texts.append(f"chat ×{round(ratio)}")
     if "existing_clip" in candidate.sources:
