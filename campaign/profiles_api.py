@@ -245,8 +245,7 @@ def _https(value: object) -> str | None:
 def profile_draft(url: str = Query(max_length=500), settings: Settings = Depends(get_settings)) -> dict:
     # Före /profiles/{profile_id}, annars blir draft ett kampanj-id.
     with _bad_request():
-        found = kampanjguide.draft(settings, url)
-    return {**found, "draft": NewCampaign.model_construct(**{"streamer": "", **found["draft"]}).model_dump()}
+        return kampanjguide.draft(settings, url)
 
 
 @router.get("/profiles/{profile_id}", summary="A campaign with overlay, text, caption and payment")

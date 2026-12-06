@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import closing
 from urllib.parse import urlparse
 
 from .aterskapa import _same_page
@@ -28,8 +29,10 @@ GENRE_WORDS = (
     ("prat", r"just chatting|podcast|talk show|\breact"),
 )
 OVERLAY = re.compile(r"overlay|banner")
-NO_OVERLAY = re.compile(r"\b(no|without|don'?t|do not)\b[^.]*\b(overlay|banner)")
-FACECAM = re.compile(r"face ?cam|webcam|camera|face (must )?(be )?visible")
+NEGATION = re.compile(r"\b(no|not|never|without|avoid|don'?t)\b")
+# Ett nekande ord före overlay i samma mening, utom "do not remove the overlay" (då krävs den).
+NO_OVERLAY = re.compile(NEGATION.pattern + r"(?![^.]*\b(remove|hide|cover|crop|cut|delete)\b)[^.]*\b(overlay|banner)")
+FACECAM = re.compile(r"face ?cam|webcam|face (must )?(be )?visible|camera (must|should) be (visible|shown|on)")
 TAG = re.compile(r"(?<![\w.])[#@][\w.]*\w")
 YOURSELF = "Fill in yourself: on-screen text, clip length and formats."
 assert {genre for genre, _ in GENRE_WORDS} == set(GENRES)
@@ -39,7 +42,7 @@ def check_link(url: str) -> str:
     """Länken utan query, fragment och snedstreck på slutet. Bara https på contentrewards.com eller whop.com."""
     parsed = urlparse(url.strip())
     if parsed.scheme != "https" or parsed.hostname not in LINK_HOSTS:
-        raise ValueError("Paste the campaign's link from contentrewards.com or whop.com. It must start with https://.")
+        raise ValueError("Paste the campaign's https link from contentrewards.com or whop.com.")
     return url.strip().split("?")[0].split("#")[0].rstrip("/")
 
 
@@ -55,7 +58,7 @@ def _content_rewards(*urls: str | None) -> str | None:
 
 def _find(settings: Settings, url: str) -> tuple[str, dict] | None:
     try:
-        with sqlite3.connect(settings.data_dir / "klipp.db") as db:
+        with closing(sqlite3.connect(settings.data_dir / "klipp.db")) as db:
             rows = db.execute("SELECT ref, data FROM scout_campaigns").fetchall()
     except sqlite3.OperationalError:  # scouten har inte körts: ingen tabell
         return None
@@ -75,19 +78,21 @@ def _rules(texts: list[str], draft: dict, notes: list[str]) -> None:
     low = [text.lower() for text in texts]
     overlay = next((t for t in low if OVERLAY.search(t) and not NO_OVERLAY.search(t)), None)
     draft["overlay_required"] = overlay is not None
-    draft["overlay_mode"] = "top" if overlay and "top" in overlay else "bottom" if overlay and "bottom" in overlay \
-        else "full"
+    if overlay:
+        draft["overlay_mode"] = "top" if "top" in overlay else "bottom" if "bottom" in overlay else "full"
     draft["facecam_required"] = any(FACECAM.search(t) for t in low)
-    tags = list(dict.fromkeys(tag for text in texts for tag in TAG.findall(text)))
+    # Taggar i en regel som nekar ("no #giveaway") ska inte stå i captionen.
+    tags = list(dict.fromkeys(tag for text in texts if not NEGATION.search(text.lower()) for tag in TAG.findall(text)))
     if tags:
         draft["must_include"] = tags
+        notes.append(f"Caption must include: {', '.join(tags)}.")
     notes.append(f"Overlay: {'required, ' + draft['overlay_mode'] if overlay else 'no rule asks for one'}. "
                  f"Facecam: {'required' if draft['facecam_required'] else 'no rule asks for one'}. "
                  "Read from the rules; check them on the campaign page.")
 
 
 def draft(settings: Settings, url: str) -> dict:
-    """{draft, genre, notes}. draft har bara de fält i NewCampaign som guiden hittade; resten får förval."""
+    """{draft, genre, notes}. draft har bara de fält i NewCampaign som guiden hittade; formuläret behåller resten."""
     link = check_link(url)
     found = _find(settings, link)
     if found is None:
@@ -122,4 +127,4 @@ def draft(settings: Settings, url: str) -> dict:
     if not result["content_rewards_url"]:
         notes.append("Add the campaign's link from contentrewards.com. It is needed to submit clips.")
     notes.append(YOURSELF)
-    return {"draft": {k: v for k, v in result.items() if v is not None or k == "genre"}, "genre": genre, "notes": notes}
+    return {"draft": {k: v for k, v in result.items() if v is not None}, "genre": genre, "notes": notes}

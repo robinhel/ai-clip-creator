@@ -1,5 +1,5 @@
 """Vägar för Instagram: koppla ett eller flera konton med Facebook Login, läget, kvoten och uppladdning av
-godkända klipp som Reels. Bara Robins klick på knappen postar; schemat tar inte Instagram."""
+godkända klipp som Reels. Knappen postar direkt; schemat tar också Instagram, med samma uppladdning."""
 
 from __future__ import annotations
 
