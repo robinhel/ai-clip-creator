@@ -230,7 +230,7 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 px-[6%] py-[1.2%] text-center leading-tight font-extrabold text-white",
-            layout.mode !== "stacked" && layout.mode !== "zoom" && "bg-black"
+            layout.mode !== "stacked" && layout.mode !== "zoom" && layout.mode !== "square" && "bg-black"
           )}
           style={{ top: H * 0.1, fontSize: H * HOOK_SIZE, fontFamily: "Montserrat", ...(layout.mode === "stacked" ? outline(H * 0.003) : {}) }}
         >

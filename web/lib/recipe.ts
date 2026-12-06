@@ -55,7 +55,7 @@ export interface RecipeWord {
 /** [x, y, w, h] som andelar av källbilden. */
 export type Box = [number, number, number, number];
 export interface Layout {
-  mode: "stacked" | "center" | "webcam" | "fit" | "zoom" | "face";
+  mode: "stacked" | "center" | "webcam" | "fit" | "zoom" | "face" | "square";
   webcam: Box | null;
   game: Box | null;
   split: number;
