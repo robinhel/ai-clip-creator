@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import json
 import subprocess
 import sys
 import types
@@ -19,12 +20,13 @@ from .test_recipe_api import FakeBrain, _open, setup  # noqa: F401  (fixturen)
 pytestmark = needs_ffmpeg
 
 LICENSE = "CC0, testton"
+P = "skiimasktimmy"
 
 
 def _add(root, tmp_path, mood="hype", name="ton.wav", license=LICENSE):
     file = tone(tmp_path / "ton.wav")  # namnet som skickas kan ha en annan ändelse
     with file.open("rb") as f:
-        return music_library.add(root, f, name, "Tone", mood, None, license, None)
+        return music_library.add(root, P, f, name, "Tone", mood, None, license, None)
 
 
 def _png(path):
@@ -52,24 +54,42 @@ def _captions(r: dict) -> dict:
     return next(t for t in r["tracks"] if t["type"] == "captions")
 
 
-# ---------- biblioteket ----------
+# ---------- biblioteket: kampanjens mapp musik/<kampanj>/ och musik/index.json ----------
 
 
 def test_the_library_saves_songs_with_license(settings, tmp_path) -> None:
     root = settings.root
-    assert music_library.load(root) == [] and music_library.pick(root, "hype") is None
+    assert music_library.load(root, P) == [] and music_library.pick(root, P, "hype") is None
     song = _add(root, tmp_path)
+    assert song["id"] == f"{P}/ton.wav" and song["file"] == "ton.wav"
     assert song["license"] == LICENSE and song["duration_s"] == pytest.approx(2.0, abs=0.1)
-    assert music_library.folder(root) == root / "musik" / "_bibliotek"
-    assert music_library.path(root, song["id"]).is_file()
-    assert music_library.load(root) == [song]
-    assert music_library.pick(root, "hype") == song and music_library.pick(root, "calm") is None
+    assert music_library.path(root, song["id"]) == (root / "musik" / P / "ton.wav").resolve()
+    index = json.loads((root / "musik" / "index.json").read_text())
+    assert index[song["id"]]["license"] == LICENSE and index[song["id"]]["mood"] == "hype"
+    assert music_library.load(root, P) == [song]
+    assert music_library.load(root, "annan") == []
+    assert music_library.pick(root, P, "hype") == song
+    assert music_library.pick(root, P, "calm") is None and music_library.pick(root, "annan", "hype") is None
     second = _add(root, tmp_path)  # samma namn: ett nytt namn, ingen överskrivning
     assert second["file"] != song["file"]
-    music_library.remove(root, song["id"])
-    assert music_library.path(root, song["id"]) is None and [
-        s["id"] for s in music_library.load(root)
-    ] == [second["id"]]
+
+
+def test_a_file_without_license_is_listed_and_can_get_one(settings) -> None:
+    root = settings.root
+    own = tone(root / "musik" / P / "egen.wav")  # en fil Robin redan har lagt i mappen
+    [song] = music_library.load(root, P)
+    assert (song["id"], song["title"], song["license"]) == (f"{P}/egen.wav", "egen", None)
+    assert music_library.pick(root, P, "hype") is None
+    with pytest.raises(ValueError, match="license"):
+        music_library.set_info(root, song["id"], "Own", "hype", None, "  ", None)
+    with pytest.raises(ValueError):
+        music_library.set_info(root, song["id"], "Own", "loud", None, LICENSE, None)
+    info = music_library.set_info(root, song["id"], "Own", "hype", 128, LICENSE, None)
+    assert (info["title"], info["bpm"], info["license"]) == ("Own", 128, LICENSE)
+    assert music_library.load(root, P) == [info] and music_library.pick(root, P, "hype") == info
+    with pytest.raises(KeyError):
+        music_library.set_info(root, f"{P}/finnsinte.wav", "A", "hype", None, LICENSE, None)
+    assert own.is_file()
 
 
 @pytest.mark.parametrize(
@@ -84,18 +104,21 @@ def test_the_library_saves_songs_with_license(settings, tmp_path) -> None:
 def test_the_library_refuses_bad_songs(settings, tmp_path, license, mood, name) -> None:
     with pytest.raises(ValueError):
         _add(settings.root, tmp_path, mood=mood, name=name, license=license)
-    assert music_library.load(settings.root) == []
+    assert music_library.load(settings.root, P) == []
+    assert not (settings.root / "musik" / "index.json").exists()
 
 
 def test_a_file_without_sound_is_refused(settings) -> None:
     with pytest.raises(ValueError, match="no sound"):
-        music_library.add(
-            settings.root, io.BytesIO(b"inte ljud"), "a.wav", "A", "hype", None, LICENSE, None
-        )
+        music_library.add(settings.root, P, io.BytesIO(b"inte ljud"), "a.wav", "A", "hype", None, LICENSE, None)
 
 
-def test_path_does_not_leave_the_folder(settings) -> None:
-    assert music_library.path(settings.root, "../../etc/passwd") is None
+@pytest.mark.parametrize(
+    "song_id", ["../../etc/passwd", f"{P}/../../klipp.db", "../musik/x.wav", "abc123", f"{P}/", "/etc/x.wav"]
+)
+def test_path_does_not_leave_the_folder(settings, song_id) -> None:
+    assert music_library.path(settings.root, song_id) is None
+    assert music_library.get(settings.root, song_id) is None
 
 
 # ---------- media ----------
@@ -128,30 +151,58 @@ def test_media_refuses_wrong_types_and_big_files(settings, monkeypatch) -> None:
 
 
 def test_music_routes(setup, settings, tmp_path) -> None:
-    client, _, _ = setup
-    assert client.get("/campaign/music").json()["moods"] == ["hype", "chaos", "calm", "sfx"]
+    client, _, clip_id = setup
+    assert client.get("/campaign/music", params={"profile": P}).json() == {
+        "tracks": [],
+        "moods": ["hype", "chaos", "calm", "sfx"],
+    }
+    assert client.get("/campaign/music", params={"profile": "../x"}).status_code == 400
+    assert client.get("/campaign/music").status_code == 400
     file = tone(tmp_path / "ton.wav")
-    form = {"title": "Tone", "mood": "calm", "license": ""}
-    answer = client.post(
-        "/campaign/music", data=form, files={"file": ("ton.wav", file.read_bytes())}
-    )
+    form = {"profile": P, "title": "Tone", "mood": "calm", "license": ""}
+    answer = client.post("/campaign/music", data=form, files={"file": ("ton.wav", file.read_bytes())})
     assert answer.status_code == 400 and answer.json()["detail"] == "Write the song's license."
+    bad = {**form, "profile": "finnsinte", "license": LICENSE}
+    assert client.post("/campaign/music", data=bad, files={"file": ("ton.wav", b"x")}).status_code == 400
     answer = client.post(
-        "/campaign/music",
-        data={**form, "license": LICENSE},
-        files={"file": ("ton.wav", file.read_bytes())},
+        "/campaign/music", data={**form, "license": LICENSE}, files={"file": ("ton.wav", file.read_bytes())}
     )
     assert answer.status_code == 200, answer.text
     song = answer.json()
-    assert song["url"] == f"/campaign/music/{song['id']}/file"
-    assert client.get("/campaign/music").json()["tracks"] == [song]
-    assert (
-        client.get(song["url"]).content
-        == (music_library.path(settings.root, song["id"])).read_bytes()
+    assert song["id"] == f"{P}/ton.wav" and song["url"] == f"/campaign/music/{P}/ton.wav/file"
+    assert client.get("/campaign/music", params={"profile": P}).json()["tracks"] == [song]
+    assert client.get("/campaign/music", params={"clip_id": clip_id}).json()["tracks"] == [song]
+    assert client.get(song["url"]).content == music_library.path(settings.root, song["id"]).read_bytes()
+    assert client.get(f"/campaign/music/{P}/..%2F..%2Fklipp.db/file").status_code == 404
+    url = f"/campaign/music/{song['id']}"
+    body = {"title": "New", "mood": "hype", "bpm": 100, "license": "CC-BY", "source_url": None}
+    assert client.put(url, json={**body, "license": " "}).status_code == 400
+    assert client.put(f"/campaign/music/{P}/finnsinte.wav", json=body).status_code == 404
+    answer = client.put(url, json=body)
+    assert answer.status_code == 200, answer.text
+    assert (answer.json()["title"], answer.json()["license"]) == ("New", "CC-BY")
+    assert client.delete(url).status_code == 405  # editorn raderar inga filer
+    assert (settings.root / "musik" / P / "ton.wav").is_file()
+
+
+def test_the_music_button_on_own_videos_saves_the_license(setup, settings, tmp_path) -> None:
+    client, _, _ = setup
+    file = tone(tmp_path / "ton.wav").read_bytes()
+    answer = client.post(
+        "/campaign/uploads/music",
+        data={"profile": P, "mood": "chaos", "bpm": "140", "license": LICENSE},
+        files={"file": ("ton.wav", file)},
     )
-    assert client.delete(f"/campaign/music/{song['id']}").status_code == 200
-    assert client.get(song["url"]).status_code == 404
-    assert client.delete(f"/campaign/music/{song['id']}").status_code == 404
+    assert answer.status_code == 201, answer.text
+    [song] = music_library.load(settings.root, P)
+    assert (song["mood"], song["bpm"], song["license"]) == ("chaos", 140, LICENSE)
+    answer = client.post("/campaign/uploads/music", data={"profile": P}, files={"file": ("b.wav", file)})
+    assert answer.status_code == 201, answer.text
+    index = json.loads((settings.root / "musik" / "index.json").read_text())
+    assert list(index) == [song["id"]]  # utan licens: ingen rad
+    bad = {"profile": P, "mood": "loud", "license": LICENSE}
+    assert client.post("/campaign/uploads/music", data=bad, files={"file": ("c.wav", file)}).status_code == 400
+    assert not (settings.root / "musik" / P / "c.wav").exists()
 
 
 def test_a13_music_auto_gives_a_music_track(setup, settings, tmp_path) -> None:
@@ -177,6 +228,8 @@ def test_music_suggest_goes_through_brain(setup, settings, tmp_path, monkeypatch
     url = f"/campaign/clips/{clip_id}/edit/music-suggest"
     answer = client.post(url)
     assert answer.status_code == 400 and answer.json()["detail"] == "The music library is empty."
+    tone(settings.root / "musik" / P / "utan.wav")  # utan licens: räknas inte
+    assert client.post(url).status_code == 400
     song = _add(settings.root, tmp_path)
     brain = FakeBrain({"track_id": song["id"], "why": "Fast and loud."})
     monkeypatch.setattr(editor_api, "_brain", lambda settings: brain)

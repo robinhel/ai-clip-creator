@@ -6,19 +6,19 @@ import { LIMITS, nextId, songProblem, withSound } from "./panelMath";
 const recipe = (tracks: unknown[] = []) =>
   ({ source: { in: 100, out: 120 }, tracks }) as unknown as Recipe;
 
-const song = { id: "abc", title: "Tone", mood: "hype", bpm: 120, duration_s: 30, license: "CC0" } as MusicTrackInfo;
+const song = { id: "skiimasktimmy/ton.wav", title: "Tone", mood: "hype", bpm: 120, duration_s: 30, license: "CC0" } as MusicTrackInfo;
 
 describe("withSound", () => {
   it("lägger ett musikspår vid spelhuvudet med volym 0.25 och duck", () => {
     const out = withSound(recipe(), song, 4.2, "music")!;
     expect(out.tracks).toEqual([
-      { id: "m1", type: "music", src: "abc", start: 4.2, end: null, offset: 0, volume: 0.25, duck: true, fade_in: 0.5, fade_out: 1.0 },
+      { id: "m1", type: "music", src: "skiimasktimmy/ton.wav", start: 4.2, end: null, offset: 0, volume: 0.25, duck: true, fade_in: 0.5, fade_out: 1.0 },
     ]);
   });
 
   it("lägger en ljudeffekt vid spelhuvudet", () => {
     const out = withSound(recipe([{ id: "s1", type: "sfx", src: "x", start: 0, volume: 0.8 }]), song, 3, "sfx")!;
-    expect(out.tracks[1]).toEqual({ id: "s2", type: "sfx", src: "abc", start: 3, volume: 0.8 });
+    expect(out.tracks[1]).toEqual({ id: "s2", type: "sfx", src: "skiimasktimmy/ton.wav", start: 3, volume: 0.8 });
   });
 
   it("ger null när gränsen för spår är nådd", () => {

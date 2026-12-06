@@ -32,7 +32,7 @@ RECIPE = {"version": 3, "clip_id": 5, "tracks": []}
             {"kind": "fillers", "base_version": 3},
         ),
         ("finish_editing", {"clip_id": 5}, "POST", "/campaign/clips/5/edit/done", None),
-        ("list_music", {}, "GET", "/campaign/music", None),
+        ("list_music", {"clip_id": 5}, "GET", "/campaign/music", None),
     ],
 )
 def test_a11_recipe_tools_call_the_right_route(app, tool, arguments, method, path, body) -> None:  # noqa: F811
@@ -40,6 +40,8 @@ def test_a11_recipe_tools_call_the_right_route(app, tool, arguments, method, pat
     assert not result.is_error, result
     (request,) = app.requests
     assert (request.method, request.url.path) == (method, path)
+    if tool == "list_music":  # klippets kampanj väljer låtarna
+        assert request.url.params["clip_id"] == "5"
     if body is not None:
         assert json.loads(request.content) == body
 

@@ -41,7 +41,9 @@ def tone(path, seconds: float = 2.0):
 def add_song(settings, tmp_path, mood="hype", license="CC0, testton"):
     file = tone(tmp_path / "ton.wav")
     with file.open("rb") as f:
-        return music_library.add(settings.root, f, "ton.wav", "Test tone", mood, 120, license, None)
+        return music_library.add(
+            settings.root, "skiimasktimmy", f, "ton.wav", "Test tone", mood, 120, license, None
+        )
 
 
 def _music(src: str) -> dict:
@@ -137,8 +139,8 @@ def test_a_version_2_recipe_with_all_new_fields_is_valid() -> None:
             ],
             animation={"in": "pop", "out": "slide-down", "duration": 0.3},
         ),
-        _music("abc123"),
-        {"id": "s1", "type": "sfx", "src": "abc123", "start": 4.2, "volume": 0.8},
+        _music("skiimasktimmy/ton.wav"),
+        {"id": "s1", "type": "sfx", "src": "skiimasktimmy/pip.wav", "start": 4.2, "volume": 0.8},
         {
             "id": "b1",
             "type": "media",
@@ -165,11 +167,13 @@ def test_a_version_2_recipe_with_all_new_fields_is_valid() -> None:
         lambda r: r["tracks"].append(
             _text(animation={"in": "spin", "out": "none", "duration": 0.3})
         ),
-        lambda r: r["tracks"].append({**_music("x"), "volume": -1}),
+        lambda r: r["tracks"].append({**_music("t/x.wav"), "volume": -1}),
         lambda r: r["tracks"].append({**_music("../../etc")}),
-        lambda r: r["tracks"].extend({**_music("a"), "id": f"m{i}"} for i in range(4)),
+        lambda r: r["tracks"].append({**_music("t/../../etc")}),
+        lambda r: r["tracks"].append({**_music("abc123")}),  # det gamla bibliotekets id
+        lambda r: r["tracks"].extend({**_music("t/a.wav"), "id": f"m{i}"} for i in range(4)),
         lambda r: r["tracks"].extend(
-            {"id": f"s{i}", "type": "sfx", "src": "a", "start": 1} for i in range(21)
+            {"id": f"s{i}", "type": "sfx", "src": "t/a.wav", "start": 1} for i in range(21)
         ),
         lambda r: r["tracks"].append(
             {
@@ -226,8 +230,8 @@ def test_new_tracks_do_not_change_pieces_or_words() -> None:
     r["cuts"] = [{"start": 0.95, "end": 1.6, "why": "hand", "transition": "fade"}]
     before = (recipe.kept_pieces(r), recipe.output_words(r))
     r["tracks"] += [
-        _music("abc"),
-        {"id": "s1", "type": "sfx", "src": "abc", "start": 1.0, "volume": 0.8},
+        _music("t/a.wav"),
+        {"id": "s1", "type": "sfx", "src": "t/a.wav", "start": 1.0, "volume": 0.8},
     ]
     assert (recipe.kept_pieces(r), recipe.output_words(r)) == before
 
@@ -252,14 +256,19 @@ def test_a2_a_song_without_license_is_red(settings, profile, tmp_path) -> None: 
     r = _recipe()
     r["tracks"].append(_music(song["id"]))
     assert "music_license" not in _red(recipe.check(r, CLIP, profile, settings))
-    index = music_library.folder(settings.root) / "index.json"
+    index = settings.root / "musik" / "index.json"
     data = json.loads(index.read_text())
-    data[0]["license"] = ""
+    data[song["id"]]["license"] = ""
     index.write_text(json.dumps(data))
     result = recipe.check(r, CLIP, profile, settings)
     assert not result["ok"] and "music_license" in _red(result)
     assert "The song Test tone has no saved license." in [x["text"] for x in result["rules"]]
     r["tracks"][-1]["src"] = "finnsinte"
+    assert "music_license" in _red(recipe.check(r, CLIP, profile, settings))
+    data[song["id"]]["license"] = "CC0"  # licens men ingen fil: också rött
+    index.write_text(json.dumps(data))
+    (settings.root / "musik" / song["id"]).unlink()
+    r["tracks"][-1]["src"] = song["id"]
     assert "music_license" in _red(recipe.check(r, CLIP, profile, settings))
 
 
@@ -311,7 +320,7 @@ def test_a_template_keeps_the_new_tracks() -> None:
     r = _recipe()
     r["layout"]["keyframes"] = [{"t": 1, "zoom": 2}]
     r["tracks"] += [
-        _music("abc"),
+        _music("t/a.wav"),
         {
             "id": "b1",
             "type": "media",
