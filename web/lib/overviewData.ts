@@ -8,6 +8,7 @@ export function latestChanges(changes: ProfileChange[]): ProfileChange[] {
 // Kostnaden per syfte i budgeten. Okända syften visas som de heter.
 const PURPOSE_LABEL: Record<string, string> = {
   valja: "Picking clips",
+  "valja+bilder": "Picking clips (with frames)",
   granska: "Reviewing clips",
   kalibrera: "Comparing the grades",
   variant: "Text for another account",
