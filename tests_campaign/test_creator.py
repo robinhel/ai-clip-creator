@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import sqlite3
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -70,6 +71,9 @@ def chain(monkeypatch, settings):
         "models": 0,
         "broken": set(),
         "broken_moments": set(),
+        "keys": True,  # Twitch-nycklarna finns
+        "languages": [],
+        "blank": set(),
     }
     FakeBrain.calls = []
     FakeBrain.answer = _answer()
@@ -99,11 +103,12 @@ def chain(monkeypatch, settings):
         state["models"] += 1
         return "model"
 
-    def transcribe(model, path):
+    def transcribe(model, path, deadline, language):
         assert model == "model"
+        state["languages"].append(language)
         if path.name in state["broken"]:
             raise IndexError("list index out of range")  # som find_alignment i faster-whisper
-        return f"words from {path.name}"
+        return "  " if path.name in state["blank"] else f"words from {path.name}"
 
     monkeypatch.setattr(content_views, "twitch_top_clips", top_clips)
     monkeypatch.setattr(creator, "_download_clip", download)
@@ -112,6 +117,7 @@ def chain(monkeypatch, settings):
     monkeypatch.setattr(creator, "_download_youtube", moment)
     monkeypatch.setattr(creator, "_whisper", whisper)
     monkeypatch.setattr(creator, "_transcribe", transcribe)
+    monkeypatch.setattr(creator, "_twitch_keys", lambda: state["keys"])
     monkeypatch.setattr(creator, "Brain", FakeBrain)
     return state
 
@@ -722,7 +728,7 @@ def test_enough_twitch_clips_uses_twitch_only(settings, chain) -> None:
 
 
 def test_vod_moments_without_text_go_on_to_youtube(settings, chain) -> None:
-    chain["clips"] = None  # Helix svarar inte
+    chain["clips"], chain["keys"] = None, False  # inga Twitch-nycklar
     chain["broken_moments"] = {
         (VOD, 112.5),
         (VOD, 212.5),
@@ -827,52 +833,53 @@ def test_download_vod_gives_start_end_and_the_smallest_quality(monkeypatch, tmp_
     cmd = calls[-1]
     assert cmd[1:4] == ["-m", "twitchdl", "download"] and VOD in cmd
     assert (cmd[cmd.index("--start") + 1], cmd[cmd.index("--end") + 1]) == ("1:02:05", "1:03:36")
-    assert str(tmp_path) in cmd[cmd.index("--cache-dir") + 1]
+    # en cache-mapp per kvalitet i den tillfälliga mappen
+    caches = [cmd[cmd.index("--cache-dir") + 1] for cmd in calls]
+    assert all(str(tmp_path) in cache for cache in caches) and len(set(caches)) == 2
 
 
-class FakeYDL:
-    options: dict = {}
-    urls: list[str] = []
-    fail: Exception | None = None
+def _ytdlp(monkeypatch, fail: str = "", printed: bool = True) -> list[list[str]]:
+    """Mockar subprocess.run för yt-dlp. Ger listan med kommandona."""
+    calls: list[list[str]] = []
 
-    def __init__(self, options):
-        FakeYDL.options = options
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
-    def extract_info(self, url, download):
-        assert download is True
-        FakeYDL.urls.append(url)
-        if FakeYDL.fail:
-            raise FakeYDL.fail
-        path = Path(FakeYDL.options["outtmpl"].replace("%(ext)s", "webm"))
+    def run(cmd, **kwargs):
+        assert (kwargs["stdin"], kwargs["timeout"]) == (
+            subprocess.DEVNULL,
+            creator.DOWNLOAD_TIMEOUT_S,
+        )
+        calls.append(cmd)
+        url = cmd[-1]
+        if fail and url.endswith(fail):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="ERROR: unable")
+        path = Path(cmd[cmd.index("-o") + 1].replace("%(ext)s", "m4a"))
         path.write_bytes(b"x")
-        return {"requested_downloads": [{"filepath": str(path)}]}
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{path}\n" if printed else "", stderr="")
+
+    monkeypatch.setattr(creator.subprocess, "run", run)
+    return calls
 
 
-@pytest.fixture
-def ydl(monkeypatch):
-    FakeYDL.options, FakeYDL.urls, FakeYDL.fail = {}, [], None
-    monkeypatch.setattr(creator, "_ydl", FakeYDL)
-    return FakeYDL
-
-
-def test_download_youtube_takes_one_part_in_low_quality(ydl, tmp_path) -> None:
+def test_download_youtube_takes_one_part_in_low_quality(monkeypatch, tmp_path) -> None:
+    calls = _ytdlp(monkeypatch)
     out = creator._download_youtube({"url": YT, "start": 30.5, "end": 200}, tmp_path / "0.mp4")
-    assert out == tmp_path / "0.webm" and out.exists()
-    assert ydl.urls == [YT]
-    options = ydl.options
-    assert options["format"].startswith("worstaudio")
-    assert options["noplaylist"] is True and options["socket_timeout"] > 0
-    assert options["allowed_extractors"] == ["youtube"]
-    assert not any(key.startswith("cookie") for key in options)
-    assert "force_keyframes_at_cuts" not in options
-    ranges = list(options["download_ranges"]({}, None))
-    assert ranges == [{"start_time": 30, "end_time": 121}]
+    assert out == tmp_path / "0.m4a" and out.exists()
+    (cmd,) = calls
+    assert cmd[:3] == [sys.executable, "-m", "yt_dlp"]
+    assert cmd[-2:] == ["--", YT]
+    for flag in ("--ignore-config", "--no-playlist"):
+        assert flag in cmd
+    assert cmd[cmd.index("--use-extractors") + 1] == "youtube"
+    assert cmd[cmd.index("--socket-timeout") + 1] == "30"
+    assert cmd[cmd.index("--download-sections") + 1] == "*30-121"
+    assert cmd[cmd.index("-f") + 1] == "bestaudio[abr<=130]/worstaudio/worst"
+    assert cmd[cmd.index("--print") + 1] == "after_move:filepath"
+    assert not any("cookie" in part for part in cmd)
+
+
+def test_download_youtube_raises_on_an_error(monkeypatch, tmp_path) -> None:
+    _ytdlp(monkeypatch, fail="abc")
+    with pytest.raises(RuntimeError):
+        creator._download_youtube({"url": YT, "start": 1, "end": 60}, tmp_path / "0.mp4")
 
 
 @pytest.mark.parametrize(
@@ -886,34 +893,116 @@ def test_download_youtube_takes_one_part_in_low_quality(ydl, tmp_path) -> None:
         None,
     ],
 )
-def test_download_youtube_takes_only_youtube_links(ydl, tmp_path, url) -> None:
+def test_download_youtube_takes_only_youtube_links(monkeypatch, tmp_path, url) -> None:
+    calls = _ytdlp(monkeypatch)
     with pytest.raises(ValueError):
         creator._download_youtube({"url": url, "start": 1, "end": 60}, tmp_path / "0.mp4")
-    assert ydl.urls == []
+    assert calls == []
 
 
-def test_download_youtube_takes_a_short_link(ydl, tmp_path) -> None:
+def test_download_youtube_takes_a_short_link(monkeypatch, tmp_path) -> None:
+    calls = _ytdlp(monkeypatch)
     creator._download_youtube(
         {"url": "https://youtu.be/abc", "start": 0, "end": 60}, tmp_path / "0.mp4"
     )
-    assert ydl.urls == ["https://youtu.be/abc"]
+    assert calls[0][-1] == "https://youtu.be/abc"
 
 
-def test_a_youtube_error_skips_only_that_moment(settings, monkeypatch, ydl) -> None:
+def test_a_youtube_error_skips_only_that_moment(settings, monkeypatch) -> None:
+    calls = _ytdlp(monkeypatch, fail="1")
     monkeypatch.setattr(creator, "_whisper", lambda: "model")
-    monkeypatch.setattr(creator, "_transcribe", lambda model, path: f"words from {path.name}")
+    monkeypatch.setattr(
+        creator, "_transcribe", lambda model, path, deadline, language: f"words from {path.name}"
+    )
     monkeypatch.setattr(creator, "Brain", FakeBrain)
     FakeBrain.calls, FakeBrain.answer = [], _answer()
-    real = FakeYDL.extract_info
-
-    def extract(self, url, download):
-        if url.endswith("1"):
-            raise RuntimeError("ERROR: unable to download video data")
-        return real(self, url, download)
-
-    monkeypatch.setattr(FakeYDL, "extract_info", extract)
     candidate = [{"key": "cr-brand", "sources": [{"source": "youtube", "clips": _moments(YT, 4)}]}]
     assert creator.assess_next(settings, candidate, NOW) == "cr-brand"
-    assert ydl.urls == [f"{YT}{i}" for i in (0, 2, 3)]
+    assert [cmd[-1] for cmd in calls] == [f"{YT}{i}" for i in range(4)]
     saved = creator.load(settings)["cr-brand"]
     assert (saved["source"], saved["clips"]) == ("youtube", 3)
+
+
+def test_a_helix_error_with_keys_is_an_error_and_twitch_is_tried_again_tomorrow(
+    settings, chain
+) -> None:
+    chain["clips"] = None  # nycklarna finns men Helix svarar inte
+    assert creator.assess_next(settings, _all(), NOW) is None
+    assert (FakeBrain.calls, chain["downloaded"]) == ([], [])
+    assert creator.load(settings)["timmy"]["points"] is None
+    assert creator.assess_next(settings, _all(), NOW + timedelta(hours=1)) is None
+    chain["clips"] = _clips()
+    assert creator.assess_next(settings, _all(), NOW + timedelta(days=1)) == "timmy"
+
+
+def test_the_time_limit_is_per_source(settings, chain, monkeypatch) -> None:
+    clock = {"t": 0.0}
+    monkeypatch.setattr(creator, "monotonic", lambda: clock["t"])
+    real = creator._download_clip
+
+    def slow(url, out):  # varje Twitch-klipp tar längre tid än gränsen
+        clock["t"] += creator.ASSESS_LIMIT_S + 1
+        return real(url, out)
+
+    monkeypatch.setattr(creator, "_download_clip", slow)
+    assert creator.assess_next(settings, _all(), NOW) == "timmy"
+    assert chain["downloaded"] == ["https://clips.twitch.tv/Slug5"] + [VOD] * 3
+    assert creator.load(settings)["timmy"]["source"] == "twitch_vod"
+
+
+def test_the_language_of_a_moment_goes_to_whisper(settings, chain) -> None:
+    chain["clips"] = []
+    candidate = _all()
+    languages = ["English", "Spanish", None]
+    for clip, language in zip(candidate[0]["sources"][1]["clips"], languages):
+        clip["language"] = language
+    assert creator.assess_next(settings, candidate, NOW) == "timmy"
+    assert chain["languages"] == ["en", "es", None]
+
+
+def test_an_unknown_language_lets_whisper_guess_and_twitch_clips_have_none(settings, chain) -> None:
+    candidate = _all()
+    assert creator.assess_next(settings, candidate, NOW) == "timmy"
+    assert set(chain["languages"]) == {None}
+    assert creator._language("Klingon") is None and creator._language(None) is None
+    assert creator._language("english") == "en"
+
+
+def test_blank_text_does_not_count(settings, chain) -> None:
+    chain["blank"] = {"0.mp4", "1.mp4", "2.mp4"}
+    assert creator.assess_next(settings, _tw("timmy"), NOW) is None
+    assert FakeBrain.calls == []
+
+
+class FakeSegment:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+
+class FakeModel:
+    kwargs: dict = {}
+
+    def transcribe(self, path, **kwargs):
+        FakeModel.kwargs = kwargs
+        return (FakeSegment(t) for t in (" one ", "two", "three")), None
+
+
+def test_transcribe_stops_at_the_deadline(monkeypatch, tmp_path) -> None:
+    clock = iter([0, 5, 20])
+    monkeypatch.setattr(creator, "monotonic", lambda: next(clock))
+    with pytest.raises(TimeoutError):
+        creator._transcribe(FakeModel(), tmp_path / "0.mp4", 10, "en")
+    assert FakeModel.kwargs["language"] == "en"
+    assert FakeModel.kwargs["condition_on_previous_text"] is False
+
+
+def test_transcribe_gives_the_text_before_the_deadline(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr(creator, "monotonic", lambda: 0)
+    assert creator._transcribe(FakeModel(), tmp_path / "0.mp4", 10, None) == "one two three"
+    assert FakeModel.kwargs["language"] is None
+
+
+def test_creator_uses_the_url_rules_of_content_views() -> None:
+    assert creator.TWITCH_VOD_URL is content_views.TWITCH_VOD_URL
+    assert creator.YOUTUBE_PREFIXES is content_views.YOUTUBE_PREFIXES
+    assert f"{content_views.MOMENT_MAX_S} seconds" in creator.SYSTEM_MOMENTS
