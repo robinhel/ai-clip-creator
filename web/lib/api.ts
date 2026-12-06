@@ -230,12 +230,18 @@ export const api = {
       /** Sök i en färdig körning. 404 utan körning, 409 utan transkript, 422 för en tom eller för lång fråga. */
       searchMoments: (runId: number, query: string) =>
         apiFetch<MomentSearch>(`/campaign/runs/${runId}/moments/search`, { method: "POST", body: JSON.stringify({ query }) }),
-      /** Klipper de valda ögonblicken i en ny körning. 202 med den nya körningen, 400 eller 409 med text. */
-      clipMoments: (runId: number, momentIds: number[]) =>
+      /**
+       * Klipper de valda ögonblicken i en ny körning. 202 med den nya körningen, 400 eller 409 med text.
+       * edit: klippen flyttas till Editing när de är klippta. templateId: mallen läggs på efter klippningen.
+       */
+      clipMoments: (runId: number, momentIds: number[], opts: { edit?: boolean; templateId?: string | null } = {}) =>
         apiFetch<{ run_id: number }>(`/campaign/runs/${runId}/moments/clip`, {
           method: "POST",
-          body: JSON.stringify({ moment_ids: momentIds }),
+          body: JSON.stringify({ moment_ids: momentIds, ...(opts.edit && { edit: true, template_id: opts.templateId ?? null }) }),
         }),
+      /** Eget ögonblick (källa "manuell"). 201 med ögonblicket, 400 eller 404 med text. */
+      addMoment: (runId: number, body: { start_s: number; end_s: number; title?: string }) =>
+        apiFetch<Moment>(`/campaign/runs/${runId}/moments`, { method: "POST", body: JSON.stringify(body) }),
     },
     moments: {
       /** Avfärda ("avfardad") eller ångra ("ny"). 400 för valda och klippta. */
