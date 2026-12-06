@@ -5,6 +5,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScoutCard, existingCampaign } from "@/components/ScoutCard";
 import { api } from "@/lib/api";
+import { keepOrder } from "@/lib/scoutTrust";
 import { serverTime } from "@/lib/utils";
 import type { CampaignProfile, ScoutCampaign, ScoutStatus } from "@/lib/types";
 
@@ -27,17 +28,18 @@ export function ScoutClient({ campaigns = null }: { campaigns?: CampaignProfile[
   const [hidden, setHidden] = useState<ScoutCampaign | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(() => {
+  // keep: omladdning efter en rättelse. Då behåller korten sin ordning, så att sidan inte hoppar.
+  const load = useCallback((keep = false) => {
     api.campaign.scout
       .status()
       .then((s) => {
-        setStatus(s);
+        setStatus((prev) => (keep && prev ? { ...s, campaigns: keepOrder(prev.campaigns, s.campaigns) } : s));
         setOff(false);
       })
       .catch(() => setOff(true));
   }, []);
 
-  useEffect(load, [load]);
+  useEffect(() => load(), [load]);
 
   async function refresh() {
     setRefreshing(true);
@@ -162,7 +164,7 @@ export function ScoutClient({ campaigns = null }: { campaigns?: CampaignProfile[
                   busy={busy === c.ref}
                   existing={existingCampaign(c, campaigns)}
                   onDismiss={() => setDismissed(c, true)}
-                  onChanged={load}
+                  onChanged={() => load(true)}
                 />
               ))}
             </div>

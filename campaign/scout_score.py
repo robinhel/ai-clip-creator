@@ -36,7 +36,10 @@ MAX_PAYOUT, PAYOUT_MAX = (100, 1_000), 10  # dollar per klipp: 0 poäng vid 100 
 PART_MAX = {"views": VIEWS_MAX, "creator": 20, "budget": 8, "budget_size": 4, "proof": 8, "source": 8,
             "minimum": 6, "fresh": 6, "pay": 5, "max_payout": 3, "hassle": 2}
 
-CREATOR_UNKNOWN = 5  # en fjärdedel av 20, samma regel som för Visningar (B8)
+CR_KEY = re.compile(r"cr-[a-z0-9][a-z0-9-]{0,99}")  # kreatörens nyckel utan Twitch: "cr-" plus brandSlug (B20)
+CR_VIDEO = "https://cdn.contentrewards.com/"  # bara toppklipp med en mp4 här kan bedömas (B22)
+CR_MIN_CLIPS = 3  # så många klipp behövs för en bedömning av kreatören, på Twitch eller Content Rewards (B19)
+CREATOR_UNKNOWN = 10  # Robins val 2026-12-06: halva, tills Content Rewards-bedömningen finns överallt
 BUDGET_FULL_DAYS = 21  # full poäng för budgetens längd vid 21 dagar kvar (B2)
 MIN_BUDGET_DAYS = 3  # färre dagar kvar: bortsorterad, om Robin inte redan har en profil för arrangören (B3)
 DEFAULT_SPEND = 34.0  # dollar per dag: medianen av spentPerDayUsd i klipp.db 2026-12-06 (B4)
@@ -388,8 +391,19 @@ def _assessed(moment: datetime | None, now: datetime) -> str:
     return "assessed today" if days == 0 else f"assessed {days} day{'s' * (days != 1)} ago"
 
 
+def cr_video_clips(top_clips: object) -> list[dict]:
+    """Kampanjens toppklipp på Content Rewards som har en mp4 på cdn.contentrewards.com."""
+    return [clip for clip in (top_clips if isinstance(top_clips, list) else [])
+            if isinstance(clip, dict) and isinstance(clip.get("video_url"), str)
+            and clip["video_url"].startswith(CR_VIDEO)]
+
+
+def cr_clip_count(data: dict) -> int:
+    return len(cr_video_clips(data.get("top_clips")))
+
+
 def _creator_part(data: dict, creator: dict | None, now: datetime) -> dict:
-    """Kreatören (B8, B13): Robins rättelse vinner, annars Claudes bedömning, annars okänt med en fjärdedel."""
+    """Kreatören (B8, B13): Robins rättelse vinner, annars Claudes bedömning, annars okänt med halva."""
     most = PART_MAX["creator"]
     creator = creator or {}
     details: list[dict]
@@ -397,9 +411,12 @@ def _creator_part(data: dict, creator: dict | None, now: datetime) -> dict:
         points, fact, details = creator["override"], "Set by you", []
     elif creator.get("points") is not None:
         points, details = creator["points"], creator.get("questions") or []
-        fact = f"From {creator.get('clips') or 0} Twitch clips, {_assessed(_time(creator.get('assessed_at')), now)}"
+        source = "Content Rewards" if creator.get("source") == "content_rewards" else "Twitch"
+        fact = (f"From {creator.get('clips') or 0} {source} clips, "
+                f"{_assessed(_time(creator.get('assessed_at')), now)}")
     else:
-        why = "not assessed yet" if data.get("twitch_login") else "no Twitch channel"
+        known = data.get("twitch_login") or cr_clip_count(data) >= CR_MIN_CLIPS
+        why = "not assessed yet" if known else f"no Twitch channel and under {CR_MIN_CLIPS} Content Rewards clips"
         points, fact, details = CREATOR_UNKNOWN, f"Unknown: {why}", []
     return {**_part("creator", "Creator", min(max(points, 0), most), most, fact), "details": details}
 
