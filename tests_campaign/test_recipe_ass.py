@@ -315,6 +315,11 @@ def test_libass_finds_the_recipe_fonts_in_the_fonts_folder(tmp_path: Path) -> No
     for font, file in (
         ("Montserrat", "Montserrat-ExtraBold"),
         ("DM Serif Display", "DMSerifDisplay-Regular"),
+        ("Poppins", "Poppins-Bold"),
+        ("Anton", "Anton-Regular"),
+        ("Bebas Neue", "BebasNeue-Regular"),
+        ("Luckiest Guy", "LuckiestGuy-Regular"),
+        ("Bangers", "Bangers-Regular"),
     ):
         ass = tmp_path / "a.ass"
         style = {**_recipe([])["tracks"][0]["style"], "font": font}
@@ -342,3 +347,14 @@ def test_libass_finds_the_recipe_fonts_in_the_fonts_folder(tmp_path: Path) -> No
         ).stderr
         selected = [line for line in log.splitlines() if "fontselect" in line]
         assert selected and all(f"-> {file}" in line for line in selected), selected
+
+
+def test_the_google_fonts_can_be_chosen_with_licence_and_widths() -> None:
+    from campaign import recipe
+
+    widths = (recipe.FONTS_DIR / "widths.json").read_text(encoding="utf-8")
+    for name in ("Poppins", "Anton", "Bebas Neue", "Luckiest Guy", "Bangers"):
+        file = recipe.fonts()[name]
+        assert file in widths
+        # licensen ligger bredvid
+        assert list(recipe.FONTS_DIR.glob(file.split("-")[0] + "-*.txt")), name

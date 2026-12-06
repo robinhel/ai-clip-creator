@@ -146,6 +146,7 @@ from campaign.instagram_api import router as instagram_router
 from campaign.keys import LOCAL_HOSTS, host_name
 from campaign.keys import router as keys_router
 from campaign.live_api import router as live_router
+from campaign.plan_api import router as plan_router
 from campaign.profiles_api import router as profiles_router
 from campaign.schedule_api import router as schedule_router
 from campaign.scout_api import router as scout_router
@@ -165,6 +166,7 @@ app.include_router(schedule_router)
 app.include_router(live_router)
 app.include_router(timeline_router)
 app.include_router(cleanup_router)
+app.include_router(plan_router)
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 

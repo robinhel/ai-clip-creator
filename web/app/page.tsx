@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { CampaignOverview } from "@/components/CampaignOverview";
+import { TodayPanel } from "@/components/TodayPanel";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,13 @@ export default async function Page() {
   const id = await getSelectedCampaign();
   // General har ingen Overview, Material eller Campaign setup (beslut 24).
   if (id === NO_CAMPAIGN) redirect("/create");
-  // key: ny kampanj ger nytt tillstånd, inte förra kampanjens siffror.
-  return <CampaignOverview key={id} profile={id} />;
+  // key: ny kampanj ger nytt tillstånd, inte förra kampanjens siffror. "Idag" överst, översikten kvar under.
+  return (
+    <div>
+      <section className="w-full max-w-[1180px] px-4 pt-6 sm:px-6 md:px-11 md:pt-9">
+        <TodayPanel key={id} profile={id} />
+      </section>
+      <CampaignOverview key={id} profile={id} />
+    </div>
+  );
 }

@@ -9,7 +9,7 @@ import { accountName, tiktokAccounts } from "@/components/TikTokCard";
 import { channelName } from "@/components/YouTubeCard";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { ScheduledPost, ScheduleStatus, TikTokStatus, YouTubeStatus } from "@/lib/types";
+import type { InstagramStatus, ScheduledPost, ScheduleStatus, TikTokStatus, YouTubeStatus } from "@/lib/types";
 
 // Svensk tid, var webbläsaren än står.
 const dayText = new Intl.DateTimeFormat("en-US", { timeZone: "Europe/Stockholm", day: "numeric", month: "short" });
@@ -29,6 +29,7 @@ interface Props {
   posts: ScheduledPost[];
   youtube: YouTubeStatus | null;
   tiktok: TikTokStatus | null;
+  instagram: InstagramStatus | null;
   /** Läs om listan efter en avbruten post. */
   onChange: () => void;
   /** Öppna Publicera igen för en misslyckad post. Saknas: klippet kan inte postas längre. */
@@ -144,13 +145,17 @@ function Row({ post, account, onChange, onReschedule }: {
 }
 
 /** Överst under Att posta: kommande uppladdningar och de senast avslutade. Ordningen är serverns. */
-export function ScheduledList({ posts, youtube, tiktok, onChange, onReschedule }: Props) {
+export function ScheduledList({ posts, youtube, tiktok, instagram, onChange, onReschedule }: Props) {
   const accounts = tiktok ? tiktokAccounts(tiktok) : [];
   const accountFor = (p: ScheduledPost) => {
     if (!p.account) return null;
     if (p.platform === "youtube") {
       const c = youtube?.accounts.find((x) => x.channel_id === p.account);
       return c ? channelName(c) : null;
+    }
+    if (p.platform === "instagram") {
+      const ig = instagram?.accounts.find((x) => x.ig_user_id === p.account);
+      return ig ? (ig.username ? `@${ig.username}` : ig.name) : null;
     }
     const a = accounts.find((x) => x.open_id === p.account);
     return a ? accountName(a) : null;

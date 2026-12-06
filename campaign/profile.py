@@ -57,6 +57,7 @@ class Profile:
     # Saknas plattformen får alla kopplade konton användas.
     accounts: dict[str, list[str]] = field(default_factory=dict)
     max_posts_per_day: int = 3  # per konto och svensk dag
+    channel_max_per_day: int = 1  # klipp per kanalpaket (en YouTube-kanal) och dag i postningsplanen
     min_gap_minutes: int = 120  # schemat varnar när två inlägg på samma konto ligger närmare
     # finish: ta bort tystnad och utfyllnadsord, och visa hooken först (bara klipp med ordfil)
     cut_silence: bool = True
@@ -137,6 +138,8 @@ class Profile:
             found.append("clip.min_seconds must be less than clip.max_seconds.")
         if self.max_posts_per_day < 1 or self.min_gap_minutes < 0:
             found.append("posting.max_per_day must be at least 1, and posting.min_gap_minutes cannot be negative.")
+        if self.channel_max_per_day < 1:
+            found.append("posting.channel_max_per_day must be at least 1.")
         if self.style and not (Path(root) / "smak" / f"{self.style}.md").is_file():
             found.append(f"The taste file is missing: smak/{self.style}.md. Create the file or change style in the campaign.")
         if self.genre is not None and self.genre not in GENRES:
@@ -311,6 +314,8 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         accounts=_accounts(data),
         max_posts_per_day=_number(data.get("posting") or {}, "max_per_day", 3, "posting.max_per_day", int),
         min_gap_minutes=_number(data.get("posting") or {}, "min_gap_minutes", 120, "posting.min_gap_minutes", int),
+        channel_max_per_day=_number(data.get("posting") or {}, "channel_max_per_day", 1,
+                                    "posting.channel_max_per_day", int),
         **_edit(data),
         mask_swears=_mask_swears(data),
         accounts_style=_accounts_style(data),

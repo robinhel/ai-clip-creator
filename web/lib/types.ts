@@ -683,10 +683,10 @@ export interface InstagramUpload {
   message?: string;
 }
 
-export type SchedulePlatform = "youtube" | "tiktok";
+export type SchedulePlatform = "youtube" | "tiktok" | "instagram";
 export type ScheduleStatus = "waiting" | "running" | "done" | "reminded" | "failed" | "cancelled";
 
-/** En schemalagd uppladdning. at är UTC; account är channel_id eller open_id. */
+/** En schemalagd uppladdning. at är UTC; account är channel_id, open_id eller ig_user_id. */
 export interface ScheduledPost {
   id: number;
   clip_id: number;
@@ -1256,6 +1256,8 @@ export interface CampaignProfileCreate {
   analytics_form_url?: string;
   platforms?: Platform[];
   scout_ref?: string;
+  /** Kampanjens genre. null eller saknas: bara de gemensamma reglerna. */
+  genre?: Genre | null;
 }
 
 // Läggs ihop med SetupCheck ovan: länken till stället där raden rättas.
