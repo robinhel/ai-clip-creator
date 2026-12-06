@@ -18,7 +18,7 @@ from clipsmith.selection.selector import PickResult
 TABLE = """CREATE TABLE IF NOT EXISTS moments (
     id INTEGER PRIMARY KEY AUTOINCREMENT, run_id INTEGER, vod_id TEXT, start_s REAL, end_s REAL, score INTEGER,
     signals TEXT, subscores TEXT, title TEXT, reason TEXT, quote TEXT, source TEXT, status TEXT,
-    clip_id INTEGER, problem TEXT, pick TEXT, updated TEXT)"""
+    clip_id INTEGER, problem TEXT, pick TEXT, updated TEXT, why TEXT)"""
 SUBSCORES = ("hook", "engagement", "value", "shareability")
 QUOTE_CHARS = 160
 PUBLIC = (
@@ -81,6 +81,7 @@ def public(row: dict, has_video: bool, clip_status: str | None = None) -> dict:
         "signals": json.loads(row["signals"] or "{}"),
         "subscores": json.loads(row["subscores"]) if row["subscores"] else None,
         "has_video": has_video,
+        "why": json.loads(row["why"] or "[]"),  # kort text per signal (explain.py), tom för äldre ögonblick
     }
 
 
@@ -89,6 +90,8 @@ class Moments:
         self.db_path = Path(db_path)
         with self._db() as db:
             db.execute(TABLE)
+            if "why" not in {row[1] for row in db.execute("PRAGMA table_info(moments)")}:
+                db.execute("ALTER TABLE moments ADD COLUMN why TEXT")  # fas 1:s tabell
 
     def _db(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path)
@@ -101,10 +104,13 @@ class Moments:
         vod_id: str,
         picks: list[PickResult],
         transcript: Transcript | None,
-    ) -> int:
-        """Spara picks som ögonblick med status ny. Tiderna är picks egna: sekunder i hela VOD:en."""
+        source: str = "auto",
+        whys: list[list[str]] | None = None,
+    ) -> list[int]:
+        """Spara picks som ögonblick med status ny. Tiderna är picks egna: sekunder i hela VOD:en. source: auto
+        (urvalet) eller sok (sökningen). whys: förklaringen per pick (explain.why). Ger de nya id:na."""
         rows = []
-        for result in picks:
+        for n, result in enumerate(picks):
             pick = result.pick
             grades = {key: getattr(pick, key) for key in SUBSCORES}
             rows.append(
@@ -119,18 +125,23 @@ class Moments:
                     pick.title,
                     pick.reason,
                     quote(transcript, pick.start_offset_s, pick.end_offset_s),
+                    source,
                     json.dumps(result.to_dict(), ensure_ascii=False),
                     _now(),
+                    json.dumps(whys[n]) if whys else None,
                 )
             )
         with self._db() as db:
-            db.executemany(
-                """INSERT INTO moments (run_id, vod_id, start_s, end_s, score, signals, subscores, title,
-                              reason, quote, source, status, pick, updated)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'auto', 'ny', ?, ?)""",
-                rows,
-            )
-        return len(rows)
+            return [
+                db.execute(
+                    """INSERT INTO moments (run_id, vod_id, start_s, end_s, score, signals, subscores, title,
+                                  reason, quote, source, status, pick, updated, why)
+                                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ny', ?, ?, ?)""",
+                    row,
+                ).lastrowid
+                or 0  # aldrig None efter INSERT
+                for row in rows
+            ]
 
     def of_run(self, run_id: int) -> list[dict]:
         with self._db() as db:

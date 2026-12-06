@@ -8,7 +8,7 @@ import os
 from typing import Any
 
 from fastapi import BackgroundTasks, Depends, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from clipsmith.api.deps import get_db, verify_api_key
@@ -16,7 +16,7 @@ from clipsmith.api.worker import _emit
 from clipsmith.db.models import Run, RunStatus
 from clipsmith.db.session import get_session
 
-from . import chat, editor, pipeline
+from . import chat, editor, pipeline, search
 from .api import _log, _mp4, _profile, _start_lock, get_settings, router
 from .budget import run_scope
 from .chat_api import NO_VIDEO
@@ -33,6 +33,11 @@ class MomentChange(BaseModel):
 
 class MomentIds(BaseModel):
     moment_ids: list[int]
+
+
+class SearchBody(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)  # bara mellanslag är en tom fråga: 422
+    query: str = Field(min_length=1, max_length=200)
 
 
 def _store(settings: Settings) -> Moments:
@@ -68,6 +73,37 @@ def list_moments(run_id: int, settings: Settings = Depends(get_settings)) -> dic
         "mode": meta["mode"] or "klipp",
         "moments": [public(row, has_video, clips.get(row["clip_id"])) for row in rows],
     }
+
+
+@router.post(
+    "/runs/{run_id}/moments/search",
+    summary="Search a project for moments and add the new hits",
+    dependencies=[Depends(verify_api_key)],
+)
+def search_moments(run_id: int, body: SearchBody, settings: Settings = Depends(get_settings)) -> dict:
+    """Direkt, utan bakgrundsjobb: högst två anrop till Haiku. Kontraktet i planen för fas 2."""
+    try:
+        found = search.search_run(settings, run_id, body.query)
+    except LookupError as error:
+        raise HTTPException(404, "The project does not exist.") from error
+    except FileNotFoundError as error:
+        raise HTTPException(409, "The project has no transcript yet. Wait until it is transcribed.") from error
+    except (ValueError, SystemExit) as error:  # kampanjen eller dess clipsmith-config går inte att läsa
+        raise HTTPException(400, str(error) or "The campaign cannot be read.") from error
+    has_video = _mp4(found["rows"][0]["vod_id"], settings).exists() if found["rows"] else False
+    store = _store(settings)
+    clips = store.clip_statuses([row["clip_id"] for row in found["rows"] if row["clip_id"] is not None])
+    return {
+        **{key: found[key] for key in ("query", "terms", "added", "alternatives", "ranked")},
+        "moments": [public(row, has_video, clips.get(row["clip_id"])) for row in found["rows"]],
+    }
+
+
+@router.get("/profiles/{profile_id}/search-ideas", summary="Ideas for what to search for, without AI")
+def search_ideas(profile_id: str, game: str | None = None, settings: Settings = Depends(get_settings)) -> dict:
+    if not (settings.profiles_dir / f"{profile_id}.yaml").is_file():
+        raise HTTPException(404, f"The campaign {profile_id} does not exist.")
+    return {"ideas": search.ideas(settings, profile_id, game)}
 
 
 @router.patch(

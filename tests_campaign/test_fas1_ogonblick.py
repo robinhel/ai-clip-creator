@@ -296,6 +296,7 @@ def test_k8_the_list_follows_the_contract_sorted_by_start(client, settings) -> N
         "clip_status",
         "problem",
         "has_video",
+        "why",  # fas 2
     }
     assert (roof["start_s"], outro["start_s"]) == (100.0, 500.0)
     assert roof["signals"] == {"chat": 0.75, "twitch_clip": 0.25}

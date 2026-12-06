@@ -30,7 +30,7 @@ from clipsmith.selection import selector
 from clipsmith.selection.selector import PickResult, select_clips
 from clipsmith.twitch.client import TwitchClient
 
-from . import repliker
+from . import explain, repliker
 from .brain import Brain
 from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog
@@ -227,9 +227,11 @@ def make_clips(
     local: bool = False,
     url: str = "",
     mode: str = "klipp",
+    query: str = "",
 ):
     """Hela kedjan för en VOD. mode ogonblick: stannar efter Claudes urval och sparar valen som ögonblick
-    (campaign/moments.py), utan att klippa. local: en egen fil som redan ligger i work/<id>/, utan Twitch. url: en länk till
+    (campaign/moments.py), utan att klippa. mode sok: söker efter query (campaign/search.py) i stället för
+    urvalet, utan repliker och utan att klippa. local: en egen fil som redan ligger i work/<id>/, utan Twitch. url: en länk till
     en video var som helst; den hämtas till work/<id>/ och går sedan samma väg som en egen fil. Returnerar clipsmiths inställningar, som behövs efteråt, och en förklaring
     när körningen inte gav några nya klipp (annars None).
 
@@ -330,6 +332,14 @@ def make_clips(
         # work/<vod>/candidates.json skrivs över av nästa körning; tidslinjen läser körningens kopia.
         run_dir.mkdir(parents=True, exist_ok=True)
         shutil.copy(mp4.parent / "candidates.json", run_dir / "candidates.json")
+    if mode == "sok":  # före `if candidates:`: sökningen hittar också utan kandidater
+        from . import search  # här: search importerar chat, som importerar pipeline
+
+        assert run_id is not None  # läget sok startas bara från appen, med en körning
+
+        report("select", 60.0, f"Searching for {query!r}")
+        found = len(search.search_run(settings, run_id, query)["rows"])
+        return cfg, f"{found} moment{'' if found == 1 else 's'} found for {query!r}. Choose the ones to clip."
     picks: list[PickResult] = []
     asked = 0
     if candidates:
@@ -383,7 +393,9 @@ def make_clips(
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format
         if picks and mode == "ogonblick":  # Robin väljer själv i ögonblickslistan; inget klipps här
-            found = Moments(settings.data_dir / "klipp.db").add(run_id, vod_id, picks, transcript)
+            chat_log = explain.load_chat(mp4.parent)
+            whys = [explain.why(r.candidate, r.pick.start_offset_s, r.pick.end_offset_s, chat_log) for r in picks]
+            found = len(Moments(settings.data_dir / "klipp.db").add(run_id, vod_id, picks, transcript, whys=whys))
             run_dir.mkdir(parents=True, exist_ok=True)  # tidslinjen läser valen här, inte i work/<vod>/
             save_picks(picks, run_dir / "picks.json")
             return cfg, f"{found} moment{'' if found == 1 else 's'} found. Choose the ones to clip."
@@ -493,6 +505,7 @@ def run_campaign_vod(
     local: bool = False,
     url: str = "",
     mode: str = "klipp",
+    query: str = "",
 ) -> None:
     """Bakgrundsjobb för POST /campaign/runs, och för python -m campaign local. Skriver förloppet som clipsmiths händelser."""
     db = get_session()
@@ -506,9 +519,9 @@ def run_campaign_vod(
         with run_scope(run_id):  # kostnaden per körning; smaken ovan hör till kampanjen
             cfg, why_none = make_clips(vod_id, profile, settings, game=game, start_s=start_s, end_s=end_s,
                                        focus=focus, min_s=min_s, max_s=max_s, run_id=run_id, local=local,
-                                       url=url, mode=mode,
+                                       url=url, mode=mode, query=query,
                                        emit=lambda stage, pct, msg: _emit(db, run_id, stage, pct, msg))
-        if mode != "ogonblick":  # work/<vod>/picks.json är då förra körningens
+        if mode not in ("ogonblick", "sok"):  # work/<vod>/picks.json är då förra körningens
             _harvest_clips(db, run_id, vod_id, cfg)
         _emit(db, run_id, "done", 100.0, why_none or "Klart", status=RunStatus.done)
     except BaseException as error:  # SystemExit från kampanjlagret ska också synas i appen
