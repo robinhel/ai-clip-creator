@@ -184,16 +184,21 @@ class FakeHelix:
         self.clips = [{"view_count": 1200}, {"view_count": 300}]
         self.videos = {"2919796761": "johndoe_100x"}  # video-id och kanalens user_login
         self.video_data: object = None  # något annat än None: /videos svarar 200 med det som data
-        self.down = False
+        self.down: object = False  # True ger 500, ett tal den statuskoden, ett undantag kastas
+        self.user_data: object = None  # något annat än None: /users svarar 200 med det som data
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
+        if isinstance(self.down, Exception):
+            raise self.down
         if self.down:
-            return httpx.Response(500)
+            return httpx.Response(500 if self.down is True else self.down)
         if request.url.host == "id.twitch.tv":
             return httpx.Response(200, json={"access_token": "t", "expires_in": 3600})
         if request.url.path == "/helix/users":
             login = request.url.params["login"]
+            if self.user_data is not None:
+                return httpx.Response(200, json={"data": self.user_data})
             return httpx.Response(200, json={"data": [{"id": self.users[login]}] if login in self.users else []})
         if request.url.path == "/helix/videos":
             video = request.url.params["id"]
@@ -255,8 +260,14 @@ def test_top_clips_of_a_channel_that_does_not_exist_is_an_empty_list(helix) -> N
     assert helix.paths("/helix/clips") == []
 
 
-def test_top_clips_when_twitch_is_down_is_none(helix) -> None:
-    helix.down = True  # ett HTTP-fel ska provas igen nästa dygn, inte räknas som en borttagen kanal
+@pytest.mark.parametrize("down", [True, 503, 401, httpx.ConnectError("nere")])
+def test_top_clips_when_twitch_is_down_is_none(helix, down) -> None:
+    helix.down = down  # ett avbrott ska provas igen nästa dygn, inte räknas som en borttagen kanal
+    assert content_views.twitch_top_clips("irubyana", NOW) is None
+
+
+def test_top_clips_when_users_has_an_unexpected_form_is_none(helix) -> None:
+    helix.user_data = [{}]  # 200 utan id: ett trasigt svar, inte en kanal som saknas
     assert content_views.twitch_top_clips("irubyana", NOW) is None
 
 
