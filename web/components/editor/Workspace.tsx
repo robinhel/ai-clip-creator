@@ -73,7 +73,8 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
   const [tab, setTab] = useState<Tab>("transcript");
   const [zone, setZone] = useState<Zone>("tiktok");
   const [preview, setPreview] = useState<Preset | null>(null);
-  const [frame, setFrame] = useState<string | null>(null);
+  // Exact frame-bilden och receptet den gjordes för. Ändras receptet visas den inte längre.
+  const [shot, setFrame] = useState<{ url: string; json: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
@@ -143,6 +144,14 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     return next;
   }, [saveNow]);
   const dirty = json !== savedJson;
+  const frame = shot?.json === json ? shot.url : null;
+
+  // En licens sparad i Music: regelpanelen hämtar kontrollen på nytt.
+  const recheck = useCallback(() => {
+    getEdit(id)
+      .then((info) => info.check && setCheck(info.check))
+      .catch(() => {});
+  }, [id]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -228,7 +237,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
 
   async function exactFrame() {
     await flush();
-    setFrame(`${editFrameUrl(id, Math.round(player.t * 1000) / 1000, 540, 960)}&v=${present.current.version}`);
+    setFrame({ url: `${editFrameUrl(id, Math.round(player.t * 1000) / 1000, 540, 960)}&v=${present.current.version}`, json: JSON.stringify(present.current) });
   }
 
   // --- Kortkommandon: inte när fokus är i ett fält. ---
@@ -372,7 +381,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
             {tab === "text" && <TextPanel id={id} recipe={recipe} rel={player.rel} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
             {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} />}
             {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} />}
-            {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
+            {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} onLicense={recheck} />}
             {tab === "media" && <MediaPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
           </div>
         </aside>

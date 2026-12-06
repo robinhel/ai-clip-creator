@@ -20,7 +20,7 @@ import {
   type TextTrack,
 } from "@/lib/recipe";
 import { drawLayout, useCanvasLoop } from "./drawLayout";
-import { faceXAt, keyframesOf, placeAt, placeOf, snapCenter, textAnim, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, zoomView } from "./editorMath";
+import { faceXAt, keyframesOf, mediaAt, placeAt, placeOf, relToOutput, snapCenter, textAnim, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, zoomView } from "./editorMath";
 import { overlayUrl, type Apply, type Selection, type Zone } from "./types";
 
 // Rubriken som finish ritar den: 64 px i 1920, vit, under övre säkra zonen (ungefär).
@@ -37,6 +37,8 @@ type Drag = { id: string; op: "move" | "scale"; px: number; py: number; x: numbe
 const NO_ZOOM = { zoom: 1, x: 0.5, y: 0.5 };
 // Mer fel än så mellan B-roll-videon och spelhuvudet: hoppa.
 const MEDIA_DRIFT_S = 0.25;
+// face: hämta ansiktets punkter först när in och ut har legat still så länge (som sparningen).
+const FACE_DELAY_MS = 600;
 
 interface Props {
   /** Klippets id, för ansiktets punkter (face). */
@@ -75,17 +77,31 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
     return () => obs.disconnect();
   }, []);
 
-  // face: ansiktets mitt över klippet, hämtad en gång per in och ut. Tom lista: mittbeskärning som servern.
+  // face: ansiktets mitt över klippet, hämtad en gång per in och ut när de har lugnat sig, och sparad.
+  // Tom lista: mittbeskärning som servern.
   const face = layout.mode === "face" && !raw;
   const [points, setPoints] = useState<{ t: number; x: number }[]>([]);
+  const faces = useRef(new Map<string, { t: number; x: number }[]>());
   useEffect(() => {
     if (!face) return;
+    const key = `${id}:${recipe.source.in}:${recipe.source.out}`;
+    const known = faces.current.get(key);
+    if (known) {
+      setPoints(known);
+      return;
+    }
     let live = true;
-    getFaceTrack(id, recipe.source.in, recipe.source.out)
-      .then((p) => live && setPoints(p))
-      .catch(() => live && setPoints([]));
+    const timer = setTimeout(() => {
+      getFaceTrack(id, recipe.source.in, recipe.source.out)
+        .then((p) => {
+          faces.current.set(key, p);
+          if (live) setPoints(p);
+        })
+        .catch(() => live && setPoints([]));
+    }, FACE_DELAY_MS);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
   }, [face, id, recipe.source.in, recipe.source.out]);
 
@@ -110,11 +126,12 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
   const campaign = texts.find((tr) => tr.role === "campaign_text");
   const overlay = recipe.tracks.find((tr): tr is ImageTrack => tr.type === "image" && tr.role === "campaign_overlay");
   const hook = headlineShown ? headline?.text || title : "";
-  // Som renderingen: fria textlager syns inte under cold open.
+  // Som renderingen: fria textlager syns inte under cold open. Media och zoom ligger på källan, så de syns i hooken också.
   const pieces = useMemo(() => keptPieces(recipe), [recipe]);
-  const coldEnd = recipe.cold_open && pieces[0] ? pieces[0][1] - pieces[0][0] : 0;
+  const cold = !!recipe.cold_open;
+  const coldEnd = cold && pieces[0] ? pieces[0][1] - pieces[0][0] : 0;
   const free = t < coldEnd ? [] : texts.filter((tr) => !tr.role && (tr.start ?? 0) <= rel && rel < (tr.end ?? duration));
-  const media = t < coldEnd ? [] : recipe.tracks.filter((tr): tr is MediaTrack => tr.type === "media" && tr.start <= rel && rel < tr.end);
+  const media = mediaAt(recipe.tracks, rel, duration);
   const capAt = cap && valueAt(cap.keyframes, { ...cap.position, scale: 1, opacity: 1 }, rel);
   const selectedId = selection?.kind === "track" ? selection.id : null;
 
@@ -236,7 +253,8 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
 
       {free.map((tr) => {
         const tf = valueAt(tr.keyframes, { opacity: 1, ...(tr.transform ?? TEXT_TRANSFORM) }, rel);
-        const anim = textAnim(tr.animation, rel, tr.start ?? 0, tr.end ?? duration);
+        // Animationen räknas på det färdiga klippets tid, som recipe_ass.
+        const anim = textAnim(tr.animation, t, relToOutput(pieces, tr.start ?? 0, cold), relToOutput(pieces, tr.end ?? duration, cold));
         const st = tr.style ?? TEXT_STYLE;
         const fontSize = st.size * H * tf.scale * em(st.font);
         const shown = anim.chars < 1 ? tr.text.slice(0, Math.round(tr.text.length * anim.chars)) : tr.text;

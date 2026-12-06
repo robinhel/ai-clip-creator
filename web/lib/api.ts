@@ -555,13 +555,6 @@ export const uploadMedia = (clipId: number, file: File) => {
 /** Mediafilen i receptet (editor_media/<clip_id>/<fil>) som en adress via proxyn. */
 export const mediaUrl = (src: string) => `${PROXY}/campaign/edit/media/${src.replace(/^\/*editor_media\//, "")}`;
 
-/** Lägg till automatiska klipp (utfyllnadsord eller pauser). Sparar en ny version. 409 när base_version är fel. */
-export const autoCuts = (clipId: number, kind: "fillers" | "pauses", baseVersion: number) =>
-  apiFetch<RecipeResponse>(`/campaign/clips/${clipId}/edit/auto-cuts`, {
-    method: "POST",
-    body: JSON.stringify({ kind, base_version: baseVersion }),
-  });
-
 /** Ansiktets mitt över källans tid start-end: t i källans tid, x andel av källans bredd. Tom lista utan ansikte. */
 export const getFaceTrack = async (clipId: number, start: number, end: number) =>
   (await apiFetch<{ points: { t: number; x: number }[] }>(`/campaign/clips/${clipId}/edit/face?start=${start}&end=${end}`)).points;

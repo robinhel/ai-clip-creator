@@ -1,4 +1,4 @@
-import type { LiveWatch, Peak, PeakStatus } from "./liveApi";
+import type { LiveMode, LiveWatch, Peak, PeakStatus } from "./liveApi";
 import { parseTwitchLink } from "./twitchLink";
 
 /** Twitchs login är små bokstäver, siffror och _. Samma regel finns i LOGIN i campaign/streams.py: ändra båda samtidigt. */
@@ -28,6 +28,10 @@ export function channelStateText(watch: Pick<LiveWatch, "watching" | "live">): s
   if (!watch.watching) return "Not watched";
   return watch.live ? "Live now. The app is recording the stream." : "Waiting for the channel to go live";
 }
+
+/** Vad en topp i chatten gör i det valda läget. */
+export const modeText = (mode: LiveMode): string =>
+  mode === "ogonblick" ? "Shows the moments before each chat peak, so you can pick what to clip." : "Makes a clip of the moment before each chat peak.";
 
 /** Bevakningen för kampanjen, eller de fria kanalerna när profile är null. */
 export const watchesOf = (all: LiveWatch[], profile: string | null): LiveWatch[] => all.filter((w) => w.profile === profile);

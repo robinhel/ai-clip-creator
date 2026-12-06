@@ -17,9 +17,11 @@ interface Props {
   apply: Apply;
   clipId: number;
   time: number;
+  /** En licens är sparad: regelpanelen ska visa det nya läget. */
+  onLicense?: () => void;
 }
 
-export function MusicPanel({ recipe, apply, clipId, time: t }: Props) {
+export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props) {
   const [songs, setSongs] = useState<MusicTrackInfo[] | null>(null);
   const [moods, setMoods] = useState<string[]>(["hype", "chaos", "calm", "sfx"]);
   const [error, setError] = useState<string | null>(null);
@@ -137,7 +139,14 @@ export function MusicPanel({ recipe, apply, clipId, time: t }: Props) {
                 </Button>
               </div>
             ) : (
-              <AddLicense song={song} moods={moods} onSaved={() => void load()} />
+              <AddLicense
+                song={song}
+                moods={moods}
+                onSaved={() => {
+                  void load();
+                  onLicense?.();
+                }}
+              />
             )}
           </div>
         ))}

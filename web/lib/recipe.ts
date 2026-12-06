@@ -136,14 +136,14 @@ export interface SfxTrack {
   start: number;
   volume: number;
 }
-/** B-roll eller bild ovanpå videon mellan start och slut. scale 1 är hela bildens bredd. Video är tyst. */
+/** B-roll eller bild ovanpå videon mellan start och slut. scale 1 är hela bildens bredd. Video är tyst. end null: till klippets slut. */
 export interface MediaTrack {
   id: string;
   type: "media";
   kind: "image" | "video";
   src: string;
   start: number;
-  end: number;
+  end: number | null;
   transform: Transform;
   keyframes?: Keyframe[];
 }

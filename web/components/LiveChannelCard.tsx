@@ -43,7 +43,7 @@ export function LiveChannelCard() {
     <section aria-label="Live clips from a Twitch channel" className="mx-auto mt-6 max-w-[720px] rounded-2xl border border-line bg-panel p-5">
       <h2 className="font-semibold">Live clips</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Enter a Twitch channel. When it is live, the app makes 9:16 clips when the chat explodes. The clips go to General.
+        Enter a Twitch channel. When it is live and the chat explodes, the app makes 9:16 clips or shows the moments, as you choose per channel. The clips go to General.
       </p>
       <form
         className="mt-4 flex flex-wrap gap-2"

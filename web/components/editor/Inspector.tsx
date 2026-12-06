@@ -158,8 +158,8 @@ function MediaFields({ recipe, track, apply, rel }: { recipe: Recipe; track: Med
     <div className="space-y-3">
       <h3 className="text-sm font-medium">{track.kind === "video" ? "Video" : "Image"}: {track.src.split("/").at(-1)}</h3>
       <div className="grid grid-cols-2 gap-2">
-        <NumberField label="Start (s)" value={track.start} min={0} onChange={(v) => set({ start: clamp(v, 0, track.end - 0.1) }, key("start"))} />
-        <NumberField label="End (s)" value={track.end} min={0} onChange={(v) => set({ end: clamp(v, track.start + 0.1, duration) }, key("end"))} />
+        <NumberField label="Start (s)" value={track.start} min={0} onChange={(v) => set({ start: clamp(v, 0, (track.end ?? duration) - 0.1) }, key("start"))} />
+        <NumberField label="End (s)" value={track.end ?? duration} min={0} onChange={(v) => set({ end: clamp(v, track.start + 0.1, duration) }, key("end"))} />
         <NumberField label="X" value={now.x} min={0} max={1} step={0.01} onChange={(x) => apply(placeAt(recipe, track.id, { x }, rel), key("x"))} />
         <NumberField label="Y" value={now.y} min={0} max={1} step={0.01} onChange={(y) => apply(placeAt(recipe, track.id, { y }, rel), key("y"))} />
         <RangeField label="Scale" value={now.scale} min={0.05} max={4} step={0.05} onChange={(scale) => apply(placeAt(recipe, track.id, { scale }, rel), key("scale"))} />

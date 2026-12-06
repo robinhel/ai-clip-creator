@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { getChat, getWaveform } from "@/lib/api";
+import { getChat, getWaveform, listMusic } from "@/lib/api";
 import {
   captionTrack,
   normalizeCuts,
@@ -40,16 +40,15 @@ type Drag =
 /** Lagrets tider på tidslinjen (från source.in). null: lagret går inte att dra. */
 function spanOf(tr: Track, duration: number): { start: number; end: number } | null {
   if (tr.type === "text") return tr.role ? null : { start: tr.start ?? 0, end: tr.end ?? duration };
-  if (tr.type === "media") return { start: tr.start, end: tr.end };
-  if (tr.type === "music") return { start: tr.start, end: tr.end ?? duration };
+  if (tr.type === "media" || tr.type === "music") return { start: tr.start, end: tr.end ?? duration };
   if (tr.type === "sfx") return { start: tr.start, end: Math.min(duration, tr.start + SFX_S) };
   return null;
 }
 
-/** Lagret med nya tider. En ljudeffekt flyttas bara. Musik som slutar vid klippets slut behåller end null. */
+/** Lagret med nya tider. En ljudeffekt flyttas bara. Musik och media som slutar vid klippets slut behåller end null. */
 function withSpan(tr: Track, span: { start: number; end: number }, duration: number): Track {
   if (tr.type === "sfx") return { ...tr, start: span.start };
-  if (tr.type === "music") return { ...tr, start: span.start, end: tr.end == null && span.end >= duration ? null : span.end };
+  if (tr.type === "music" || tr.type === "media") return { ...tr, start: span.start, end: tr.end == null && span.end >= duration ? null : span.end };
   return { ...tr, ...span } as Track;
 }
 
@@ -78,6 +77,8 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
   const view = frozen ?? viewOf(recipe);
   const [peaks, setPeaks] = useState<number[]>([]);
   const [chat, setChat] = useState<number[]>([]);
+  // Låtarnas titlar efter id, för musik och ljudeffekter. Saknas titeln visas id.
+  const [titles, setTitles] = useState<Record<string, string>>({});
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag>(null);
   const drags = useRef(0);
@@ -98,6 +99,17 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
       live = false;
     };
   }, [id, a, b]);
+
+  useEffect(() => {
+    let live = true;
+    listMusic(id)
+      .then((r) => live && setTitles(Object.fromEntries(r.tracks.map((s) => [s.id, s.title]))))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [id]);
+  const song = (src: string) => titles[src] ?? src;
 
   const timeAt = (clientX: number) => {
     const r = track.current!.getBoundingClientRect();
@@ -305,15 +317,15 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
           </Lane>
         ))}
         {layers("music").map((tr) => (
-          <Lane key={tr.id} label={`Music: ${tr.src}`} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
-            {bar(tr, `Music: ${tr.src}`, "bg-[#7c3aed]/60")}
+          <Lane key={tr.id} label={`Music: ${song(tr.src)}`} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
+            {bar(tr, `Music: ${song(tr.src)}`, "bg-[#7c3aed]/60")}
           </Lane>
         ))}
         {layers("sfx").length > 0 && (
           <Lane label="Sound effects" active={layers("sfx").some((tr) => tr.id === sel)} onClick={() => {}}>
             {layers("sfx").map((tr) => (
               <span key={tr.id} className="contents">
-                {bar(tr, `SFX: ${tr.src}`, cn("bg-[#b45309]/70", sel === tr.id && "ring-1 ring-white"))}
+                {bar(tr, `SFX: ${song(tr.src)}`, cn("bg-[#b45309]/70", sel === tr.id && "ring-1 ring-white"))}
               </span>
             ))}
           </Lane>

@@ -1,5 +1,5 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
-import { setKeyframe, valueAt, type Box, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
+import { ease, setKeyframe, valueAt, type Box, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
 
 type Span = { start: number; end: number };
 type Piece = readonly [number, number];
@@ -226,22 +226,35 @@ export function zoomView(v: { zoom: number; x: number; y: number }): { zoom: num
 }
 
 type Anim = { in: string; out: string; duration: number };
+const SLIDE = 0.05; // som recipe_ass.SLIDE: så långt texten glider, andel av höjden
 
-/** Textens in- och utanimation ungefär som ASS ritar den: opacity, skala, förflyttning (andel av höjden) och andel tecken. */
+/** Som recipe_ass._animate: u går från 0 (osynlig) till 1 (som utan animation). */
+function animate(state: { opacity: number; scale: number; dy: number; chars: number }, kind: string, u: number) {
+  if (kind === "fade") state.opacity *= u;
+  if (kind === "pop") state.scale *= ease("out", u);
+  if (kind === "slide-up" || kind === "slide-down") {
+    state.dy += SLIDE * (1 - ease("out", u));
+    state.opacity *= u;
+  }
+}
+
+/** Textens in- och utanimation som servern ritar den: opacity, skala, förflyttning (andel av höjden) och andel tecken.
+ * start och end är lagrets tider på det färdiga klippet. duration är högst halva lagrets längd. */
 export function textAnim(anim: Anim | undefined, rel: number, start: number, end: number) {
   const state = { opacity: 1, scale: 1, dy: 0, chars: 1 };
-  if (!anim || anim.duration <= 0) return state;
-  const u = clamp((rel - start) / anim.duration, 0, 1); // 0 vid start, 1 när inanimationen är klar
-  const v = clamp((end - rel) / anim.duration, 0, 1); // 1 tills utanimationen börjar, 0 vid slutet
-  if (anim.in === "fade") state.opacity *= u;
-  if (anim.in === "pop") state.scale *= 0.5 + 0.5 * u;
-  if (anim.in === "slide-up") state.dy += 0.05 * (1 - u);
+  const d = anim ? Math.min(anim.duration, (end - start) / 2) : 0;
+  if (!anim || d <= 0) return state;
+  const u = clamp((rel - start) / d, 0, 1); // 0 vid start, 1 när inanimationen är klar
+  const v = clamp((end - rel) / d, 0, 1); // 1 tills utanimationen börjar, 0 vid slutet
   if (anim.in === "typewriter") state.chars = u;
-  if (anim.out === "fade") state.opacity *= v;
-  if (anim.out === "pop") state.scale *= 0.5 + 0.5 * v;
-  if (anim.out === "slide-down") state.dy += 0.05 * (1 - v);
+  else animate(state, anim.in, u);
+  animate(state, anim.out, v);
   return state;
 }
+
+/** Mediaspåren som syns vid rel. end null: till klippets slut, som i Python. */
+export const mediaAt = (tracks: Track[], rel: number, duration: number) =>
+  tracks.filter((tr): tr is MediaTrack => tr.type === "media" && tr.start <= rel && rel < (tr.end ?? duration));
 
 const round3 = (t: number) => Math.round(t * 1000) / 1000;
 

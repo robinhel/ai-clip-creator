@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { errorMessage, newestFirst, peakHref, statusText, timeText } from "@/lib/live";
+import { errorMessage, modeText, newestFirst, peakHref, statusText, timeText } from "@/lib/live";
 import { liveApi, type LiveMode, type Peak, type PeakStatus } from "@/lib/liveApi";
 import { useLiveWatches } from "@/lib/useLiveWatches";
 
@@ -58,7 +58,7 @@ function Header({ channel, watching, busy, onToggle }: { channel: string; watchi
       <div className="min-w-0">
         <h2 className="font-semibold">Live clips</h2>
         <p className="text-sm text-muted-foreground">
-          Makes clips of the moment before the peak when the chat on twitch.tv/{channel} explodes.
+          Watches the chat on twitch.tv/{channel} and reacts when it explodes.
         </p>
       </div>
       <Button variant={watching ? "outline" : "default"} onClick={onToggle} disabled={busy}>
@@ -91,6 +91,7 @@ export function ModeChoice({ mode, busy, onChange }: { mode: LiveMode; busy: boo
           {label}
         </Button>
       ))}
+      <p className="w-full text-sm text-muted-foreground">{modeText(mode)}</p>
     </div>
   );
 }
