@@ -5,6 +5,12 @@ import {
   locate,
   moveIn,
   coverRect,
+  duckGain,
+  faceXAt,
+  moveSpan,
+  relToOutput,
+  textAnim,
+  zoomView,
   fitBox,
   panelAspect,
   outputAt,
@@ -135,5 +141,64 @@ describe("fitBox", () => {
     expect((w * 1920) / (h * 1080)).toBeCloseTo(1080 / (1920 * 0.4), 6);
     expect(x + w).toBeLessThanOrEqual(1 + 1e-9);
     expect(y + h).toBeLessThanOrEqual(1 + 1e-9);
+  });
+});
+
+describe("moveSpan", () => {
+  it("flyttar hela lagret, start eller slut, inom klippet", () => {
+    expect(moveSpan({ start: 1, end: 3 }, "move", 2, 10)).toEqual({ start: 3, end: 5 });
+    expect(moveSpan({ start: 1, end: 3 }, "move", 9, 10)).toEqual({ start: 8, end: 10 });
+    expect(moveSpan({ start: 1, end: 3 }, "move", -5, 10)).toEqual({ start: 0, end: 2 });
+    expect(moveSpan({ start: 1, end: 3 }, "start", 5, 10)).toEqual({ start: 2.9, end: 3 });
+    expect(moveSpan({ start: 1, end: 3 }, "end", 20, 10)).toEqual({ start: 1, end: 10 });
+  });
+});
+
+describe("relToOutput", () => {
+  it("ger tiden på det färdiga klippet för en tid i receptet, och hoppar över cold open", () => {
+    const pieces = [[0, 2], [3, 5]] as const;
+    expect(relToOutput([...pieces], 4, false)).toBeCloseTo(3);
+    expect(relToOutput([...pieces], 2.5, false)).toBeCloseTo(2); // i ett cut: nästa bits början
+    expect(relToOutput([[6, 7], [0, 2], [3, 5]], 1, true)).toBeCloseTo(2);
+  });
+});
+
+describe("duckGain", () => {
+  const words = [{ start: 1, end: 1.5 }, { start: 1.7, end: 2 }, { start: 4, end: 4.5 }];
+  it("sänker 18 dB när ett ord sägs och i korta pauser, annars full volym", () => {
+    const low = 10 ** (-18 / 20);
+    expect(duckGain(words, 1.2)).toBeCloseTo(low);
+    expect(duckGain(words, 1.6)).toBeCloseTo(low); // paus 0,2 s räknas som tal
+    expect(duckGain(words, 3)).toBe(1);
+    expect(duckGain([], 3)).toBe(1);
+  });
+});
+
+describe("faceXAt", () => {
+  it("räknar linjärt mellan punkterna och håller ändarna", () => {
+    const pts = [{ t: 10, x: 0.2 }, { t: 11, x: 0.6 }];
+    expect(faceXAt(pts, 10.5)).toBeCloseTo(0.4);
+    expect(faceXAt(pts, 5)).toBe(0.2);
+    expect(faceXAt(pts, 20)).toBe(0.6);
+    expect(faceXAt([], 1)).toBeNull();
+  });
+});
+
+describe("zoomView", () => {
+  it("håller det som visas inom bilden", () => {
+    expect(zoomView({ zoom: 2, x: 0.1, y: 0.9 })).toEqual({ zoom: 2, x: 0.25, y: 0.75 });
+    expect(zoomView({ zoom: 1, x: 0.3, y: 0.3 })).toEqual({ zoom: 1, x: 0.5, y: 0.5 });
+    expect(zoomView({ zoom: 0.5, x: 0.5, y: 0.5 }).zoom).toBe(1);
+  });
+});
+
+describe("textAnim", () => {
+  it("tonar in och ut, och typewriter visar tecknen efter hand", () => {
+    expect(textAnim({ in: "fade", out: "fade", duration: 0.4 }, 1.2, 1, 5).opacity).toBeCloseTo(0.5);
+    expect(textAnim({ in: "fade", out: "fade", duration: 0.4 }, 4.9, 1, 5).opacity).toBeCloseTo(0.25);
+    expect(textAnim({ in: "typewriter", out: "none", duration: 1 }, 1.5, 1, 5).chars).toBeCloseTo(0.5);
+    expect(textAnim({ in: "pop", out: "none", duration: 0.4 }, 1, 1, 5).scale).toBeLessThan(1);
+    expect(textAnim({ in: "none", out: "slide-down", duration: 0.4 }, 5, 1, 5).dy).toBeGreaterThan(0);
+    expect(textAnim(undefined, 3, 1, 5)).toEqual({ opacity: 1, scale: 1, dy: 0, chars: 1 });
   });
 });

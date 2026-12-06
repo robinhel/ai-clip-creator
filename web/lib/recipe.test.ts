@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   cutWords,
+  ease,
   fillerCuts,
   historyReducer,
   keptPieces,
@@ -12,7 +13,12 @@ import {
   pauseCuts,
   recipeLength,
   removeFillers,
+  removeKeyframe,
+  setKeyframe,
   sourceTime,
+  valueAt,
+  type Keyframe,
+  type MusicTrack,
   type CaptionTrack,
   type Recipe,
   type RecipeWord,
@@ -254,3 +260,80 @@ describe("A5: sidor", () => {
   });
 });
 
+
+describe("A4: nyckelbilder och kurvor", () => {
+  const base = { x: 0.5, y: 0.3, scale: 1, rotate: 0, opacity: 1 };
+  const kfs = (e: Keyframe["ease"]): Keyframe[] => [
+    { t: 1, x: 0.2, y: 0.2, ease: e },
+    { t: 3, x: 0.8, y: 0.6, opacity: 0 },
+  ];
+
+  it("ger värdet i första och sista nyckelbilden, och före och efter dem", () => {
+    for (const e of ["linear", "in", "out", "in-out"] as const) {
+      expect(valueAt(kfs(e), base, 1)).toMatchObject({ x: 0.2, y: 0.2, scale: 1, opacity: 1 });
+      expect(valueAt(kfs(e), base, 3)).toMatchObject({ x: 0.8, y: 0.6, opacity: 0 });
+      expect(valueAt(kfs(e), base, 0)).toMatchObject({ x: 0.2, y: 0.2 });
+      expect(valueAt(kfs(e), base, 9)).toMatchObject({ x: 0.8, y: 0.6 });
+    }
+  });
+
+  it("använder kurvan på den första av två nyckelbilder mellan dem", () => {
+    // u = 0,25 halvvägs till mitten: linear 0,25, in 0,0625, out 0,4375, in-out 0,15625.
+    const at = (e: Keyframe["ease"]) => valueAt(kfs(e), base, 1.5).x;
+    expect(at("linear")).toBeCloseTo(0.2 + 0.6 * 0.25, 9);
+    expect(at("in")).toBeCloseTo(0.2 + 0.6 * 0.0625, 9);
+    expect(at("out")).toBeCloseTo(0.2 + 0.6 * 0.4375, 9);
+    expect(at("in-out")).toBeCloseTo(0.2 + 0.6 * 0.15625, 9);
+    expect(at(undefined)).toBeCloseTo(at("linear"), 9);
+    // opacity saknas i den första: spårets värde 1 till 0.
+    expect(valueAt(kfs("linear"), base, 2).opacity).toBeCloseTo(0.5, 9);
+  });
+
+  it("utan nyckelbilder ger spårets värden, och samma t: den sista vinner", () => {
+    expect(valueAt(undefined, base, 2)).toEqual(base);
+    expect(valueAt([{ t: 2, x: 0.9 }, { t: 1, x: 0.1 }, { t: 2, x: 0.7 }], base, 5).x).toBe(0.7);
+    expect(valueAt([{ t: 2, x: 0.9 }, { t: 1, x: 0.1 }], base, 1.5).x).toBeCloseTo(0.5, 9);
+  });
+
+  it("ease följer formlerna och håller u inom 0-1", () => {
+    expect(ease("in", 0.5)).toBe(0.25);
+    expect(ease("out", 0.5)).toBe(0.75);
+    expect(ease("in-out", 0.5)).toBe(0.5);
+    expect(ease("linear", 2)).toBe(1);
+    expect(ease("in", -1)).toBe(0);
+  });
+
+  it("setKeyframe byter den på samma tid och sorterar, removeKeyframe tar bort den", () => {
+    let list = setKeyframe(undefined, { t: 2, x: 0.1 });
+    list = setKeyframe(list, { t: 1, x: 0.3 });
+    list = setKeyframe(list, { t: 2.0004, x: 0.9 });
+    expect(list).toEqual([{ t: 1, x: 0.3 }, { t: 2.0004, x: 0.9 }]);
+    expect(removeKeyframe(list, 1)).toEqual([{ t: 2.0004, x: 0.9 }]);
+    const full = Array.from({ length: 50 }, (_, i) => ({ t: i }));
+    expect(setKeyframe(full, { t: 99 })).toHaveLength(50);
+  });
+});
+
+describe("A14: ångra nyckelbild och musikspår", () => {
+  it("ångra efter en ny nyckelbild tar bort den i ett steg", () => {
+    const start = recipe(WORDS);
+    const withText: Recipe = { ...start, tracks: [...start.tracks, { id: "t1", type: "text", text: "x", start: 0, end: 5 }] };
+    let h = newHistory(withText);
+    const kf = withText.tracks.map((tr) => (tr.id === "t1" && tr.type === "text" ? { ...tr, keyframes: setKeyframe(tr.keyframes, { t: 1, x: 0.2 }) } : tr));
+    h = historyReducer(h, { type: "apply", recipe: { ...withText, tracks: kf } });
+    h = historyReducer(h, { type: "undo" });
+    expect(h.present.tracks.find((tr) => tr.id === "t1")).not.toHaveProperty("keyframes");
+    expect(h.past).toHaveLength(0);
+  });
+
+  it("ångra efter ett nytt musikspår tar bort det i ett steg", () => {
+    const start = recipe(WORDS);
+    const music: MusicTrack = { id: "m1", type: "music", src: "lat1", start: 0, end: null, offset: 0, volume: 0.25, duck: true, fade_in: 0.5, fade_out: 1 };
+    let h = newHistory(start);
+    h = historyReducer(h, { type: "apply", recipe: { ...start, tracks: [...start.tracks, music] } });
+    expect(h.present.tracks.some((tr) => tr.type === "music")).toBe(true);
+    h = historyReducer(h, { type: "undo" });
+    expect(h.present.tracks.some((tr) => tr.type === "music")).toBe(false);
+    expect(h.past).toHaveLength(0);
+  });
+});
