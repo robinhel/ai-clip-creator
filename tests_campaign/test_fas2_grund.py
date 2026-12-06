@@ -309,7 +309,28 @@ def test_the_learning_round_checks_the_genres_base(env, monkeypatch) -> None:
     monkeypatch.setattr(samling, "refresh_general", lambda settings: "ok")
     monkeypatch.setattr(grund, "refresh", lambda settings, genre, **kw: seen.append(genre) or "ok")
     larande.run_round(load_profile(PROFILE, env.profiles_dir), env)
+    assert seen == []  # grunden körs efter att smakens lås har släppts, inte i rundan
+    larande.refresh_base(load_profile(PROFILE, env.profiles_dir), env)
     assert seen == ["gta"]
+
+
+def test_refresh_base_survives_errors_and_skips_a_genre_that_is_running(env, monkeypatch) -> None:
+    from campaign import larande
+
+    _set_genre(env, "gta")
+    profile = load_profile(PROFILE, env.profiles_dir)
+    monkeypatch.setattr(grund, "refresh", lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("x")))
+    larande.refresh_base(profile, env)  # loggar en varning
+    calls: list[str] = []
+
+    def again(settings, genre, **kw):
+        calls.append(genre)
+        larande.refresh_base(profile, settings)  # genren är redan i gång: hoppas över
+        return "ok"
+
+    monkeypatch.setattr(grund, "refresh", again)
+    larande.refresh_base(profile, env)
+    assert calls == ["gta"]
 
 
 # ---------- G9: base i lärorundan ----------
