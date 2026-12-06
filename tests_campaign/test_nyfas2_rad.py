@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 
-from campaign import rad
+from campaign import rad, recipe
 from campaign.profile import Profile
 
 from .conftest import needs_ffmpeg
@@ -115,3 +115,31 @@ def test_e1_e2_get_edit_gives_advice_and_done_works_with_advice_left(
     assert client.get(f"/campaign/clips/{clip_id}/edit").json()["advice"] == [rad.WEAK_ARC]
     response = client.post(f"/campaign/clips/{clip_id}/edit/done")
     assert response.status_code == 200, response.text
+
+
+# ---------- fixrunda 1 ----------
+
+
+@needs_ffmpeg
+def test_get_edit_gives_the_advice_for_a_quiet_start(setup, settings) -> None:  # noqa: F811
+    client, _, clip_id = setup
+    _open(client, clip_id)
+    r = recipe.load(clip_id, settings)
+    r["source"] = {**r["source"], "file": _source(settings, 3000), "in": 0.0, "out": 6.0}
+    for track in r["tracks"]:
+        if track["type"] == "captions":
+            track["words"] = [{"text": "go", "start": 3.2, "end": 3.6}]
+    r["cuts"], r["cold_open"] = [], None
+    recipe.save(r, settings)
+    assert rad.QUIET_START in client.get(f"/campaign/clips/{clip_id}/edit").json()["advice"]
+
+
+def test_put_gives_the_same_advice_as_get(setup, settings, monkeypatch) -> None:  # noqa: F811
+    client, log, clip_id = setup
+    log.update(clip_id, subscores={"hook": 20, "arc": 5})
+    r = _open(client, clip_id)["recipe"]
+    r["source"]["in"] = 0.5
+    response = _put(client, clip_id, r)
+    assert response.status_code == 200, response.text
+    assert response.json()["advice"] == [rad.WEAK_ARC]
+    assert client.get(f"/campaign/clips/{clip_id}/edit").json()["advice"] == [rad.WEAK_ARC]

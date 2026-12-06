@@ -184,3 +184,49 @@ def test_the_calibration_line_shows_narrative_arc_and_opening() -> None:
     assert "narrative 14, arc 16, opening 9" in lines[0][0]
     assert "narrative" not in lines[0][1]  # gamla svar: samma rad som förut
     assert [r.pick.score for r in picks] == [60, 50]
+
+
+# ---------- fixrunda 1: delsvar (beslut 28) ----------
+
+PARTIAL = {**OLD, "arc": 20, "opening": 15}  # arc och opening men ingen story
+
+
+def test_a_partial_answer_gives_the_old_sum() -> None:
+    assert total(PARTIAL) == 57
+    assert total({**OLD, "story": 18, "payoff": 14}) == 57
+    assert _pick(PARTIAL).score == 57
+
+
+def test_narrative_needs_hook_story_and_payoff() -> None:
+    assert _pick(PARTIAL).narrative is None
+    assert "narrative" not in (subscores(PARTIAL) or {})
+    assert subscores({**OLD, "story": 18, "payoff": 14}) == {
+        **OLD,
+        "story": 18,
+        "payoff": 14,
+        "narrative": 14,
+        "arc_type": "none",
+    }
+
+
+def test_the_calibration_line_shows_only_the_parts_that_are_there() -> None:
+    lines: list[list[str]] = []
+
+    def rank(given, context):
+        lines.append(given)
+        return [60, 50]
+
+    transcript = Transcript(
+        video_id="v",
+        language="en",
+        segments=[Segment(start=10, end=30, text="here we go", words=[])],
+    )
+    picks = [
+        PickResult(
+            candidate=CandidateMoment(t_center=20, score=1.0, sources=[], reasons=[]), pick=p
+        )
+        for p in (_pick(PARTIAL), _pick({**OLD, "story": 18, "payoff": 14}))
+    ]
+    _calibrate(picks, transcript, SimpleNamespace(rank=rank), "ctx")
+    assert "arc 20, opening 15" in lines[0][0] and "narrative" not in lines[0][0]
+    assert "narrative 14" in lines[0][1] and "None" not in lines[0][1]
