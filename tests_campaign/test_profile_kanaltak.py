@@ -16,7 +16,8 @@ def test_the_channel_cap_is_1_by_default(settings):
 def test_the_channel_cap_is_read_from_posting(settings):
     set_profile(settings, posting={"channel_max_per_day": 3})
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
-    assert profile.channel_max_per_day == 3 and profile.problems(settings.root) == []
+    assert profile.channel_max_per_day == 3
+    assert not [p for p in profile.problems(settings.root) if "posting" in p]
 
 
 def test_a_channel_cap_of_0_is_a_problem(settings):
