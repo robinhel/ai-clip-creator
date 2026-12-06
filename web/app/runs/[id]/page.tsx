@@ -11,6 +11,7 @@ import { SignalTimeline } from "@/components/SignalTimeline";
 import { api, cancelRun } from "@/lib/api";
 import { campaignLabel } from "@/lib/campaignName";
 import { countClips, latestAttempt } from "@/lib/projects";
+import { listsMoments } from "@/lib/moments";
 import { rejectedFix } from "@/lib/steps";
 import { costParts, FREE_TRANSCRIPTION, measuredCost } from "@/lib/transcription";
 import { clock, cn, duration, serverTime, usd } from "@/lib/utils";
@@ -175,6 +176,7 @@ function RunHeader({ run, clips }: { run: CampaignRunDetail; clips: CampaignClip
       </p>
       {part && <p className="text-sm text-muted-foreground tabular-nums">Part of the VOD: {part}</p>}
       {run.focus && <p className="mt-1 text-sm text-muted-foreground">Looked for: {run.focus}</p>}
+      {run.query && <p className="mt-1 text-sm text-muted-foreground">Searched for: {run.query}</p>}
       <RunCost run={run} />
     </div>
   );
@@ -617,7 +619,7 @@ export default function RunDetailPage() {
   // rättas inte av den: de rättas på raden, eller så trycker Robin Nej (rejectedFix).
   const canRedo = (clips ?? []).some((c) => rejectedFix(c)?.kind === "projekt");
   const formats = profiles.find((p) => p.name === run.profile)?.formats ?? [];
-  const moments = run.mode === "ogonblick" && run.status === "done";
+  const moments = listsMoments(run.mode) && run.status === "done";
 
   return (
     <main className="w-full max-w-[1180px] px-6 py-9 md:px-11">
@@ -666,7 +668,7 @@ export default function RunDetailPage() {
       {/* Signalerna finns när projektet är klart; medan det pågår ritas de inte. */}
       {run.status === "done" && <SignalTimeline runId={run.run_id} />}
 
-      {clips && (clips.length > 0 || (run.status === "done" && run.mode !== "ogonblick")) && (
+      {clips && (clips.length > 0 || (run.status === "done" && !listsMoments(run.mode))) && (
         <ClipsSection running={isActive} clips={clips} formats={formats} onUpdate={handleUpdate} onReload={fetchClips} />
       )}
     </main>

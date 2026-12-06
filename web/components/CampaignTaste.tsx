@@ -16,7 +16,7 @@ import { TopClips } from "@/components/learning/TopClips";
 import { ViralClips } from "@/components/learning/ViralClips";
 import { WhatChanged } from "@/components/learning/WhatChanged";
 import { WhatLearned } from "@/components/learning/WhatLearned";
-import type { CampaignTaste as TasteData } from "@/lib/types";
+import type { Genre, CampaignTaste as TasteData } from "@/lib/types";
 
 /** Felet från ett anrop, och knappen det hör till. */
 type ActError = { kind: Busy; text: string };
@@ -34,7 +34,7 @@ function tasteStatus(data: TasteData, error: ActError | null) {
 
 /** Learning: loopen överst, vad appen har lärt sig och ändrat, hur det går, toppklipp och format, exemplen, de
  * virala klippen, efterlikna och andras vinnare. Ordningen följer skissen "Skiss - Learning och General". */
-export function CampaignTaste({ id }: { id: string }) {
+export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre | null }) {
   const { data, setData, loadError, retry } = useTaste(id);
   const tasteUpdated = data ? (data.taste?.updated ?? "") : null;
   const { learning, error: learningError } = useLearning(id, tasteUpdated);
@@ -99,7 +99,7 @@ export function CampaignTaste({ id }: { id: string }) {
       <LearningLoop data={data} learning={learning} changes={changes.changes} />
 
       <div className="grid gap-4 lg:grid-cols-2">
-        <WhatLearned taste={taste} text={text} />
+        <WhatLearned taste={taste} text={text} base={changes.changes?.base ?? learning?.base} />
         <WhatChanged id={id} {...changes} />
       </div>
 
@@ -118,7 +118,9 @@ export function CampaignTaste({ id }: { id: string }) {
         busy={busy}
         blocked={blocked}
         busyUrl={busy === "recreate" ? recreating : null}
-        onAdd={(url, views) => act("link", () => api.campaign.profile.addViralLink(id, url, views))}
+        genre={genre}
+        onAdd={(url, views, linkGenre) => act("link", () => api.campaign.profile.addViralLink(id, url, views, linkGenre))}
+        onSuggest={(url) => api.campaign.profile.suggestGenre(id, url)}
         onRecreate={(url) => {
           setRecreating(url);
           // 202 utan smaken: running gör att sidan läser smaken tills jobbet är klart

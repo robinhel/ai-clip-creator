@@ -65,12 +65,14 @@ export interface CampaignRunCreate {
   focus?: string;
   min_s?: number;
   max_s?: number;
-  /** "klipp" gör klippen (förval). "ogonblick" stannar efter urvalet och visar ögonblicken. */
+  /** "klipp" gör klippen (förval). "ogonblick" stannar efter urvalet och visar ögonblicken. "sok" söker efter query. */
   mode?: RunMode;
+  /** Sökfrågan, 1-200 tecken. Krävs när mode är "sok", annars ignoreras den. */
+  query?: string;
 }
 
-/** Körningens läge. Fas 2 lägger till "sok". */
-export type RunMode = "klipp" | "ogonblick";
+/** Körningens läge. */
+export type RunMode = "klipp" | "ogonblick" | "sok";
 
 /** GET /campaign/vod/{id}: fakta om en Twitch-VOD innan körningen. */
 export interface VodInfo {
@@ -1239,6 +1241,8 @@ export interface CampaignRunDetail {
   mode?: RunMode;
   /** Antal ögonblick i körningen. */
   moments?: number;
+  /** Sökfrågan i läget "sok", annars null. */
+  query?: string | null;
 }
 
 // --- Ögonblickslistan (fas 1). ---
@@ -1271,6 +1275,62 @@ export interface Moment {
   problem: string | null;
   /** VOD-filen finns kvar, så förhandsvisningen går. */
   has_video: boolean;
+  /** Kort text per signal, till exempel "chat ×4". Tom lista om den saknas. */
+  why: string[];
+}
+
+/** POST /campaign/runs/{id}/moments/search. moments är träffarna i rankad ordning. */
+export interface MomentSearch {
+  query: string;
+  terms: string[];
+  moments: Moment[];
+  /** Antal nya ögonblick i listan. */
+  added: number;
+  /** Andra frågor att prova, när sökningen gav få eller inga träffar. */
+  alternatives: string[];
+  /** false när AI-rankningen hoppades över och textsökets ordning gäller. */
+  ranked: boolean;
+}
+
+// --- Genre och viral-grunden (fas 2). ---
+
+export type Genre = "fps" | "gta" | "prat";
+
+export interface GenreRule {
+  text: string;
+  /** Måtten som regeln bygger på. */
+  based_on: string[];
+}
+
+/** GET /campaign/genres/{genre}. rules är tom före needed mätta klipp. */
+export interface GenreStatus {
+  genre: Genre;
+  label: string;
+  measured: number;
+  needed: number;
+  rules: GenreRule[];
+  updated: string | null;
+}
+
+/** Grunden som lärorundan gav: genrens regler när kampanjen har få egna mätta klipp. */
+export interface GenreBase {
+  genre: Genre;
+  label: string;
+  rules: GenreRule[];
+}
+
+export interface CampaignProfileDetail {
+  genre?: Genre | null;
+}
+export interface CampaignSettingsBody {
+  genre?: Genre | null;
+}
+// shortcut: kontraktet säger bara "lärorundans resultat"; läses från båda svaren tills backend har valt ett.
+export interface ProfileChanges {
+  base?: GenreBase | null;
+}
+export interface CampaignLearning {
+  base?: GenreBase | null;
 }
 
 /** GET /campaign/runs/{id}/moments. */

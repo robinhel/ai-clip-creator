@@ -3,14 +3,26 @@
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, Play, Scissors } from "lucide-react";
+import { Loader2, Play, Scissors, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { scoreTone } from "@/components/ClipResultRow";
 import { api } from "@/lib/api";
 import { stepOf } from "@/lib/steps";
-import { clippable, type MomentSort, shownMoments, signalColor, signalLabel, signalsIn, span } from "@/lib/moments";
+import { NO_CAMPAIGN } from "@/lib/campaignName";
+import {
+  clippable,
+  hitsFirst,
+  mergeHits,
+  type MomentSort,
+  queryProblem,
+  shownMoments,
+  signalColor,
+  signalLabel,
+  signalsIn,
+  span,
+} from "@/lib/moments";
 import { cn } from "@/lib/utils";
-import type { Moment, RunMoments } from "@/lib/types";
+import type { Moment, MomentSearch, RunMoments } from "@/lib/types";
 
 const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
 
@@ -72,12 +84,15 @@ function RowAction({ moment, name, onStatus }: { moment: Moment; name: string; o
 
 function MomentRow({
   moment,
+  hit,
   checked,
   onCheck,
   onStatus,
   error,
 }: {
   moment: Moment;
+  /** Träff i den senaste sökningen. */
+  hit: boolean;
   checked: boolean;
   onCheck: (on: boolean) => void;
   onStatus: (status: "ny" | "avfardad") => void;
@@ -103,6 +118,9 @@ function MomentRow({
             {title}
           </h3>
           <span className="text-sm text-muted-foreground tabular-nums">{span(moment)}</span>
+          {(hit || moment.source === "sok") && (
+            <span className="rounded-full bg-brand/15 px-2 py-0.5 text-xs font-medium text-brand">Search</span>
+          )}
         </div>
         {moment.quote && <p className="mt-1 text-sm text-muted-foreground italic">“{moment.quote}”</p>}
         {moment.subscores && (
@@ -110,6 +128,7 @@ function MomentRow({
             {SUBSCORES.map(([key, label]) => `${label} ${moment.subscores?.[key]}`).join(" · ")}
           </p>
         )}
+        {moment.why.length > 0 && <p className="mt-1 text-xs text-muted-foreground">Why: {moment.why.join(" · ")}</p>}
         <Signals signals={moment.signals} />
         {moment.problem && <p className="mt-1 text-sm text-warn">{moment.problem}</p>}
         {error && (
@@ -154,6 +173,7 @@ export function MomentsList({ runId }: { runId: number }) {
   const [clipping, setClipping] = useState(false);
   const [clipError, setClipError] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<number, string>>({});
+  const [hitIds, setHitIds] = useState<number[]>([]);
 
   const load = useCallback(async () => {
     try {
@@ -176,7 +196,7 @@ export function MomentsList({ runId }: { runId: number }) {
   }
 
   const moments = data.moments;
-  const shown = shownMoments(moments, { sort, signal, dismissed });
+  const shown = hitsFirst(shownMoments(moments, { sort, signal, dismissed }), hitIds);
   const dismissedCount = moments.filter((m) => m.status === "avfardad").length;
   const toClip = clippable(moments, checked);
 
@@ -214,8 +234,14 @@ export function MomentsList({ runId }: { runId: number }) {
 
   const signals = signalsIn(moments);
 
+  function found(result: MomentSearch) {
+    setData((d) => d && { ...d, moments: mergeHits(d.moments, result.moments) });
+    setHitIds(result.moments.map((m) => m.id));
+  }
+
   return (
     <section>
+      <MomentSearchBox runId={runId} game={data.game} onFound={found} onClear={() => setHitIds([])} />
       <div className="mb-3 flex flex-wrap items-center gap-3 text-[13px]">
         <span className="text-muted-foreground">Sort:</span>
         <div className="flex overflow-hidden rounded-[9px] border border-line">
@@ -268,6 +294,7 @@ export function MomentsList({ runId }: { runId: number }) {
             <MomentRow
               key={m.id}
               moment={m}
+              hit={hitIds.includes(m.id)}
               checked={checked.has(m.id)}
               onCheck={(on) => check(m.id, on)}
               onStatus={(status) => setStatus(m.id, status)}
@@ -277,5 +304,130 @@ export function MomentsList({ runId }: { runId: number }) {
         </ul>
       )}
     </section>
+  );
+}
+
+/** Sökfältet överst i listan. Förslagen visas när fältet får fokus. 0 träffar visar andra frågor att prova. */
+function MomentSearchBox({
+  runId,
+  game,
+  onFound,
+  onClear,
+}: {
+  runId: number;
+  game: string | null;
+  onFound: (result: MomentSearch) => void;
+  onClear: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<MomentSearch | null>(null);
+  const [ideas, setIdeas] = useState<string[] | null>(null);
+  const [focused, setFocused] = useState(false);
+
+  /** Förslagen hämtas första gången fältet får fokus. Körningens kampanj står i körningen. */
+  async function loadIdeas() {
+    if (ideas) return;
+    setIdeas([]);
+    try {
+      const { profile } = await api.campaign.runs.get(runId);
+      if (profile !== NO_CAMPAIGN) setIdeas((await api.campaign.profile.searchIdeas(profile, game)).ideas);
+    } catch {
+      // Utan förslag går det ändå att söka.
+    }
+  }
+
+  async function search(q: string) {
+    setQuery(q);
+    const problem = queryProblem(q);
+    if (problem) return setError(problem);
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await api.campaign.runs.searchMoments(runId, q.trim());
+      setResult(r);
+      onFound(r);
+    } catch (err) {
+      setError(errorText(err, "Could not search. Try again."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const chip = "rounded-full border border-line px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground";
+  return (
+    <div className="mb-4">
+      <form
+        role="search"
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void search(query);
+        }}
+      >
+        <input
+          aria-label="Search in the stream"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onFocus={() => {
+            setFocused(true);
+            void loadIdeas();
+          }}
+          onBlur={() => setFocused(false)}
+          placeholder="Search in the stream, for example: rage, clutch, when he laughs"
+          className="h-9 min-w-0 flex-1 rounded-lg border border-line bg-panel px-3 text-sm outline-none placeholder:text-muted-foreground focus:border-brand"
+        />
+        <Button type="submit" variant="outline" disabled={busy || !query.trim()}>
+          {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Search aria-hidden />}
+          Search
+        </Button>
+        {result && (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setResult(null);
+              onClear();
+            }}
+          >
+            Clear
+          </Button>
+        )}
+      </form>
+      {focused && !result && ideas && ideas.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5" aria-label="Search ideas">
+          {ideas.map((idea) => (
+            // onMouseDown: klicket hinner före blur, som annars döljer förslagen.
+            <button key={idea} type="button" onMouseDown={(e) => e.preventDefault()} onClick={() => void search(idea)} className={chip}>
+              {idea}
+            </button>
+          ))}
+        </div>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-bad">
+          {error}
+        </p>
+      )}
+      {result && (
+        <p role="status" className="mt-2 text-sm text-muted-foreground">
+          {result.moments.length === 0
+            ? `No moments match "${result.query}".`
+            : `${result.moments.length} ${result.moments.length === 1 ? "hit" : "hits"} for "${result.query}", ${result.added} new.`}
+          {!result.ranked && result.moments.length > 0 && " Sorted by the text search, without Claude."}
+        </p>
+      )}
+      {result && result.moments.length === 0 && result.alternatives.length > 0 && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5">
+          <span className="text-sm text-muted-foreground">Try instead:</span>
+          {result.alternatives.map((alt) => (
+            <button key={alt} type="button" onClick={() => void search(alt)} className={chip}>
+              {alt}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

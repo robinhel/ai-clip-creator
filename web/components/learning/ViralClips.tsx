@@ -4,7 +4,9 @@ import { useState } from "react";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { ViralClip } from "@/lib/types";
+import { NativeSelect } from "@/components/ui/native-select";
+import { GENRES } from "@/lib/genre";
+import type { Genre, ViralClip } from "@/lib/types";
 import { type Busy, CARD, Empty, num, Section, SOURCES } from "./shared";
 
 /** GET /taste ger recreated: true på ett toppklipp som redan har ett eget klipp (anteckningen Förebild:). */
@@ -37,14 +39,19 @@ export function ViralClips({
   busy,
   blocked,
   busyUrl,
+  genre,
   onAdd,
+  onSuggest,
   onRecreate,
 }: {
   clips: Outlier[];
   busy: Busy;
   blocked: boolean;
   busyUrl: string | null;
-  onAdd: (url: string, views?: number) => Promise<boolean>;
+  /** Kampanjens genre: förvalet för en ny länk. */
+  genre: Genre | null;
+  onAdd: (url: string, views: number | undefined, genre: Genre | null) => Promise<boolean>;
+  onSuggest: (url: string) => Promise<{ genre: Genre | null; reason: string }>;
   onRecreate: (url: string) => void;
 }) {
   return (
@@ -55,7 +62,7 @@ export function ViralClips({
     >
       <div className={CARD}>
         <h3 className="mb-2 text-[13px] font-medium">Add a viral clip by link</h3>
-        <LinkForm busy={busy} blocked={blocked} onAdd={onAdd} />
+        <LinkForm busy={busy} blocked={blocked} campaignGenre={genre} onAdd={onAdd} onSuggest={onSuggest} />
       </div>
       <h3 className="mt-5 mb-2 text-[13px] font-medium">Outliers</h3>
       <Outliers clips={clips} blocked={blocked} busyUrl={busyUrl} onRecreate={onRecreate} />
@@ -63,17 +70,48 @@ export function ViralClips({
   );
 }
 
-/** Fält för en egen länk och visningarna. Fälten töms när klippet är tillagt. */
-function LinkForm({ busy, blocked, onAdd }: { busy: Busy; blocked: boolean; onAdd: (url: string, views?: number) => Promise<boolean> }) {
+/** Fält för en egen länk, visningarna och genren. Genren börjar som kampanjens och byts mot Claudes förslag när
+ * länken är inskriven, om Robin inte redan har valt själv. Fälten töms när klippet är tillagt. */
+function LinkForm({
+  busy,
+  blocked,
+  campaignGenre,
+  onAdd,
+  onSuggest,
+}: {
+  busy: Busy;
+  blocked: boolean;
+  campaignGenre: Genre | null;
+  onAdd: (url: string, views: number | undefined, genre: Genre | null) => Promise<boolean>;
+  onSuggest: (url: string) => Promise<{ genre: Genre | null; reason: string }>;
+}) {
   const [url, setUrl] = useState("");
   const [views, setViews] = useState("");
+  const [genre, setGenre] = useState<Genre | "">(campaignGenre ?? "");
+  const [picked, setPicked] = useState(false);
+  const [suggested, setSuggested] = useState<{ url: string; reason: string } | null>(null);
   const viewCount = parseViews(views);
   const badViews = viewCount === null;
 
+  async function suggest() {
+    const link = url.trim();
+    if (!link || suggested?.url === link) return;
+    try {
+      const s = await onSuggest(link);
+      setSuggested({ url: link, reason: s.reason });
+      if (!picked) setGenre(s.genre ?? "");
+    } catch {
+      // Utan förslag gäller kampanjens genre, eller det Robin valde.
+    }
+  }
+
   async function add() {
-    if (await onAdd(url.trim(), viewCount ?? undefined)) {
+    if (await onAdd(url.trim(), viewCount ?? undefined, genre || null)) {
       setUrl("");
       setViews("");
+      setGenre(campaignGenre ?? "");
+      setPicked(false);
+      setSuggested(null);
     }
   }
 
@@ -87,16 +125,40 @@ function LinkForm({ busy, blocked, onAdd }: { busy: Busy; blocked: boolean; onAd
     >
       <label className="block space-y-1">
         <span className="block text-[13px] text-muted-foreground">Link to a viral clip</span>
-        <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://www.tiktok.com/@…" className="w-80 max-w-full" />
+        <Input
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          onBlur={() => void suggest()}
+          placeholder="https://www.tiktok.com/@…"
+          className="w-80 max-w-full"
+        />
       </label>
       <label className="block space-y-1">
         <span className="block text-[13px] text-muted-foreground">Views (optional)</span>
         <Input value={views} onChange={(e) => setViews(e.target.value)} inputMode="numeric" className="w-32" aria-invalid={badViews} />
       </label>
+      <label className="block space-y-1">
+        <span className="block text-[13px] text-muted-foreground">Genre</span>
+        <NativeSelect
+          value={genre}
+          onChange={(e) => {
+            setGenre(e.target.value as Genre | "");
+            setPicked(true);
+          }}
+          className="w-44"
+        >
+          {GENRES.map((g) => (
+            <option key={g.id ?? ""} value={g.id ?? ""}>
+              {g.label}
+            </option>
+          ))}
+        </NativeSelect>
+      </label>
       <Button type="submit" variant="outline" disabled={blocked || !url.trim() || badViews}>
         {busy === "link" && <Loader2 className="animate-spin" aria-hidden />}
         Add
       </Button>
+      {suggested?.reason && <p className="w-full text-xs text-muted-foreground">Claude&apos;s guess for the genre: {suggested.reason}</p>}
     </form>
   );
 }
