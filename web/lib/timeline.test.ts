@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hm, timelineLayout, type Timeline } from "./timeline";
+import { hm, playState, timeAt, timelineLayout, type Timeline } from "./timeline";
 
 const empty: Timeline = {
   duration_s: 0,
@@ -95,5 +95,36 @@ describe("timelineLayout", () => {
     expect(none.chatArea).toBe("");
     expect(none.ticks).toEqual([]);
     expect(none.picks).toEqual([]);
+  });
+});
+
+describe("timeAt", () => {
+  it("gives 0 at the left edge and the length at the right edge", () => {
+    expect(timeAt(0, 800, 3600)).toBe(0);
+    expect(timeAt(800, 800, 3600)).toBe(3600);
+    expect(timeAt(200, 800, 3600)).toBe(900);
+  });
+
+  it("stays inside 0 and the length for points outside the plot", () => {
+    expect(timeAt(-50, 800, 3600)).toBe(0);
+    expect(timeAt(900, 800, 3600)).toBe(3600);
+  });
+
+  it("gives 0 when the plot has no width", () => {
+    expect(timeAt(10, 0, 3600)).toBe(0);
+  });
+});
+
+describe("playState", () => {
+  it("plays when the video file is there", () => {
+    expect(playState({ ...empty, vod_id: "1", has_video: true })).toBe("play");
+  });
+
+  it("says the file is gone when the answer says so", () => {
+    expect(playState({ ...empty, vod_id: "1", has_video: false })).toBe("gone");
+  });
+
+  it("does nothing in the demo, which has no has_video", () => {
+    expect(playState(empty)).toBe("off");
   });
 });

@@ -197,3 +197,24 @@ def test_make_clips_keeps_a_copy_of_the_runs_candidates(settings, monkeypatch) -
     pipeline.make_clips(VOD, load_profile("skiimasktimmy", settings.profiles_dir), settings, game=None,
                         emit=lambda *e: None, run_id=run_id)
     assert (settings.out_dir / VOD / f"run_{run_id}" / "candidates.json").read_text(encoding="utf-8") == "[]"
+
+
+def test_timeline_gives_the_vod_and_has_video_when_the_mp4_is_there(client, settings) -> None:
+    run_id = _run(settings)
+    _files(settings, run_id)
+    (settings.work_dir / VOD / f"{VOD}.mp4").touch()
+
+    data = client.get(f"/campaign/runs/{run_id}/timeline").json()
+
+    assert data["vod_id"] == VOD
+    assert data["has_video"] is True
+
+
+def test_timeline_has_no_video_when_the_mp4_is_gone(client, settings) -> None:
+    run_id = _run(settings)
+    _files(settings, run_id)
+
+    data = client.get(f"/campaign/runs/{run_id}/timeline").json()
+
+    assert data["vod_id"] == VOD
+    assert data["has_video"] is False
