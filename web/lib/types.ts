@@ -1232,6 +1232,19 @@ export interface CampaignSettingsBody {
   formats?: { id?: string; name: string; description: string }[];
   platforms?: Platform[];
   accounts?: Partial<Record<AccountPlatform, string[]>>;
+  frames?: number;
+  music?: MusicMode;
+  music_mood?: string;
+}
+
+/** Editorns musik per kampanj (fas 5): av, automatiskt spår eller förbjuden. */
+export type MusicMode = "off" | "auto" | "forbidden";
+
+// Läggs ihop med CampaignProfileDetail ovan. Fas 5: bildrutor i urvalet och musiken i editorn.
+export interface CampaignProfileDetail {
+  frames?: number;
+  music?: MusicMode;
+  music_mood?: string;
 }
 
 // Läggs ihop med CampaignProfileCreate ovan.

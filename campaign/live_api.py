@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -18,6 +18,9 @@ router = APIRouter(prefix="/campaign", tags=["campaign"], dependencies=[Depends(
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
+Mode = Literal["klipp", "ogonblick"]  # Make clips eller Show moments
+
+
 class Peak(BaseModel):
     n: int
     at: str
@@ -25,6 +28,7 @@ class Peak(BaseModel):
     status: str  # vantar | hamtar | ko | kor | klar | fel | hoppad
     run_id: int | None = None
     reason: str | None = None
+    mode: Mode = "klipp"  # körningens läge: ogonblick länkar till ögonblickslistan
 
 
 class LiveWatch(BaseModel):
@@ -35,10 +39,12 @@ class LiveWatch(BaseModel):
     vod_id: str | None = None
     error: str | None = None
     peaks: list[Peak] = []
+    mode: Mode = "klipp"
 
 
 class WatchBody(BaseModel):
     watching: bool
+    mode: Mode | None = None  # None behåller valet
 
 
 def _channel(name: str, settings: Settings) -> str:
@@ -69,7 +75,8 @@ def list_live(settings: SettingsDep) -> list[LiveWatch]:
 
 
 @router.put(
-    "/live/channel/{login}", summary="Turn Watch live on or off for a Twitch channel without a campaign"
+    "/live/channel/{login}",
+    summary="Turn Watch live on or off for a Twitch channel without a campaign",
 )
 def set_live_channel(login: str, body: WatchBody, settings: SettingsDep) -> LiveWatch:
     login = login.lower()
@@ -78,7 +85,7 @@ def set_live_channel(login: str, body: WatchBody, settings: SettingsDep) -> Live
             400,
             "That does not look like a Twitch channel. Enter the channel name, for example ishowspeed.",
         )
-    LiveState(settings).set_watching(FREE + login, body.watching)
+    LiveState(settings).set_watching(FREE + login, body.watching, body.mode)
     return _watch_free(login, settings)
 
 
@@ -89,5 +96,5 @@ def set_live(profile: str, body: WatchBody, settings: SettingsDep) -> LiveWatch:
     channel = _channel(profile, settings)
     if body.watching and not channel:
         raise HTTPException(400, "The campaign has no Twitch channel to watch.")
-    LiveState(settings).set_watching(profile, body.watching)
+    LiveState(settings).set_watching(profile, body.watching, body.mode)
     return _watch(profile, channel, settings)

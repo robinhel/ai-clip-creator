@@ -10,16 +10,18 @@ import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
+from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
+from clipsmith.rendering import face
 
-from . import edit_templates, editor, rad, recipe, recipe_render
+from . import edit_templates, editor, editor_media, music_library, rad, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -31,6 +33,7 @@ from .profile import Profile
 from .repliker import MODEL
 from .rubrik import WRITE_SYSTEM, headline_problems
 from .rules import check_clip
+from .timemap import PAD_S, is_filler
 
 router = APIRouter(prefix="/campaign", tags=["campaign"])
 
@@ -468,3 +471,167 @@ def list_editing(profile: str | None = None, settings: Settings = Depends(get_se
                     "vod_id": clip["vod_id"], "length_s": round(recipe.length(r), 2) if r else None,
                     "score": clip["score"], "state": state, "version": r["version"] if r else None})
     return out
+
+
+# ---------- version 2: musik, media, automatiska klipp och ansiktet ----------
+
+PAUSE_S = 0.6  # som web/lib/recipe.ts pauseCuts
+MUSIC_SCHEMA = {"type": "object", "properties": {"track_id": {"type": "string"}, "why": {"type": "string"}},
+                "required": ["track_id", "why"]}
+MUSIC_SYSTEM = ("You pick background music for a short gaming clip from a library. Pick the song whose mood and "
+                "tempo fit the clip best. Answer with the song's id and one short sentence why.")
+
+
+def _song(song: dict) -> dict:
+    return {**song, "url": f"/campaign/music/{quote(song['id'])}/file"}
+
+
+def _campaign(clip_id: int | None, profile: str | None, settings: Settings) -> str:
+    """Kampanjen vars mapp musik/<kampanj>/ används: klippets, annars profile. 400 för en okänd kampanj."""
+    name = _get(_log(settings), clip_id)["profile"] if clip_id is not None else profile
+    if not name or not music_library.CAMPAIGN.match(name) or not (settings.profiles_dir / f"{name}.yaml").is_file():
+        raise HTTPException(400, f"The campaign {name} does not exist.")
+    return name
+
+
+@router.get("/music", summary="The campaign's music (musik/<campaign>/) with license, mood and bpm")
+def list_music(clip_id: int | None = None, profile: str | None = None,
+               settings: Settings = Depends(get_settings)) -> dict:
+    songs = music_library.load(settings.root, _campaign(clip_id, profile, settings))
+    return {"tracks": [_song(s) for s in songs], "moods": list(music_library.MOODS)}
+
+
+@router.post("/music", summary="Add a song with its license to the campaign's music folder",
+             dependencies=[Depends(verify_api_key)])
+def add_music(title: Annotated[str, Form()], mood: Annotated[str, Form()], license: Annotated[str, Form()] = "",
+              bpm: Annotated[float | None, Form()] = None, source_url: Annotated[str | None, Form()] = None,
+              profile: Annotated[str | None, Form()] = None, clip_id: Annotated[int | None, Form()] = None,
+              file: UploadFile = File(...), settings: Settings = Depends(get_settings)) -> dict:
+    name = _campaign(clip_id, profile, settings)
+    try:
+        return _song(music_library.add(settings.root, name, file.file, file.filename or "", title, mood, bpm,
+                                       license, source_url))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+class MusicInfoBody(BaseModel):
+    title: str | None = None
+    mood: str | None = None
+    bpm: float | None = None
+    license: str = ""
+    source_url: str | None = None
+
+
+@router.put("/music/{song_id:path}", summary="Save license, mood and bpm for a song in the music folder",
+            dependencies=[Depends(verify_api_key)])
+def update_music(song_id: str, body: MusicInfoBody, settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return _song(music_library.set_info(settings.root, song_id, body.title, body.mood, body.bpm, body.license,
+                                            body.source_url))
+    except KeyError as error:
+        raise HTTPException(404, "The song does not exist.") from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@router.get("/music/{song_id:path}/file", summary="A song's sound file (with Range support)")
+def get_music_file(song_id: str, settings: Settings = Depends(get_settings)) -> FileResponse:
+    path = music_library.path(settings.root, song_id)
+    if path is None:
+        raise HTTPException(404, "The song does not exist.")
+    return FileResponse(path)
+
+
+@router.post("/clips/{clip_id}/edit/music-suggest", summary="A song from the library that fits the clip, from Claude",
+             dependencies=[Depends(verify_api_key)])
+def suggest_music(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    _, r, profile = _editing(clip_id, settings)
+    songs = [s for s in music_library.load(settings.root, profile.name) if s["license"]]
+    if not songs:
+        raise HTTPException(400, "The music library is empty.")
+    said = " ".join(w["text"] for w in recipe.output_words(r))[:2000]
+    library = "\n".join(f"{s['id']}: {s['title']} (mood {s['mood']}, bpm {s.get('bpm') or '?'})" for s in songs)
+    answer = _ask(settings, purpose="musikforslag", model=settings.review_model, schema=MUSIC_SCHEMA,
+                  max_tokens=200, system=MUSIC_SYSTEM,
+                  content=f"Campaign mood: {profile.music_mood}\nClip text:\n{said}\n\nSongs:\n{library}")
+    track_id = answer.get("track_id")
+    if track_id not in {s["id"] for s in songs}:
+        raise HTTPException(502, "Claude suggested a song that is not in the library. Try again.")
+    return {"track_id": track_id, "why": str(answer.get("why") or "")}
+
+
+@router.get("/clips/{clip_id}/edit/media", summary="The pictures and videos uploaded to the clip")
+def list_media(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    _editing(clip_id, settings)
+    return {"files": editor_media.listing(settings, clip_id)}
+
+
+@router.post("/clips/{clip_id}/edit/media", summary="Upload a picture or video to the clip",
+             dependencies=[Depends(verify_api_key)])
+def upload_media(clip_id: int, file: UploadFile = File(...), settings: Settings = Depends(get_settings)) -> dict:
+    _editing(clip_id, settings)
+    try:
+        return editor_media.save(settings, clip_id, file.file, file.filename or "")
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@router.get("/edit/media/{clip_id}/{file}", summary="A picture or video uploaded to a clip")
+def get_media(clip_id: int, file: str, settings: Settings = Depends(get_settings)) -> FileResponse:
+    path = editor_media.path(settings, clip_id, file)
+    if path is None:
+        raise HTTPException(404, "The file does not exist.")
+    return FileResponse(path)
+
+
+class AutoCutsBody(BaseModel):
+    kind: Literal["fillers", "pauses"]
+    base_version: int
+
+
+def _auto_cuts(r: dict, kind: str) -> list[dict]:
+    """Samma regler som web fillerCuts och pauseCuts."""
+    captions = next((t for t in r["tracks"] if t.get("type") == "captions"), None)
+    words = captions["words"] if captions else []
+    if kind == "fillers":
+        return [{"start": w["start"], "end": w["end"], "why": "utfyllnad"}
+                for w in words if is_filler({**w, "word": w["text"]})]
+    return [{"start": round(a["end"] + PAD_S, 6), "end": round(b["start"] - PAD_S, 6), "why": "paus"}
+            for a, b in zip(words, words[1:]) if b["start"] - a["end"] > PAUSE_S]
+
+
+@router.post("/clips/{clip_id}/edit/auto-cuts", summary="Cut fillers or long pauses, as a new version",
+             dependencies=[Depends(verify_api_key)])
+def auto_cuts(clip_id: int, body: AutoCutsBody, settings: Settings = Depends(get_settings)) -> dict:
+    clip, _, profile = _editing(clip_id, settings)
+    with _recipe_lock:  # som PUT
+        if editor.editing == clip_id:
+            raise HTTPException(409, "The clip is rendering. Wait until it is done.")
+        saved = recipe.load(clip_id, settings)
+        if saved is None:
+            raise HTTPException(400, NOT_IN_EDITING)
+        if body.base_version != saved["version"]:
+            raise HTTPException(409, "The recipe was changed somewhere else. Load the clip again.")
+        changed = {**saved, "cuts": [*saved["cuts"], *_auto_cuts(saved, body.kind)]}
+        try:
+            new = recipe.update(saved, changed, clip, profile, settings)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
+        recipe.save(new, settings)
+    return {"recipe": new, "check": recipe.check(new, clip, profile, settings)}
+
+
+FACE_MAX_S = 180.0  # get_face spårar högst så lång bit av källan
+
+
+@router.get("/clips/{clip_id}/edit/face", summary="Where the face is in the source, for the face layout")
+def get_face(clip_id: int, start: float | None = None, end: float | None = None,
+             settings: Settings = Depends(get_settings)) -> dict:
+    _, r, _ = _editing(clip_id, settings)
+    a, b = _span(r, start, end)
+    if b - a > FACE_MAX_S:  # spårningen läser varje stickprov ur källan: en lång bit tar minuter
+        raise HTTPException(400, f"The face track can cover at most {FACE_MAX_S:g} s. Choose a shorter part.")
+    video = _source_file(r, settings)
+    points = face.smooth(face.track(video, a, b))
+    return {"points": [{"t": round(t, 3), "x": round(x, 4)} for t, x in points]}

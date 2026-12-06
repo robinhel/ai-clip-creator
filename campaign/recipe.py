@@ -19,7 +19,7 @@ from clipsmith.config.loaders import load_config
 from clipsmith.models.transcript import Transcript
 from clipsmith.settings import ReframeConfig
 
-from . import editor
+from . import editor, music_library
 from .caption import headline_text
 from .config import Settings
 from .media import probe
@@ -32,7 +32,32 @@ MIN_CUT_S = 0.02  # kortare intervall tas bort
 TOUCH_S = 0.001  # intervall närmare än så slås ihop
 SAME_WORD_S = 0.05  # ett ord med samma tid i källan behåller sin ändrade text och stil
 WHYS = ("ord", "utfyllnad", "paus", "tystnad", "hand")
-LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom")
+LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face")
+EASES = ("linear", "in", "out", "in-out")
+TRANSITIONS = ("none", "fade", "flash")
+TEXT_IN = ("none", "fade", "pop", "slide-up", "typewriter")
+TEXT_OUT = ("none", "fade", "pop", "slide-down")
+MEDIA_KINDS = ("image", "video")
+SCHEMA = 2  # sparas av version 2; saknas fältet är receptet version 1
+KEYFRAMES_MAX = 50
+TRACK_LIMITS = {"music": 3, "sfx": 20, "media": 20}
+SONG_ID = re.compile(r"^[A-Za-z0-9_-]{1,60}/(?!\.)[^/\\\x00]{1,200}$")  # "<kampanj>/<fil>" i musik/
+MEDIA_SRC = re.compile(r"^editor_media/\d+/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$")
+# Nyckelbildernas värden och gränser per spår. t och ease kontrolleras för alla.
+TEXT_KEYS: dict[str, tuple[float, float]] = {
+    "x": (0, 1),
+    "y": (0, 1),
+    "scale": (0.1, 5),
+    "rotate": (-360, 360),
+    "opacity": (0, 1),
+}
+CAPTION_KEYS: dict[str, tuple[float, float]] = {
+    "x": (0, 1),
+    "y": (0, 1),
+    "scale": (0.1, 5),
+    "opacity": (0, 1),
+}
+LAYOUT_KEYS: dict[str, tuple[float, float]] = {"zoom": (1, 4), "x": (0, 1), "y": (0, 1)}
 ANIMATIONS = ("word-highlight", "word-by-word", "karaoke")
 ROLES = ("headline", "campaign_text", "campaign_overlay")
 WORDS_MAX, TRACKS_MAX, CUTS_MAX, TEXT_MAX = 1000, 50, 2000, 200
@@ -148,18 +173,27 @@ def _duration(recipe: dict) -> float:
 
 def normalize_cuts(cuts: list[dict], duration: float | None = None) -> list[dict]:
     """Sortera, klipp till 0..duration, ta bort korta intervall och slå ihop de som överlappar eller rör vid
-    varandra. Ett hopslaget intervall behåller det förstas why."""
+    varandra. Ett hopslaget intervall behåller det förstas why och transition."""
     end_at = math.inf if duration is None else duration
+    # transition sorteras inte med: None och text går inte att jämföra
     spans = sorted(
-        (max(0.0, float(c["start"])), min(end_at, float(c["end"])), c.get("why", "hand"))
-        for c in cuts
+        (
+            (
+                (max(0.0, float(c["start"])), min(end_at, float(c["end"])), c.get("why", "hand")),
+                c.get("transition"),
+            )
+            for c in cuts
+        ),
+        key=lambda span: span[0],
     )
     out: list[dict] = []
-    for start, end, why in spans:
+    for (start, end, why), transition in spans:
         if out and start - out[-1]["end"] <= TOUCH_S:
             out[-1]["end"] = max(out[-1]["end"], end)
         elif end > start:
             out.append({"start": start, "end": end, "why": why})
+            if transition is not None:
+                out[-1]["transition"] = transition
     return [c for c in out if c["end"] - c["start"] >= MIN_CUT_S]
 
 
@@ -179,6 +213,46 @@ def kept_pieces(recipe: dict) -> list[tuple[float, float]]:
 
 def length(recipe: dict) -> float:
     return round(sum(b - a for a, b in kept_pieces(recipe)), 6)
+
+
+def ease(kind: str, u: float) -> float:
+    """Kurvan mellan två nyckelbilder: u 0-1 in, andel av vägen ut. Samma formler som web/lib/recipe.ts."""
+    u = min(1.0, max(0.0, u))
+    if kind == "in":
+        return u * u
+    if kind == "out":
+        return 1 - (1 - u) ** 2
+    if kind == "in-out":
+        return 3 * u * u - 2 * u**3
+    return u
+
+
+def _sorted_keys(keyframes: list[dict]) -> list[dict]:
+    """Sorterade efter t. Två med samma t: den sista vinner."""
+    by_t = {float(k["t"]): k for k in keyframes}
+    return [by_t[t] for t in sorted(by_t)]
+
+
+def value_at(keyframes: list[dict], base: dict, t: float) -> dict:
+    """Värdena vid tiden t (från source.in). Ett värde som saknas i en nyckelbild tas från base (transform).
+    Före första nyckelbilden gäller den första, efter sista den sista. Mellan två: den förstas kurva."""
+    keys = _sorted_keys(keyframes)
+    out = dict(base)
+    names = {n for k in keys for n in k if n not in ("t", "ease")}
+    if not keys:
+        return out
+    after = next((i for i, k in enumerate(keys) if k["t"] > t), len(keys))
+    for name in names:
+        a, b = keys[max(0, after - 1)], keys[min(after, len(keys) - 1)]
+        va, vb = a.get(name, base.get(name)), b.get(name, base.get(name))
+        if va is None or vb is None:
+            continue
+        if a is b:
+            out[name] = va
+        else:
+            u = ease(a.get("ease", "linear"), (t - a["t"]) / (b["t"] - a["t"]))
+            out[name] = va + (vb - va) * u
+    return out
 
 
 def _captions(recipe: dict) -> dict | None:
@@ -294,6 +368,7 @@ def _caption_track(t: dict, duration: float) -> None:
     for key in ("shadow", "uppercase"):
         if not isinstance(style.get(key), bool):
             raise ValueError(f"captions.style.{key} must be true or false.")
+    _keyframes(t, "The subtitles", CAPTION_KEYS)
     words = t.get("words")
     if not isinstance(words, list) or len(words) > WORDS_MAX:
         raise ValueError(f"The subtitles can have at most {WORDS_MAX} words.")
@@ -309,17 +384,56 @@ def _caption_track(t: dict, duration: float) -> None:
                 _num(ws["scale"], "A word's scale", 0.5, 2)
 
 
+def _keyframes(owner: dict, name: str, limits: dict[str, tuple[float, float]]) -> None:
+    """Nyckelbilderna på ett spår eller layouten: kontrollerade, sorterade, den sista med samma t vinner."""
+    keys = owner.get("keyframes")
+    if keys is None:
+        return
+    if not isinstance(keys, list) or len(keys) > KEYFRAMES_MAX:
+        raise ValueError(f"{name} can have at most {KEYFRAMES_MAX} keyframes.")
+    for k in keys:
+        _num(_dict(k, f"A keyframe in {name}").get("t"), f"A keyframe's time in {name}", 0)
+        if k.get("ease", "linear") not in EASES:
+            raise ValueError(f"A keyframe's ease must be one of {', '.join(EASES)}.")
+        if unknown := sorted(set(k) - {"t", "ease", *limits}):
+            raise ValueError(
+                f"A keyframe in {name} cannot have {', '.join(map(str, unknown))}. "
+                f"Use t, ease, {', '.join(limits)}."
+            )
+        for key, (lo, hi) in limits.items():
+            if key in k:
+                _num(k[key], f"A keyframe's {key} in {name}", lo, hi)
+    owner["keyframes"] = _sorted_keys(keys)
+
+
+def _transform(value: object, name: str) -> None:
+    if value is None:
+        return
+    tr = _dict(value, f"{name}'s transform")
+    for key, default in (("x", 0.5), ("y", 0.5), ("scale", 1), ("rotate", 0), ("opacity", 1)):
+        lo, hi = TEXT_KEYS[key]
+        _num(tr.get(key, default), f"{name}'s {key}", lo, hi)
+
+
+def _times(t: dict, name: str) -> None:
+    start = _num(t.get("start", 0), f"{name}'s start", 0)
+    if t.get("end") is not None:
+        _num(t["end"], f"{name}'s end", start)
+
+
 def _text_track(t: dict) -> None:
     _text(t.get("text"), "A text", 80 if t.get("role") == "headline" else TEXT_MAX)
-    start = _num(t.get("start", 0), "A text's start", 0)
-    if t.get("end") is not None:
-        _num(t["end"], "A text's end", start)
-    if t.get("transform") is not None:
-        tr = _dict(t["transform"], "A text's transform")
-        _num(tr.get("x", 0.5), "A text's x", 0, 1)
-        _num(tr.get("y", 0.5), "A text's y", 0, 1)
-        _num(tr.get("scale", 1), "A text's scale", 0.1, 5)
-        _num(tr.get("rotate", 0), "A text's rotation", -360, 360)
+    _times(t, "A text")
+    _transform(t.get("transform"), "A text")
+    _keyframes(t, "A text", TEXT_KEYS)
+    if t.get("animation") is not None:
+        anim = _dict(t["animation"], "A text's animation")
+        if anim.get("in", "none") not in TEXT_IN or anim.get("out", "none") not in TEXT_OUT:
+            raise ValueError(
+                f"A text's animation in must be one of {', '.join(TEXT_IN)}, "
+                f"and out one of {', '.join(TEXT_OUT)}."
+            )
+        _num(anim.get("duration", 0.3), "A text's animation duration", 0, 5)
     if t.get("style") is not None:
         style = _dict(t["style"], "A text's style")
         if "font" in style:
@@ -329,6 +443,38 @@ def _text_track(t: dict) -> None:
         for key in ("color", "stroke"):
             if key in style:
                 _color(style[key], f"A text's {key}")
+
+
+def _sound_track(t: dict) -> None:
+    """music och sfx: en låt i biblioteket (dess id), tider från source.in."""
+    name = "A music track" if t["type"] == "music" else "A sound effect"
+    if not isinstance(t.get("src"), str) or not SONG_ID.match(t["src"]):
+        raise ValueError(f"{name} must point to a song in the music library.")
+    _times(t, name)
+    _num(t.get("volume", 1), f"{name}'s volume", 0, 2)
+    if t["type"] == "music":
+        _num(t.get("offset", 0), f"{name}'s offset", 0)
+        for key in ("fade_in", "fade_out"):
+            _num(t.get(key, 0), f"{name}'s {key}", 0, 10)
+        if not isinstance(t.get("duck", True), bool):
+            raise ValueError(f"{name}'s duck must be true or false.")
+
+
+def _media_track(t: dict) -> None:
+    if t.get("kind") not in MEDIA_KINDS:
+        raise ValueError("A media track's kind must be image or video.")
+    if not isinstance(t.get("src"), str) or not MEDIA_SRC.match(t["src"]):
+        raise ValueError("A media track must point to a file uploaded to the clip.")
+    _times(t, "A media track")
+    _transform(t.get("transform"), "A media track")
+    _keyframes(t, "A media track", TEXT_KEYS)
+
+
+NEW_TRACKS = {
+    "music": _sound_track,
+    "sfx": _sound_track,
+    "media": _media_track,
+}  # spåren från version 2
 
 
 def _tracks(tracks: object, duration: float) -> None:
@@ -356,8 +502,17 @@ def _tracks(tracks: object, duration: float) -> None:
             _text_track(t)
         elif kind == "image" and role == "campaign_overlay":
             _text(t.get("src"), "The overlay")
+        elif role is None and kind in NEW_TRACKS:
+            NEW_TRACKS[kind](t)
         else:
             raise ValueError(f"The track {track_id!r} has an unknown type.")
+    _track_limits(tracks)
+
+
+def _track_limits(tracks: list[dict]) -> None:
+    for kind, most in TRACK_LIMITS.items():
+        if sum(1 for t in tracks if t.get("type") == kind) > most:
+            raise ValueError(f"The recipe can have at most {most} {kind} tracks.")
 
 
 def validate(recipe: dict) -> dict:
@@ -382,6 +537,7 @@ def validate(recipe: dict) -> dict:
     _rect(layout.get("webcam"), "layout.webcam")
     _rect(layout.get("game"), "layout.game")
     _num(layout.get("split"), "layout.split", 0.01, 0.99)
+    _keyframes(layout, "The layout", LAYOUT_KEYS)
     duration = _duration(recipe)
     cuts = recipe.get("cuts")
     if not isinstance(cuts, list) or len(cuts) > CUTS_MAX:
@@ -391,6 +547,8 @@ def validate(recipe: dict) -> dict:
         _num(cut.get("end"), "A cut's end", a)
         if cut.get("why") not in WHYS:
             raise ValueError(f"A cut's why must be one of {', '.join(WHYS)}.")
+        if cut.get("transition", "none") not in TRANSITIONS:
+            raise ValueError(f"A cut's transition must be one of {', '.join(TRANSITIONS)}.")
     cold = recipe.get("cold_open")
     if cold is not None:
         if not isinstance(cold, list) or len(cold) != 2:
@@ -411,6 +569,9 @@ GREEN = {
     "overlay": "The campaign overlay is there.",
     "safe_zone": "All text is inside the safe zone.",
     "words": "All subtitle words are fine.",
+    "music": "The campaign allows the music in the clip.",
+    "music_license": "Every song has a saved license.",
+    "media": "All media files are there.",
 }
 
 
@@ -420,6 +581,31 @@ def _rule(rule_id: str, text: str, target: str | None) -> dict:
 
 def _outside(x: float, y: float) -> bool:
     return not (SAFE["x"][0] <= x <= SAFE["x"][1] and SAFE["y"][0] <= y <= SAFE["y"][1])
+
+
+def _text_outside(t: dict) -> bool:
+    """Ett fritt textlager, eller någon av dess nyckelbilder, ligger utanför den säkra zonen."""
+    tr = t.get("transform") or {}
+    base = {"x": tr.get("x", 0.5), "y": tr.get("y", 0.5)}
+    spots = [base, *({**base, **k} for k in t.get("keyframes") or [])]
+    return any(_outside(s["x"], s["y"]) for s in spots)
+
+
+def _sound_rules(recipe: dict, profile: Profile, settings: Settings) -> list[dict]:
+    """Reglerna music, music_license och media för de nya spåren."""
+    red: list[dict] = []
+    sounds = [t for t in recipe["tracks"] if t.get("type") in ("music", "sfx")]
+    if sounds and profile.music == "forbidden":
+        red.append(_rule("music", "The campaign does not allow music.", sounds[0]["id"]))
+    for t in sounds:
+        song = music_library.get(settings.root, t["src"])
+        if song is None or not song["license"]:
+            name = (song or {}).get("title") or t["src"]
+            red.append(_rule("music_license", f"The song {name} has no saved license.", t["id"]))
+    for t in recipe["tracks"]:
+        if t.get("type") == "media" and not (settings.data_dir / t["src"]).is_file():
+            red.append(_rule("media", f"The file {Path(t['src']).name} is missing.", t["id"]))
+    return red
 
 
 def headline_shown(profile: Profile) -> bool:
@@ -460,8 +646,7 @@ def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dic
         if t.get("type") == "text" and t.get("role") in (None, "headline"):
             for match in SWEAR.finditer(t["text"]):
                 red.append(_rule("swear", f"The text has a swear word: {match.group()}.", t["id"]))
-            tr = t.get("transform") or {}
-            if t.get("role") is None and _outside(tr.get("x", 0.5), tr.get("y", 0.5)):
+            if t.get("role") is None and _text_outside(t):
                 red.append(
                     _rule("safe_zone", f"The text {t['text']!r} is outside the safe zone.", t["id"])
                 )
@@ -498,6 +683,7 @@ def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dic
                     "words", f"A subtitle word must be 1–{WORD_CHARS} characters.", captions["id"]
                 )
             )
+    red += _sound_rules(recipe, profile, settings)
     bad = {r["id"] for r in red}
     green = [
         {"id": key, "level": "green", "text": text, "target": None}
@@ -572,6 +758,32 @@ def _plan_cuts(
     return cuts, list(result["pieces"][0]) if result["cold_open"] else None
 
 
+def _auto_music(profile: Profile, settings: Settings) -> list[dict]:
+    """music auto: ett musikspår med den första låten med kampanjens stämning. Ingen låt: inget spår.
+    Beslut B7: bara i editorn, pipelinens klipp får ingen musik."""
+    song = (
+        music_library.pick(settings.root, profile.name, profile.music_mood)
+        if profile.music == "auto"
+        else None
+    )
+    if song is None:
+        return []
+    return [
+        {
+            "id": "m1",
+            "type": "music",
+            "src": song["id"],
+            "start": 0.0,
+            "end": None,
+            "offset": 0.0,
+            "volume": 0.25,
+            "duck": True,
+            "fade_in": 0.5,
+            "fade_out": 1.0,
+        }
+    ]
+
+
 def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
     """Receptet ur ett befintligt klipp: samma bitar, ord och texter som dagens finish (beslut B4 för källan)."""
     raw = editor.raw_path(clip, settings)
@@ -637,6 +849,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
                 "src": profile.overlay_file,
             }
         )
+    tracks += _auto_music(profile, settings)
     return {
         "version": 1,
         "rendered_version": None,
@@ -794,6 +1007,8 @@ def load(clip_id: int, settings: Settings) -> dict | None:
 
 
 def save(recipe: dict, settings: Settings) -> None:
+    """Spara receptet. Sätter "schema": 2 på receptet (det enda som skiljer version 2 från 1)."""
+    recipe["schema"] = SCHEMA
     target = path(recipe["clip_id"], settings)
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(f".{target.name}.tmp")

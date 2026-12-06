@@ -18,12 +18,12 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from twitchdl import twitch
 
 from clipsmith.api.deps import verify_api_key
 
-from . import chat, examples, taste_api
+from . import chat, examples, music_library, taste_api
 from . import profile_edit as edit
 from .api import _describe_profile, _log, _profile_names, get_settings
 from .config import Settings
@@ -170,6 +170,9 @@ def _detail(profile_id: str, settings: Settings) -> dict:
                   for platform in ACCOUNT_PLATFORMS},
         posting={"max_per_day": profile.max_posts_per_day, "min_gap_minutes": profile.min_gap_minutes},
         engagement=profile.engagement,
+        frames=profile.frames,
+        music=profile.music,
+        music_mood=profile.music_mood,
         # Samma kontroll som chatten gör före anropet till Claude.
         chat_problem=chat.blocker(chat.brain(settings).available, chat.material(profile_id, settings, _log(settings)),
                                   out["source"] == "twitch"),
@@ -624,14 +627,26 @@ class CampaignSettings(NoControl):
     formats: list[SettingsFormat] | None = None
     platforms: list[PlatformName] | None = None
     accounts: dict[Literal["tiktok", "youtube_shorts"], list[str]] | None = None
+    frames: int | None = Field(default=None, ge=0, le=8)  # bildrutor per ögonblick till Claude
+    music: Literal["off", "auto", "forbidden"] | None = None
+    music_mood: str | None = Field(default=None, min_length=1, max_length=40)
     genre: Literal["fps", "gta", "prat", "irl"] | None = None  # viral-grunden; null tar bort genren
+
+    @field_validator("music_mood")
+    @classmethod
+    def _known_mood(cls, mood: str | None) -> str | None:
+        """music auto hittar bara låtar med bibliotekets stämningar; ett annat ord ger tyst ingen musik."""
+        if mood is not None and mood not in music_library.MOODS:
+            raise ValueError(f"music_mood must be one of {', '.join(music_library.MOODS)}.")
+        return mood
 
 
 _TEXT_FIELDS = ("streamer", "campaign", "language")
 _PLAIN_FIELDS = (("caption_template", "caption.template"), ("hashtags", "caption.hashtags"),
                  ("must_include", "caption.must_include"), ("on_screen_text", "on_screen_text.text"),
                  ("text_position", "on_screen_text.position"), ("hook_style", "on_screen_text.hook_style"),
-                 ("allowed_min_s", "clip.min_seconds"), ("allowed_max_s", "clip.max_seconds"))
+                 ("allowed_min_s", "clip.min_seconds"), ("allowed_max_s", "clip.max_seconds"),
+                 ("frames", "frames"), ("music", "music"), ("music_mood", "music_mood"))
 _PAYMENT_FIELDS = ("cpm_usd", "min_views", "max_payout_per_clip_usd")
 
 

@@ -10,6 +10,8 @@ import yaml
 from .smak import check_style
 
 PLATFORMS = ("tiktok", "youtube_shorts", "instagram_reels")
+MUSIC_MODES = ("off", "auto", "forbidden")
+FRAMES_MAX = 8
 HOOK_STYLES = ("sans", "serif")
 GENRES = ("fps", "gta", "prat", "irl")  # viral-grundens genrer (campaign/grund.py)
 
@@ -69,6 +71,9 @@ class Profile:
     max_candidates: int = 20  # så många kandidater som Claude får se (clip.max_candidates, 10-60; under 10 får replikerna inga platser)
     genre: str | None = None  # fps | gta | prat | irl: viral-grunden i urvalet; None = bara det gemensamma lagret
     window_before_s: float = 60  # sekunder transkript före kandidatens mitt till Claude (clip.window_before_s, 30-120)
+    frames: int = 0  # bildrutor per kandidat i urvalet (0-8); 0 = av
+    music: str = "off"  # off | auto (editorn lägger en låt ur biblioteket) | forbidden
+    music_mood: str = "hype"  # vilken stämning music auto väljer i biblioteket
     raw: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -223,6 +228,24 @@ def _forbidden_words(data: dict) -> list[str]:
     return [word.strip() for word in value if word.strip()]
 
 
+def _frames(data: dict) -> int:
+    value = data.get("frames", 0)
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= FRAMES_MAX:
+        raise SystemExit(f"frames must be a whole number from 0 to {FRAMES_MAX}, not {value!r}.")
+    return value
+
+
+def _music(data: dict) -> tuple[str, str]:
+    mode = data.get("music", "off")
+    mode = "off" if mode is False or mode is None else mode  # YAML läser off som false
+    if mode not in MUSIC_MODES:
+        raise SystemExit(f"music must be off, auto or forbidden, not {mode!r}.")
+    mood = data.get("music_mood") or "hype"
+    if not isinstance(mood, str):
+        raise SystemExit(f"music_mood must be a word like hype or calm, not {mood!r}.")
+    return mode, mood.strip() or "hype"
+
+
 def _style(data: dict) -> str:
     try:
         return check_style(str(data.get("style") or "").strip().lower())
@@ -246,6 +269,7 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
     overlay = data.get("overlay") or {}
     safe = data.get("safe_zone") or {}
     caption = data.get("caption") or {}
+    music, music_mood = _music(data)
     return Profile(
         name=path.stem,  # filnamnet är kampanjens id; data["name"] är bara en etikett
         streamer=data["streamer"],
@@ -292,6 +316,9 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         accounts_style=_accounts_style(data),
         search_default_scope=_search_scope(data),
         style=_style(data),
+        frames=_frames(data),
+        music=music,
+        music_mood=music_mood,
         genre=None if data.get("genre") in (None, "") else str(data["genre"]),
         raw=data,
     )

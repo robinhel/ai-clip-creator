@@ -91,11 +91,20 @@ export function uploadDraft(file: File, onProgress: (percent: number) => void): 
   return uploadForm<Draft>("drafts", form, onProgress);
 }
 
-/** POST /campaign/uploads/music: en ljudfil eller video till kampanjens mapp musik/<kampanj>/. */
-export function uploadMusic(music: { file: File; profile: string }, onProgress: (percent: number) => void): { done: Promise<MusicFile>; abort: () => void } {
+/** POST /campaign/uploads/music: en ljudfil eller video till kampanjens mapp musik/<kampanj>/.
+ * Med license sparas mood, bpm och license i musik/index.json, så att editorn kan använda låten. */
+export function uploadMusic(
+  music: { file: File; profile: string; mood?: string; bpm?: string; license?: string },
+  onProgress: (percent: number) => void
+): { done: Promise<MusicFile>; abort: () => void } {
   const form = new FormData();
   form.append("file", music.file);
   form.append("profile", music.profile);
+  if (music.license?.trim()) {
+    form.append("license", music.license.trim());
+    if (music.mood) form.append("mood", music.mood);
+    if (music.bpm?.trim()) form.append("bpm", music.bpm.trim());
+  }
   return uploadForm<MusicFile>("music", form, onProgress);
 }
 

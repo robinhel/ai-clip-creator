@@ -26,6 +26,8 @@ import { fmtTime, splitTrack } from "./editorMath";
 import { SelectField } from "./fields";
 import { AdvicePanel, Inspector, RulesPanel } from "./Inspector";
 import { LayoutPanel } from "./LayoutPanel";
+import { MediaPanel } from "./MediaPanel";
+import { MusicPanel } from "./MusicPanel";
 import { Stage } from "./Stage";
 import { TemplatesPanel } from "./TemplatesPanel";
 import { TextPanel } from "./TextPanel";
@@ -42,6 +44,8 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "text", label: "Text" },
   { id: "templates", label: "Templates" },
   { id: "layout", label: "Layout" },
+  { id: "music", label: "Music" },
+  { id: "media", label: "Media" },
 ];
 
 /** Varför Klar lämnade klippet i To review: problemen, annars formatet eller ja-kontrollen där. */
@@ -71,14 +75,15 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
   const [tab, setTab] = useState<Tab>("transcript");
   const [zone, setZone] = useState<Zone>("tiktok");
   const [preview, setPreview] = useState<Preset | null>(null);
-  const [frame, setFrame] = useState<string | null>(null);
+  // Exact frame-bilden och receptet den gjordes för. Ändras receptet visas den inte längre.
+  const [shot, setFrame] = useState<{ url: string; json: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [rendering, setRendering] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [finished, setFinished] = useState<string[] | null>(null);
   // Kampanjtexten och overlayen när editorn öppnades, så att en borttagen går att lägga tillbaka.
-  const [originals] = useState(() => initial.recipe.tracks.filter((tr) => tr.type !== "captions" && (tr.role === "campaign_text" || tr.role === "campaign_overlay")));
+  const [originals] = useState(() => initial.recipe.tracks.filter((tr) => (tr.type === "text" || tr.type === "image") && (tr.role === "campaign_text" || tr.role === "campaign_overlay")));
   const player = usePlayer(recipe);
 
   const apply = useCallback((next: Recipe, merge?: string) => dispatch({ type: "apply", recipe: next, merge }), []);
@@ -143,6 +148,14 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     return next;
   }, [saveNow]);
   const dirty = json !== savedJson;
+  const frame = shot?.json === json ? shot.url : null;
+
+  // En licens sparad i Music: regelpanelen hämtar kontrollen på nytt.
+  const recheck = useCallback(() => {
+    getEdit(id)
+      .then((info) => info.check && setCheck(info.check))
+      .catch(() => {});
+  }, [id]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -187,7 +200,8 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
       setSelection(null);
     } else if (selection?.kind === "track") {
       const track = recipe.tracks.find((tr) => tr.id === selection.id);
-      if (track?.type !== "text" || track.role) return;
+      const free = track?.type === "text" ? !track.role : track?.type === "music" || track?.type === "sfx" || track?.type === "media";
+      if (!track || !free) return;
       apply({ ...recipe, tracks: recipe.tracks.filter((tr) => tr.id !== track.id) });
       setSelection(null);
     }
@@ -197,7 +211,8 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     if (rule.target === "cuts") return setTab("transcript");
     const track = recipe.tracks.find((tr) => tr.id === rule.target);
     if (track) setSelection({ kind: "track", id: track.id });
-    setTab(track?.type === "captions" ? "captions" : "text");
+    const tabs: Partial<Record<string, Tab>> = { captions: "captions", music: "music", sfx: "music", media: "media" };
+    setTab(tabs[track?.type ?? ""] ?? "text");
   }
 
   async function done() {
@@ -226,7 +241,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
 
   async function exactFrame() {
     await flush();
-    setFrame(`${editFrameUrl(id, Math.round(player.t * 1000) / 1000, 540, 960)}&v=${present.current.version}`);
+    setFrame({ url: `${editFrameUrl(id, Math.round(player.t * 1000) / 1000, 540, 960)}&v=${present.current.version}`, json: JSON.stringify(present.current) });
   }
 
   // --- Kortkommandon: inte när fokus är i ett fält. ---
@@ -369,13 +384,15 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
             {tab === "captions" && <CaptionsPanel id={id} recipe={recipe} presets={presets} selection={selection} apply={apply} onPreview={setPreview} />}
             {tab === "text" && <TextPanel id={id} recipe={recipe} rel={player.rel} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
             {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} />}
-            {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} />}
+            {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} />}
+            {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} onLicense={recheck} />}
+            {tab === "media" && <MediaPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
           </div>
         </aside>
 
         <section className="flex min-h-0 flex-col items-center gap-2" aria-label="Preview">
           <div className="flex min-h-0 w-full flex-1 justify-center gap-3">
-            <Stage recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} headlineShown={headlineShown} title={title} />
+            <Stage id={id} recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} headlineShown={headlineShown} title={title} />
             {frame && (
               <div className="relative aspect-[9/16] h-full max-h-full">
                 {/* eslint-disable-next-line @next/next/no-img-element -- serverns exakta bildruta, en PNG som ändras med tiden. */}
@@ -413,7 +430,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
         </section>
 
         <aside className="flex min-h-0 flex-col gap-3 overflow-y-auto rounded-lg border border-line p-3">
-          <Inspector recipe={recipe} presets={presets} selection={selection} apply={apply} />
+          <Inspector recipe={recipe} presets={presets} selection={selection} apply={apply} rel={player.rel} />
           <div className="border-t border-line pt-3">
             <h2 className="mb-2 text-sm font-medium">Rules</h2>
             <RulesPanel check={check} onPick={pickRule} />

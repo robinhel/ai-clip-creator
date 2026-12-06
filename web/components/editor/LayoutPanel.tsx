@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useRef, useState, type RefObject } from "react";
-import { Loader2, Save } from "lucide-react";
+import { Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, listEditing } from "@/lib/api";
-import type { Box, Layout, Recipe } from "@/lib/recipe";
+import { MAX_KEYFRAMES, removeKeyframe, setKeyframe, valueAt, type Box, type Ease, type Layout, type LayoutKeyframe, type Recipe } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
 import { useCanvasLoop } from "./drawLayout";
-import { clamp, fitBox, panelAspect, toPixels } from "./editorMath";
-import { RangeField } from "./fields";
+import { clamp, fitBox, fmtTime, panelAspect, toPixels, zoomView } from "./editorMath";
+import { RangeField, SelectField } from "./fields";
 import type { Apply } from "./types";
 
 const MODES: { value: Layout["mode"]; label: string }[] = [
@@ -17,7 +17,17 @@ const MODES: { value: Layout["mode"]; label: string }[] = [
   { value: "webcam", label: "Webcam" },
   { value: "fit", label: "Whole frame" },
   { value: "zoom", label: "Zoom" },
+  { value: "face", label: "Follow face" },
 ];
+
+const EASES: { value: Ease; label: string }[] = [
+  { value: "linear", label: "Linear" },
+  { value: "in", label: "Ease in" },
+  { value: "out", label: "Ease out" },
+  { value: "in-out", label: "Ease in and out" },
+];
+const NO_ZOOM = { zoom: 1, x: 0.5, y: 0.5 };
+const round3 = (v: number) => Math.round(v * 1000) / 1000;
 
 type Kind = "webcam" | "game";
 type Drag = { kind: Kind; op: "move" | "resize"; px: number; py: number; start: Box; key: string };
@@ -28,10 +38,12 @@ interface Props {
   recipe: Recipe;
   apply: Apply;
   video: RefObject<HTMLVideoElement | null>;
+  /** Spelhuvudet i receptets tid, där nya zoom-nyckelbilder hamnar. */
+  rel: number;
 }
 
 /** Läget och rutorna på en bild ur källan. Rutorna har panelens form, så att bilden inte dras ut. */
-export function LayoutPanel({ recipe, apply, video }: Props) {
+export function LayoutPanel({ recipe, apply, video, rel }: Props) {
   const { layout, source } = recipe;
   const area = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -162,6 +174,10 @@ export function LayoutPanel({ recipe, apply, video }: Props) {
         })}
       </div>
       <p className="text-xs text-muted-foreground">The frame shows the video where the playhead is. Drag a box, or its corner to resize.</p>
+      {layout.mode === "face" && (
+        <p className="text-xs text-muted-foreground">The crop follows the face it finds. With no face it stays in the center.</p>
+      )}
+      <ZoomKeyframes recipe={recipe} apply={apply} rel={rel} />
       {(layout.mode === "stacked" || layout.mode === "webcam") && (
         <div className="space-y-2">
           <Button variant="outline" size="sm" onClick={() => void saveForStreamer()} disabled={busy}>
@@ -175,6 +191,47 @@ export function LayoutPanel({ recipe, apply, video }: Props) {
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/** Zoom och panorering över hela bilden med nyckelbilder. Fälten ändrar nyckelbilden vid spelhuvudet, eller lägger en där. */
+function ZoomKeyframes({ recipe, apply, rel }: { recipe: Recipe; apply: Apply; rel: number }) {
+  const list = recipe.layout.keyframes ?? [];
+  const now = zoomView(valueAt(list, NO_ZOOM, rel));
+  const set = (keyframes: LayoutKeyframe[], merge?: string) => apply({ ...recipe, layout: { ...recipe.layout, keyframes } }, merge);
+  const old = list.find((k) => Math.abs(k.t - rel) < 1e-3);
+  const change = (patch: Partial<LayoutKeyframe>, merge: string) =>
+    set(setKeyframe(list, { ...(old ?? { t: round3(rel), ease: "linear", ...now }), ...patch }), `${merge}-${round3(rel)}`);
+  return (
+    <div className="space-y-2 border-t border-line pt-3">
+      <div className="flex items-center justify-between">
+        <h3 className="text-sm font-medium">Zoom and pan</h3>
+        <Button size="sm" variant="outline" disabled={list.length >= MAX_KEYFRAMES} onClick={() => change({}, "zoom-add")} title="Add a zoom keyframe at the playhead">
+          <Plus aria-hidden /> Add at {fmtTime(rel)}
+        </Button>
+      </div>
+      <RangeField label="Zoom" value={now.zoom} min={1} max={4} step={0.05} onChange={(zoom) => change({ zoom }, "zoom")} />
+      <div className="grid grid-cols-2 gap-2">
+        <RangeField label="Center X" value={now.x} min={0} max={1} step={0.01} onChange={(x) => change({ x }, "zoom-x")} />
+        <RangeField label="Center Y" value={now.y} min={0} max={1} step={0.01} onChange={(y) => change({ y }, "zoom-y")} />
+      </div>
+      {list.length === 0 && <p className="text-xs text-muted-foreground">Change the zoom to add a keyframe at the playhead.</p>}
+      <ul className="space-y-1">
+        {list.map((k) => (
+          <li key={k.t} className="flex items-end gap-2">
+            <span className="w-24 pb-2 text-xs tabular-nums">
+              {fmtTime(k.t)} · {(k.zoom ?? 1).toFixed(2)}x
+            </span>
+            <div className="flex-1">
+              <SelectField label="Curve" value={k.ease ?? "linear"} options={EASES} onChange={(e) => set(list.map((x) => (x === k ? { ...x, ease: e } : x)))} />
+            </div>
+            <Button size="icon-sm" variant="ghost" aria-label={`Remove the zoom keyframe at ${fmtTime(k.t)}`} onClick={() => set(removeKeyframe(list, k.t))}>
+              <Trash2 aria-hidden />
+            </Button>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

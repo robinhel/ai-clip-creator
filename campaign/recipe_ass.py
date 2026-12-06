@@ -10,14 +10,15 @@ from __future__ import annotations
 
 import math
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 from clipsmith.rendering.captions import _ass_time
 
 from .finish import FONTS
-from .recipe import kept_pieces
+from .recipe import ease, kept_pieces, value_at
 
-__all__ = ["FONTS", "pages", "write_ass"]
+__all__ = ["FONTS", "out_time", "pages", "write_ass"]
 
 GAP_S = 0.5  # en lucka så lång börjar en ny sida
 HOLD_S = 0.8  # en sida syns högst så länge efter sista ordet
@@ -27,6 +28,15 @@ BOX_PAD = 0.25  # rutans luft runt ordet, andel av textens storlek
 _SPECIAL = re.compile(r"[{}\\]")  # skulle starta en tagg i ASS
 # libass hittar Montserrat-filen bara på dess fullständiga namn; "Montserrat" ger systemets Helvetica.
 LIBASS_NAMES = {"Montserrat": "Montserrat ExtraBold"}
+LOOK = {"x": 0.5, "y": 0.5, "scale": 1.0, "rotate": 0.0, "opacity": 1.0}  # transformens förval
+STEPS = 8  # en kurva delas i så många raka steg, eftersom move och t i ASS är raka
+SLIDE = 0.05  # slide-up och slide-down: så långt texten glider, andel av höjden
+HIDDEN = "{\\alpha&HFF&}"  # typewriter: bokstäverna efter den här syns inte än
+
+Look = dict[str, float]
+Motion = list[
+    tuple[float, float, Look, Look]
+]  # (start, slut, utseendet vid start, vid slut) i klippets tid
 
 
 def pages(words: list[dict], words_per_page: int, max_lines: int) -> list[list[list[dict]]]:
@@ -85,43 +95,94 @@ def _word_colour(track: dict, word: dict, state: str) -> tuple[str, bool]:
     return own or colour, not (animation == "word-by-word" and state == "upcoming")
 
 
-def _page_text(track: dict, page: list[list[dict]], at: float, box: bool) -> str:
+def _page_text(
+    track: dict, page: list[list[dict]], at: float, box: bool, look: tuple[Look, Look] | None = None
+) -> str:
     """Sidan vid tiden at, med orden sagda, aktiva eller kommande som i webben (wordColor). box: rutans lager,
-    där bara det aktiva ordets ruta syns."""
-    return "\\N".join(" ".join(_word_text(track, word, at, box) for word in line) for line in page)
+    där bara det aktiva ordets ruta syns. look: undertextens nyckelbilder (skala och genomskinlighet) från
+    händelsens början till slut."""
+    return "\\N".join(
+        " ".join(_word_text(track, word, at, box, look) for word in line) for line in page
+    )
 
 
-def _word_text(track: dict, word: dict, at: float, box: bool) -> str:
+def _hex(opacity: float) -> str:
+    return f"{round((1 - min(1.0, max(0.0, opacity))) * 255):02X}"
+
+
+def _alpha(opacity: float) -> str:
+    """Fyllning och kontur genomskinliga som opacity. Skuggan är halvgenomskinlig redan (&H80 i stilen)."""
+    shadow = 255 - round(min(1.0, max(0.0, opacity)) * 0x7F)
+    return f"\\1a&H{_hex(opacity)}&\\3a&H{_hex(opacity)}&\\4a&H{shadow:02X}&"
+
+
+def _tween(start: str, end: str) -> str:
+    """Taggarna start, och \\t till end över hela händelsen om de skiljer sig."""
+    return start + (f"\\t({end})" if end != start else "")
+
+
+def _word_text(
+    track: dict, word: dict, at: float, box: bool, look: tuple[Look, Look] | None = None
+) -> str:
     """Ordet med sina taggar vid tiden at."""
     state = "spoken" if at >= word["end"] else "active" if at >= word["start"] else "upcoming"
     colour, shown = _word_colour(track, word, state)
-    scale = round(100 * float((word.get("style") or {}).get("scale") or 1))
+    own = float((word.get("style") or {}).get("scale") or 1)
     text = _clean(word["text"])
     text = text.upper() if track["style"].get("uppercase", False) else text
-    if box:
-        tag = f"\\fscx{scale}\\fscy{scale}\\3a&H{'00' if state == 'active' else 'FF'}&"
-    else:
-        tag = f"\\1c&H{_bgr(colour)}&\\fscx{scale}\\fscy{scale}" + ("" if shown else "\\alpha&HFF&")
-    return f"{{{tag}}}{text}"
+    if look is None:
+        scale = round(100 * own)
+        if box:
+            tag = f"\\fscx{scale}\\fscy{scale}\\3a&H{'00' if state == 'active' else 'FF'}&"
+        else:
+            tag = f"\\1c&H{_bgr(colour)}&\\fscx{scale}\\fscy{scale}" + (
+                "" if shown else "\\alpha&HFF&"
+            )
+        return f"{{{tag}}}{text}"
+    faded = any(v["opacity"] < 1 for v in look)
+
+    def tags(v: Look) -> str:
+        scale = round(100 * own * v["scale"])
+        out = f"\\fscx{scale}\\fscy{scale}"
+        if box:
+            return out + f"\\3a&H{_hex(v['opacity']) if state == 'active' else 'FF'}&"
+        return out + (_alpha(v["opacity"]) if faded and shown else "")
+
+    hide = "" if shown or box else "\\alpha&HFF&"
+    first = "" if box else f"\\1c&H{_bgr(colour)}&"
+    return f"{{{first}{_tween(tags(look[0]), tags(look[1]))}{hide}}}{text}"
 
 
 def _caption_events(
-    track: dict, words: list[dict], size: tuple[int, int]
+    recipe: dict, track: dict, words: list[dict], size: tuple[int, int], shift: float = 0.0
 ) -> list[tuple[int, str, float, float, str]]:
     width, height = size
-    pos = f"{{\\an5\\pos({_n(track['position']['x'] * width)},{_n(track['position']['y'] * height)})}}"
+    position = track["position"]
+    pos = f"{{\\an5\\pos({_n(position['x'] * width)},{_n(position['y'] * height)})}}"
+    motion = None
+    if track.get("keyframes"):
+        base = {**LOOK, "x": float(position["x"]), "y": float(position["y"])}
+        motion = _motion(recipe, track["keyframes"], lambda o, s: _keyed(track, base, s))
     found = pages(words, int(track["words_per_page"]), int(track["max_lines"]))
     events = []
     for p, page in enumerate(found):
         next_start = found[p + 1][0][0]["start"] if p + 1 < len(found) else math.inf
-        events += _page_events(track, page, next_start, pos)
+        events += _page_events(track, page, next_start, pos, motion, size, shift)
     return events
 
 
 def _page_events(
-    track: dict, page: list[list[dict]], next_start: float, pos: str
+    track: dict,
+    page: list[list[dict]],
+    next_start: float,
+    pos: str,
+    motion: Callable[[float, float, list[float]], Motion] | None = None,
+    size: tuple[int, int] = (0, 0),
+    shift: float = 0.0,
 ) -> list[tuple[int, str, float, float, str]]:
-    """Sidan till nästa sidas start, högst HOLD_S efter sista ordet. Nytt event vid varje ords start och slut."""
+    """Sidan till nästa sidas start, högst HOLD_S efter sista ordet. Nytt event vid varje ords start och slut.
+    motion: undertextens nyckelbilder, som delar varje event i raka steg med egen plats, skala och
+    genomskinlighet. Stegen delas också vid shift (write_ass)."""
     flat = [w for line in page for w in line]
     end = min(next_start, flat[-1]["end"] + HOLD_S)
     times = sorted(
@@ -129,15 +190,82 @@ def _page_events(
     )
     events = []
     for a, b in zip(times, times[1:]):
-        if track["style"].get("box"):
-            events.append(
-                (0, "Box", a, b, pos + "{\\1a&HFF&\\4a&HFF&}" + _page_text(track, page, a, True))
-            )
-        events.append((1, "Text", a, b, pos + _page_text(track, page, a, False)))
+        steps: list[tuple[float, float, tuple[Look, Look] | None]] = (
+            [(o0, o1, (v0, v1)) for o0, o1, v0, v1 in motion(a, b, [shift])]
+            if motion
+            else [(a, b, None)]
+        )
+        for o0, o1, look in steps:
+            place = f"{{\\an5{_place(*look, size)}}}" if look else pos
+            if track["style"].get("box"):
+                box = place + "{\\1a&HFF&\\4a&HFF&}" + _page_text(track, page, a, True, look)
+                events.append((0, "Box", o0, o1, box))
+            events.append((1, "Text", o0, o1, place + _page_text(track, page, a, False, look)))
     return events
 
 
-def _out_time(t: float, pieces: list[tuple[float, float]], cold_open: bool) -> float:
+def _keyed(track: dict, base: Look, s: float) -> Look:
+    """Utseendet vid källans tid s (från source.in) ur spårets nyckelbilder."""
+    return {**base, **value_at(track["keyframes"], base, s)}
+
+
+def _place(v0: Look, v1: Look, size: tuple[int, int]) -> str:
+    width, height = size
+    x0, y0 = _n(v0["x"] * width), _n(v0["y"] * height)
+    x1, y1 = _n(v1["x"] * width), _n(v1["y"] * height)
+    return f"\\pos({x0},{y0})" if (x0, y0) == (x1, y1) else f"\\move({x0},{y0},{x1},{y1})"
+
+
+def _spans(
+    pieces: list[tuple[float, float]], a: float, b: float, marks: list[float]
+) -> list[tuple[float, float, float]]:
+    """[a, b] på det färdiga klippets tid i delar (start, slut, källans tid vid start): en per bit, delad vid
+    marks (källans tider, nyckelbilderna). Inom en del går källan och klippet i takt."""
+    out, at = [], 0.0
+    for start, end in pieces:
+        lo, hi = max(a, at), min(b, at + end - start)
+        if hi > lo:
+            s_lo, s_hi = start + lo - at, start + hi - at
+            bounds = [s_lo, *sorted(m for m in marks if s_lo < m < s_hi), s_hi]
+            out += [(at + x - start, at + y - start, x) for x, y in zip(bounds, bounds[1:])]
+        at += end - start
+    return out
+
+
+def _straight(look: Callable[[float, float], Look], o0: float, o1: float, s0: float) -> bool:
+    """Utseendet ändras rakt (linjärt) mellan o0 och o1, mätt på en tredjedel och två tredjedelar av vägen."""
+    v0, v1 = look(o0, s0), look(o1, s0 + o1 - o0)
+    for u in (1 / 3, 2 / 3):
+        mid = look(o0 + (o1 - o0) * u, s0 + (o1 - o0) * u)
+        if any(abs(mid[k] - (v0[k] + (v1[k] - v0[k]) * u)) > 1e-4 for k in LOOK):
+            return False
+    return True
+
+
+def _motion(
+    recipe: dict, keyframes: list[dict], look: Callable[[float, float], Look]
+) -> Callable[[float, float, list[float]], Motion]:
+    """En funktion som delar [a, b] (klippets tid) i raka steg med utseendet vid start och slut. look(o, s) ger
+    utseendet vid klippets tid o och källans tid s. Delas vid bitarna, nyckelbilderna och marks (klippets tid),
+    och i STEPS steg där kurvan inte är rak."""
+    pieces = kept_pieces(recipe)
+    times = [float(k["t"]) for k in keyframes]
+
+    def split(a: float, b: float, marks: list[float]) -> Motion:
+        steps: Motion = []
+        for o0, o1, s0 in _spans(pieces, a, b, times):
+            bounds = [o0, *sorted(m for m in marks if o0 < m < o1), o1]
+            for x, y in zip(bounds, bounds[1:]):
+                n = 1 if _straight(look, x, y, s0 + x - o0) else STEPS
+                for i in range(n):
+                    p, q = x + (y - x) * i / n, x + (y - x) * (i + 1) / n
+                    steps.append((p, q, look(p, s0 + p - o0), look(q, s0 + q - o0)))
+        return steps
+
+    return split
+
+
+def out_time(t: float, pieces: list[tuple[float, float]], cold_open: bool) -> float:
     """Tid från source.in till det färdiga klippets tid. En tid i ett borttaget intervall blir nästa bits början."""
     offset = pieces[0][1] - pieces[0][0] if cold_open else 0.0
     for start, end in pieces[1:] if cold_open else pieces:
@@ -147,7 +275,9 @@ def _out_time(t: float, pieces: list[tuple[float, float]], cold_open: bool) -> f
     return offset
 
 
-def _text_events(recipe: dict, size: tuple[int, int]) -> list[tuple[int, str, float, float, str]]:
+def _text_events(
+    recipe: dict, size: tuple[int, int], shift: float = 0.0
+) -> list[tuple[int, str, float, float, str]]:
     layers = [t for t in recipe["tracks"] if t.get("type") == "text" and not t.get("role")]
     if not layers:
         return []
@@ -155,26 +285,97 @@ def _text_events(recipe: dict, size: tuple[int, int]) -> list[tuple[int, str, fl
     total = sum(end - start for start, end in pieces)
     events = []
     for layer in layers:
-        a = _out_time(float(layer.get("start") or 0.0), pieces, cold)
-        b = total if layer.get("end") is None else _out_time(float(layer["end"]), pieces, cold)
-        if b > a:
-            events.append(
-                (2, "Text", a, b, f"{{{_layer_tags(layer, size)}}}{_clean(layer.get('text', ''))}")
-            )
+        a = out_time(float(layer.get("start") or 0.0), pieces, cold)
+        b = total if layer.get("end") is None else out_time(float(layer["end"]), pieces, cold)
+        if b <= a:
+            continue
+        text = _clean(layer.get("text", ""))
+        anim = layer.get("animation") or {}
+        if (
+            not layer.get("keyframes")
+            and anim.get("in", "none") == anim.get("out", "none") == "none"
+        ):
+            base = _base(layer)
+            events.append((2, "Text", a, b, f"{{{_layer_tags(layer, size, base, base)}}}{text}"))
+            continue
+        events += _moving_layer(recipe, layer, text, a, b, size, shift)
     return events
 
 
-def _layer_tags(layer: dict, size: tuple[int, int]) -> str:
-    """Textlagrets plats, typsnitt, färger, skala och rotation som ASS-taggar."""
-    width, height = size
-    tr, st = layer.get("transform") or {}, layer.get("style") or {}
-    scale, rotate = round(100 * float(tr.get("scale", 1))), float(tr.get("rotate", 0))
+def _base(layer: dict) -> Look:
+    tr = layer.get("transform") or {}
+    return {k: float(tr.get(k, v)) for k, v in LOOK.items()}
+
+
+def _animate(v: Look, kind: str, u: float) -> None:
+    """In- eller utanimationen på utseendet v, där u går från 0 (osynlig) till 1 (som utan animation)."""
+    u = min(1.0, max(0.0, u))
+    if kind == "fade":
+        v["opacity"] *= u
+    elif kind == "pop":
+        v["scale"] *= ease("out", u)
+    elif kind in ("slide-up", "slide-down"):
+        v["y"] += SLIDE * (1 - ease("out", u))
+        v["opacity"] *= u
+
+
+def _moving_layer(
+    recipe: dict,
+    layer: dict,
+    text: str,
+    a: float,
+    b: float,
+    size: tuple[int, int],
+    shift: float = 0.0,
+) -> list[tuple[int, str, float, float, str]]:
+    """Ett textlager med nyckelbilder eller animation: ett event per rakt steg, delat också vid shift."""
+    base, keys = _base(layer), layer.get("keyframes") or []
+    anim = layer.get("animation") or {}
+    kind_in, kind_out = anim.get("in", "none"), anim.get("out", "none")
+    d = min(float(anim.get("duration", 0.3)), (b - a) / 2)
+
+    def look(o: float, s: float) -> Look:
+        v = {**base, **value_at(keys, base, s)} if keys else dict(base)
+        if kind_in != "none" and d > 0 and o < a + d:
+            _animate(v, kind_in, (o - a) / d)
+        if kind_out != "none" and d > 0 and o > b - d:
+            _animate(v, kind_out, (b - o) / d)
+        return v
+
+    marks = [a + d] if kind_in != "none" else []
+    marks += [b - d] if kind_out != "none" else []
+    marks.append(shift)
+    typed = len(text) if kind_in == "typewriter" and d > 0 else 0
+    marks += [a + d * k / typed for k in range(1, typed)]
+    events = []
+    for o0, o1, v0, v1 in _motion(recipe, keys, look)(a, b, marks):
+        shown = text
+        if typed and o0 < a + d - 1e-6:
+            k = min(typed, math.floor((o0 - a) / d * typed + 1e-6) + 1)
+            shown = text[:k] + (HIDDEN + text[k:] if k < typed else "")
+        events.append((2, "Text", o0, o1, f"{{{_layer_tags(layer, size, v0, v1)}}}{shown}"))
+    return events
+
+
+def _look_tags(v: Look, faded: bool) -> str:
+    scale, rotate = round(100 * v["scale"]), v["rotate"]
+    return f"\\fscx{scale}\\fscy{scale}\\frz{_n(-rotate) if rotate else 0}" + (
+        _alpha(v["opacity"]) if faded else ""
+    )
+
+
+def _layer_tags(layer: dict, size: tuple[int, int], v0: Look, v1: Look) -> str:
+    """Textlagrets plats, typsnitt, färger, skala, rotation och genomskinlighet som ASS-taggar, från v0 vid
+    händelsens början till v1 vid slutet (\\move och \\t)."""
+    height = size[1]
+    st = layer.get("style") or {}
+    faded = v0["opacity"] < 1 or v1["opacity"] < 1
     return (
-        f"\\an5\\pos({_n(tr.get('x', 0.5) * width)},{_n(tr.get('y', 0.5) * height)})"
+        f"\\an5{_place(v0, v1, size)}"
         f"\\fn{_font(st.get('font', 'Montserrat'))}\\fs{_n(st.get('size', 0.05) * height)}"
         f"\\1c&H{_bgr(st.get('color', '#FFFFFF'))}&\\3c&H{_bgr(st.get('stroke', '#000000'))}&"
-        f"\\bord{_n(st.get('stroke_width', 0.004) * height)}\\fscx{scale}\\fscy{scale}"
-        f"\\frz{_n(-rotate) if rotate else 0}"
+        f"\\bord{_n(st.get('stroke_width', 0.004) * height)}"
+        + _tween(_look_tags(v0, faded), _look_tags(v1, faded))
     )
 
 
@@ -200,8 +401,14 @@ def write_ass(
     font, fs = _font(style.get("font", "Montserrat")), _n(style["size"] * height)
     shadow = _n(SHADOW * height) if style.get("shadow") else "0"
     box = style.get("box") or "#000000"
-    events = _caption_events(track, words, size) if track and track.get("enabled", True) else []
-    events += _text_events(recipe, size)
+    events = (
+        _caption_events(recipe, track, words, size, shift)
+        if track and track.get("enabled", True)
+        else []
+    )
+    # Stegen delas vid shift: ett steg som började före klipps annars till 0 av _ass_time, och \move och \t
+    # sträcks då över resten av steget (fel plats i frame()).
+    events += _text_events(recipe, size, shift)
     dialogue = [
         f"Dialogue: {layer},{_ass_time(a - shift)},{_ass_time(b - shift)},{name},,0,0,0,,{text}"
         for layer, name, a, b, text in events

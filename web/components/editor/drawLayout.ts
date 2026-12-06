@@ -2,7 +2,7 @@
 
 import { useEffect, type RefObject } from "react";
 import type { Box, Layout } from "@/lib/recipe";
-import { coverRect } from "./editorMath";
+import { clamp, coverRect } from "./editorMath";
 
 const FULL: Box = [0, 0, 1, 1];
 
@@ -15,9 +15,10 @@ function drawCover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, rect: Box
 
 /** Bildrutan i 9:16 som layouten säger. stacked och webcam: kamerarutan överst och spelrutan under (split).
  * center: mitten. zoom: spelrutan över hela bilden. fit: hela bilden med svart ovanför och under.
+ * face: full höjd, beskuren runt ansiktets mitt faceX (andel av källans bredd); utan faceX som center.
  * raw: råklippet är redan 9:16 och visas helt.
  * shortcut: webcam och zoom ritas enklast möjligt; Exact frame visar serverns bild. */
-export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, layout: Layout, raw = false) {
+export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, layout: Layout, raw = false, faceX: number | null = null) {
   const { width: W, height: H } = ctx.canvas;
   ctx.fillStyle = "#000";
   ctx.fillRect(0, 0, W, H);
@@ -30,6 +31,10 @@ export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, l
     drawCover(ctx, v, layout.game ?? FULL, 0, top, W, H - top);
   } else if (layout.mode === "zoom") {
     drawCover(ctx, v, layout.game ?? FULL, 0, 0, W, H);
+  } else if (layout.mode === "face" && faceX !== null) {
+    const cw = Math.min(v.videoWidth, (v.videoHeight * W) / H);
+    const sx = clamp(faceX * v.videoWidth - cw / 2, 0, v.videoWidth - cw);
+    ctx.drawImage(v, sx, 0, cw, v.videoHeight, 0, 0, W, H);
   } else if (layout.mode === "fit") {
     const h = (W / v.videoWidth) * v.videoHeight;
     ctx.drawImage(v, 0, (H - h) / 2, W, h);

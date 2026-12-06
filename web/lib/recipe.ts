@@ -3,10 +3,41 @@
 // så att förhandsvisningen och renderingen visar samma sak.
 
 export type CutWhy = "ord" | "utfyllnad" | "paus" | "tystnad" | "hand";
+/** Övergång på en skarv: fade genom svart 0,2 s, flash vitt 0,1 s. Klippets längd ändras inte. */
+export type Transition = "none" | "fade" | "flash";
 export interface Cut {
   start: number;
   end: number;
   why: CutWhy;
+  transition?: Transition;
+}
+
+/** Kurvan mellan en nyckelbild och nästa: in = u², out = 1-(1-u)², in-out = 3u²-2u³. */
+export type Ease = "linear" | "in" | "out" | "in-out";
+/** Nyckelbild för text, undertext och media. t från source.in. Ett värde som saknas tas från spårets transform. */
+export interface Keyframe {
+  t: number;
+  x?: number;
+  y?: number;
+  scale?: number;
+  rotate?: number;
+  opacity?: number;
+  ease?: Ease;
+}
+/** Zoom och panorering: x och y är mitten av det som visas, andelar av den färdiga bilden. zoom 1 är hela bilden. */
+export interface LayoutKeyframe {
+  t: number;
+  zoom?: number;
+  x?: number;
+  y?: number;
+  ease?: Ease;
+}
+export interface Transform {
+  x: number;
+  y: number;
+  scale: number;
+  rotate: number;
+  opacity?: number;
 }
 
 /** Ordets egen stil. color gäller i alla lägen, scale 0.5-2. */
@@ -24,10 +55,11 @@ export interface RecipeWord {
 /** [x, y, w, h] som andelar av källbilden. */
 export type Box = [number, number, number, number];
 export interface Layout {
-  mode: "stacked" | "center" | "webcam" | "fit" | "zoom";
+  mode: "stacked" | "center" | "webcam" | "fit" | "zoom" | "face";
   webcam: Box | null;
   game: Box | null;
   split: number;
+  keyframes?: LayoutKeyframe[];
 }
 
 export type Animation = "word-highlight" | "word-by-word" | "karaoke";
@@ -54,6 +86,14 @@ export interface CaptionTrack {
   position: { x: number; y: number };
   style: CaptionStyle;
   words: RecipeWord[];
+  /** Bara x, y, scale och opacity. */
+  keyframes?: Keyframe[];
+}
+
+export interface TextAnimation {
+  in: "none" | "fade" | "pop" | "slide-up" | "typewriter";
+  out: "none" | "fade" | "pop" | "slide-down";
+  duration: number;
 }
 export interface TextTrack {
   id: string;
@@ -64,8 +104,10 @@ export interface TextTrack {
   start?: number;
   /** Saknas: syns till klippets slut. */
   end?: number;
-  transform?: { x: number; y: number; scale: number; rotate: number };
+  transform?: Transform;
   style?: { font: string; size: number; color: string; stroke: string };
+  keyframes?: Keyframe[];
+  animation?: TextAnimation;
 }
 export interface ImageTrack {
   id: string;
@@ -73,9 +115,70 @@ export interface ImageTrack {
   role?: "campaign_overlay";
   src: string;
 }
-export type Track = CaptionTrack | TextTrack | ImageTrack;
+/** Musik ur biblioteket. start från source.in, offset är var i låten den börjar. end null: till klippets slut. */
+export interface MusicTrack {
+  id: string;
+  type: "music";
+  src: string;
+  start: number;
+  end: number | null;
+  offset: number;
+  volume: number;
+  duck: boolean;
+  fade_in: number;
+  fade_out: number;
+}
+/** Ljudeffekt ur biblioteket, spelas en gång från start. */
+export interface SfxTrack {
+  id: string;
+  type: "sfx";
+  src: string;
+  start: number;
+  volume: number;
+}
+/** B-roll eller bild ovanpå videon mellan start och slut. scale 1 är hela bildens bredd. Video är tyst. end null: till klippets slut. */
+export interface MediaTrack {
+  id: string;
+  type: "media";
+  kind: "image" | "video";
+  src: string;
+  start: number;
+  end: number | null;
+  transform: Transform;
+  keyframes?: Keyframe[];
+}
+export type Track = CaptionTrack | TextTrack | ImageTrack | MusicTrack | SfxTrack | MediaTrack;
+
+/** En låt i kampanjens mapp musik/<kampanj>/ (GET /campaign/music). id är "<kampanj>/<fil>".
+ * license, mood och bpm kommer ur musik/index.json; null när filen inte har någon rad där. */
+export interface MusicTrackInfo {
+  id: string;
+  title: string;
+  file: string;
+  mood: string | null;
+  bpm: number | null;
+  license: string | null;
+  source_url: string | null;
+  duration_s: number;
+  url: string;
+}
+export interface MusicLibrary {
+  tracks: MusicTrackInfo[];
+  moods: string[];
+}
+/** En uppladdad fil för media (GET /campaign/clips/{id}/edit/media). */
+export interface MediaFile {
+  src: string;
+  kind: "image" | "video";
+  width: number;
+  height: number;
+  duration_s: number | null;
+  url: string;
+}
 
 export interface Recipe {
+  /** 2 när version 2 sparade receptet. Saknas: version 1. */
+  schema?: number;
   version: number;
   rendered_version: number | null;
   clip_id: number;
@@ -327,6 +430,60 @@ export function wordColor(track: CaptionTrack, word: RecipeWord, t: number): str
   if (word.style?.color) return word.style.color;
   if (track.animation === "karaoke") return phase === "upcoming" ? track.style.upcoming : track.style.active;
   return track.style[phase];
+}
+
+// --- Nyckelbilder (samma formler som campaign/recipe.py value_at och ease) ---
+
+export const MAX_KEYFRAMES = 50;
+const SAME_T = 1e-3;
+
+export function ease(kind: Ease | undefined, u: number): number {
+  const x = Math.min(1, Math.max(0, u));
+  if (kind === "in") return x * x;
+  if (kind === "out") return 1 - (1 - x) * (1 - x);
+  if (kind === "in-out") return 3 * x * x - 2 * x * x * x;
+  return x;
+}
+
+/** Sorterade efter t. Två med samma t: den sista vinner. */
+function sortedKeyframes<K extends { t: number }>(list: readonly K[]): K[] {
+  const out: K[] = [];
+  for (const kf of [...list].sort((a, b) => a.t - b.t)) {
+    if (out.length && out.at(-1)!.t === kf.t) out[out.length - 1] = kf;
+    else out.push(kf);
+  }
+  return out;
+}
+
+/** Värdena vid t: före första nyckelbilden gäller den första, efter sista den sista, mellan dem kurvan på den första. */
+export function valueAt<B extends object, K extends { t: number; ease?: Ease }>(keyframes: readonly K[] | undefined, base: B, t: number): B {
+  const list = sortedKeyframes(keyframes ?? []);
+  if (!list.length) return { ...base };
+  const get = (kf: K, key: string): number => ((kf as Record<string, unknown>)[key] as number | undefined) ?? (base as Record<string, number>)[key];
+  const i = list.findIndex((kf) => kf.t > t);
+  const out = { ...base } as Record<string, unknown>;
+  for (const key of Object.keys(base)) {
+    if (typeof out[key] !== "number") continue;
+    if (i === 0) out[key] = get(list[0], key);
+    else if (i < 0) out[key] = get(list.at(-1)!, key);
+    else {
+      const [a, b] = [list[i - 1], list[i]];
+      const u = ease(a.ease, (t - a.t) / (b.t - a.t));
+      out[key] = get(a, key) + (get(b, key) - get(a, key)) * u;
+    }
+  }
+  return out as B;
+}
+
+/** Lägg till eller byt nyckelbilden vid kf.t (inom 1 ms). Högst 50: en ny utöver det läggs inte till. */
+export function setKeyframe<K extends { t: number }>(list: readonly K[] | undefined, kf: K): K[] {
+  const rest = (list ?? []).filter((k) => Math.abs(k.t - kf.t) >= SAME_T);
+  if (rest.length >= MAX_KEYFRAMES) return [...(list ?? [])];
+  return sortedKeyframes([...rest, kf]);
+}
+
+export function removeKeyframe<K extends { t: number }>(list: readonly K[] | undefined, t: number): K[] {
+  return (list ?? []).filter((k) => Math.abs(k.t - t) >= SAME_T);
 }
 
 // --- Ångra och gör om ---

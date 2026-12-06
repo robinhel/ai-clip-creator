@@ -37,6 +37,7 @@ from .budget import BudgetExceeded, budget_from_settings
 from .chat import lock as chat_lock
 from .config import Settings, load_settings
 from .editor import lock as editor_lock
+from .moments import Moments
 from .pipeline import clipsmith_config, run_campaign_vod
 from .profile import Profile
 from .rules import NO_CAMPAIGN
@@ -283,13 +284,21 @@ class LiveState:
         return sorted(set(data["watching"]) | set(data["channels"]))
 
     def channel(self, profile: str) -> dict:
+        """mode: klipp (förval, också för en gammal bevakning) eller ogonblick, som visar ögonblicken."""
         data = self._read()
-        return {**self._channel(data, profile), "watching": profile in data["watching"]}
+        return {
+            "mode": "klipp",
+            **self._channel(data, profile),
+            "watching": profile in data["watching"],
+        }
 
-    def set_watching(self, profile: str, on: bool) -> None:
+    def set_watching(self, profile: str, on: bool, mode: str | None = None) -> None:
+        """mode None behåller valet."""
         with self._change() as data:
             names = set(data["watching"]) - {profile}
             data["watching"] = sorted(names | {profile} if on else names)
+            if mode is not None:
+                self._channel(data, profile)["mode"] = mode
 
     def set_channel(self, profile: str, **fields: Any) -> None:
         """live, vod_id och error. En ny VOD ger en ny lista med toppar."""
@@ -698,8 +707,11 @@ class Watcher:
         chat = chat_for_part(job.messages, job.spans, job.part_id)
         (folder / "chat.json").write_text(chat.to_json(), encoding="utf-8")
         streamer = job.channel if job.free else profile.streamer
-        run_id = self._start_run(job, streamer, round(sum(end - start for start, end in job.spans)))
-        self._run(job, run_id, streamer)
+        mode = LiveState(self.settings).channel(job.key)["mode"]
+        run_id = self._start_run(
+            job, streamer, round(sum(end - start for start, end in job.spans)), mode
+        )
+        self._run(job, run_id, streamer, mode)
 
     def _fetch(self, job: Job, folder: Path) -> list[tuple[float, float]] | None:
         """Tiderna som delens mp4-fil visar, i sekunder från streamens början, eller None när delen inte gick
@@ -734,7 +746,7 @@ class Watcher:
             self.app.state.active_run_id is not None or editor_lock.locked() or chat_lock.locked()
         )
 
-    def _start_run(self, job: Job, streamer: str, duration_s: int) -> int:
+    def _start_run(self, job: Job, streamer: str, duration_s: int, mode: str = "klipp") -> int:
         """Samma lås som vanliga körningar. Pågår något annat väntar toppen i kö."""
         db = get_session()
         try:
@@ -761,8 +773,9 @@ class Watcher:
                     channel_name=streamer,
                     thumbnail_url=None,
                     duration_s=duration_s,
+                    mode=mode,
                 )
-                self._mark(job, "kor", run_id=run.id)
+                self._mark(job, "kor", run_id=run.id, mode=mode)
             except Exception:  # annars står körningen som pågående tills servern startas om
                 run.status, run.error = (
                     RunStatus.failed,
@@ -775,7 +788,7 @@ class Watcher:
         finally:
             db.close()
 
-    def _run(self, job: Job, run_id: int, streamer: str) -> None:
+    def _run(self, job: Job, run_id: int, streamer: str, mode: str = "klipp") -> None:
         # run_campaign_vod släpper active_run_id själv när den är klar.
         self.run(
             run_id,
@@ -786,6 +799,7 @@ class Watcher:
             focus=CHAT_LAG_FOCUS,
             local=True,
             app=self.app,
+            mode=mode,
         )
         db = get_session()
         try:
@@ -797,7 +811,14 @@ class Watcher:
         finally:
             db.close()
         self._mark(job, "klar" if done else "fel", run_id=run_id, reason=None if done else error)
-        if done:
+        if done and mode == "ogonblick":
+            count = Moments(_log(self.settings).db_path).count(run_id)
+            if count:
+                self.notify(
+                    f"New live moments from {streamer}: {count} moment{'' if count == 1 else 's'} to choose from",
+                    f"{self.settings.web_url}/runs/{run_id}/moments",
+                )
+        elif done:
             url = f"{self.settings.web_url}/queue?tab=granska"
             for clip in _log(self.settings).list():
                 if clip["vod_id"] == job.part_id and clip["status"] in TO_REVIEW:

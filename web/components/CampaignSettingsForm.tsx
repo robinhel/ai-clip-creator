@@ -31,9 +31,12 @@ import type {
   Genre,
   GenreStatus,
   HookStyle,
+  MusicMode,
   Platform,
   TextPosition,
 } from "@/lib/types";
+
+const MOODS = ["hype", "chaos", "calm"];
 
 const ACCOUNT_PLATFORMS: { id: AccountPlatform; label: string; kind: string }[] = [
   { id: "tiktok", label: "TikTok", kind: "accounts" },
@@ -43,6 +46,9 @@ const ACCOUNT_PLATFORMS: { id: AccountPlatform; label: string; kind: string }[] 
 /** Formulärets värden som text, så att Robin kan skriva fritt. Tal tolkas först när han sparar. */
 function initial(p: CampaignProfileDetail) {
   return {
+    frames: numberText(p.frames ?? 0),
+    music: p.music ?? ("off" as MusicMode),
+    musicMood: p.music_mood ?? "hype",
     streamer: p.streamer,
     campaign: p.campaign,
     language: p.language,
@@ -114,6 +120,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
     cpm: parseNumber(v.cpm),
     minViews: parseNumber(v.minViews),
     maxPayout: parseNumber(v.maxPayout),
+    frames: parseNumber(v.frames),
   };
   const whole = (x: number | null) => x != null && Number.isInteger(x);
   const problems: Record<string, string | null> = {
@@ -142,6 +149,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
     maxPayout: n.maxPayout != null && Number.isNaN(n.maxPayout) ? "Enter a number, for example 150." : null,
     formats: v.formats.some((f) => !f.name.trim()) ? "Give each format a name, or remove the row." : null,
     platforms: v.platforms.length ? null : "Choose at least one platform.",
+    frames: whole(n.frames) && n.frames! >= 0 && n.frames! <= 8 ? null : "Enter a whole number from 0 to 8.",
   };
   const shown = (key: string) => (submitted || touched.has(key) ? problems[key] : null);
   const bad = Object.values(problems).filter(Boolean);
@@ -156,6 +164,9 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
     setBusy(true);
     setError(null);
     const body: CampaignSettingsBody = {
+      frames: n.frames!,
+      music: v.music,
+      music_mood: v.musicMood,
       streamer: v.streamer.trim(),
       campaign: v.campaign.trim(),
       language: v.language.trim(),
@@ -337,6 +348,28 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
         <p className="text-sm text-muted-foreground">Claude only chooses clips that fit one of the formats. Write in English, like the campaign page.</p>
         <FormatList formats={v.formats} onChange={(x) => set("formats", x)} />
         {shown("formats") && <p role="alert" className="text-xs text-bad">{problems.formats}</p>}
+      </Section>
+
+      <Section title="Editing" id="redigering">
+        <div className="grid gap-4 sm:grid-cols-3">
+          <Field label="Frames" hint="Frames per moment sent to Claude, costs more. 0 to 8." error={shown("frames")}>
+            <input value={v.frames} onChange={(e) => set("frames", e.target.value)} onBlur={leave("frames")} aria-invalid={!!shown("frames") || undefined} inputMode="numeric" className={cn(field, "w-20 tabular-nums")} />
+          </Field>
+          <Field label="Music" hint="Auto puts a song from the library in new edits.">
+            <select value={v.music} onChange={(e) => set("music", e.target.value as MusicMode)} className={field}>
+              <option value="off">Off</option>
+              <option value="auto">Auto</option>
+              <option value="forbidden">Forbidden</option>
+            </select>
+          </Field>
+          <Field label="Music mood" hint="Auto picks a song with this mood.">
+            <select value={v.musicMood} onChange={(e) => set("musicMood", e.target.value)} className={field}>
+              {[...new Set([...MOODS, v.musicMood])].map((m) => (
+                <option key={m} value={m}>{m}</option>
+              ))}
+            </select>
+          </Field>
+        </div>
       </Section>
 
       <Section title="Platforms and accounts" id="konton">

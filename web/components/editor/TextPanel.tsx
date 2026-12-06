@@ -5,7 +5,7 @@ import { Loader2, Plus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { suggestHeadlines } from "@/lib/api";
 import { HEADLINE_MAX } from "@/lib/headline";
-import { clipDuration, type Recipe, type TextTrack, type Track } from "@/lib/recipe";
+import { clipDuration, type Recipe, type TextAnimation, type TextTrack, type Track } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
 import { clamp, TEXT_STYLE, TEXT_TRANSFORM, updateTrack } from "./editorMath";
 import { NumberField, TextField } from "./fields";
@@ -140,6 +140,10 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
                 onChange={(v) => apply(updateTrack<TextTrack>(recipe, tr.id, (x) => ({ ...x, end: clamp(v, (x.start ?? 0) + 0.1, duration) })), `end-${tr.id}`)}
               />
             </div>
+            <AnimationFields
+              value={tr.animation}
+              onChange={(animation, merge) => apply(updateTrack<TextTrack>(recipe, tr.id, (x) => ({ ...x, animation })), merge && `${merge}-${tr.id}`)}
+            />
           </div>
         ))}
       </section>
@@ -170,6 +174,81 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
         {!originals.length && <p className="text-xs text-muted-foreground">The campaign has no text or overlay on the clip.</p>}
         <p className="text-xs text-muted-foreground">The campaign text and overlay stay in their place. Removing one turns the rule red if the campaign requires it.</p>
       </section>
+    </div>
+  );
+}
+
+const IN_NAMES: { value: TextAnimation["in"]; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "fade", label: "Fade" },
+  { value: "pop", label: "Pop" },
+  { value: "slide-up", label: "Slide up" },
+  { value: "typewriter", label: "Typewriter" },
+];
+const OUT_NAMES: { value: TextAnimation["out"]; label: string }[] = [
+  { value: "none", label: "None" },
+  { value: "fade", label: "Fade" },
+  { value: "pop", label: "Pop" },
+  { value: "slide-down", label: "Slide down" },
+];
+const NO_ANIMATION: TextAnimation = { in: "none", out: "none", duration: 0.3 };
+
+// Förhandsvisningen spelar när musen hålls över knappen. Bara CSS: in- och utanimationerna som i renderingen.
+const PREVIEW_CSS = `
+@keyframes ta-fade-in{from{opacity:0}to{opacity:1}}
+@keyframes ta-fade-out{from{opacity:1}to{opacity:0}}
+@keyframes ta-pop-in{0%{transform:scale(0)}70%{transform:scale(1.2)}100%{transform:scale(1)}}
+@keyframes ta-pop-out{0%{transform:scale(1)}30%{transform:scale(1.2)}100%{transform:scale(0)}}
+@keyframes ta-slide-up-in{from{transform:translateY(100%);opacity:0}to{transform:none;opacity:1}}
+@keyframes ta-slide-down-out{from{transform:none;opacity:1}to{transform:translateY(100%);opacity:0}}
+@keyframes ta-typewriter-in{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+.ta-sample{display:inline-block}
+@media (prefers-reduced-motion:no-preference){
+[data-anim]:hover .ta-sample,[data-anim]:focus-visible .ta-sample{animation:var(--ta) 0.6s ease-out infinite alternate}
+}`;
+
+function Choices<T extends string>({ label, dir, value, options, onChange }: {
+  label: string;
+  dir: "in" | "out";
+  value: T;
+  options: { value: T; label: string }[];
+  onChange: (v: T) => void;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className="space-y-1">
+      <span className="block text-xs text-muted-foreground">{label}</span>
+      <div className="flex flex-wrap gap-1">
+        {options.map((o) => (
+          <button
+            key={o.value}
+            type="button"
+            role="radio"
+            aria-checked={value === o.value}
+            data-anim
+            style={{ "--ta": o.value === "none" ? "none" : `ta-${o.value}-${dir}` } as React.CSSProperties}
+            onClick={() => onChange(o.value)}
+            className={cn(
+              "rounded-md border border-line px-2 py-1 text-xs outline-none hover:border-brand focus-visible:ring-2 focus-visible:ring-brand",
+              value === o.value && "border-brand bg-brand/15"
+            )}
+          >
+            <span className="ta-sample">{o.label}</span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** In- och utanimation för ett textlager. Håll musen över ett namn för att se animationen. */
+function AnimationFields({ value, onChange }: { value?: TextAnimation; onChange: (v: TextAnimation, merge?: string) => void }) {
+  const anim = value ?? NO_ANIMATION;
+  return (
+    <div className="space-y-2">
+      <style>{PREVIEW_CSS}</style>
+      <Choices label="Animation in" dir="in" value={anim.in} options={IN_NAMES} onChange={(v) => onChange({ ...anim, in: v })} />
+      <Choices label="Animation out" dir="out" value={anim.out} options={OUT_NAMES} onChange={(v) => onChange({ ...anim, out: v })} />
+      <NumberField label="Animation length (s)" value={anim.duration} min={0.1} max={2} onChange={(v) => onChange({ ...anim, duration: v }, "anim-duration")} />
     </div>
   );
 }

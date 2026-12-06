@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { Radio } from "lucide-react";
-import { Peaks, Problems } from "@/components/LiveWatch";
+import { ModeChoice, Peaks, Problems } from "@/components/LiveWatch";
 import { Button } from "@/components/ui/button";
 import { channelLogin, channelStateText, errorMessage, withChannel } from "@/lib/live";
-import { liveApi, type LiveWatch as Watch } from "@/lib/liveApi";
+import { liveApi, type LiveMode, type LiveWatch as Watch } from "@/lib/liveApi";
 import { useLiveWatches } from "@/lib/useLiveWatches";
 import { DEMO } from "@/lib/demo";
 import { cn } from "@/lib/utils";
@@ -20,11 +20,11 @@ export function LiveChannelCard() {
   // Kanalen som slås på eller av just nu.
   const [busy, setBusy] = useState<string | null>(null);
 
-  function change(login: string, watching: boolean, done?: () => void) {
+  function change(login: string, watching: boolean, done?: () => void, mode?: LiveMode) {
     setBusy(login);
     setError(null);
     liveApi
-      .setChannelWatching(login, watching)
+      .setChannelWatching(login, watching, mode)
       .then((watch) => {
         setChannels((list) => withChannel(list ?? [], watch));
         done?.();
@@ -43,7 +43,7 @@ export function LiveChannelCard() {
     <section aria-label="Live clips from a Twitch channel" className="mx-auto mt-6 max-w-[720px] rounded-2xl border border-line bg-panel p-5">
       <h2 className="font-semibold">Live clips</h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Enter a Twitch channel. When it is live, the app makes 9:16 clips when the chat explodes. The clips go to General.
+        Enter a Twitch channel. When it is live and the chat explodes, the app makes 9:16 clips or shows the moments, as you choose per channel. The clips go to General.
       </p>
       <form
         className="mt-4 flex flex-wrap gap-2"
@@ -70,7 +70,13 @@ export function LiveChannelCard() {
       {channels && channels.length > 0 && (
         <ul aria-label="Watched channels" className="mt-4">
           {channels.map((w) => (
-            <ChannelRow key={w.channel} watch={w} busy={busy === w.channel} onToggle={() => change(w.channel, !w.watching)} />
+            <ChannelRow
+              key={w.channel}
+              watch={w}
+              busy={busy === w.channel}
+              onToggle={() => change(w.channel, !w.watching)}
+              onMode={(mode) => change(w.channel, w.watching, undefined, mode)}
+            />
           ))}
         </ul>
       )}
@@ -78,7 +84,7 @@ export function LiveChannelCard() {
   );
 }
 
-function ChannelRow({ watch, busy, onToggle }: { watch: Watch; busy: boolean; onToggle: () => void }) {
+function ChannelRow({ watch, busy, onToggle, onMode }: { watch: Watch; busy: boolean; onToggle: () => void; onMode: (mode: LiveMode) => void }) {
   const live = watch.watching && watch.live;
   return (
     <li className="border-t border-line py-4 last:pb-0">
@@ -95,6 +101,7 @@ function ChannelRow({ watch, busy, onToggle }: { watch: Watch; busy: boolean; on
           {watch.watching ? "Stop watching" : "Watch live"}
         </Button>
       </div>
+      <ModeChoice mode={watch.mode} busy={busy} onChange={onMode} />
       <Problems warning={watch.error} error={null} />
       {(watch.watching || watch.peaks.length > 0) && <Peaks peaks={watch.peaks} />}
     </li>
