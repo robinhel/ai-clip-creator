@@ -1398,6 +1398,8 @@ export interface RunMoments {
   /** Kampanjens namn, null utan kampanj. */
   profile: string | null;
   moments: Moment[];
+  /** true medan körningen pågår: listan fylls på och går bara att läsa. Saknas hos äldre servrar. */
+  running?: boolean;
 }
 
 export interface VodInfo {

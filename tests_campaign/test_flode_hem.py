@@ -16,6 +16,7 @@ from campaign.cliplog import ClipLog
 from campaign.profile import load_profile
 from campaign.workflow import RunCancelled, finish_vod
 from clipsmith.candidates.builder import save_candidates
+from clipsmith.models.candidates import CandidateMoment
 
 from .conftest import PAKET, make_clip, needs_ffmpeg
 from .test_api import client  # noqa: F401  (fixture)
@@ -75,10 +76,12 @@ def test_cancel_during_selection_asks_claude_no_more(settings, vod) -> None:  # 
             pipeline.cancel(7)  # som knappen Avbryt mitt i valet
             return super().pick(*args)
 
-    vod.picker = CancellingPicker([_yes("clutch"), _no()])
+    ts = tuple(float(t) for t in range(50, 600, 100))  # sex kandidater, fler än de tre som körs samtidigt
+    vod.candidates = [CandidateMoment(t, 25.0, ["chat_density"], ["x"]) for t in ts]
+    vod.picker = CancellingPicker([_no()] * len(ts), ts)
     with pipeline.cancellable(7), pytest.raises(RunCancelled):
         _make(settings, vod)
-    assert len(vod.picker.contexts) == 1
+    assert len(vod.picker.contexts) <= 3  # bara de anrop som redan hade börjat; inget nytt efter Avbryt
     assert vod.cut is None and vod.finish is None  # inget klipps och inget görs klart
 
 

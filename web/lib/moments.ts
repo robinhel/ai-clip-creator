@@ -76,3 +76,12 @@ export function hitsFirst(shown: Moment[], hitIds: number[]): Moment[] {
   const hits = shown.filter((m) => rank.has(m.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
   return [...hits, ...shown.filter((m) => !rank.has(m.id))];
 }
+
+/** Tiden i ett tidsfält som sekunder: "1:05", "1:02:03" eller "90". Tomt och skräp ger null. */
+export function parseTime(text: string): number | null {
+  const parts = text.trim().split(":");
+  if (parts.length > 3 || !parts.every((p) => /^\d+$/.test(p))) return null;
+  // Minuter och sekunder efter ett kolon har två siffror och är under 60.
+  if (parts.slice(1).some((p) => p.length !== 2 || Number(p) >= 60)) return null;
+  return parts.reduce((total, p) => total * 60 + Number(p), 0);
+}

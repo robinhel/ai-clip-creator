@@ -371,10 +371,13 @@ def make_clips(
         # alla kandidater efter replikerna, med poängen; Claude ser topp max_candidates
         save_candidates(candidates, mp4.parent / "candidates.valda.json")
 
+        asked_lock = threading.Lock()  # select_clips kör clip.parallel_picks anrop samtidigt
+
         def ask(*args):
             nonlocal asked
             stop()  # inget nytt anrop till Claude efter Avbryt
-            asked += 1
+            with asked_lock:
+                asked += 1
             return picker.pick(*args)
 
         def rank(*args):
@@ -388,6 +391,25 @@ def make_clips(
         # Filens längd: Claudes slut efter filens slut gav ett för kort klipp. Egen fil: exakt från ffprobe.
         video_end_s = probe(mp4)["duration"] if own else float(meta.get("duration_s") or 0)
         stop()  # inget anrop till Claude efter Avbryt
+        on_pick: Callable[[PickResult], None] | None = None
+        if mode == "ogonblick":  # varje godkänt val syns i ögonblickslistan direkt, medan Claude väljer vidare
+            store = Moments(settings.data_dir / "klipp.db")
+            chat_log = explain.load_chat(mp4.parent)
+            rate = explain.chat_rate(chat_log)  # en gång per VOD
+
+            def why(result: PickResult) -> list[str]:
+                return explain.why(result.candidate, result.pick.start_offset_s, result.pick.end_offset_s,
+                                   chat_log, rate=rate)
+
+            # Avbryts körningen ligger de sparade valen kvar: de är riktiga val som Robin kan klippa ändå.
+            def save_now(result: PickResult) -> None:
+                try:  # ett fel här får inte fälla valet: replace_auto sparar slutlistan ändå
+                    store.add(run_id, vod_id, [result], transcript, whys=[why(result)])
+                except Exception:
+                    log.exception("Could not save a moment during the choice for run %s", run_id)
+
+            on_pick = save_now
+
         whole = _whole_transcript(settings, cfg, profile, transcript, candidates, context, video_end_s)
         if whole is not None:
             picks, asked = whole, len(candidates)
@@ -400,19 +422,18 @@ def make_clips(
                 picks = select_clips(candidates, transcript,
                                      SimpleNamespace(pick=ask, rank=rank if getattr(picker, "rank", None) else None),
                                      context, cfg.clip, max_candidates=profile.max_candidates,
-                                     video_end_s=video_end_s)
+                                     video_end_s=video_end_s, on_pick=on_pick)
             finally:
                 selector.WINDOW_PRE_S = window_pre_s
         berattelse.weak_start(picks, profile.cold_open)  # efter kalibreringen, för båda sätten att välja
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format
+        if not picks and mode == "ogonblick":
+            store.replace_auto(run_id, vod_id, [], transcript)  # ett val under valet som föll bort efteråt
         if picks and mode == "ogonblick":  # Robin väljer själv i ögonblickslistan; inget klipps här
-            chat_log = explain.load_chat(mp4.parent)
-            rate = explain.chat_rate(chat_log)  # en gång per VOD
-            whys = [explain.why(r.candidate, r.pick.start_offset_s, r.pick.end_offset_s, chat_log, rate=rate)
-                    for r in picks]
-            found = len(Moments(settings.data_dir / "klipp.db").add(run_id, vod_id, picks, transcript, whys=whys))
+            # de slutliga valen, efter kalibreringen, i stället för de som sparades under valet
+            found = len(store.replace_auto(run_id, vod_id, picks, transcript, [why(r) for r in picks]))
             run_dir.mkdir(parents=True, exist_ok=True)  # tidslinjen läser valen här, inte i work/<vod>/
             save_picks(picks, run_dir / "picks.json")
             return cfg, f"{found} moment{'' if found == 1 else 's'} found. Choose the ones to clip."

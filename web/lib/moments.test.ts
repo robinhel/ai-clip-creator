@@ -6,6 +6,7 @@ import {
   listsMoments,
   mergeHits,
   momentsIntro,
+  parseTime,
   queryProblem,
   shownMoments,
   signalColor,
@@ -142,5 +143,17 @@ describe("search signal", () => {
   it("has a label and a color of its own", () => {
     expect(signalLabel("search")).toBe("search match");
     expect(signalColor("search")).not.toBe("#a3a3a3");
+  });
+});
+
+describe("parseTime", () => {
+  it("reads m:ss, h:mm:ss and plain seconds", () => {
+    expect(parseTime("1:05")).toBe(65);
+    expect(parseTime("1:02:03")).toBe(3723);
+    expect(parseTime("90")).toBe(90);
+    expect(parseTime(" 0:30 ")).toBe(30);
+  });
+  it("gives null for empty and junk", () => {
+    for (const bad of ["", "  ", "abc", "1:", ":30", "1:60", "1:2:3:4", "-5", "1.5:00"]) expect(parseTime(bad)).toBeNull();
   });
 });
