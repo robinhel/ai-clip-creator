@@ -173,7 +173,7 @@ def _content_rewards(profile: Profile) -> list[dict]:
     except RuntimeError as error:
         log.warning("Content Rewards: no clips for %s: %s", profile.name, error)
         return []
-    return _from_content_rewards(data["clips"])
+    return _from_content_rewards(data["clips"], genre=profile.genre)
 
 
 def _from_content_rewards(found: list[dict], **fields) -> list[dict]:
@@ -291,10 +291,14 @@ def _posted(info: dict) -> datetime | None:
     return None
 
 
-def add_link(profile: Profile | str, url: str, views: int | None = None) -> dict:
+def add_link(
+    profile: Profile | str, url: str, views: int | None = None, genre: str | None = None
+) -> dict:
     """Lägg till ett klipp från en länk som Robin ger: hämta fakta och video med yt-dlp, mät klippet, leta
-    stället i strömmen och radera videon. views ersätter visningarna från sidan."""
+    stället i strömmen och radera videon. views ersätter visningarna från sidan. genre märker klippet för
+    viral-grunden; None ger kampanjens genre och "" ingen genre."""
     check_link(url)
+    genre = (_profile(profile).genre if genre is None else genre) or None
     from .taste import measure
 
     with (
@@ -315,6 +319,7 @@ def add_link(profile: Profile | str, url: str, views: int | None = None) -> dict
         location=place,
         measured=True,
         taste=taste,
+        genre=genre,
     )
     with LOCK:
         clips = _with_outliers([c for c in load(profile) if c["id"] != url] + [clip])

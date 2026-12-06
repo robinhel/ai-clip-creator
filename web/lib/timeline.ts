@@ -132,6 +132,7 @@ export const SOURCE_LABEL: Record<string, string> = {
   audio_energy: "loud audio",
   scene_change: "picture cut",
   transcript_sample: "sample",
+  search: "search match",
 };
 export const SOURCE_COLOR: Record<string, string> = {
   existing_clip: "#f5b83d",
@@ -141,4 +142,5 @@ export const SOURCE_COLOR: Record<string, string> = {
   audio_energy: "#38bdf8",
   scene_change: "#a3a3a3",
   transcript_sample: "#525252",
+  search: "#34d399",
 };

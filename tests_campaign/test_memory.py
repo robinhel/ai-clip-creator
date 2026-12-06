@@ -70,17 +70,18 @@ def _save_taste(data_dir, summary: str) -> None:
     path.write_text(json.dumps({"profile": "skiimasktimmy", "numbers": {}, "rules": [], "summary_en": summary}))
 
 
-def test_claude_gets_the_taste_after_the_memory(settings, vod) -> None:  # noqa: F811
+def test_claude_gets_the_taste_before_the_memory(settings, vod) -> None:  # noqa: F811
     _save_taste(settings.data_dir, "viral clips in this niche open on the payoff within 1 s")
     log = ClipLog(settings.data_dir / "klipp.db")
     _add(log, "Huge clutch", "betald", 9000)
     vod.picker = FakePicker([_yes("clutch"), _no()])
     _make(settings, vod, focus="jump scares")
     ctx = vod.picker.contexts[0]
-    assert ctx.index("jump scares") < ctx.index("Huge clutch") < ctx.index("open on the payoff within 1 s")
+    assert ctx.index("jump scares") < ctx.index("open on the payoff within 1 s") < ctx.index("Huge clutch")  # G8
 
 
-def test_no_taste_file_changes_nothing(settings) -> None:
+def test_no_taste_file_changes_nothing(settings, monkeypatch) -> None:
+    monkeypatch.setenv("KLIPP_GRUND", "0")  # utan viral-grunden
     from campaign import pipeline
     from campaign.profile import load_profile
 
@@ -88,5 +89,5 @@ def test_no_taste_file_changes_nothing(settings) -> None:
     _add(log, "Huge clutch", "betald", 9000)
     profile = load_profile("skiimasktimmy", settings.profiles_dir)
     memory = selection_memory(log, "skiimasktimmy", min_views=profile.min_views or 2000)
-    assert pipeline._with_memory("jump scares", profile, settings) == f"jump scares, and {memory}"
+    assert pipeline._with_memory("jump scares", profile, settings) == f"jump scares\n\n{memory}"
     assert pipeline._with_memory("", profile, settings) == memory

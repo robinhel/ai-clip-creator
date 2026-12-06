@@ -18,7 +18,9 @@ import {
   previewCaption,
   type FormatRow,
 } from "@/components/CampaignFields";
+import { NativeSelect } from "@/components/ui/native-select";
 import { api } from "@/lib/api";
+import { baseText, GENRES } from "@/lib/genre";
 import { numberText, parseNumber } from "@/lib/numbers";
 import { cn } from "@/lib/utils";
 import type {
@@ -26,6 +28,8 @@ import type {
   CampaignProfileDetail,
   CampaignSettingsBody,
   ConnectedAccounts,
+  Genre,
+  GenreStatus,
   HookStyle,
   Platform,
   TextPosition,
@@ -42,6 +46,8 @@ function initial(p: CampaignProfileDetail) {
     streamer: p.streamer,
     campaign: p.campaign,
     language: p.language,
+    // "" är ingen genre, så att valet kan visa None.
+    genre: (p.genre ?? "") as Genre | "",
     contentRewards: p.links.content_rewards ?? "",
     analytics: p.links.analytics_form ?? "",
     template: p.caption.template,
@@ -153,6 +159,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
       streamer: v.streamer.trim(),
       campaign: v.campaign.trim(),
       language: v.language.trim(),
+      genre: v.genre || null,
       links: { content_rewards: v.contentRewards.trim() || null, analytics_form: v.analytics.trim() || null },
       caption_template: v.template,
       must_include: v.mustInclude,
@@ -203,6 +210,15 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
           </Field>
           <Field label="Language in the videos" hint="Language code, for example en or sv." className="sm:max-w-40">
             <input value={v.language} onChange={(e) => set("language", e.target.value)} className={field} />
+          </Field>
+          <Field label="Genre" hint={v.genre ? <GenreBaseHint genre={v.genre} /> : "Only the common rules apply."}>
+            <NativeSelect value={v.genre} onChange={(e) => set("genre", e.target.value as Genre | "")}>
+              {GENRES.map((g) => (
+                <option key={g.id ?? ""} value={g.id ?? ""}>
+                  {g.label}
+                </option>
+              ))}
+            </NativeSelect>
           </Field>
         </div>
       </Section>
@@ -414,5 +430,39 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
         </div>
       </div>
     </form>
+  );
+}
+
+/** Grundens läge för genren: hur många klipp som är mätta, eller reglerna när de finns. */
+function GenreBaseHint({ genre }: { genre: Genre }) {
+  const [status, setStatus] = useState<GenreStatus | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setStatus(null);
+    setFailed(false);
+    api.campaign
+      .genre(genre)
+      .then((s) => live && setStatus(s))
+      .catch(() => live && setFailed(true));
+    return () => {
+      live = false;
+    };
+  }, [genre]);
+  if (failed) return <>Could not load the genre&apos;s rules.</>;
+  if (!status) return <>Loading the genre&apos;s rules…</>;
+  const count = baseText(status);
+  if (count) return <>{count}. The genre gets its own rules at {status.needed}.</>;
+  return (
+    <span className="block">
+      The genre&apos;s rules, from {status.measured} measured clips:
+      <span className="mt-1 block space-y-0.5">
+        {status.rules.map((r) => (
+          <span key={r.text} className="block">
+            · {r.text}
+          </span>
+        ))}
+      </span>
+    </span>
   );
 }

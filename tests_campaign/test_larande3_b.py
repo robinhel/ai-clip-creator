@@ -371,7 +371,7 @@ def test_larande3_the_routes_list_and_undo_changes(settings, client) -> None:
     ]  # 12 + 0 mätta
 
     empty = client.get("/campaign/profiles/skiimasktimmy/changes").json()
-    assert empty == {"progress": {"measured": 17, "needed": 30}, "changes": []}
+    assert empty == {"progress": {"measured": 17, "needed": 30}, "changes": [], "base": None}
 
     change_id = profiles_api.save_change("skiimasktimmy", "edit.cold_open", False, "why", settings)
     listed = client.get("/campaign/profiles/skiimasktimmy/changes").json()["changes"]
