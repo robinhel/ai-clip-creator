@@ -23,12 +23,22 @@ KEYS = ["stories", "experiences", "emotions", "attention"]
 
 
 def _clips(n: int = 6) -> list[dict]:
-    return [{"id": f"Slug{i}", "url": f"https://clips.twitch.tv/Slug{i}", "title": f"Clip {i}",
-             "view_count": 100 * i, "duration": 30.0} for i in range(n)]
+    return [
+        {
+            "id": f"Slug{i}",
+            "url": f"https://clips.twitch.tv/Slug{i}",
+            "title": f"Clip {i}",
+            "view_count": 100 * i,
+            "duration": 30.0,
+        }
+        for i in range(n)
+    ]
 
 
 def _answer(points: tuple[int, ...] = (4, 3, 5, 2)) -> dict:
-    return {"questions": [{"key": k, "points": p, "why": f"Because {k}."} for k, p in zip(KEYS, points)]}
+    return {
+        "questions": [{"key": k, "points": p, "why": f"Because {k}."} for k, p in zip(KEYS, points)]
+    }
 
 
 class FakeBrain:
@@ -57,7 +67,9 @@ def chain(monkeypatch, settings):
         return state["clips"]
 
     def download(url, out):
-        assert out.parent.parent == settings.data_dir  # den tillfälliga mappen ligger under data_dir
+        assert (
+            out.parent.parent == settings.data_dir
+        )  # den tillfälliga mappen ligger under data_dir
         state["downloaded"].append(url)
         state["tmp_dirs"].append(out.parent)
         out.write_bytes(b"x")
@@ -118,13 +130,24 @@ def test_the_assessment_is_saved_with_the_sum_and_the_questions(settings, chain)
     assert saved["clips"] == 5
     assert saved["assessed_at"] == NOW.isoformat()
     assert saved["override"] is None
-    assert saved["questions"][0] == {"key": "stories", "label": "Tells stories", "points": 4, "max": 5,
-                                     "why": "Because stories."}
-    assert [q["label"] for q in saved["questions"]] == ["Tells stories", "Has experiences", "Creates emotions",
-                                                       "Holds attention"]
+    assert saved["questions"][0] == {
+        "key": "stories",
+        "label": "Tells stories",
+        "points": 4,
+        "max": 5,
+        "why": "Because stories.",
+    }
+    assert [q["label"] for q in saved["questions"]] == [
+        "Tells stories",
+        "Has experiences",
+        "Creates emotions",
+        "Holds attention",
+    ]
 
 
-def test_the_five_best_clips_are_downloaded_into_a_temporary_folder_that_is_removed(settings, chain) -> None:
+def test_the_five_best_clips_are_downloaded_into_a_temporary_folder_that_is_removed(
+    settings, chain
+) -> None:
     creator.assess_next(settings, ["timmy"], NOW)
     assert chain["downloaded"] == [f"https://clips.twitch.tv/Slug{i}" for i in (5, 4, 3, 2, 1)]
     assert not chain["tmp_dirs"][0].exists()
@@ -137,10 +160,18 @@ def test_claude_gets_the_schema_title_views_and_transcript(settings, chain) -> N
     assert call["model"] == settings.review_model
     item = call["schema"]["properties"]["questions"]["items"]
     assert item["properties"]["key"]["enum"] == KEYS
-    assert (item["properties"]["points"]["minimum"], item["properties"]["points"]["maximum"]) == (0, 5)
+    assert (item["properties"]["points"]["minimum"], item["properties"]["points"]["maximum"]) == (
+        0,
+        5,
+    )
     assert item["properties"]["why"]["maxLength"] == 200
-    assert "Clip 5" in call["content"] and "500" in call["content"] and "words from" in call["content"]
-    assert all(word in call["system"].lower() for word in ("stories", "experiences", "emotions", "attention"))
+    assert (
+        "Clip 5" in call["content"] and "500" in call["content"] and "words from" in call["content"]
+    )
+    assert all(
+        word in call["system"].lower()
+        for word in ("stories", "experiences", "emotions", "attention")
+    )
 
 
 def test_a_long_why_is_cut_to_200_characters(settings, chain) -> None:
@@ -156,10 +187,14 @@ def test_too_few_clips_is_saved_as_an_error_without_claude(settings, chain) -> N
     assert chain["downloaded"] == []
     saved = creator.load(settings)["timmy"]
     assert saved["points"] is None
-    assert creator.assess_next(settings, ["timmy"], NOW + timedelta(hours=1)) is None  # inget nytt försök i dag
+    assert (
+        creator.assess_next(settings, ["timmy"], NOW + timedelta(hours=1)) is None
+    )  # inget nytt försök i dag
 
 
-@pytest.mark.parametrize("error", [BudgetExceeded("over"), CliFailed("no cli"), RuntimeError("boom")])
+@pytest.mark.parametrize(
+    "error", [BudgetExceeded("over"), CliFailed("no cli"), RuntimeError("boom")]
+)
 def test_an_error_saves_error_at_and_is_not_raised(settings, chain, error) -> None:
     _set(settings, "timmy", assessed_at=(NOW - timedelta(days=40)).isoformat(), points=9)
     FakeBrain.answer = error
@@ -174,9 +209,14 @@ def test_twitch_errors_and_a_wrong_answer_are_saved_as_errors(settings, chain) -
     chain["clips"] = None
     assert creator.assess_next(settings, ["a_user"], NOW) is None
     chain["clips"] = _clips()
-    FakeBrain.answer = {"questions": [{"key": "stories", "points": 3, "why": "x"}]}  # tre frågor saknas
+    FakeBrain.answer = {
+        "questions": [{"key": "stories", "points": 3, "why": "x"}]
+    }  # tre frågor saknas
     assert creator.assess_next(settings, ["b_user"], NOW) is None
-    assert {login: row["points"] for login, row in creator.load(settings).items()} == {"a_user": None, "b_user": None}
+    assert {login: row["points"] for login, row in creator.load(settings).items()} == {
+        "a_user": None,
+        "b_user": None,
+    }
 
 
 def test_a_new_assessment_clears_the_error(settings, chain) -> None:
@@ -193,8 +233,19 @@ def test_set_override(settings, points) -> None:
     assert creator.load(settings)["timmy"]["points"] is None
 
 
-@pytest.mark.parametrize(("login", "points"), [("Timmy", 5), ("bad login", 5), ("", 5), ("a" * 26, 5),
-                                               ("timmy", 21), ("timmy", -1), ("timmy", True), ("timmy", 2.5)])
+@pytest.mark.parametrize(
+    ("login", "points"),
+    [
+        ("Timmy", 5),
+        ("bad login", 5),
+        ("", 5),
+        ("a" * 26, 5),
+        ("timmy", 21),
+        ("timmy", -1),
+        ("timmy", True),
+        ("timmy", 2.5),
+    ],
+)
 def test_set_override_rejects_a_wrong_login_or_points(settings, login, points) -> None:
     with pytest.raises(ValueError):
         creator.set_override(settings, login, points)
@@ -229,10 +280,25 @@ def test_download_falls_back_to_the_next_quality(monkeypatch, tmp_path) -> None:
 
 
 def test_twitch_top_clips_gives_the_fields(helix) -> None:  # noqa: F811
-    helix.clips = [{"id": "Slug", "url": "https://clips.twitch.tv/Slug", "title": "Wow", "view_count": 900,
-                    "duration": 28.5, "creator_name": "x"}]
+    helix.clips = [
+        {
+            "id": "Slug",
+            "url": "https://clips.twitch.tv/Slug",
+            "title": "Wow",
+            "view_count": 900,
+            "duration": 28.5,
+            "creator_name": "x",
+        }
+    ]
     assert content_views.twitch_top_clips("irubyana", NOW) == [
-        {"id": "Slug", "url": "https://clips.twitch.tv/Slug", "title": "Wow", "view_count": 900, "duration": 28.5}]
+        {
+            "id": "Slug",
+            "url": "https://clips.twitch.tv/Slug",
+            "title": "Wow",
+            "view_count": 900,
+            "duration": 28.5,
+        }
+    ]
     (clips,) = helix.paths("/helix/clips")
     assert clips.url.params["first"] == "10"
 
