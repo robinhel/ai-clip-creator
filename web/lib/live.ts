@@ -61,5 +61,11 @@ export function timeText(iso: string): string {
   return Number.isNaN(ms) ? "" : clock.format(ms);
 }
 
+/** Länken till toppens körning: ögonblickslistan för en ögonblickskörning. null utan körning. */
+export function peakHref(peak: Peak): string | null {
+  if (peak.run_id == null) return null;
+  return peak.mode === "ogonblick" ? `/runs/${peak.run_id}/moments` : `/runs/${peak.run_id}`;
+}
+
 /** Senaste toppen först. Listan som kom in ändras inte. */
 export const newestFirst = (peaks: Peak[]): Peak[] => [...peaks].sort((a, b) => b.n - a.n);

@@ -4,8 +4,8 @@ import { useState } from "react";
 import Link from "next/link";
 import { AlertTriangle, Radio } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { errorMessage, newestFirst, statusText, timeText } from "@/lib/live";
-import { liveApi, type Peak, type PeakStatus } from "@/lib/liveApi";
+import { errorMessage, newestFirst, peakHref, statusText, timeText } from "@/lib/live";
+import { liveApi, type LiveMode, type Peak, type PeakStatus } from "@/lib/liveApi";
 import { useLiveWatches } from "@/lib/useLiveWatches";
 
 const STATUS_TONE: Partial<Record<PeakStatus, string>> = { klar: "text-good", fel: "text-bad" };
@@ -21,11 +21,11 @@ export function LiveWatch({ profile }: { profile: string }) {
   if (!watch) return null;
   const watching = watch.watching;
 
-  function toggle() {
+  function save(next: boolean, mode?: LiveMode) {
     setBusy(true);
     setError(null);
     liveApi
-      .setWatching(profile, !watching)
+      .setWatching(profile, next, mode)
       .then((next) => setWatches([next]))
       .catch((err) => setError(errorMessage(err, "That did not work. Try again.")))
       .finally(() => setBusy(false));
@@ -33,7 +33,8 @@ export function LiveWatch({ profile }: { profile: string }) {
 
   return (
     <section aria-label="Live clips" className="mt-4 max-w-[760px] rounded-2xl border border-line bg-panel p-5">
-      <Header channel={watch.channel} watching={watching} busy={busy} onToggle={toggle} />
+      <Header channel={watch.channel} watching={watching} busy={busy} onToggle={() => save(!watching)} />
+      <ModeChoice mode={watch.mode} busy={busy} onChange={(mode) => save(watching, mode)} />
       <WatchStatus watching={watching} live={watch.live} />
       <Problems warning={watch.error} error={error} />
       {(watching || watch.peaks.length > 0) && <Peaks peaks={watch.peaks} />}
@@ -64,6 +65,32 @@ function Header({ channel, watching, busy, onToggle }: { channel: string; watchi
         <Radio aria-hidden />
         {watching ? "Stop watching" : "Watch live"}
       </Button>
+    </div>
+  );
+}
+
+const MODES: [LiveMode, string][] = [
+  ["klipp", "Make clips"],
+  ["ogonblick", "Show moments"],
+];
+
+/** Make clips eller Show moments för varje topp. Används också för en fri kanal. */
+export function ModeChoice({ mode, busy, onChange }: { mode: LiveMode; busy: boolean; onChange: (mode: LiveMode) => void }) {
+  return (
+    <div role="radiogroup" aria-label="What a peak makes" className="mt-3 flex flex-wrap gap-2">
+      {MODES.map(([value, label]) => (
+        <Button
+          key={value}
+          role="radio"
+          aria-checked={mode === value}
+          variant={mode === value ? "default" : "outline"}
+          size="sm"
+          disabled={busy}
+          onClick={() => mode !== value && onChange(value)}
+        >
+          {label}
+        </Button>
+      ))}
     </div>
   );
 }
@@ -110,17 +137,15 @@ export function Peaks({ peaks }: { peaks: Peak[] }) {
 }
 
 function PeakRow({ peak }: { peak: Peak }) {
+  const href = peakHref(peak);
   return (
     <li className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-line py-3 text-sm last:border-b-0">
       <span className="text-muted-foreground tabular-nums">{timeText(peak.at)}</span>
       <span className="font-medium">Peak {peak.n}</span>
       <span className={STATUS_TONE[peak.status] ?? "text-muted-foreground"}>{statusText(peak.status)}</span>
-      {peak.run_id != null && (
-        <Link
-          href={`/runs/${peak.run_id}`}
-          className="ml-auto font-medium text-foreground underline underline-offset-4 hover:text-brand"
-        >
-          Open the run
+      {href && (
+        <Link href={href} className="ml-auto font-medium text-foreground underline underline-offset-4 hover:text-brand">
+          {peak.mode === "ogonblick" ? "Show the moments" : "Open the run"}
         </Link>
       )}
       {peak.reason && <p className="basis-full text-muted-foreground">{peak.reason}</p>}

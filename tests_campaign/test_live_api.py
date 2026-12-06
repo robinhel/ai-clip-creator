@@ -38,6 +38,7 @@ def test_watching_is_turned_on_and_off_and_saved(client, settings) -> None:
         "vod_id": None,
         "error": None,
         "peaks": [],
+        "mode": "klipp",
     }
     assert LiveState(settings).watching() == ["skiimasktimmy"]  # sparat i klippdata/live.json
     assert (settings.data_dir / "live.json").exists()
@@ -70,8 +71,10 @@ def test_get_shows_the_state_and_the_peaks(client, settings) -> None:
                     "status": "klar",
                     "run_id": 12,
                     "reason": None,
+                    "mode": "klipp",
                 }
             ],
+            "mode": "klipp",
         }
     ]
 
@@ -101,6 +104,7 @@ def test_a_free_channel_is_turned_on_and_shown_without_a_campaign(client, settin
         "vod_id": None,
         "error": None,
         "peaks": [],
+        "mode": "klipp",
     }
     assert LiveState(settings).watching() == ["kanal:ishowspeed"]
     listed = client.get("/campaign/live", headers=KEY).json()

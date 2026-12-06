@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 
-from campaign import live, pipeline
+from campaign import pipeline
 from campaign.cliplog import ClipLog
 from campaign.live import LiveState
 from campaign.moments import Moments
@@ -33,7 +33,10 @@ def test_a_watch_is_klipp_by_default_and_saves_ogonblick(live_client, settings) 
     live_client.put(url, json={"watching": False}, headers=KEY)
     assert live_client.put(url, json={"watching": True}, headers=KEY).json()["mode"] == "ogonblick"
     assert LiveState(settings).channel("skiimasktimmy")["mode"] == "ogonblick"
-    assert live_client.put(url, json={"watching": True, "mode": "annat"}, headers=KEY).status_code == 422
+    assert (
+        live_client.put(url, json={"watching": True, "mode": "annat"}, headers=KEY).status_code
+        == 422
+    )
 
 
 def test_a_free_channel_saves_its_mode(live_client) -> None:  # noqa: F811
@@ -77,7 +80,7 @@ def test_a_moments_watch_runs_the_peak_as_a_moments_run(world, settings) -> None
     # En notis, till ögonblickslistan, inte en per klipp till Att granska.
     assert world.notes == [
         (
-            f"New live moments from {PROFILE}: 1 moment to choose from",
+            "New live moments from SkiiMaskTimmy: 1 moment to choose from",
             f"{settings.web_url}/runs/{run['run_id']}/moments",
         )
     ]
@@ -97,7 +100,9 @@ def test_clip_these_works_for_a_moment_from_a_live_part(client, settings, monkey
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     folder = settings.work_dir / PART
     folder.mkdir(parents=True)
-    (folder / f"{PART}.mp4").write_bytes(b"mp4")  # delen som live hämtade, med tider från delens början
+    (folder / f"{PART}.mp4").write_bytes(
+        b"mp4"
+    )  # delen som live hämtade, med tider från delens början
     (folder / "transcript.json").write_text(
         json.dumps({"video_id": PART, "language": "en", "segments": SEGMENTS}), encoding="utf-8"
     )
