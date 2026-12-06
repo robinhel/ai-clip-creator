@@ -20,9 +20,11 @@ import {
   type FormatRow,
 } from "@/components/CampaignFields";
 import { api } from "@/lib/api";
+import { GENRES } from "@/lib/genre";
+import { type CampaignDraft, guideApi } from "@/lib/guideApi";
 import { parseNumber } from "@/lib/numbers";
 import { cn } from "@/lib/utils";
-import type { CampaignProfileCreate, CampaignSource, OverlayMode, Platform, TextPosition } from "@/lib/types";
+import type { CampaignProfileCreate, CampaignSource, Genre, OverlayMode, Platform, TextPosition } from "@/lib/types";
 
 export { previewCaption } from "@/components/CampaignFields";
 
@@ -104,6 +106,12 @@ export function NewCampaignClient(start: NewCampaignStart) {
   const [platforms, setPlatforms] = useState<Platform[]>(
     start.platforms?.length ? start.platforms : ["tiktok", "youtube_shorts", "instagram_reels"]
   );
+  const [genre, setGenre] = useState<Genre | null>(null);
+  // Guiden: en länk till Content Rewards fyller formuläret med servern utkast. Robin bekräftar med Create campaign.
+  const [guideUrl, setGuideUrl] = useState("");
+  const [filling, setFilling] = useState(false);
+  const [guideError, setGuideError] = useState<string | null>(null);
+  const [notes, setNotes] = useState<string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ text: string; exists?: string } | null>(null);
   // Felen visas vid fältet när Robin har lämnat det, och alla när han trycker Skapa kampanj.
@@ -140,6 +148,62 @@ export function NewCampaignClient(start: NewCampaignStart) {
   function setStreamerName(value: string) {
     setStreamer(value);
     if (source === "local" && !nameTouched) setName(idFrom(value));
+  }
+
+  /** Fyll i fälten som utkastet har. Fält som saknas står kvar som de var. */
+  function fill({ draft: d, genre: g, notes: n }: CampaignDraft) {
+    const nextSource: CampaignSource = d.source === "local" || d.source === "twitch" ? d.source : source;
+    const nextChannel = d.channel != null ? d.channel.trim().toLowerCase() : channel;
+    follow(nextSource, nextChannel);
+    setSourceValue(nextSource);
+    setChannelValue(nextChannel);
+    if (nextSource !== source) {
+      setOverlayRequired(nextSource === "twitch");
+      setFacecamRequired(nextSource === "twitch");
+    }
+    const text = (v: string | undefined, set: (v: string) => void) => v != null && set(v);
+    const num = (v: number | undefined, set: (v: string) => void) => v != null && set(String(v));
+    text(d.name, (v) => {
+      setName(v);
+      setNameTouched(true);
+    });
+    text(d.streamer, setStreamer);
+    text(d.campaign, setCampaign);
+    text(d.language, setLanguage);
+    text(d.content_rewards_url ?? guideUrl.trim(), setContentRewards);
+    text(d.analytics_form_url, setAnalytics);
+    num(d.clip_min_s, setMinS);
+    num(d.clip_max_s, setMaxS);
+    text(d.on_screen_text, setOnScreenText);
+    if (d.text_position) setTextPosition(d.text_position);
+    if (d.overlay_required != null) setOverlayRequired(d.overlay_required);
+    if (d.overlay_mode) setOverlayMode(d.overlay_mode);
+    if (d.facecam_required != null) setFacecamRequired(d.facecam_required);
+    if (d.must_include) setMustInclude(d.must_include);
+    if (d.hashtags) setHashtags(d.hashtags);
+    text(d.caption_template, setTemplate);
+    if (d.formats?.length) setFormats(d.formats);
+    num(d.cpm_usd, setCpm);
+    num(d.min_views, setMinViews);
+    num(d.max_payout_per_clip_usd, setMaxPayout);
+    num(d.engagement_min_percent, setEngagement);
+    if (d.platforms?.length) setPlatforms(d.platforms);
+    setGenre(g);
+    setNotes(n);
+  }
+
+  async function fillFromLink(e: React.FormEvent) {
+    e.preventDefault();
+    if (!guideUrl.trim()) return;
+    setFilling(true);
+    setGuideError(null);
+    try {
+      fill(await guideApi.draft(guideUrl.trim()));
+    } catch (err) {
+      setGuideError(err instanceof Error ? err.message : "Could not read the link");
+    } finally {
+      setFilling(false);
+    }
   }
 
   const numbers = {
@@ -196,7 +260,8 @@ export function NewCampaignClient(start: NewCampaignStart) {
     }
     setBusy(true);
     setError(null);
-    const body: CampaignProfileCreate = {
+    // genre: NewCampaign tar emot fältet, types.ts har det inte än.
+    const body: CampaignProfileCreate & { genre?: Genre } = {
       source,
       channel: source === "twitch" ? channel : "",
       name: source === "local" ? name : undefined,
@@ -222,6 +287,7 @@ export function NewCampaignClient(start: NewCampaignStart) {
       analytics_form_url: analytics.trim() || undefined,
       platforms,
       scout_ref: start.scoutRef || undefined,
+      genre: genre ?? undefined,
     };
     try {
       const created = await api.campaign.createProfile(body);
@@ -249,6 +315,37 @@ export function NewCampaignClient(start: NewCampaignStart) {
           Filled in from Scout. Check the rules against the campaign page.
         </p>
       )}
+
+      <form onSubmit={fillFromLink} className="mt-6 rounded-xl border border-line bg-panel p-4" noValidate>
+        <div className="flex items-end gap-2">
+          <Field label="Paste a Content Rewards link" className="grow">
+            <input
+              value={guideUrl}
+              onChange={(e) => setGuideUrl(e.target.value)}
+              inputMode="url"
+              placeholder="https://contentrewards.com/c/campaigns/…"
+              className={field}
+            />
+          </Field>
+          <Button type="submit" variant="outline" className="h-10 shrink-0" disabled={filling || !guideUrl.trim()}>
+            {filling && <Loader2 className="animate-spin" aria-hidden />}
+            Fill in
+          </Button>
+        </div>
+        <p className="mt-1 text-xs text-muted-foreground">The app fills in what it knows about the campaign. Check everything, then press Create campaign.</p>
+        {guideError && (
+          <p role="alert" className="mt-2 text-sm text-bad">
+            {guideError}
+          </p>
+        )}
+        {notes && notes.length > 0 && (
+          <ul aria-label="What the link gave" className="mt-3 list-disc space-y-1 pl-5 text-sm text-muted-foreground">
+            {notes.map((note) => (
+              <li key={note}>{note}</li>
+            ))}
+          </ul>
+        )}
+      </form>
 
       <form onSubmit={submit} noValidate>
         <Section step={1} title="Source">
@@ -315,6 +412,15 @@ export function NewCampaignClient(start: NewCampaignStart) {
             </Field>
             <Field label="Language in the videos" hint="Language code, for example en or sv.">
               <input value={language} onChange={(e) => setLanguage(e.target.value)} className={field} />
+            </Field>
+            <Field label="Genre" hint="Picks the viral rules for the genre. None: only the common rules apply.">
+              <select value={genre ?? ""} onChange={(e) => setGenre((e.target.value || null) as Genre | null)} className={field}>
+                {GENRES.map((g) => (
+                  <option key={g.id ?? ""} value={g.id ?? ""}>
+                    {g.label}
+                  </option>
+                ))}
+              </select>
             </Field>
           </div>
         </Section>
