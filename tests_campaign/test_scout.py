@@ -2279,7 +2279,8 @@ def _fetched(fake: FakeAlpha) -> list[str]:
 def test_old_campaigns_get_the_moments_a_few_per_run_best_first(settings, fake, monkeypatch) -> None:
     refs = _seed_old_assets(settings, 7)
     _seed(settings, "hidden/c", 99, dismissed=1, assets_at=scout._iso(NOW))
-    _seed(settings, "excluded/c", 99, excluded="Members only.", assets_at=scout._iso(NOW))
+    _seed(settings, "excluded/c", 99, excluded="Members only.", assets_at=scout._iso(NOW),
+          campaign=_campaign("excluded/c", membersOnly=True))
     _seed(settings, "gone/c", 99, assets_at=scout._iso(NOW), updated=scout._iso(NOW - timedelta(hours=73)))
     _seed(settings, "never/c", 99, detail_at=scout._iso(NOW), join_checked_at=scout._iso(NOW))  # ingen get_assets än
     fake.assets["old/c0"] = GUY
@@ -2350,3 +2351,18 @@ def test_the_fact_names_each_source(source, clips, fact) -> None:
 def test_an_unknown_creator_says_if_there_is_a_source(data, fact) -> None:
     part = _parts({**_data(), **data})[1]["creator"]
     assert (part["points"], part["fact"]) == (10, fact)
+
+
+
+def test_the_real_creator_takes_the_candidates_from_the_scout() -> None:
+    """Kontraktet med campaign/creator.py: kandidaten och momenten har den form som creator läser."""
+    vod = {"kind": "video", "platform": "twitch", "url": "https://www.twitch.tv/videos/2926219142", "title": "V",
+           "views": 1, "moments": [{"startSec": 671.98, "endSec": 711.8, "label": "M", "score": 84}]}
+    moments = content_views.creator_moments({"videos": GUY["videos"] + [vod]})
+    candidate = scout._candidate("guy/streams", {"creator_moments": moments, "top_clips": _top_clips(3)})
+    assert real_creator._valid(candidate) and candidate["key"] == "cr-guy"
+    assert [s["source"] for s in candidate["sources"]] == ["youtube", "content_rewards"]
+    for moment in moments["youtube"]:
+        assert moment["url"].startswith(real_creator.YOUTUBE_URLS) and real_creator._span(moment) == (5, 65)
+    assert real_creator.VOD_URL.fullmatch(moments["twitch_vod"][0]["url"])
+    assert real_creator._span(moments["twitch_vod"][0]) == (671, 712)
