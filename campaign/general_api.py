@@ -15,7 +15,6 @@ from . import profile_edit as edit
 from .api import _profile, get_settings, router
 from .chat_api import top_clips
 from .config import Settings
-from .profiles_api import OVERLAY_MAX, _check_template, _write_lock
 from .rules import NO_CAMPAIGN
 
 KEY = [Depends(verify_api_key)]
@@ -51,6 +50,9 @@ def _read(settings: Settings) -> dict:
 
 def _changes(body: GeneralSettings, settings: Settings) -> dict[str, object]:
     """Fälten i profilen. ValueError för en mall, hashtag eller overlay som inte går att använda."""
+    # import här: profiles_api -> api -> general_api -> profiles_api är en cirkel om profiles_api importeras först
+    from .profiles_api import _check_template
+
     _check_template(body.caption.template)
     bad = [tag for tag in body.caption.hashtags if not HASHTAG.fullmatch(tag)]
     if bad:
@@ -77,6 +79,8 @@ def get_general(settings: Settings = Depends(get_settings)) -> dict:
 @router.put("/general/settings", summary="Save General's settings. The rest of the profile is untouched",
             dependencies=KEY)
 def put_general(body: GeneralSettings, settings: Settings = Depends(get_settings)) -> dict:
+    from .profiles_api import _write_lock  # i funktionen, se _changes
+
     path = settings.profiles_dir / f"{NO_CAMPAIGN}.yaml"
     if not path.is_file():
         raise HTTPException(404, "General's settings file does not exist.")
@@ -96,6 +100,8 @@ def put_general(body: GeneralSettings, settings: Settings = Depends(get_settings
 @router.post("/general/overlay", summary="Upload General's overlay image (PNG 1080x1920, at most 10 MB). "
              "The overlay is turned on with PUT /general/settings", dependencies=KEY)
 def post_general_overlay(file: UploadFile = File(...), settings: Settings = Depends(get_settings)) -> dict:
+    from .profiles_api import OVERLAY_MAX, _write_lock  # i funktionen, se _changes
+
     data = file.file.read(OVERLAY_MAX + 1)
     if len(data) > OVERLAY_MAX:
         raise HTTPException(400, "The image is larger than 10 MB.")
