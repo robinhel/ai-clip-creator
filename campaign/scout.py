@@ -35,7 +35,7 @@ from . import preferences
 from .config import Settings, load_settings
 from .content_views import (USER_AGENT, campaign_page, channel_from_assets, go_link, resolve_join,
                             twitch_clip_views, twitch_login_from_vod, vod_from_assets)
-from .scout_score import (CR_MIN_CLIPS, DEFAULT_SPEND, _budget_days, _days, _first, _time, country_note,
+from .scout_score import (CR_KEY, CR_MIN_CLIPS, DEFAULT_SPEND, _budget_days, _days, _first, _time, country_note,
                           country_rates, cr_clip_count, evaluate, excluded_for_country, facts, min_views, organizer_flag, pay_number)
 
 log = logging.getLogger(__name__)
@@ -706,18 +706,19 @@ def _candidate(ref: str, data: dict) -> dict | None:
     """Kandidaten till creator.assess_next: Twitch-kanalen, annars arrangörens toppklipp på Content Rewards."""
     if login := data.get("twitch_login"):
         return {"key": login, "source": "twitch", "clips": []}
-    if cr_clip_count(data) >= CR_MIN_CLIPS:
-        return {"key": f"cr-{_brand(ref)}", "source": "content_rewards", "clips": data["top_clips"]}
+    key = f"cr-{_brand(ref)}"
+    if CR_KEY.fullmatch(key) and cr_clip_count(data) >= CR_MIN_CLIPS:
+        return {"key": key, "source": "content_rewards", "clips": data["top_clips"]}
     return None
 
 
 def _creator_key(ref: str, data: dict, creators: dict) -> str | None:
-    """Kreatörens nyckel i scout_creators: Twitch-login, annars "cr-" plus arrangören när den redan finns i
-    tabellen eller kampanjen har toppklipp (B20)."""
-    if login := data.get("twitch_login"):
-        return login
+    """Kreatörens nyckel i scout_creators: kandidatens nyckel, annars "cr-" plus arrangören när den redan finns i
+    tabellen (B20)."""
+    if candidate := _candidate(ref, data):
+        return candidate["key"]
     key = f"cr-{_brand(ref)}"
-    return key if key in creators or data.get("top_clips") else None
+    return key if key in creators else None
 
 
 def _spend_median(datas) -> float:

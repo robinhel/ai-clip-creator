@@ -31,13 +31,13 @@ from .brain import Brain
 from .budget import budget_from_settings
 from .config import Settings
 from .local_whisper import _model_path
-from .scout_score import CR_VIDEO
+from .scout_score import CR_KEY, CR_MIN_CLIPS, CR_VIDEO, cr_video_clips
 
 log = logging.getLogger(__name__)
 
 LOGIN = re.compile(r"[a-z0-9_]{1,25}")
 # en nyckel är Twitch-login eller "cr-" plus brandSlug; login kan inte ha bindestreck, så de krockar aldrig (B20)
-KEY = re.compile(r"[a-z0-9_]{1,25}|cr-[a-z0-9][a-z0-9-]{0,99}")
+KEY = re.compile(f"{LOGIN.pattern}|{CR_KEY.pattern}")
 TWITCH, CONTENT_REWARDS = "twitch", "content_rewards"
 TABLE = (
     "CREATE TABLE IF NOT EXISTS scout_creators (login TEXT PRIMARY KEY, points REAL, questions TEXT, "
@@ -46,13 +46,12 @@ TABLE = (
 KEEP_DAYS = 30  # en bedömning gäller så här länge
 RETRY_DAYS = 1  # ett fel provas igen tidigast efter ett dygn
 CLIPS = 5
-MIN_CLIPS = 3
 MAX_POINTS = 20
 WHY_CHARS = 200
 # bara klipplänkar från Twitch laddas ner
 URLS = ("https://www.twitch.tv/", "https://clips.twitch.tv/")
-CR_URL = CR_VIDEO  # bara mp4-filer härifrån laddas ner (B22)
 DOWNLOAD_TIMEOUT_S = 120  # per försök med twitch-dl, och per Content Rewards-fil
+MAX_CR_BYTES = 200 * 1024 * 1024  # en större fil från Content Rewards laddas inte ner
 ASSESS_LIMIT_S = 15 * 60  # en bedömning får ta högst så här lång tid, sedan sparas ett fel
 QUALITIES = ("360", "480", "720", "source")  # minsta kvaliteten först; klipp har ingen ljudkvalitet
 WHISPER_MODEL = "small"  # den minsta och snabbaste av de lokala modellerna (config.LOCAL_MODELS)
@@ -107,8 +106,11 @@ def _db(settings: Settings) -> contextlib.closing[sqlite3.Connection]:
     db = sqlite3.connect(settings.data_dir / "klipp.db")
     db.row_factory = sqlite3.Row
     db.execute(TABLE)
-    if "source" not in {row["name"] for row in db.execute("PRAGMA table_info(scout_creators)")}:
-        db.execute("ALTER TABLE scout_creators ADD COLUMN source TEXT")  # tabell från före B21
+    try:  # tabell från före B21; två trådar kan försöka samtidigt
+        db.execute("ALTER TABLE scout_creators ADD COLUMN source TEXT")
+    except sqlite3.OperationalError as error:
+        if "duplicate column" not in str(error):
+            raise
     return contextlib.closing(db)
 
 
@@ -180,11 +182,7 @@ def _valid(candidate: object) -> bool:
         return False
     if candidate.get("source") == TWITCH:
         return bool(LOGIN.fullmatch(key))
-    return (
-        candidate.get("source") == CONTENT_REWARDS
-        and key.startswith("cr-")
-        and bool(KEY.fullmatch(key))
-    )
+    return candidate.get("source") == CONTENT_REWARDS and bool(CR_KEY.fullmatch(key))
 
 
 def _next(rows: dict[str, sqlite3.Row], candidates: list[dict], now: datetime) -> dict | None:
@@ -240,10 +238,10 @@ def _save_error(settings: Settings, login: str, now: datetime) -> None:
 
 
 def _views(value: object) -> int:
-    """Visningar som tal. Content Rewards kan ge en sträng, till exempel "12,345". Okänt ger 0."""
+    """Visningar som tal. Content Rewards kan ge en sträng, till exempel "12,345" eller "1200.0". Okänt ger 0."""
     try:
-        return int(str(value).replace(",", "").strip())
-    except ValueError:
+        return int(float(str(value).replace(",", "").strip()))
+    except (ValueError, OverflowError):
         return 0
 
 
@@ -256,10 +254,7 @@ def cr_clips(top_clips: object) -> list[dict]:
             "title": clip.get("title") or "",
             "view_count": _views(clip.get("views")),
         }
-        for clip in (top_clips if isinstance(top_clips, list) else [])
-        if isinstance(clip, dict)
-        and isinstance(clip.get("video_url"), str)
-        and clip["video_url"].startswith(CR_URL)
+        for clip in cr_video_clips(top_clips)
     ]
     return sorted(clips, key=lambda clip: clip["view_count"], reverse=True)[:CLIPS]
 
@@ -274,13 +269,13 @@ def _assess(settings: Settings, candidate: dict, now: datetime) -> bool:
             raise RuntimeError("the Twitch clips could not be read")
         top = sorted(clips, key=lambda clip: int(clip["view_count"] or 0), reverse=True)[:CLIPS]
         download, system = _download_clip, SYSTEM
-    if len(top) < MIN_CLIPS:
+    if len(top) < CR_MIN_CLIPS:
         log.info("Kreatören: %s has only %d %s clips", login, len(top), source)
         _save_error(settings, login, now)
         return False
     texts = _texts(settings, login, top, download)
     done = sum(text is not None for text in texts)
-    if done < MIN_CLIPS:
+    if done < CR_MIN_CLIPS:
         raise RuntimeError(f"only {done} of {len(top)} clips could be downloaded and transcribed")
     content = "\n\n".join(
         f"Clip {n + 1}: {clip['title']}\nViews: {clip['view_count']}\nTranscript: {text}"
@@ -390,14 +385,29 @@ def _download_clip(url: str, out: Path) -> Path:
 
 def _download_cr(url: str, out: Path) -> Path:
     """Ladda ner en mp4 från Content Rewards, som taste._download. ValueError för en länk som inte går till
-    cdn.contentrewards.com. Omdirigeringar följs inte, så filen kan inte hämtas från en annan värd."""
-    if not isinstance(url, str) or not url.startswith(CR_URL):
+    cdn.contentrewards.com. Omdirigeringar följs inte, så filen kan inte hämtas från en annan värd. Högst
+    MAX_CR_BYTES och DOWNLOAD_TIMEOUT_S sekunder totalt; en halvfärdig fil tas bort."""
+    if not isinstance(url, str) or not url.startswith(CR_VIDEO):
         raise ValueError(f"not a Content Rewards video link: {url!r}")
-    with httpx.stream("GET", url, timeout=DOWNLOAD_TIMEOUT_S, follow_redirects=False) as response:
-        response.raise_for_status()
-        with out.open("wb") as file:
-            for chunk in response.iter_bytes():
-                file.write(chunk)
+    start, size = monotonic(), 0
+    try:
+        with httpx.stream(
+            "GET", url, timeout=DOWNLOAD_TIMEOUT_S, follow_redirects=False
+        ) as response:
+            response.raise_for_status()
+            with out.open("wb") as file:
+                for chunk in response.iter_bytes():
+                    size += len(chunk)
+                    if size > MAX_CR_BYTES:
+                        raise RuntimeError(
+                            f"the file is too big (over {MAX_CR_BYTES} bytes): {url}"
+                        )
+                    if monotonic() - start > DOWNLOAD_TIMEOUT_S:
+                        raise TimeoutError(f"the download took over {DOWNLOAD_TIMEOUT_S} s: {url}")
+                    file.write(chunk)
+    except Exception:
+        out.unlink(missing_ok=True)
+        raise
     return out
 
 

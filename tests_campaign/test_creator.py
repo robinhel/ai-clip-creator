@@ -542,14 +542,14 @@ def test_wrong_candidates_are_skipped(settings, chain) -> None:
 def test_cr_clips_counts_views_given_as_text() -> None:
     clips = creator.cr_clips(_top(["12,345", "abc", 7, None, " 800 "]))
     assert [clip["view_count"] for clip in clips] == [12_345, 800, 7, 0, 0]
-    clips = creator.cr_clips(_top(["1200.0", "1,200.5", "nan", "inf"]))
-    assert [clip["view_count"] for clip in clips] == [1_200, 1_200, 0, 0]
     assert clips[0] == {
         "url": f"{CDN}clips/0.mp4",
         "title": "Clipper title 0",
         "view_count": 12_345,
     }
     assert creator.cr_clips(None) == [] and creator.cr_clips("x") == []
+    clips = creator.cr_clips(_top(["1200.0", "1,200.5", "nan", "inf"]))
+    assert [clip["view_count"] for clip in clips] == [1_200, 1_200, 0, 0]
 
 
 class FakeStream:
