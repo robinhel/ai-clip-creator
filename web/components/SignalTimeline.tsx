@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Play, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { hms, playState, SOURCE_COLOR, SOURCE_LABEL, timeAt, timelineLayout, type Timeline } from "@/lib/timeline";
+import { hms, playState, SOURCE_COLOR, SOURCE_LABEL, timeAt, timelineLayout, type PickBox, type Timeline } from "@/lib/timeline";
 import { cn } from "@/lib/utils";
 
 const W = 1000;
@@ -52,6 +52,46 @@ interface PlayAt {
 /** Plays from a second, given the pick's or the point's title. */
 type OnPlay = (t: number, title: string) => void;
 
+/** An AI pick in the drawing. With onPlay it is a button: a click, Enter or space plays from its start. */
+function PickRect({ pick: p, active, onHover, onPlay }: { pick: PickBox; active: boolean; onHover: (on: boolean) => void; onPlay?: () => void }) {
+  const play = onPlay && ((e: React.SyntheticEvent) => {
+    e.stopPropagation(); // not also the click on the drawing behind it
+    e.preventDefault();
+    onPlay();
+  });
+  return (
+    <rect
+      x={p.x}
+      y={0}
+      width={p.width}
+      height={PLOT_H}
+      rx={3}
+      fill={active ? "rgba(124,92,255,.38)" : "rgba(124,92,255,.2)"}
+      stroke="#7c5cff"
+      vectorEffect="non-scaling-stroke"
+      className="cursor-pointer"
+      tabIndex={0}
+      role={play ? "button" : undefined}
+      aria-label={play ? `Play ${p.title || "pick"} from ${p.time}` : `${p.title}, ${p.time}`}
+      onClick={play}
+      onKeyDown={play && ((e) => (e.key === "Enter" || e.key === " ") && play(e))}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
+      onFocus={() => onHover(true)}
+      onBlur={() => onHover(false)}
+    />
+  );
+}
+
+/** A thin line and the time where the mouse is over the drawing. */
+function CursorLine({ share, duration }: { share: number; duration: number }) {
+  return (
+    <div className="pointer-events-none absolute bottom-[18px] top-[22px] w-px bg-foreground/60" style={{ left: `${share * 100}%` }}>
+      <span className="absolute -top-5 left-1 rounded bg-panel px-1 text-[11px] tabular-nums text-foreground">{hms(share * duration)}</span>
+    </div>
+  );
+}
+
 /** The SVG drawing: chat area, audio line, hype dots, viewer clip marks, AI picks and the h:mm axis. */
 export function TimelineChart({ data, onPlay }: { data: Timeline; onPlay?: OnPlay }) {
   const layout = useMemo(() => timelineLayout(data, { width: W, height: PLOT_H }), [data]);
@@ -94,39 +134,12 @@ export function TimelineChart({ data, onPlay }: { data: Timeline; onPlay?: OnPla
             <path d={layout.audioLine} fill="none" stroke="#38bdf8" strokeWidth={1.25} opacity={0.7} vectorEffect="non-scaling-stroke" />
           )}
           {layout.picks.map((p, i) => (
-            <rect
+            <PickRect
               key={i}
-              x={p.x}
-              y={0}
-              width={p.width}
-              height={PLOT_H}
-              rx={3}
-              fill={hover === i ? "rgba(124,92,255,.38)" : "rgba(124,92,255,.2)"}
-              stroke="#7c5cff"
-              vectorEffect="non-scaling-stroke"
-              className="cursor-pointer"
-              tabIndex={0}
-              role={onPlay ? "button" : undefined}
-              aria-label={onPlay ? `Play ${p.title || "pick"} from ${p.time}` : `${p.title}, ${p.time}`}
-              onClick={
-                onPlay &&
-                ((e) => {
-                  e.stopPropagation();
-                  playPick(i);
-                })
-              }
-              onKeyDown={
-                onPlay &&
-                ((e) => {
-                  if (e.key !== "Enter" && e.key !== " ") return;
-                  e.preventDefault();
-                  playPick(i);
-                })
-              }
-              onMouseEnter={() => setHover(i)}
-              onMouseLeave={() => setHover(null)}
-              onFocus={() => setHover(i)}
-              onBlur={() => setHover(null)}
+              pick={p}
+              active={hover === i}
+              onHover={(on) => setHover(on ? i : null)}
+              onPlay={onPlay && (() => playPick(i))}
             />
           ))}
           {layout.hype.map((x, i) => (
@@ -164,13 +177,7 @@ export function TimelineChart({ data, onPlay }: { data: Timeline; onPlay?: OnPla
           </span>
         ))}
       </div>
-      {cursor != null && (
-        <div className="pointer-events-none absolute bottom-[18px] top-[22px] w-px bg-foreground/60" style={{ left: `${cursor * 100}%` }}>
-          <span className="absolute -top-5 left-1 rounded bg-panel px-1 text-[11px] tabular-nums text-foreground">
-            {hms(cursor * data.duration_s)}
-          </span>
-        </div>
-      )}
+      {cursor != null && <CursorLine share={cursor} duration={data.duration_s} />}
       {shown && (
         <div
           role="tooltip"
