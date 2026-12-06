@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clippable, hms, shownMoments, signalLabel, signalsIn, span } from "./moments";
+import { clippable, hitsFirst, hms, listsMoments, mergeHits, queryProblem, shownMoments, signalLabel, signalsIn, span } from "./moments";
 import type { Moment } from "./types";
 
 const base: Moment = {
@@ -20,6 +20,7 @@ const base: Moment = {
   clip_status: null,
   problem: null,
   has_video: true,
+  why: [],
 };
 const m = (over: Partial<Moment>): Moment => ({ ...base, ...over });
 
@@ -75,5 +76,44 @@ describe("signalLabel", () => {
   it("names known signals and keeps unknown ones", () => {
     expect(signalLabel("chat_density")).toBe("chat peak");
     expect(signalLabel("something_new")).toBe("something_new");
+  });
+});
+
+describe("listsMoments", () => {
+  it("is true for the modes that stop at the moments", () => {
+    expect(listsMoments("ogonblick")).toBe(true);
+    expect(listsMoments("sok")).toBe(true);
+    expect(listsMoments("klipp")).toBe(false);
+    expect(listsMoments(undefined)).toBe(false);
+  });
+});
+
+describe("queryProblem", () => {
+  it("needs a query of 1-200 characters", () => {
+    expect(queryProblem("")).toMatch(/what to search for/);
+    expect(queryProblem("   ")).toMatch(/what to search for/);
+    expect(queryProblem("rage")).toBeNull();
+    expect(queryProblem("x".repeat(200))).toBeNull();
+    expect(queryProblem("x".repeat(201))).toMatch(/200/);
+  });
+});
+
+describe("mergeHits", () => {
+  it("adds new hits and updates the ones already in the list, without duplicates", () => {
+    const hits = [m({ id: 9, start_s: 400, source: "sok" }), m({ id: 2, start_s: 100, score: 95 })];
+    const merged = mergeHits(list, hits);
+    expect(ids(merged).sort()).toEqual([1, 2, 3, 4, 9]);
+    expect(merged.find((x) => x.id === 2)?.score).toBe(95);
+  });
+});
+
+describe("hitsFirst", () => {
+  it("puts the hits on top in ranked order and keeps the rest in their order", () => {
+    const shown = shownMoments(list, { sort: "time", signal: null, dismissed: false });
+    expect(ids(hitsFirst(shown, [1, 2]))).toEqual([1, 2, 4]);
+  });
+  it("skips hits that the filter hides", () => {
+    const shown = shownMoments(list, { sort: "time", signal: null, dismissed: false });
+    expect(ids(hitsFirst(shown, [3, 1]))).toEqual([1, 4, 2]);
   });
 });
