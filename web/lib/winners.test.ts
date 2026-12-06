@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { collectingText, ratioText, sortTraits } from "./winners";
+import { changesProgressText, collectingText, ratioText, sortTraits, traitValue } from "./winners";
 import type { WinnerTraits } from "./types";
 
 type Trait = WinnerTraits["traits"][number];
@@ -26,5 +26,26 @@ describe("collectingText", () => {
   });
   it("är null när det finns nog med inlägg", () => {
     expect(collectingText({ n: 30, needed: 30, traits: [] })).toBeNull();
+  });
+});
+
+describe("traitValue", () => {
+  it("visar veckodagen som namn, 0 = måndag", () => {
+    expect(traitValue("weekday", "0")).toBe("Monday");
+    expect(traitValue("weekday", "6")).toBe("Sunday");
+  });
+  it("visar okänd veckodag och andra egenskaper som de är", () => {
+    expect(traitValue("weekday", "7")).toBe("7");
+    expect(traitValue("hour", "3")).toBe("3");
+  });
+});
+
+describe("changesProgressText", () => {
+  it("säger Collecting under needed", () => {
+    expect(changesProgressText(12, 30)).toBe("Collecting, 12 of 30 clips.");
+  });
+  it("säger inte Collecting när målet är nått", () => {
+    expect(changesProgressText(30, 30)).not.toMatch(/Collecting/);
+    expect(changesProgressText(41, 30)).not.toMatch(/Collecting/);
   });
 });
