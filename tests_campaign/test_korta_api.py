@@ -118,7 +118,12 @@ def test_the_run_shows_the_job_while_it_runs(client, settings, run_id, monkeypat
     assert (run["job"], run["cancellable"]) == (None, False)
 
 
-def test_cancel_stops_the_job_and_keeps_the_project_done(client, settings, run_id, monkeypatch) -> None:  # noqa: F811
+def test_cancel_stops_the_job_and_keeps_the_project_done(
+    client,  # noqa: F811
+    settings,
+    run_id,
+    monkeypatch,
+) -> None:
     """D1: Cancel godtas under jobbet fast videon är done. Jobbet stannar vid nästa stopp."""
     answers = []
 

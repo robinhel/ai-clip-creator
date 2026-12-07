@@ -103,9 +103,10 @@ def test_done_in_the_editor_keeps_the_change(setup, settings, monkeypatch) -> No
 # Fixrunda 3
 
 
-def test_the_editor_shows_no_headline_for_a_short_clip(setup, settings) -> None:  # noqa: F811
-    """D4: korta klipp renderas utan rubrik, så editorn visar ingen heller."""
+def test_the_editor_shows_no_headline_for_a_short_clip(setup, settings, monkeypatch) -> None:  # noqa: F811
+    """D4: korta klipp renderas utan rubrik, så editorn visar ingen heller (TJR-profilen har hook_text: true)."""
     web, log, clip_id = setup
+    monkeypatch.setattr(recipe, "headline_shown", lambda profile: True)
     assert web.get(f"/campaign/clips/{clip_id}/edit").json()["headline_shown"] is True
     log.update(clip_id, note=montage.NOTE)
     assert web.get(f"/campaign/clips/{clip_id}/edit").json()["headline_shown"] is False

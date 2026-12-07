@@ -231,7 +231,9 @@ def test_poangens_inspelning_slapps_fore_claude(settings, budget):
     brain = _brain(settings, budget, _answer())
     result = broll.find(VOD, brain=brain, settings=settings)
     times = sorted(item["t_s"] for item in result)
-    assert len(times) == 3 and all(abs(t - 3.0) > 0.5 for t in times)  # den vita rutan (2-4 s) är borta
+    assert len(times) == 3 and all(
+        abs(t - 3.0) > 0.5 for t in times
+    )  # den vita rutan (2-4 s) är borta
 
 
 def test_prompten_raknar_varje_blick_in_i_kameran_som_prat():

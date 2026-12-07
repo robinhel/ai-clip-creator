@@ -249,7 +249,7 @@ def test_a_long_video_is_asked_in_windows_of_30_minutes_without_duplicates(work)
 def test_the_point_gets_its_hook_title(work) -> None:
     """D3: Claude skriver en kort krok-titel i samma anrop. Den kortas på helt ord till högst 80 tecken."""
     answer = {**_point(0, 1), "title": "  Love is   fake, money is real "}
-    long = {**_point(4, 5) , "title": "x"}  # för lång poäng, släpps ändå
+    long = {**_point(4, 5), "title": "x"}  # för lång poäng, släpps ändå
     found = poanger.find(VOD, brain=FakeBrain({"points": [answer, long]}))
     assert [p["title"] for p in found] == ["Love is fake, money is real"]
     assert "title" in poanger.SCHEMA["properties"]["points"]["items"]["required"]

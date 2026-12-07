@@ -476,7 +476,9 @@ def test_no_points_means_no_b_roll(settings, monkeypatch) -> None:
 def test_the_title_is_the_points_own_hook_title() -> None:
     """D3: klippets titel är poängens title från Claude, inte texten avkortad mitt i en mening."""
     long = "The race to get rich has already begun. That's why you need to start today and not wait any longer."
-    assert montage._title({"text": long, "title": "  The race has   begun "}) == "The race has begun"
+    assert (
+        montage._title({"text": long, "title": "  The race has   begun "}) == "The race has begun"
+    )
 
 
 def test_without_a_title_the_text_is_cut_after_a_whole_sentence() -> None:

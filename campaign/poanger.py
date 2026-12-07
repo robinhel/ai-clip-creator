@@ -13,6 +13,7 @@ from pathlib import Path
 from .brain import Brain
 from .budget import budget_from_settings
 from .config import Settings, load_settings
+from .rubrik import SWEAR
 
 MODEL = "claude-sonnet-5-5"  # samma Sonnet som kampanjernas config (llm.model_anthropic)
 WINDOW_S = (
@@ -33,16 +34,19 @@ BANNED = re.compile(
     re.IGNORECASE,
 )
 
-SYSTEM = """You read the full transcript of a stream or video by a money and lifestyle creator. Find standalone \
-points of 4 to 12 seconds that work as a short clip for a stranger: a joke with a twist, a money tip, or a strong \
-claim. The point must make sense without anything said before or after it.
+SYSTEM = """You read the transcript of a stream or video by a money and lifestyle creator. Find every standalone \
+point of 4 to 12 seconds that works as a short clip for a stranger: a joke with a twist, a money tip, or a strong \
+claim. The point must make sense without anything said before or after it. Do not stop at the few best: return all \
+such points there are, aiming for 8 to 12 per 30 minutes when the transcript has them.
 Each line is one sentence: [index] (start seconds) text.
 Never pick: gambling, betting, casinos, slots or sponsor codes for them; memecoins or crypto pumps; jokes about \
 minorities, gender, sexuality, disability or immigrants; anything that sounds like personal financial advice \
-(telling the viewer what to buy, sell or invest in).
+(telling the viewer what to buy, sell or invest in); any point with a swear word (fuck, fucking, shit, bitch \
+and the like), since the campaign refuses clips that swear.
 Return up to 20 points, the best first. For each: start = index of the first sentence, end = index of the last \
 sentence (the same as start for one sentence), kind = joke, tip or claim, score = how likely it goes viral from \
-0 to 100, reason = a few words on why."""
+0 to 100, reason = a few words on why, title = a short hook title in English for the clip, at most 60 characters, \
+a whole phrase that makes a stranger want to watch, without swear words."""
 
 SCHEMA = {
     "type": "object",
@@ -58,8 +62,12 @@ SCHEMA = {
                     "kind": {"type": "string", "enum": list(KINDS)},
                     "score": {"type": "integer", "minimum": 0, "maximum": 100},
                     "reason": {"type": "string"},
+                    "title": {
+                        "type": "string",
+                        "description": "Short hook title, at most 60 characters.",
+                    },
                 },
-                "required": ["start", "end", "kind", "score", "reason"],
+                "required": ["start", "end", "kind", "score", "reason", "title"],
             },
         }
     },
@@ -68,8 +76,15 @@ SCHEMA = {
 
 
 def banned(text: str) -> bool:
-    """Spel, memecoins, minoritetsskämt eller något som låter som personlig finansiell rådgivning."""
-    return bool(BANNED.search(text))
+    """Spel, memecoins, minoritetsskämt, något som låter som personlig finansiell rådgivning, eller en svordom
+    som regelkontrollen nekar (rubrik.SWEAR, samma som check_caption)."""
+    return bool(BANNED.search(text) or SWEAR.search(text))
+
+
+def _hook(title: object) -> str:
+    """Claudes krok-titel, högst 80 tecken på helt ord (montage._title använder den)."""
+    text = " ".join(str(title or "").split())
+    return text if len(text) <= 80 else text[:80].rsplit(" ", 1)[0]
 
 
 def _split(words: list[dict]) -> list[tuple[str, float, float]]:
@@ -107,7 +122,8 @@ def _point(vod_id: str, rows: list[tuple[str, float, float]], answer: dict) -> d
         return None
     text = " ".join(row[0] for row in rows[first : last + 1])
     start, end = rows[first][1], rows[last][2]
-    if not MIN_S <= end - start <= MAX_S or banned(text):
+    title = _hook(answer.get("title"))
+    if not MIN_S <= end - start <= MAX_S or banned(text) or banned(title):
         return None
     return {
         "vod_id": vod_id,
@@ -117,6 +133,7 @@ def _point(vod_id: str, rows: list[tuple[str, float, float]], answer: dict) -> d
         "kind": answer.get("kind") if answer.get("kind") in KINDS else "claim",
         "score": score,
         "reason": str(answer.get("reason") or "").strip(),
+        "title": title,
     }
 
 
@@ -131,7 +148,7 @@ def find(
     force: bool = False,
     settings: Settings | None = None,
 ) -> list[dict]:
-    """Poängerna {vod_id, start_s, end_s, text, kind, score, reason}. Läser work/<vod>/poanger.json om den finns
+    """Poängerna {vod_id, start_s, end_s, text, kind, score, reason, title}. Läser work/<vod>/poanger.json om den finns
     (utan anrop), annars ett anrop via Brain per fönster på 30 min. force=True frågar igen. En tom lista
     sparas inte, så nästa körning frågar igen. `settings` pekar ut work-mappen (förval: load_settings())."""
     if not VOD_ID.match(vod_id):

@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from clipsmith.db.models import PipelineEvent, Run
 
-from . import estimate, pipeline, vodfiles
+from . import estimate, montage, pipeline, vodfiles
 from .cliplog import UPLOADS, card_runs
 from .config import Settings
 from .profile import load_profile
@@ -66,7 +66,10 @@ def describe(meta: dict, db: Session, clips: list[dict], settings: Settings) -> 
                pct=progress["pct"], message=progress["message"], error=error,
                clip_counts=dict(Counter(c["status"] for c in own)), poster_url=_poster_url(own),
                cancelled=status == "failed" and error == pipeline.CANCELLED,
-               cancellable=status in ("pending", "running") and pipeline.is_cancellable(meta["run_id"]),
+               # korta klipp (montage.run_job) går att avbryta fast videon står som done
+               job="short-clips" if meta["run_id"] in montage.JOBS else None,
+               cancellable=(status in ("pending", "running") or meta["run_id"] in montage.JOBS)
+               and pipeline.is_cancellable(meta["run_id"]),
                vod_bytes=vodfiles.size(meta["vod_id"], settings))  # det som Ta bort VOD-filen frigör
     return out, progress
 

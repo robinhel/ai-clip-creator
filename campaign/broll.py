@@ -15,6 +15,7 @@ import subprocess  # nosec B404
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .brain import Brain
 from .budget import budget_from_settings
@@ -30,6 +31,9 @@ MAX_PIECE_S = 10.0  # ett långt skott (vlogg) delas i bitar så att det ger fle
 SHEET_COLS, SHEET_ROWS = 6, 4
 MAX_TILES = 144  # sex kontaktark till Claude
 KEEP = 60
+SAME_ROOM = (
+    0.9  # histogramkorrelation mot poängens bilder: över detta är bilden ur samma talking head
+)
 VOD_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # samma kontroll som poanger.find
 
 SCHEMA = {
@@ -48,7 +52,7 @@ SCHEMA = {
                     "label": {"type": "string", "description": "What the tile shows, 2-5 words."},
                     "talking_to_camera": {
                         "type": "boolean",
-                        "description": "True if a person sits or stands still and talks into the camera.",
+                        "description": "True if a person looks into the camera and seems to talk.",
                     },
                     "unsafe": {
                         "type": "boolean",
@@ -64,8 +68,9 @@ SCHEMA = {
 
 SYSTEM = (
     "You pick b-roll for a fast lifestyle montage in a short vertical video: cars, houses, views, money, "
-    "luxury, the creator moving or doing something. Shots where someone sits or stands still and talks "
-    "into the camera are not b-roll. Mark a tile unsafe if it shows gambling or betting sites, a casino, "
+    "luxury, the creator moving or doing something. Every tile where a person looks into the camera and "
+    "seems to talk counts as talking_to_camera, also when they walk, drive or stand outside; that is not b-roll. "
+    "Mark a tile unsafe if it shows gambling or betting sites, a casino, "
     "slots or cards, a screen with stream chat or donation alerts, sponsors, or logos of gambling brands. "
     "Report only what you can see."
 )
@@ -97,7 +102,12 @@ def find(
     brain = brain or Brain(settings, budget_from_settings(settings))
     with tempfile.TemporaryDirectory(dir=folder) as tmp:  # bildrutorna på samma disk som videon
         cuts, frames = _decode(folder / f"{vod_id}.mp4", Path(tmp))
-        candidates = _candidates(cuts, len(frames) / FPS)
+        talk = [_hist(f) for f in _talk_frames(folder, frames)]
+        candidates = [
+            c
+            for c in _candidates(cuts, len(frames) / FPS)
+            if not _like_talk(_hist(frames[_frame_index(c.t_s, len(frames))]), talk)
+        ]
         for cand in candidates:
             cand.prescore -= _faces_penalty(frames[_frame_index(cand.t_s, len(frames))])
         picked = _pick(candidates, MAX_TILES)
@@ -174,6 +184,46 @@ def _pick(candidates: list[_Candidate], count: int) -> list[_Candidate]:
 
 def _frame_index(t_s: float, count: int) -> int:
     return min(count - 1, max(0, round(t_s * FPS)))
+
+
+def _talk_frames(folder: Path, frames: list[Path]) -> list[Path]:
+    """Tre bilder inne i varje poäng (en fjärdedel, mitten, tre fjärdedelar) när poanger.json finns, annars inga.
+    Inte på kanterna, där nästa skott kan börja."""
+    cache = folder / "poanger.json"
+    if not frames or not cache.is_file():
+        return []
+    points = json.loads(cache.read_text(encoding="utf-8"))
+    times = {
+        p["start_s"] + (p["end_s"] - p["start_s"]) * q for p in points for q in (0.25, 0.5, 0.75)
+    }
+    return [frames[_frame_index(t, len(frames))] for t in sorted(times)]
+
+
+def _hist(frame: Path) -> Any:  # numpy-array
+    """Färghistogram (HSV, 8x8x8) som jämför rummet och ljuset, inte vad personen gör."""
+    import cv2
+
+    image = cv2.imread(str(frame))
+    if image is None:
+        return None
+    hist = cv2.calcHist(
+        [cv2.cvtColor(image, cv2.COLOR_BGR2HSV)],
+        [0, 1, 2],
+        None,
+        [8, 8, 8],
+        [0, 180, 0, 256, 0, 256],
+    )
+    return cv2.normalize(hist, hist).flatten()
+
+
+def _like_talk(hist: Any, talk: list) -> bool:
+    """Bilden liknar någon av poängens bilder: troligen samma rum där han pratar in i kameran.
+    shortcut: färghistogram missar talking head i ett annat rum med samma färger; Claude-prompten tar resten."""
+    import cv2
+
+    return hist is not None and any(
+        t is not None and cv2.compareHist(hist, t, cv2.HISTCMP_CORREL) >= SAME_ROOM for t in talk
+    )
 
 
 def _faces_penalty(frame: Path) -> float:

@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import cleanup, editor, estimate, link, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
+from . import cleanup, editor, estimate, link, montage, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
@@ -655,6 +655,7 @@ def cancel_run(run_id: int, db: Session = Depends(get_db), settings: Settings = 
         raise HTTPException(404, "The project does not exist.")
     run = db.get(Run, run_id)
     in_progress = run is not None and run.status in (RunStatus.pending, RunStatus.running)
+    in_progress = in_progress or run_id in montage.JOBS  # korta klipp: videon står som done under jobbet
     if not (in_progress and pipeline.cancel(run_id)):
         raise HTTPException(409, "The project is not getting clips right now, so there is nothing to cancel.")
     return {"cancelling": True}

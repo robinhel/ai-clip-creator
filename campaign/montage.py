@@ -54,6 +54,7 @@ TURQUOISE = "#2A9AA0"
 SQUARE = "crop=min(iw\\,ih):min(iw\\,ih),scale=1080:1080,setsar=1,fps=30"
 FAILED = (RuntimeError, OSError, ValueError)
 LONG = "the point is longer than the campaign allows"
+JOBS: set[int] = set()  # körningar där jobbet pågår; GET för körningen visar job "short-clips"
 
 
 def _points(vod_id: str, brain: Any, settings: Settings) -> list[dict]:
@@ -298,9 +299,17 @@ def _recipe(job: _Job, start: float, cuts: list[float], tracks: list[dict]) -> d
     return recipe.validate(r)
 
 
-def _title(text: str) -> str:
-    text = " ".join(str(text).split())
-    return text if len(text) <= 80 else text[:80].rsplit(" ", 1)[0]
+def _title(point: dict) -> str:
+    """Poängens krok-titel (poanger.find). Äldre poänger utan titel: texten fram till sista hela meningen
+    inom 80 tecken, annars på helt ord."""
+    text = " ".join(str(point.get("title") or "").split()) or " ".join(
+        str(point.get("text") or "").split()
+    )
+    if len(text) <= 80:
+        return text
+    head = text[:80]
+    end = max(head.rfind(c) for c in ".!?")
+    return head[: end + 1] if end > 0 else head.rsplit(" ", 1)[0]
 
 
 def _made(log: ClipLog, vod_id: str, start: float, end: float) -> bool:
@@ -378,7 +387,7 @@ def _log_clip(job: _Job, point: dict, out: Path, rendered: dict) -> dict:
     """Regelkontrollen och raden i klipploggen (To review), med förebildens note. Tiderna är poängens egna,
     så att nästa poäng och vanliga klipp strax efter inte räknas som samma del av videon."""
     profile, start = job.profile, float(point["start_s"])
-    title = _title(point.get("text") or "")
+    title = _title(point)
     caption = build_caption(title, profile, job.game)
     out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
     manifest = {
@@ -507,6 +516,7 @@ def run_job(
     stoppar bara jobbet, och felet står i texten. Körningslåset släpps alltid."""
     db, before = None, RunStatus.done
     try:
+        JOBS.add(run_id)
         db = get_session()
         _track(run_id)
         row = db.get(Run, run_id)
@@ -548,6 +558,7 @@ def run_job(
                 status=before,
             )
     finally:
+        JOBS.discard(run_id)
         _untrack(run_id)
         if db is not None:
             db.close()

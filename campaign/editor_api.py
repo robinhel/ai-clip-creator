@@ -22,7 +22,7 @@ from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.rendering import face
 
-from . import edit_templates, editor, editor_media, music_library, rad, recipe, recipe_render
+from . import edit_templates, editor, editor_media, montage, music_library, rad, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -45,7 +45,9 @@ def get_edit(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
     profile = _profile(clip["profile"], settings)
     info = editor.edit_info(clip, profile, settings)
     r = recipe.load(clip_id, settings) if clip["status"] == "redigeras" else None
-    return {**info, "headline_shown": recipe.headline_shown(profile), "recipe": r,
+    # korta klipp har inget rubrikspår och renderas utan rubrik (montage._recipe)
+    shown = recipe.headline_shown(profile) and clip.get("note") != montage.NOTE
+    return {**info, "headline_shown": shown, "recipe": r,
             "advice": rad.advice(clip, r, profile, settings),
             **({"check": recipe.check(r, clip, profile, settings)} if r else {})}
 
@@ -243,7 +245,7 @@ def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: Clip
                     "warnings": warnings, "status": "underkand" if problems else "renderad",
                     "cold_open": int((rendered.get("cold_open_s") or 0) > 0)}  # för vinnare.hook_type
     source = r["source"]
-    if source["offset"] is not None:  # VOD-tid
+    if source["offset"] is not None and clip.get("note") != montage.NOTE:  # VOD-tid; korta klipp: poängens spann
         fields.update(start_s=round(source["offset"] + source["in"], 3),
                       end_s=round(source["offset"] + source["out"], 3))
     log.update(clip["id"], **fields)
