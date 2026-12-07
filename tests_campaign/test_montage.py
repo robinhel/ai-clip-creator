@@ -5,17 +5,20 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from campaign import editor_api, finish, montage, recipe, recipe_render
+from campaign import editor_api, finish, montage, music_library, recipe, recipe_render
 from campaign.cliplog import ClipLog
+from campaign.config import Settings
 from campaign.media import probe
 from campaign.profile import Profile
 
-from .conftest import needs_ffmpeg
+from .conftest import PAKET, needs_ffmpeg
+from .test_fas5_recipe import tone
 
 FPS = 30
 VOD = "tjr1"
@@ -35,7 +38,9 @@ def _video(path: Path, seconds: float, silent_from: float | None = None) -> Path
     """Liggande video med en ton; efter silent_from är ljudet helt tyst."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tone = (
-        "sin(2*PI*440*t)" if silent_from is None else f"if(lt(t\\,{silent_from})\\,sin(2*PI*440*t)\\,0)"
+        "sin(2*PI*440*t)"
+        if silent_from is None
+        else f"if(lt(t\\,{silent_from})\\,sin(2*PI*440*t)\\,0)"
     )
     subprocess.run(
         [
@@ -159,6 +164,11 @@ def test_mute_is_checked_like_the_other_fields() -> None:
             recipe.validate(_recipe(mute=bad))
 
 
+def test_a_mute_past_the_end_is_clamped_when_the_clip_is_shortened() -> None:
+    assert recipe.validate(_recipe(mute=[[2.0, 30.0]]))["mute"] == [[2.0, 4.0]]  # längden är 4 s
+    assert recipe.validate(_recipe(mute=[[5.0, 9.0]]))["mute"] == []  # helt utanför: borta
+
+
 def test_the_subtitles_end_where_the_sound_is_muted() -> None:
     words = recipe.output_words(_recipe(mute=[[2.0, 4.0]]))
     assert [w["text"] for w in words] == ["one", "two"]
@@ -197,60 +207,103 @@ def test_no_song_or_an_unsure_beat_gives_half_seconds() -> None:
         assert all(b - a == pytest.approx(0.5) for a, b in zip(cuts, cuts[1:]))
 
 
-@pytest.fixture
-def made(settings, monkeypatch):
-    """Ett kort klipp ur en falsk poäng: VOD:en är tyst efter 8 s, b-roll ur samma och en annan TJR-video."""
-    _video(settings.work_dir / VOD / f"{VOD}.mp4", 30, silent_from=8.0)
-    _video(settings.work_dir / OTHER / f"{OTHER}.mp4", 20)
-    _transcript(
-        settings.work_dir / VOD,
-        [(2.1, 2.5, "money"), (3.0, 3.6, "never"), (4.0, 4.5, "sleeps"), (9.0, 9.5, "after")],
-    )
-    (settings.work_dir / OTHER / "broll.json").write_text(
-        json.dumps(
-            [
-                {"vod_id": OTHER, "t_s": 1.0 + i, "dur_s": 1.0, "score": 50, "label": "car"}
-                for i in range(15)
-            ]
+@pytest.fixture(scope="module")
+def made(tmp_path_factory):
+    """Två korta klipp ur två falska poänger, byggda en gång för modulen: VOD:en är tyst efter 8 s, b-roll ur
+    samma och en annan TJR-video. Andra poängen börjar 3 s efter första poängens slut och får en låt (testton)
+    med fast takt var 0,5 s."""
+    root = tmp_path_factory.mktemp("korta")
+    shutil.copy(PAKET / "priser.yaml", root / "priser.yaml")
+    (root / "profiles").mkdir()
+    settings = Settings(root=root, anthropic_api_key="test-nyckel")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast"])
+        mp.setitem(
+            finish.MELLANFIL_ARGS,
+            "libx264",
+            ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "12"],
         )
-    )
-    log = ClipLog(settings.data_dir / "klipp.db")
-    log.add_run(1, VOD, "tjr", None)
-    log.add_run(2, OTHER, "tjr", None)
-    points = [
-        {
-            "vod_id": VOD,
-            "start_s": 2.0,
-            "end_s": 5.0,
-            "text": "money never sleeps",
-            "kind": "claim",
-            "score": 80,
-            "reason": "short and strong",
-        }
-    ]
-    monkeypatch.setattr(montage, "_points", lambda vod_id, brain: points)
-    monkeypatch.setattr(
-        montage,
-        "_own_broll",
-        lambda vod_id, brain, settings: [
-            {"vod_id": VOD, "t_s": 14.0 + i, "dur_s": 1.0, "score": 70, "label": "jet"}
-            for i in range(15)
-        ],
-    )
-    monkeypatch.setattr(montage, "_song", lambda profile, settings: None)
-    profile = Profile(name="tjr", streamer="TJR", min_seconds=8, max_seconds=60, hook_text=True)
-    results = montage.make(VOD, profile, settings, brain=object())
-    return settings, log, results
+        _video(settings.work_dir / VOD / f"{VOD}.mp4", 30, silent_from=8.0)
+        _video(settings.work_dir / OTHER / f"{OTHER}.mp4", 20)
+        _transcript(
+            settings.work_dir / VOD,
+            [
+                (2.1, 2.5, "money"),
+                (3.0, 3.6, "never"),
+                (4.0, 4.5, "sleeps"),
+                (8.2, 8.6, "time"),
+                (9.0, 9.5, "after"),
+                (10.0, 10.4, "time"),
+            ],
+        )
+        (settings.work_dir / OTHER / "broll.json").write_text(
+            json.dumps(
+                [
+                    {"vod_id": OTHER, "t_s": 1.0 + i, "dur_s": 0.6, "score": 50, "label": "car"}
+                    for i in range(15)
+                ]
+            )
+        )
+        log = ClipLog(settings.data_dir / "klipp.db")
+        log.add_run(1, VOD, "tjr", None)
+        log.add_run(2, OTHER, "tjr", None)
+        points = [
+            {
+                "vod_id": VOD,
+                "start_s": 2.0,
+                "end_s": 5.0,
+                "text": "money never sleeps",
+                "kind": "claim",
+                "score": 80,
+                "reason": "short and strong",
+            },
+            {
+                "vod_id": VOD,
+                "start_s": 8.0,
+                "end_s": 11.0,
+                "text": "time after time",
+                "kind": "claim",
+                "score": 70,
+                "reason": "right after the first",
+            },
+        ]
+        with tone(root / "ton.wav", 20).open("rb") as f:
+            song = music_library.add(
+                root, "tjr", f, "ton.wav", "Test tone", "hype", 120, "CC0, testton", None
+            )
+        songs, real_song = iter([None, song]), montage._song
+        grid = {"bpm": 120.0, "beats": [0.25 + 0.5 * i for i in range(60)], "confidence": 0.6}
+        mp.setattr(montage, "_points", lambda vod_id, brain, settings: points)
+        mp.setattr(
+            montage,
+            "_own_broll",
+            lambda vod_id, brain, settings: [
+                {"vod_id": VOD, "t_s": 14.0 + i, "dur_s": 0.6, "score": 70, "label": "jet"}
+                for i in range(15)
+            ],
+        )
+        mp.setattr(montage, "_song", lambda profile, settings: next(songs))
+        mp.setattr(montage, "_beats", lambda song, settings: grid if song else None)
+        profile = Profile(name="tjr", streamer="TJR", min_seconds=8, max_seconds=60, hook_text=True)
+        results = montage.make(VOD, profile, settings, brain=object())
+        mp.setattr(montage, "_song", real_song)
+        yield settings, log, results, mp
+
+
+def _clips(log: ClipLog) -> list[dict]:
+    return [c for c in log.list() if c["status"] != "nekad"]
 
 
 @needs_ffmpeg
 def test_a_point_becomes_a_short_square_clip_in_to_review(made) -> None:
-    settings, log, results = made
-    (result,) = results
+    settings, log, results, _ = made
+    result = results[0]
     clip = log.get(result["id"])
     assert clip["status"] == "renderad" and clip["problems"] == []
     assert clip["note"] == NOTE and clip["viral_format"] is None
     assert (clip["vod_id"], clip["start_s"], clip["score"]) == (VOD, 2.0, 80)
+    assert clip["end_s"] == 5.0  # poängens eget slut, inte montagets
+    assert any("montage" in w for w in clip["warnings"])  # bilderna är inte granskade
     info = probe(Path(clip["file"]))
     assert (info["width"], info["height"]) == (1080, 1920)
     assert 8.0 <= info["duration"] <= 17.0
@@ -266,6 +319,8 @@ def test_a_point_becomes_a_short_square_clip_in_to_review(made) -> None:
         "Montserrat",
     )
     assert caps["style"]["active"] == "#2A9AA0" and caps["style"]["uppercase"]
+    # Orden under montaget ("after") är inte med i receptet, så auto-cuts ser dem inte.
+    assert [w["text"] for w in caps["words"]] == ["money", "never", "sleeps"]
     assert [w["text"] for w in recipe.output_words(saved)] == ["money", "never", "sleeps"]
     media = [t for t in saved["tracks"] if t.get("type") == "media"]
     assert media and all(t["group"] == "montage" and t["kind"] == "video" for t in media)
@@ -275,7 +330,7 @@ def test_a_point_becomes_a_short_square_clip_in_to_review(made) -> None:
     assert saved["mute"] == [[pytest.approx(3.0), pytest.approx(recipe.length(saved))]]
     assert not any(t.get("type") == "music" for t in saved["tracks"])
     files = sorted(p.name for p in (settings.data_dir / "editor_media" / str(clip["id"])).iterdir())
-    assert len(files) >= 25  # de som används och reserver
+    assert len(files) == len(media) + montage.RESERVE  # de som används och 4 reserver
     assert {Path(t["src"]).name for t in media} <= set(files)
     assert any(OTHER in name for name in files)  # fyllt på ur den andra videon
     piece = probe(settings.data_dir / "editor_media" / str(clip["id"]) / files[0])
@@ -283,23 +338,60 @@ def test_a_point_becomes_a_short_square_clip_in_to_review(made) -> None:
 
 
 @needs_ffmpeg
-def test_the_montage_square_covers_the_middle_of_the_picture(made) -> None:
-    settings, log, results = made
+def test_the_source_is_silent_under_the_montage(made) -> None:
+    settings, log, results, _ = made
     clip = log.get(results[0]["id"])
     assert _mean_db(Path(clip["file"]), 3.5, 1.0) < -80  # källan är tyst under montaget
 
 
 @needs_ffmpeg
-def test_the_same_point_is_not_made_twice(made, monkeypatch) -> None:
-    settings, log, _ = made
-    profile = Profile(name="tjr", streamer="TJR", min_seconds=8, max_seconds=60)
-    again = montage.make(VOD, profile, settings, brain=object())
-    assert again[0].get("skipped") and len(log.list()) == 1
+def test_a_point_right_after_the_last_one_is_made_with_music_on_the_beat(made) -> None:
+    settings, log, results, _ = made
+    assert "id" in results[1], results[1]
+    clip = log.get(results[1]["id"])
+    assert (clip["start_s"], clip["end_s"]) == (8.0, 11.0)
+    saved = recipe.load(clip["id"], settings)
+    (music,) = [t for t in saved["tracks"] if t.get("type") == "music"]
+    assert music["start"] == pytest.approx(3.0) and music["offset"] == pytest.approx(0.25)
+    media = [t for t in saved["tracks"] if t.get("type") == "media"]
+    assert media[0]["start"] == pytest.approx(3.0)
+    assert (
+        _mean_db(Path(clip["file"]), 4.0, 1.0) > -40
+    )  # låten hörs under montaget, källan är tyst där
 
 
 @needs_ffmpeg
-def test_the_editor_opens_the_clip_with_its_montage(made, monkeypatch) -> None:
-    settings, log, results = made
+def test_the_same_point_is_not_made_twice(made) -> None:
+    settings, log, _, _ = made
+    before = len(_clips(log))
+    profile = Profile(name="tjr", streamer="TJR", min_seconds=8, max_seconds=60)
+    again = montage.make(VOD, profile, settings, brain=object())
+    assert all(r.get("skipped") for r in again) and len(_clips(log)) == before
+
+
+@needs_ffmpeg
+def test_a_clip_whose_recipe_cannot_be_saved_is_not_left_in_to_review(made) -> None:
+    settings, log, _, mp = made
+    before = len(_clips(log))
+    point = {"vod_id": VOD, "start_s": 20.0, "end_s": 23.0, "text": "late point", "score": 60}
+
+    def broken(*args):
+        raise OSError("disk full")
+
+    with pytest.MonkeyPatch.context() as local:
+        local.setattr(montage, "_points", lambda vod_id, brain, settings: [point])
+        local.setattr(montage, "_song", lambda profile, settings: None)
+        local.setattr(montage, "_keep", broken)
+        profile = Profile(name="tjr", streamer="TJR", min_seconds=8, max_seconds=60)
+        (result,) = montage.make(VOD, profile, settings, brain=object())
+    assert "disk full" in result["skipped"]
+    assert len(_clips(log)) == before  # inget klipp utan recept i To review
+    assert not (settings.data_dir / "editor_media" / str(montage.STAGING)).exists()
+
+
+@needs_ffmpeg
+def test_the_editor_opens_the_clip_with_its_montage_again_after_closing(made, monkeypatch) -> None:
+    settings, log, results, _ = made
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
@@ -314,7 +406,55 @@ def test_the_editor_opens_the_clip_with_its_montage(made, monkeypatch) -> None:
     app.include_router(editor_api.router)
     app.dependency_overrides[get_settings] = lambda: settings
     client = TestClient(app)
-    answer = client.post(f"/campaign/clips/{results[0]['id']}/editing")
-    assert answer.status_code == 200, answer.text
-    opened = answer.json()["recipe"]
-    assert any(t.get("group") == "montage" for t in opened["tracks"]) and opened["mute"]
+    clip_id = results[0]["id"]
+    for _ in range(2):  # stäng och öppna igen: receptet med montaget finns kvar
+        answer = client.post(f"/campaign/clips/{clip_id}/editing")
+        assert answer.status_code == 200, answer.text
+        opened = answer.json()["recipe"]
+        assert any(t.get("group") == "montage" for t in opened["tracks"]) and opened["mute"]
+        assert client.delete(f"/campaign/clips/{clip_id}/editing").status_code == 200
+    assert log.get(clip_id)["status"] == "renderad"
+
+
+# ---------- urval, gränser och musik utan klipp ----------
+
+
+def _piece(t: float, dur: float = 0.6, vod: str = VOD, score: int = 50) -> dict:
+    return {"vod_id": vod, "t_s": t, "dur_s": dur, "score": score, "label": "x"}
+
+
+def test_the_montage_pictures_are_spread_over_the_video() -> None:
+    long_shot = [_piece(105.0 + 10 * i, dur=10.0, score=90) for i in range(4)]  # ett skott på 40 s
+    near = [_piece(1.0 + 2 * i, score=80) for i in range(20)]  # tätt i början
+    late = [_piece(200.0 + 20 * i) for i in range(10)]
+    chosen = montage._spread(long_shot + near + late, 8)
+    assert len(chosen) == 8 + montage.RESERVE
+    used = chosen[:8]
+    assert sum(1 for p in used if p["dur_s"] == 10.0) == 1  # aldrig två bitar ur samma skott
+    times = sorted(p["t_s"] for p in used)
+    assert all(b - a >= montage.GAP_S for a, b in zip(times, times[1:]))
+
+
+def test_the_same_shot_is_never_used_twice_even_when_the_pool_is_small() -> None:
+    shot = [_piece(5.0 + 10 * i, dur=10.0) for i in range(6)]
+    with pytest.raises(ValueError, match="too little b-roll"):
+        montage._spread(shot + [_piece(100.0)], 3)
+
+
+def test_a_point_longer_than_the_campaign_allows_is_skipped() -> None:
+    with pytest.raises(ValueError, match="longer"):
+        montage.cut_times(20.0, (8.0, 17.0), None)
+
+
+def test_no_music_when_the_campaign_has_music_off(settings, monkeypatch) -> None:
+    monkeypatch.setattr(montage.music_library, "next_track", lambda *a: pytest.fail("no song"))
+    for mode in ("off", "forbidden"):
+        assert montage._song(Profile(name="x", streamer="y", music=mode), settings) is None
+
+
+def test_no_points_means_no_b_roll(settings, monkeypatch) -> None:
+    (settings.work_dir / VOD).mkdir(parents=True)
+    (settings.work_dir / VOD / f"{VOD}.mp4").write_bytes(b"")
+    monkeypatch.setattr(montage, "_points", lambda vod_id, brain, settings: [])
+    monkeypatch.setattr(montage, "_pool", lambda *a: pytest.fail("no b-roll without points"))
+    assert montage.make(VOD, Profile(name="x", streamer="y"), settings, brain=object()) == []
