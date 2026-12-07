@@ -114,3 +114,19 @@ def test_reframe_clip_refuses_without_the_source_video(settings, blizzard) -> No
     with pytest.raises(ValueError, match="The source video is missing"):
         editor.reframe_clip(log.get(clip_id), blizzard, settings, log)
     assert raw.read_bytes() == before
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("source", ["1920x1080", "1080x1920"])
+def test_the_square_filter_renders_a_picture_from_420_to_1500_on_black(source) -> None:
+    from clipsmith.rendering.clipper import _video_filter
+
+    vf = _video_filter(ReframeConfig(mode="square"), None)
+    frame = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=white:s={source}:d=0.1", "-vf", vf,
+         "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        capture_output=True, check=True).stdout
+    assert len(frame) == 1080 * 1920  # 1080 wide, 1920 high
+    rows = [frame[y * 1080:(y + 1) * 1080] for y in range(1920)]
+    assert all(max(rows[y]) < 32 for y in (*range(SQUARE_TOP), *range(SQUARE_TOP + 1080, 1920)))  # black
+    assert min(rows[SQUARE_TOP]) > 200 and min(rows[SQUARE_TOP + 1079]) > 200  # the picture's first and last row

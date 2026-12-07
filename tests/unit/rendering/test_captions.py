@@ -371,3 +371,7 @@ def test_sure_thank_you_is_real_speech_and_stays() -> None:
 def test_square_box_captions_stand_in_the_middle_of_the_square() -> None:
     # ASS alignment 5: the line's middle on y 960, the middle of the square (420-1500).
     assert _placement(_cfg(style="box"), ReframeConfig(mode="square"))[0] == 5
+
+
+def test_square_outline_captions_also_stand_in_the_middle_of_the_square() -> None:
+    assert _placement(_cfg(style="outline"), ReframeConfig(mode="square"))[0] == 5
