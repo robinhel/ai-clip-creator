@@ -561,21 +561,25 @@ def validate(recipe: dict) -> dict:
         a = _num(cold[0], "The cold open's start", 0, duration)
         _num(cold[1], "The cold open's end", a + 0.1, duration)
     _tracks(recipe.get("tracks"), duration)
-    _mute(recipe.get("mute"), duration)
+    if recipe.get("mute") is not None:
+        recipe["mute"] = _mute(recipe["mute"], duration)
     return recipe
 
 
-def _mute(mute: object, duration: float) -> None:
-    """mute: lista med [start, end] från source.in, där källans ljud är tyst. Saknas: inget tyst."""
-    if mute is None:
-        return
+def _mute(mute: object, duration: float) -> list[list[float]]:
+    """mute: lista med [start, end] från source.in, där källans ljud är tyst. Klampas till klippets längd, så
+    att Robin kan korta klippet; ett intervall helt efter slutet försvinner."""
     if not isinstance(mute, list) or len(mute) > CUTS_MAX:
         raise ValueError(f"mute must be a list of at most {CUTS_MAX} [start, end].")
+    out = []
     for span in mute:
         if not isinstance(span, list) or len(span) != 2:
             raise ValueError("Each mute must be [start, end].")
-        a = _num(span[0], "A mute's start", 0, duration)
-        _num(span[1], "A mute's end", a, duration + 1)
+        a = _num(span[0], "A mute's start", 0)
+        b = _num(span[1], "A mute's end", a)
+        if a < duration:
+            out.append([a, min(b, duration)])
+    return out
 
 
 # ---------- regelpanelen ----------
@@ -950,6 +954,8 @@ def _new_words(recipe: dict, clip: dict, profile: Profile, settings: Settings) -
         return
     old = captions["words"]  # tider från det nya in, som orden ur källan: källtiden jämförs direkt
     words = _source_words(recipe, clip, profile, settings)
+    if words is not None:  # orden under montaget (mute) hör inte till texten, som i montage._recipe
+        words = [w for w in words if not muted(recipe, w["start"])]
     if words is None:  # källan går inte att läsa: Robins ord inom det nya intervallet behålls
         captions["words"] = [
             w for w in old if 0 <= w["start"] and w["end"] <= _duration(recipe) + 0.5

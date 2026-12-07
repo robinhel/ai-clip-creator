@@ -24,7 +24,7 @@ from typing import Any
 from clipsmith.db.models import Run, RunStatus
 from clipsmith.db.session import get_session
 
-from . import beats, broll, editor, editor_media, music_library, recipe, recipe_render
+from . import beats, broll, editor, editor_media, finish, music_library, recipe, recipe_render
 from .brain import Brain
 from .budget import budget_from_settings, run_scope
 from .caption import build_caption
@@ -43,7 +43,8 @@ MONTAGE_S = 6.0  # montagets längd när klippets gränser tillåter det
 FIXED_S = 0.5  # bildbyte utan låt eller med osäker takt
 SURE = 0.3  # beats.find confidence under detta: fast FIXED_S
 MIN_PIECE_S = 0.35  # snabbare takt: en beat hoppas över
-CANDIDATES = 30  # bitar per klipp i editor_media: de som används och reserver till Byt bild
+RESERVE = 4  # bitar utöver de som används, till Byt bild i editorn
+GAP_S = 15.0  # minsta avstånd mellan två bilder ur samma video i ett klipp, när poolen räcker
 PIECE_S = 1.2  # varje bit som fil; längre än en bild på montaget
 SUBDIR = "korta"  # out/<vod>/korta/klara/
 STAGING = (
@@ -52,12 +53,13 @@ STAGING = (
 TURQUOISE = "#2A9AA0"
 SQUARE = "crop=min(iw\\,ih):min(iw\\,ih),scale=1080:1080,setsar=1,fps=30"
 FAILED = (RuntimeError, OSError, ValueError)
+LONG = "the point is longer than the campaign allows"
 
 
-def _points(vod_id: str, brain: Any) -> list[dict]:
+def _points(vod_id: str, brain: Any, settings: Settings) -> list[dict]:
     from .poanger import find  # arbetare 1:s modul
 
-    return find(vod_id, brain=brain)
+    return find(vod_id, brain=brain, settings=settings)
 
 
 def _own_broll(vod_id: str, brain: Any, settings: Settings) -> list[dict]:
@@ -65,8 +67,8 @@ def _own_broll(vod_id: str, brain: Any, settings: Settings) -> list[dict]:
 
 
 def _song(profile: Profile, settings: Settings) -> dict | None:
-    """Nästa låt med kampanjens stämning (K9). Ingen när kampanjen förbjuder musik."""
-    if profile.music == "forbidden":
+    """Nästa låt med kampanjens stämning (K9). Ingen när kampanjen har musik av eller förbjuder den."""
+    if profile.music in ("off", "forbidden"):
         return None
     return music_library.next_track(settings.root, profile.name, profile.music_mood)
 
@@ -99,6 +101,8 @@ def cut_times(
     På beats när takten är säker: musiken börjar på sin första beat där montaget börjar. Annars var FIXED_S.
     Ett byte närmare än MIN_PIECE_S hoppas över. Klippet slutar på första bytet efter point_s + MONTAGE_S."""
     lo, hi = bounds
+    if point_s > hi - MIN_PIECE_S:
+        raise ValueError(LONG)
     target = min(hi, max(lo, point_s + MONTAGE_S))
     times, offset, sure = _times(point_s, hi, grid)
     cuts: list[float] = []
@@ -110,6 +114,8 @@ def cut_times(
     cuts = cuts[: recipe.TRACK_LIMITS["media"] + 1]
     if sure and cuts[-1] < lo - 1e-6:  # låten tog slut för tidigt
         return cut_times(point_s, bounds, None)
+    if len(cuts) < 2:  # ingen plats för en enda bild efter poängen
+        raise ValueError(LONG)
     return cuts, offset
 
 
@@ -153,14 +159,7 @@ def _cut(piece: dict, folder: Path, settings: Settings) -> str:
             "-an",
             "-vf",
             SQUARE,
-            "-c:v",
-            "libx264",
-            "-threads",
-            "4",
-            "-preset",
-            "veryfast",
-            "-crf",
-            "20",
+            *finish.mellanfil_args(settings.encoder),
             "-pix_fmt",
             "yuv420p",
             str(folder / name),
@@ -292,8 +291,9 @@ def _recipe(job: _Job, start: float, cuts: list[float], tracks: list[dict]) -> d
         "tracks": [captions, *_campaign_tracks(job), *tracks],
         "mute": [[cuts[0], length]],
     }
-    words = recipe._source_words(r, {"vod_id": job.vod_id}, job.profile, job.settings)
-    captions["words"] = words or []
+    words = recipe._source_words(r, {"vod_id": job.vod_id}, job.profile, job.settings) or []
+    # Bara orden i poängen: ord under montaget skulle annars ge cuts inne i montaget (auto-cuts).
+    captions["words"] = [w for w in words if w["end"] <= cuts[0] + 1e-6]
     return recipe.validate(r)
 
 
@@ -315,14 +315,53 @@ def _made(log: ClipLog, vod_id: str, start: float, end: float) -> bool:
     )
 
 
-def _stage(job: _Job, count: int) -> tuple[Path, list[str]]:
-    """Cirka CANDIDATES bitar skurna till editor_media/STAGING, oanvända först. De count första används."""
-    pieces = [b for b in job.pool if _key(b) not in job.used] + [
-        b for b in job.pool if _key(b) in job.used
-    ]
-    pieces = pieces[:CANDIDATES]
-    if len(pieces) < count:
+def _shots(pieces: list[dict]) -> dict[tuple[str, float], tuple[str, float]]:
+    """Varje bits skott (nyckeln för skottets första bit). broll._candidates delar ett långt skott i lika
+    långa bitar som ligger kant i kant; sådana bitar räknas som samma skott.
+    shortcut: två olika skott med exakt samma längd kant i kant räknas som ett; spara skottets id i broll.json
+    om det blir ett problem."""
+    shot: dict[tuple[str, float], tuple[str, float]] = {}
+    prev: dict | None = None
+    for b in sorted(pieces, key=lambda b: (b["vod_id"], float(b["t_s"]))):
+        same = (
+            prev is not None
+            and prev["vod_id"] == b["vod_id"]
+            and abs(float(prev["dur_s"]) - float(b["dur_s"])) < 0.02
+            and abs(float(b["t_s"]) - float(prev["t_s"]) - float(b["dur_s"])) < 0.05
+        )
+        shot[_key(b)] = shot[_key(prev)] if same and prev is not None else _key(b)
+        prev = b
+    return shot
+
+
+def _near(a: dict, b: dict, shot: dict, gap: float) -> bool:
+    """Samma skott, eller närmare än gap i samma video."""
+    if a["vod_id"] != b["vod_id"]:
+        return False
+    return shot[_key(a)] == shot[_key(b)] or abs(float(a["t_s"]) - float(b["t_s"])) < gap
+
+
+def _spread(pieces: list[dict], count: int) -> list[dict]:
+    """count bitar till montaget och RESERVE reserver, i poolens ordning. Först med minst GAP_S mellan bitar ur
+    samma video, sedan utan avståndet. Aldrig två bitar ur samma skott."""
+    shot = _shots(pieces)
+    chosen: list[dict] = []
+    for gap in (GAP_S, 0.0):
+        for b in pieces:
+            if len(chosen) < count + RESERVE and not any(_near(b, c, shot, gap) for c in chosen):
+                chosen.append(b)
+    if len(chosen) < count:
         raise ValueError("too little b-roll")
+    return chosen
+
+
+def _stage(job: _Job, count: int) -> tuple[Path, list[str]]:
+    """count bitar och RESERVE reserver skurna till editor_media/STAGING, oanvända först."""
+    pieces = _spread(
+        [b for b in job.pool if _key(b) not in job.used]
+        + [b for b in job.pool if _key(b) in job.used],
+        count,
+    )
     stage = editor_media.folder(job.settings, STAGING)
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
@@ -331,8 +370,12 @@ def _stage(job: _Job, count: int) -> tuple[Path, list[str]]:
     return stage, names
 
 
-def _log_clip(job: _Job, point: dict, out: Path, rendered: dict, length: float) -> dict:
-    """Regelkontrollen och raden i klipploggen (To review), med förebildens note."""
+UNREVIEWED = "The montage pictures are not reviewed. Check them yourself."
+
+
+def _log_clip(job: _Job, point: dict, out: Path, rendered: dict) -> dict:
+    """Regelkontrollen och raden i klipploggen (To review), med förebildens note. Tiderna är poängens egna,
+    så att nästa poäng och vanliga klipp strax efter inte räknas som samma del av videon."""
     profile, start = job.profile, float(point["start_s"])
     title = _title(point.get("text") or "")
     caption = build_caption(title, profile, job.game)
@@ -342,6 +385,8 @@ def _log_clip(job: _Job, point: dict, out: Path, rendered: dict, length: float) 
         "text_applied": rendered["text_applied"],
     }
     problems, warnings = check_clip(probe(out), manifest, profile, caption, None, None)
+    # review.review_clip letar facecam och text, inte vad montagets bilder visar: ingen bildgranskning här.
+    warnings.append(UNREVIEWED)
     clip_id = job.log.add(
         vod_id=job.vod_id,
         profile=profile.name,
@@ -350,7 +395,7 @@ def _log_clip(job: _Job, point: dict, out: Path, rendered: dict, length: float) 
         caption=caption,
         status="underkand" if problems else "renderad",
         start_s=start,
-        end_s=start + length,
+        end_s=float(point["end_s"]),
         problems=problems,
         warnings=warnings,
         score=point.get("score"),
@@ -391,8 +436,12 @@ def _one(job: _Job, point: dict) -> dict:
     r = _recipe(job, start, cuts, _montage_tracks(cuts, offset, song, names))
     out = settings.out_dir / job.vod_id / SUBDIR / "klara" / f"kort_{round(start * 10):06d}.mp4"
     rendered = recipe_render.render(r, {"id": 0, "title": ""}, profile, settings, out)
-    result = _log_clip(job, point, out, rendered, cuts[-1])
-    _keep(job, r, stage, result["id"])
+    result = _log_clip(job, point, out, rendered)
+    try:
+        _keep(job, r, stage, result["id"])
+    except FAILED:  # inget klipp utan recept i To review; nekat, så att poängen kan göras igen
+        job.log.update(result["id"], status="nekad")
+        raise
     return result
 
 
@@ -413,21 +462,25 @@ def make(
         raise ValueError("The video file is missing. Download the video again first.")
     brain = brain or Brain(settings, budget_from_settings(settings))
     say("Finding the points in the transcript")
-    points = _points(vod_id, brain)
+    points = _points(vod_id, brain, settings)
+    if not points:  # ingen avkodning av b-roll och inget anrop i onödan
+        return []
     stop()
     say("Finding b-roll in the video")
     pool = _pool(vod_id, profile, settings, brain)
     job = _Job(vod_id, profile, settings, ClipLog(settings.data_dir / "klipp.db"), game, pool)
     results = []
-    for i, point in enumerate(points, 1):
-        stop()
-        say(f"Making short clip {i} of {len(points)}")
-        try:
-            results.append(_one(job, point))
-        except FAILED as error:
-            logger.warning("montage: a short clip failed: %s", error)
-            results.append({"skipped": f"failed: {' '.join(str(error).split())[-300:]}"})
-    shutil.rmtree(editor_media.folder(settings, STAGING), ignore_errors=True)
+    try:
+        for i, point in enumerate(points, 1):
+            stop()
+            say(f"Making short clip {i} of {len(points)}")
+            try:
+                results.append(_one(job, point))
+            except FAILED as error:
+                logger.warning("montage: a short clip failed: %s", error)
+                results.append({"skipped": f"failed: {' '.join(str(error).split())[-300:]}"})
+    finally:
+        shutil.rmtree(editor_media.folder(settings, STAGING), ignore_errors=True)
     return results
 
 
@@ -448,17 +501,20 @@ def run_job(
     settings: Settings,
     app: Any = None,
 ) -> None:
-    """Bakgrundsjobbet för POST /campaign/runs/{id}/short-clips. Visas under steget finish med egen text. Ett fel
-    stoppar bara jobbet: videon får tillbaka sin status, och felet står i texten."""
-    db = get_session()
-    _track(run_id)
-    row = db.get(Run, run_id)
-    before = row.status if row is not None and row.status != RunStatus.running else RunStatus.done
-
-    def say(text: str) -> None:
-        _emit(db, run_id, "finish", 90.0, text)
-
+    """Bakgrundsjobbet för POST /campaign/runs/{id}/short-clips. Visas under steget finish med egen text. Videon
+    behåller sin status hela tiden (aldrig running), så att en omstart av servern inte gör den failed. Ett fel
+    stoppar bara jobbet, och felet står i texten. Körningslåset släpps alltid."""
+    db, before = None, RunStatus.done
     try:
+        db = get_session()
+        _track(run_id)
+        row = db.get(Run, run_id)
+        if row is not None and row.status != RunStatus.running:
+            before = row.status
+
+        def say(text: str) -> None:
+            _emit(db, run_id, "finish", 90.0, text, status=before)
+
         say("Making short clips")
         with run_scope(run_id):
             results = make(
@@ -481,16 +537,18 @@ def run_job(
         )
     except Exception as error:  # jobbet får aldrig sätta videon till failed (K8)
         logger.exception("short clips failed for run %d", run_id)
-        _emit(
-            db,
-            run_id,
-            "done",
-            100.0,
-            f"The short clips stopped: {' '.join(str(error).split())[-300:]}",
-            status=before,
-        )
+        if db is not None:
+            _emit(
+                db,
+                run_id,
+                "done",
+                100.0,
+                f"The short clips stopped: {' '.join(str(error).split())[-300:]}",
+                status=before,
+            )
     finally:
         _untrack(run_id)
-        db.close()
+        if db is not None:
+            db.close()
         if app is not None:
             app.state.active_run_id = None

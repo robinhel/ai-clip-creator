@@ -176,7 +176,9 @@ def stop_editing(clip_id: int, settings: Settings = Depends(get_settings)) -> di
         if clip["status"] != "redigeras":
             raise HTTPException(400, NOT_IN_EDITING)
         log.update(clip_id, status="underkand" if clip["problems"] else "renderad")
-        recipe.remove(clip_id, settings)
+        r = recipe.load(clip_id, settings)
+        if r is None or "mute" not in r:  # kort klipp (montage): inget råklipp att bygga receptet ur igen
+            recipe.remove(clip_id, settings)
     return _public(log.get(clip_id), settings)
 
 
@@ -599,7 +601,7 @@ class AutoCutsBody(BaseModel):
 def _auto_cuts(r: dict, kind: str) -> list[dict]:
     """Samma regler som web fillerCuts och pauseCuts."""
     captions = next((t for t in r["tracks"] if t.get("type") == "captions"), None)
-    words = captions["words"] if captions else []
+    words = [w for w in (captions["words"] if captions else []) if not recipe.muted(r, w["start"])]  # montaget
     if kind == "fillers":
         return [{"start": w["start"], "end": w["end"], "why": "utfyllnad"}
                 for w in words if is_filler({**w, "word": w["text"]})]
