@@ -481,6 +481,6 @@ def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: fl
         clip_format=root["format"], signals=root["signals"], problems=problems,
         warnings=[*warnings, *_own_warnings(log, ready, shown, new_start)],
         review=root["review"], score=root["score"], reason=root["reason"] or "", subscores=root["subscores"],
-        version_of=root["id"], viral_format=root["viral_format"])
+        version_of=root["id"], viral_format=root["viral_format"], tags=root["tags"])
     log.update(clip_id, cold_open=int((manifest.get("cold_open_s") or 0) > 0))  # för vinnare.hook_type
     return clip_id

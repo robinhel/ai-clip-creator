@@ -561,18 +561,6 @@ class Schedule:
                 url = self._content_rewards(post["profile"])
         notify_mac(f"Late: {message}" if late else message, url or queue)
 
-    def _youtube_fields(self, clip: dict, post: dict) -> dict:
-        """Postens fält. Utan taggar (None) får videon klippets taggar, som en uppladdning med knappen."""
-        from .plattformstext import youtube_tags
-
-        if post["fields"].get("tags") is not None:
-            return post["fields"]
-        try:
-            profile = load_profile(clip["profile"], self.settings.profiles_dir)
-        except SystemExit as error:
-            raise ScheduleError("The campaign cannot be read.") from error
-        return {**post["fields"], "tags": youtube_tags(clip, profile)}
-
     def _upload(self, post: dict) -> tuple[str, dict]:
         try:
             clip = self.clips.get(post["clip_id"])
@@ -586,8 +574,11 @@ class Schedule:
             youtube = YouTube(self.settings)
             if youtube.uploads_today() >= YOUTUBE_DAILY:
                 raise ScheduleError(f"Today's limit of {YOUTUBE_DAILY} uploads to YouTube is reached.")
-            return "done", youtube.upload(post["clip_id"], path, post["account"], self._youtube_fields(clip, post),
-                                          duration_s)
+            from .plattformstext import with_tags  # här: plattformstext importerar editor, som importerar schemat
+
+            # utan taggar i posten: klippets taggar, som en uppladdning med knappen
+            video = with_tags(self.settings, clip, post["fields"])
+            return "done", youtube.upload(post["clip_id"], path, post["account"], video, duration_s)
         if post["platform"] == "instagram":  # samma väg som knappen; Instagram publicerar när videon är klar
             return "done", Instagram(self.settings).upload(clip, path, post["account"], post["fields"].get("caption"))
         if self._reminds(post):

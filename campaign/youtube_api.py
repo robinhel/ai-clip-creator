@@ -105,14 +105,6 @@ class YouTubeBody(BaseModel):
     notify_subscribers: bool = True
 
 
-def _video(body: YouTubeBody, clip: dict, settings: Settings) -> dict:
-    """Valen till YouTube.upload. Utan tags i inlägget: klippets taggar."""
-    video = body.model_dump(exclude={"channel_id"})
-    if body.tags is None:
-        video["tags"] = plattformstext.youtube_tags(clip, _profile(clip["profile"], settings))
-    return video
-
-
 @router.post("/clips/{clip_id}/youtube", status_code=202, summary="Upload the clip as a YouTube Short",
              dependencies=[Depends(verify_api_key)])
 def youtube_upload_clip(clip_id: int, body: YouTubeBody, settings: Settings = Depends(get_settings)) -> dict:
@@ -131,7 +123,7 @@ def youtube_upload_clip(clip_id: int, body: YouTubeBody, settings: Settings = De
         raise HTTPException(error.status, str(error)) from error
     duration_s = clip_seconds(clip, path)
     try:
-        return YouTube(settings).upload(clip_id, path, body.channel_id, _video(body, clip, settings), duration_s)
+        return YouTube(settings).upload(clip_id, path, body.channel_id, plattformstext.with_tags(settings, clip, body.model_dump(exclude={"channel_id"})), duration_s)
     except YouTubeError as error:
         raise HTTPException(error.status, str(error)) from error
 
@@ -141,10 +133,9 @@ def youtube_clip_text(clip_id: int, settings: Settings = Depends(get_settings)) 
     clip = _get(_log(settings), clip_id)
     profile = _profile(clip["profile"], settings)
     try:
-        caption = plattformstext.caption(settings, clip)
+        return plattformstext.youtube_text(clip, profile, plattformstext.caption(settings, clip))
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
-    return plattformstext.youtube_text(clip, profile, caption)
 
 
 @router.get("/clips/{clip_id}/youtube", summary="The latest upload to YouTube for the clip")

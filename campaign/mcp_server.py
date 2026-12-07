@@ -486,7 +486,7 @@ def upload_youtube(clip_id: int, title: str, privacy: Literal["public", "unliste
                    notify_subscribers: bool = True, tags: list[str] | None = None) -> str:
     """Publishes externally. Ask Robin first.
     Upload an approved clip as a YouTube Short. The video is always "not made for kids". description is the caption.
-    tags are YouTube's tags; left empty, the clip's tags are used. channel_id is needed when several channels are
+    tags are YouTube's tags; left out, the clip's tags are used. channel_id is needed when several channels are
     connected (account_status)."""
     return _send("POST", f"/campaign/clips/{clip_id}/youtube",
                  {"title": title, "privacy": privacy, "description": description, "tags": tags,

@@ -100,6 +100,7 @@ def _save(log: ClipLog, redo: dict | None, common: dict, **fields) -> int | None
         return None
     picked = {key: common[key] for key in ("title", "headline", "start_s", "end_s", "score", "reason", "subscores",
                                            "tags")}
+    picked["tags"] = picked["tags"] or redo["tags"]  # picks utan taggar: klippets taggar är reserven
     if common.get("clip_format"):
         picked["format"] = common["clip_format"]
     log.update(redo["id"], **picked, **fields)
@@ -166,7 +167,8 @@ def finish_vod(
             reason = "you rejected the clip" if before["status"] == "nekad" else "already in the clip log"
             results.append({"file": src.name, "skipped": reason})
             continue
-        if redo and edit_meta(src):
+        edited = redo and edit_meta(src)  # taggarna följer titeln: redigerat klipp behåller loggens
+        if edited:
             # Klippet är redigerat i appen: loggens rubrik och tider gäller, inte picks.json. edit_meta kollar
             # råklippets storlek och ändringstid, så ett nytt råklipp från clipsmith får picks.json igen.
             title, headline, start, end = redo["title"], redo["headline"], redo["start_s"], redo["end_s"]
@@ -178,9 +180,8 @@ def finish_vod(
 
         common = dict(
             vod_id=vod_id, profile=profile.name, title=title, headline=headline, start_s=start, end_s=end,
-            clip_format=pick.get("format"), signals=pick.get("signals"),
+            clip_format=pick.get("format"), signals=pick.get("signals"), tags=redo["tags"] if edited else pick.get("tags", []),
             score=pick.get("score"), reason=pick.get("reason", ""), subscores=pick.get("subscores"),
-            tags=(redo or {}).get("tags") or pick.get("tags") or [],  # ett omgjort klipp behåller sina taggar
         )
 
         source_problems = check_source(probe(src))

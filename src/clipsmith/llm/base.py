@@ -98,11 +98,12 @@ MAX_TAG_LEN = 30
 
 
 def _tags(value: object) -> list[str]:
-    """Claude's search terms, cleaned: lowercase, no leading #, no duplicates, at most MAX_TAGS."""
+    """Claude's search terms, cleaned: lowercase, a comma is a space, no leading #, no duplicates, at most
+    MAX_TAGS."""
     if not isinstance(value, list):
         return []
     cleaned = (
-        " ".join(item.split()).lower().lstrip("#").strip()
+        " ".join(item.replace(",", " ").split()).lower().lstrip("#").strip()
         for item in value
         if isinstance(item, str)
     )

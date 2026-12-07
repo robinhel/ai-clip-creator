@@ -38,6 +38,7 @@ SHORT_MAX_S = 180  # vertikal video upp till 3 minuter blir en Short
 TITLE_MAX = 100  # tecken
 DESCRIPTION_MAX = 5000  # byte
 TAGS_MAX = 500  # tecken som YouTube räknar dem, se tags_length
+TAG_MAX = 100  # tecken i en tagg
 PRIVACY = ("public", "unlisted", "private")
 CATEGORY = "20"  # Gaming
 STATUS_CACHE_S = 60
@@ -78,20 +79,18 @@ def tags_length(tags: list[str]) -> int:
 
 
 def _tags_field(tags: object) -> dict:
-    """Taggarna till snippet: en lista med text utan < och >, högst TAGS_MAX tecken. None eller [] = inget fält."""
+    """Taggarna till snippet: en lista med text, högst TAGS_MAX tecken i alla. None eller [] = inget fält."""
     if not tags:
         return {}
-    if not _valid_tags(tags):
-        raise YouTubeError(f"The tags must be text without < and >, at most {TAGS_MAX} characters in all.", 400)
+    valid = isinstance(tags, list) and all(map(_valid_tag, tags)) and tags_length(tags) <= TAGS_MAX
+    if not valid:
+        raise YouTubeError(f"Each tag must be 1–{TAG_MAX} characters, without comma, line break, < and >, and "
+                           f"at most {TAGS_MAX} characters in all.", 400)
     return {"tags": tags}
 
 
-def _valid_tags(tags: object) -> bool:
-    return isinstance(tags, list) and all(map(_plain_tag, tags)) and tags_length(tags) <= TAGS_MAX
-
-
-def _plain_tag(tag: object) -> bool:
-    return isinstance(tag, str) and not {"<", ">"} & set(tag)
+def _valid_tag(tag: object) -> bool:
+    return isinstance(tag, str) and 0 < len(tag.strip()) and len(tag) <= TAG_MAX and not set(",\n\r<>") & set(tag)
 
 
 def _now() -> datetime:
