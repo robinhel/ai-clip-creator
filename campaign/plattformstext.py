@@ -65,7 +65,9 @@ def _clip_tags(clip: dict, profile: Profile) -> list[str]:
 
 
 def _allowed(tag: str, profile: Profile) -> bool:
-    return not (SWEAR.search(tag) or forbidden_problems(tag, profile))
+    """Kollar också den hopskrivna formen, eftersom hashtagen blir "#giveaway" av "give away"."""
+    return not any(SWEAR.search(text) or forbidden_problems(text, profile)
+                   for text in (tag, re.sub(r"[\W_]", "", tag)))
 
 
 def _title_tags(clip: dict, profile: Profile) -> list[str]:
