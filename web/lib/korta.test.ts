@@ -69,10 +69,10 @@ describe("Cut fillers och Cut pauses inom mute", () => {
       layout: { mode: "stacked", webcam: null, game: null, split: 0.4 },
       cuts: [],
       cold_open: null,
-      tracks: [{ id: "captions", type: "captions", words: [w("poäng", 1), w("um", 2, 2.3), w("um", 6, 6.3), w("tal", 8)] }],
+      tracks: [{ id: "captions", type: "captions", words: [w("poäng", 1), w("um", 1.8, 2.1), w("um", 6, 6.3), w("tal", 8)] }],
       mute: [[5, 10]],
     } as unknown as Recipe;
-    expect(fillerCuts(recipe)).toEqual([{ start: 2, end: 2.3, why: "utfyllnad" }]);
+    expect(fillerCuts(recipe)).toEqual([{ start: 1.8, end: 2.1, why: "utfyllnad" }]);
     expect(pauseCuts(recipe)).toEqual([]);
   });
 });

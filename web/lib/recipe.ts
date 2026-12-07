@@ -337,10 +337,12 @@ function isCut(word: RecipeWord, cuts: Cut[]): boolean {
   return cuts.reduce((sum, c) => sum + overlap(word, c.start, c.end), 0) > (word.end - word.start) / 2;
 }
 
+/** Undertextens ord utom de som börjar inom mute: de hörs och visas inte, som vid renderingen. */
+const spokenWords = (recipe: Recipe): RecipeWord[] => (captionTrack(recipe)?.words ?? []).filter((w) => !mutedAt(recipe.mute, w.start));
+
 /** Orden på det färdiga klippets tidslinje, som timemap.move_words. Cold openens ord visas två gånger. */
 export function outputWords(recipe: Recipe): RecipeWord[] {
-  // Ord som börjar inom mute visas inte, som vid renderingen.
-  const words = (captionTrack(recipe)?.words ?? []).filter((w) => !mutedAt(recipe.mute, w.start));
+  const words = spokenWords(recipe);
   const pieces = keptPieces(recipe);
   const offsets = [0];
   for (const [s, e] of pieces) offsets.push(offsets.at(-1)! + e - s);
@@ -375,12 +377,12 @@ const isFiller = (w: RecipeWord) => FILLERS.has(w.text.toLowerCase().replace(/[^
 
 /** Utfyllnadsorden som cuts. */
 export function fillerCuts(recipe: Recipe): Cut[] {
-  return (captionTrack(recipe)?.words ?? []).filter(isFiller).map((w) => ({ start: w.start, end: w.end, why: "utfyllnad" }));
+  return spokenWords(recipe).filter(isFiller).map((w) => ({ start: w.start, end: w.end, why: "utfyllnad" }));
 }
 
 /** Luckor över 0,6 s mellan två ord, utom 0,15 s på varje sida. */
 export function pauseCuts(recipe: Recipe): Cut[] {
-  const words = captionTrack(recipe)?.words ?? [];
+  const words = spokenWords(recipe);
   return words.slice(1).flatMap((w, i): Cut[] =>
     w.start - words[i].end > PAUSE_S ? [{ start: round6(words[i].end + PAD_S), end: round6(w.start - PAD_S), why: "paus" }] : []
   );
