@@ -772,7 +772,7 @@ def _public(clip: dict, settings: Settings) -> dict:
         out["content_rewards_url"] = profile.content_rewards_url
         out["audience_countries"] = profile.audience_countries
         # Statistik visar märket Avstängd. Alla svar med klippet har fältet, så att märket står kvar efter en sparning.
-        out["campaign_off"] = not profile.active
+        out["campaign_off"] = not profile.active and not is_general(clip["profile"])  # General av: bara Working in
     except SystemExit:
         out["engagement_min"] = None
         out["min_views"] = None

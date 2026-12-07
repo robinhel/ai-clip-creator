@@ -606,11 +606,11 @@ def _stop_watching(profile_id: str, settings: Settings) -> None:
 def delete_campaign(
     settings: Settings, profile_id: str, confirm: str | None, busy: Busy, session: Session
 ) -> dict:
-    """Bara en arkiverad kampanj, och confirm måste vara kampanjens id. Betalningsreglerna sparas först. Klipp
+    """Arkiverad eller inte, men confirm måste vara kampanjens id. Betalningsreglerna sparas först. Klipp
     utan poster tas bort helt. Klipp med poster, och originalen till deras versioner, behåller raden, men filerna
     tas bort. Poster och visningar sparas. Körningar och projekt tas bort i klipp.db och clipsmith.db,
-    VOD-filerna när ingen annan kampanj använder dem, och profilen, config-filen och lärandets filer
-    (viral/<id>.json, smak/<id>.json)."""
+    kanalpaketen i klipp.db, VOD-filerna när ingen annan kampanj använder dem, och profilen, config-filen
+    och lärandets filer (viral/<id>.json, smak/<id>.json)."""
     path, raw = _check_campaign(profile_id, confirm, settings)
     runs = ClipLog(settings.data_dir / "klipp.db").runs()
     own_runs = [r for r in runs if r["profile"] == profile_id]
@@ -630,6 +630,9 @@ def delete_campaign(
         _forget(db, ids - kept)
         db.execute("DELETE FROM runs WHERE profile = ?", (profile_id,))
         projects = db.execute("DELETE FROM projects WHERE profile = ?", (profile_id,)).rowcount
+        # kanalpaketen bort, så att YouTube-kanalen kan läggas i ett nytt paket
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'channel_packs'").fetchone():
+            db.execute("DELETE FROM channel_packs WHERE profile = ?", (profile_id,))
         saved = _save_payment(
             profile_id, raw, settings
         )  # sist: ett fel före COMMIT lämnar ingen fil
