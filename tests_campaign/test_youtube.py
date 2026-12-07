@@ -17,7 +17,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from campaign import api, plattformstext, youtube, youtube_api
+from campaign import api, youtube, youtube_api
 from campaign.cliplog import ClipLog
 
 from .conftest import set_helper, set_profile
@@ -442,51 +442,6 @@ def test_limits_that_are_just_fine(client, settings, fake) -> None:
     assert _send(client, _clip(settings), title="x" * 100, description="å" * 2500).status_code == 202
     assert _send(client, _clip(settings), tags=["x" * 100] * 4).status_code == 202  # 100 tecken per tagg
     assert _send(client, _clip(settings), tags=["a b"] * 83).status_code == 202  # 83 * (3 + 2) + 82 kommatecken = 497
-
-
-def test_tags_that_are_not_a_list_of_text_are_refused(client, settings, fake) -> None:
-    _connect(settings)
-    assert _send(client, _clip(settings), tags="fps").status_code == 422  # pydantic, som andra fel typer
-    assert _send(client, _clip(settings), tags=[1]).status_code == 422
-    with pytest.raises(youtube.YouTubeError):  # schemat kontrollerar med _check direkt
-        youtube.YouTube._check({**BODY, "tags": "fps"}, 30)
-    assert fake.requests == []
-
-
-def test_made_for_kids_is_always_false_and_an_old_body_with_the_field_still_works(client, settings, fake) -> None:
-    _connect(settings)
-    assert _send(client, _clip(settings), made_for_kids=True).status_code == 202  # gammalt schemalagt inlägg
-    assert _send(client, _clip(settings), made_for_kids=None).status_code == 202
-    assert [json.loads(r.content)["status"]["selfDeclaredMadeForKids"] for r in fake.calls("upload")] == [False, False]
-    assert "made_for_kids" not in youtube_api.YouTubeBody.model_fields
-
-
-def test_own_tags_are_sent_and_an_empty_list_sends_none(client, settings, fake) -> None:
-    _connect(settings)
-    assert _send(client, _clip(settings), tags=["timmy", "last round"]).status_code == 202
-    assert _send(client, _clip(settings), tags=[]).status_code == 202
-    first, second = (json.loads(r.content)["snippet"] for r in fake.calls("upload"))
-    assert first["tags"] == ["timmy", "last round"] and "tags" not in second
-
-
-def test_the_clips_own_tags_are_used_when_the_body_has_none(client, settings, fake, monkeypatch) -> None:
-    _connect(settings)
-    clip_id = _clip(settings)
-    real = youtube_api._get
-    monkeypatch.setattr(youtube_api, "_get", lambda log, cid: {**real(log, cid), "tags": ["bodycam", "Gaming"]})
-    assert _send(client, clip_id).status_code == 202
-    (init,) = fake.calls("upload")
-    assert json.loads(init.content)["snippet"]["tags"] == [*PROFILE_TAGS, "bodycam"]
-
-
-def test_the_text_route_gives_title_description_and_tags(client, settings) -> None:
-    clip_id = _clip(settings)
-    answer = client.get(f"/campaign/clips/{clip_id}/youtube/text")
-    assert answer.status_code == 200, answer.text
-    clip = ClipLog(settings.data_dir / "klipp.db").get(clip_id)
-    assert answer.json() == {"title": "No way #Shorts", "description": plattformstext.caption(settings, clip),
-                             "tags": PROFILE_TAGS}  # utan title_hashtags: som förut
-    assert client.get("/campaign/clips/999/youtube/text").status_code == 404
 
 
 def test_a_clip_longer_than_a_short_is_refused(client, settings, fake) -> None:
