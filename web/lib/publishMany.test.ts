@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canLater, lockReason, manyText, pickPlatforms, runEach, sendable, toggle } from "./publishMany";
+import { canLater, lockReason, manyText, notDone, pickPlatforms, runEach, sendable, toggle } from "./publishMany";
 
 describe("pickPlatforms", () => {
   const open = ["tiktok", "youtube_shorts"] as const;
@@ -20,6 +20,17 @@ describe("pickPlatforms", () => {
   it("Robins egna val gäller, också en tom lista", () => {
     expect(pickPlatforms([...open], ["youtube_shorts"], "tiktok", ["tiktok"])).toEqual(["youtube_shorts"]);
     expect(pickPlatforms([...open], [], "tiktok", ["tiktok"])).toEqual([]);
+  });
+
+  it("förvalet hoppar över plattformar som inte kan skickas nu, som en schemalagd eller en uppladdning som väntar", () => {
+    const all = ["tiktok", "youtube_shorts", "instagram_reels"] as const;
+    expect(pickPlatforms([...all], null, undefined, [...all], ["tiktok", "youtube_shorts"])).toEqual(["instagram_reels"]);
+    // Allt sparat hoppas över: den första öppna som går.
+    expect(pickPlatforms([...all], null, undefined, ["tiktok"], ["tiktok"])).toEqual(["youtube_shorts"]);
+  });
+
+  it("går ingen att skicka blir den första öppna kvar, så att delen visar varför", () => {
+    expect(pickPlatforms([...open], null, undefined, ["tiktok"], [...open])).toEqual(["tiktok"]);
   });
 });
 
@@ -58,6 +69,10 @@ describe("manyText", () => {
   it("säger vart det går", () => {
     expect(manyText(["tiktok", "youtube_shorts"], "nu")).toBe("Post to TikTok + YouTube");
     expect(manyText(["tiktok", "youtube_shorts", "instagram_reels"], "senare")).toBe("Schedule on TikTok + YouTube + Instagram");
+  });
+
+  it("utan plattform att skicka, när alla är posta själv, pekar texten på delarnas egna knappar", () => {
+    expect(manyText([], "nu")).toBe("Post yourself above");
   });
 });
 
@@ -118,5 +133,28 @@ describe("runEach", () => {
   it("ett fel utan text får en standardtext", async () => {
     const results = await runEach(["tiktok"], () => Promise.reject("nej"));
     expect(results.tiktok).toEqual({ ok: false, error: "That did not work. Try again." });
+  });
+});
+
+describe("Try again", () => {
+  it("skickar bara den som misslyckades, aldrig den som lyckades", async () => {
+    const calls: string[] = [];
+    let youtubeFails = true;
+    const call = async (p: string) => {
+      calls.push(p);
+      if (p === "youtube_shorts" && youtubeFails) throw new Error("409 BUSY");
+      return p;
+    };
+    const first = await runEach(["tiktok", "youtube_shorts"], call);
+    youtubeFails = false;
+    // Try again på raden, och också om hela listan skulle skickas igen.
+    const again = { ...first, ...(await runEach(notDone(first, ["youtube_shorts"]), call)) };
+    const all = { ...again, ...(await runEach(notDone(again, ["tiktok", "youtube_shorts"]), call)) };
+    expect(calls).toEqual(["tiktok", "youtube_shorts", "youtube_shorts"]);
+    expect(all.youtube_shorts).toEqual({ ok: true, value: "youtube_shorts" });
+  });
+
+  it("utan resultat skickas alla", () => {
+    expect(notDone(null, ["tiktok", "instagram_reels"])).toEqual(["tiktok", "instagram_reels"]);
   });
 });
