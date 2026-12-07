@@ -537,6 +537,12 @@ export const mutedAt = (mute: [number, number][] | undefined, rel: number) => (m
 /** Byt bild: en annan fil på samma plats och tid. */
 export const swapMedia = (track: MediaTrack, file: MediaFile): MediaTrack => ({ ...track, src: file.src, kind: file.kind });
 
+/** Filerna Byt bild visar: inte de som en annan bit i montaget redan använder, så att samma bild inte kommer två gånger. */
+export function swapChoices(files: MediaFile[], tracks: Track[], track: MediaTrack): MediaFile[] {
+  const used = new Set(tracks.filter((tr) => tr.type === "media" && tr.group === "montage" && tr.id !== track.id).map((tr) => (tr as MediaTrack).src));
+  return files.filter((f) => !used.has(f.src));
+}
+
 /** Mediaspårens rader i tidslinjen: montagets bitar på en rad (först), annan media en rad var. */
 export function mediaLanes(tracks: Track[]): { montage: boolean; tracks: MediaTrack[] }[] {
   const all = tracks.filter((tr): tr is MediaTrack => tr.type === "media");

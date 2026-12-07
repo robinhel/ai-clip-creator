@@ -12,6 +12,7 @@ import {
   setKeyframe,
   valueAt,
   type Ease,
+  swapChoices,
   swapMedia,
   type Keyframe,
   type MediaFile,
@@ -171,13 +172,13 @@ function MediaFields({ recipe, track, apply, rel }: { recipe: Recipe; track: Med
         <RangeField label="Opacity" value={now.opacity} min={0} max={1} step={0.05} onChange={(opacity) => apply(setValue(recipe, track, rel, { opacity }), key("opacity"))} />
       </div>
       <Keyframes recipe={recipe} track={track} rel={rel} apply={apply} />
-      {track.group === "montage" && <SwapMedia clipId={recipe.clip_id} track={track} onPick={(file) => apply(updateTrack<MediaTrack>(recipe, track.id, (tr) => swapMedia(tr, file)))} />}
+      {track.group === "montage" && <SwapMedia clipId={recipe.clip_id} tracks={recipe.tracks} track={track} onPick={(file) => apply(updateTrack<MediaTrack>(recipe, track.id, (tr) => swapMedia(tr, file)))} />}
     </div>
   );
 }
 
 /** Byt bild: filerna i klippets mediamapp. Ett klick byter bilden och behåller tiderna. */
-function SwapMedia({ clipId, track, onPick }: { clipId: number; track: MediaTrack; onPick: (file: MediaFile) => void }) {
+function SwapMedia({ clipId, tracks, track, onPick }: { clipId: number; tracks: Track[]; track: MediaTrack; onPick: (file: MediaFile) => void }) {
   const [files, setFiles] = useState<MediaFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -191,7 +192,7 @@ function SwapMedia({ clipId, track, onPick }: { clipId: number; track: MediaTrac
       {error && <p role="alert" className="text-xs text-[#fca5a5]">{error}</p>}
       {files === null && !error && <p className="text-xs text-muted-foreground">Loading…</p>}
       <div className="grid grid-cols-3 gap-1.5">
-        {files?.map((file) => (
+        {files && swapChoices(files, tracks, track).map((file) => (
           <button
             key={file.src}
             type="button"

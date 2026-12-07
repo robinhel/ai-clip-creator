@@ -9,6 +9,7 @@ import { DeleteVod } from "@/components/DeleteVod";
 import { ClipsSection } from "@/components/ProjectClient";
 import { SignalTimeline } from "@/components/SignalTimeline";
 import { api, cancelRun } from "@/lib/api";
+import { runBusy, shouldPoll } from "@/lib/runJob";
 import { campaignLabel } from "@/lib/campaignName";
 import { countClips, latestAttempt } from "@/lib/projects";
 import { listsMoments } from "@/lib/moments";
@@ -293,7 +294,9 @@ function ActiveInfo({ run, onCancel }: { run: CampaignRunDetail; onCancel: () =>
         {costText(run)}
         You can close the page. The clips show up below when they are done.
       </p>
-      {run.cancellable && <CancelBar onCancel={onCancel} />}
+      {/* Ett jobb (korta klipp) går på en klar video: dess text står i message, inte i stegen. */}
+      {run.job && run.message && <p className="mb-2 text-sm font-medium">{run.message}</p>}
+      {(run.cancellable || !!run.job) && <CancelBar onCancel={onCancel} />}
       <NotifyLine />
     </>
   );
@@ -605,7 +608,7 @@ export default function RunDetailPage() {
   const [retrying, setRetrying] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
 
-  const isActive = run?.status === "pending" || run?.status === "running";
+  const isActive = runBusy(run);
   const finish = useFinishAgain(runId, run, clips, isActive);
   // Ersatt bara av ett försök med högre nummer. Listan kan sakna ett försök som just har startat.
   const superseded = run != null && latestRunId != null && latestRunId > run.run_id;
@@ -614,7 +617,8 @@ export default function RunDetailPage() {
     const [data] = await Promise.all([fetchRun(), finish.poll()]);
     if (data) await fetchClips();
   }, [fetchRun, fetchClips, finish.poll]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Efter Make short clips: läs om tills jobbet syns som running (det startar efter svaret), högst 30 s.
+  // Efter Make short clips: läs om tills jobbet syns (job satt). Sedan läser sidan om tills job är null, utan gräns.
+  // 30 s gäller bara om jobbet aldrig syns, till exempel om det stoppade direkt.
   const [shortWaiting, setShortWaiting] = useState(false);
   useEffect(() => {
     if (!shortWaiting) return;
@@ -622,7 +626,7 @@ export default function RunDetailPage() {
     const timer = setTimeout(() => setShortWaiting(false), 30_000);
     return () => clearTimeout(timer);
   }, [shortWaiting, isActive]);
-  usePolling(isActive || finish.running || shortWaiting, poll);
+  usePolling(shouldPoll(run, { finishing: finish.running, waiting: shortWaiting }), poll);
   useDoneNotice(run, isActive);
 
   async function handleRetry() {
