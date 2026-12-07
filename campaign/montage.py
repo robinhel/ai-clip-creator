@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import random
 import re
 import shutil
 from collections.abc import Callable
@@ -126,7 +127,7 @@ def _key(piece: dict) -> tuple[str, float]:
 
 
 def _pool(vod_id: str, profile: Profile, settings: Settings, brain: Any) -> list[dict]:
-    """B-roll ur samma video först, sedan ur kampanjens andra videor som redan har broll.json, bäst först."""
+    """B-roll ur samma video och ur kampanjens andra videor som redan har broll.json, varannan bit, bäst först."""
     own = sorted(_own_broll(vod_id, brain, settings), key=lambda b: -b["score"])
     others: list[dict] = []
     vods = {
@@ -138,7 +139,14 @@ def _pool(vod_id: str, profile: Profile, settings: Settings, brain: Any) -> list
         cache = settings.work_dir / other / "broll.json"
         if cache.is_file() and (settings.work_dir / other / f"{other}.mp4").is_file():
             others += json.loads(cache.read_text(encoding="utf-8"))
-    return own + sorted(others, key=lambda b: -b["score"])
+    return _mix(own, sorted(others, key=lambda b: -b["score"]))
+
+
+def _mix(own: list[dict], others: list[dict]) -> list[dict]:
+    """Varannan bit ur egna och andras videor, resten sist."""
+    mixed = [b for pair in zip(own, others) for b in pair]
+    n = len(mixed) // 2
+    return mixed + own[n:] + others[n:]
 
 
 def _cut(piece: dict, folder: Path, settings: Settings) -> str:
@@ -196,7 +204,7 @@ def _captions(words: list[dict]) -> dict:
 
 @dataclass
 class _Job:
-    """Det som är lika för alla klipp ur en video: b-roll-poolen och bitarna som redan används."""
+    """Det som är lika för alla klipp ur en video: b-roll-poolen och skotten som redan används (_shots)."""
 
     vod_id: str
     profile: Profile
@@ -365,18 +373,28 @@ def _spread(pieces: list[dict], count: int) -> list[dict]:
     return chosen
 
 
-def _stage(job: _Job, count: int) -> tuple[Path, list[str]]:
-    """count bitar och RESERVE reserver skurna till editor_media/STAGING, oanvända först."""
+def _choose(job: _Job, count: int, seed: float) -> list[dict]:
+    """count bitar och RESERVE reserver, skott som inget klipp i jobbet har använt först. Montagets ordning
+    blandas med poängens start som frö (samma poäng ger samma klipp); den bästa biten står kvar först."""
+    shot = _shots(job.pool)
     pieces = _spread(
-        [b for b in job.pool if _key(b) not in job.used]
-        + [b for b in job.pool if _key(b) in job.used],
+        [b for b in job.pool if shot[_key(b)] not in job.used]
+        + [b for b in job.pool if shot[_key(b)] in job.used],
         count,
     )
+    job.used.update(shot[_key(b)] for b in pieces[:count])
+    rest = pieces[1:count]
+    random.Random(round(seed * 10)).shuffle(rest)  # nosec B311: ordning i ett montage, inte säkerhet
+    return pieces[:1] + rest + pieces[count:]
+
+
+def _stage(job: _Job, count: int, seed: float) -> tuple[Path, list[str]]:
+    """_choose:s bitar skurna till editor_media/STAGING."""
+    pieces = _choose(job, count, seed)
     stage = editor_media.folder(job.settings, STAGING)
     shutil.rmtree(stage, ignore_errors=True)
     stage.mkdir(parents=True)
     names = [_cut(b, stage, job.settings) for b in pieces]
-    job.used.update(_key(b) for b in pieces[:count])
     return stage, names
 
 
@@ -442,7 +460,7 @@ def _one(job: _Job, point: dict) -> dict:
     song = _song(profile, settings)
     bounds = (max(LENGTH_S[0], profile.min_seconds), min(LENGTH_S[1], profile.max_seconds))
     cuts, offset = cut_times(end - start, bounds, _beats(song, settings))
-    stage, names = _stage(job, len(cuts) - 1)
+    stage, names = _stage(job, len(cuts) - 1, start)
     r = _recipe(job, start, cuts, _montage_tracks(cuts, offset, song, names))
     out = settings.out_dir / job.vod_id / SUBDIR / "klara" / f"kort_{round(start * 10):06d}.mp4"
     rendered = recipe_render.render(r, {"id": 0, "title": ""}, profile, settings, out)

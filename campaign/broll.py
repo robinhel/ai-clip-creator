@@ -34,6 +34,8 @@ KEEP = 60
 SAME_ROOM = (
     0.9  # histogramkorrelation mot poängens bilder: över detta är bilden ur samma talking head
 )
+FACE_ROOM = 0.7  # lägre gräns när ett stort ansikte står i mitten: talking head i samma rum
+FULL_PENALTY = 80.0  # _face_penalty för ett stort ansikte i mitten
 VOD_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # samma kontroll som poanger.find
 
 SCHEMA = {
@@ -103,13 +105,7 @@ def find(
     with tempfile.TemporaryDirectory(dir=folder) as tmp:  # bildrutorna på samma disk som videon
         cuts, frames = _decode(folder / f"{vod_id}.mp4", Path(tmp))
         talk = [_hist(f) for f in _talk_frames(folder, frames)]
-        candidates = [
-            c
-            for c in _candidates(cuts, len(frames) / FPS)
-            if not _like_talk(_hist(frames[_frame_index(c.t_s, len(frames))]), talk)
-        ]
-        for cand in candidates:
-            cand.prescore -= _faces_penalty(frames[_frame_index(cand.t_s, len(frames))])
+        candidates = _screen(cuts, frames, talk)
         picked = _pick(candidates, MAX_TILES)
         tiles = [frames[_frame_index(c.t_s, len(frames))] for c in picked]
         answer = _ask(brain, settings.review_model, tiles)
@@ -117,6 +113,18 @@ def find(
     if result:
         cache.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
+
+
+def _screen(cuts: list[float], frames: list[Path], talk: list) -> list[_Candidate]:
+    """Kandidaterna utan talking head, med ansiktsstraffet draget från förpoängen."""
+    out = []
+    for cand in _candidates(cuts, len(frames) / FPS):
+        frame = frames[_frame_index(cand.t_s, len(frames))]
+        penalty = _faces_penalty(frame)
+        if not _drop(_hist(frame), talk, penalty):
+            cand.prescore -= penalty
+            out.append(cand)
+    return out
 
 
 def _decode(mp4: Path, tmp: Path) -> tuple[list[float], list[Path]]:
@@ -216,13 +224,19 @@ def _hist(frame: Path) -> Any:  # numpy-array
     return cv2.normalize(hist, hist).flatten()
 
 
-def _like_talk(hist: Any, talk: list) -> bool:
+def _drop(hist: Any, talk: list, penalty: float) -> bool:
+    """Talking head: bilden liknar poängens rum, eller ett stort ansikte i mitten i ett rum som liknar det
+    lite mindre. Ett ansikte i bilen eller ute har andra färger och får vara kvar."""
+    return _like_talk(hist, talk) or (penalty >= FULL_PENALTY and _like_talk(hist, talk, FACE_ROOM))
+
+
+def _like_talk(hist: Any, talk: list, threshold: float = SAME_ROOM) -> bool:
     """Bilden liknar någon av poängens bilder: troligen samma rum där han pratar in i kameran.
     shortcut: färghistogram missar talking head i ett annat rum med samma färger; Claude-prompten tar resten."""
     import cv2
 
     return hist is not None and any(
-        t is not None and cv2.compareHist(hist, t, cv2.HISTCMP_CORREL) >= SAME_ROOM for t in talk
+        t is not None and cv2.compareHist(hist, t, cv2.HISTCMP_CORREL) >= threshold for t in talk
     )
 
 
@@ -244,7 +258,7 @@ def _face_penalty(faces: list[tuple], *, width: int, height: int) -> float:
     if not faces:
         return 0.0
     x, _, w, h = max(faces, key=lambda f: f[3])
-    penalty = min(80.0, h / height * 200)
+    penalty = min(FULL_PENALTY, h / height * 200)
     centered = abs((x + w / 2) / width - 0.5) < 0.2
     return penalty if centered else penalty / 2
 
