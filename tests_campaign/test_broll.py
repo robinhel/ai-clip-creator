@@ -134,3 +134,14 @@ def test_stort_ansikte_i_mitten_sanker_poangen():
         [(10, 10, 15, 15)], width=320, height=180
     )
     assert broll._face_penalty([], width=320, height=180) == 0
+
+
+def test_lika_poang_sprids_over_hela_videon():
+    """Fler kandidater än rutor och samma förpoäng: urvalet tar inte bara början av videon."""
+    candidates = [broll._Candidate(t_s=float(t), dur_s=1.0) for t in range(1000)]
+    candidates[999].prescore = 50  # sämre poäng kommer inte med före de bättre
+    picked = broll._pick(candidates, 10)
+    times = sorted(c.t_s for c in picked)
+    assert len(picked) == 10
+    assert times[0] < 100 and times[-1] > 800
+    assert 999.0 not in times
