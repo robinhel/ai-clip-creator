@@ -64,6 +64,12 @@ export function lockReason(r: {
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
+/** Uppladdningen pågår, så ett nytt försök kan ge dubbelpost. YouTube: uploading och uploaded (behandlas).
+ * TikTok direkt: processing och TikToks egna processing_*. Instagram: uploading och processing.
+ * Avslutade (processed, published, failed) spärrar inte, även om inlägget aldrig länkas, som en privat YouTube-video. */
+export const uploadRunning = (status: string | undefined) =>
+  status === "uploading" || status === "uploaded" || !!status?.startsWith("processing");
+
 /** Det som ska skickas, utan plattformar som redan lyckades. Try again får aldrig posta dem en gång till. */
 export const notDone = <T>(results: Partial<Record<Platform, Result<T>>> | null, list: Platform[]) =>
   list.filter((p) => !results?.[p]?.ok);

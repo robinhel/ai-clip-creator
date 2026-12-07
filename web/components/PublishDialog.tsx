@@ -17,7 +17,7 @@ import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, tiktokUploadText, useTikTok
 import { useYouTubeForm, useYouTubeUpload, YouTubeFields, youtubeUploadText } from "@/components/YouTubeSend";
 import { api } from "@/lib/api";
 import { instagramBusy, instagramUploadText, uploadBlock, usableAccounts } from "@/lib/instagram";
-import { canLater, lockReason, manyText, notDone, ORDER, pickPlatforms, type Result, runEach, SCHEDULE, sendable, toggle } from "@/lib/publishMany";
+import { canLater, lockReason, manyText, notDone, ORDER, pickPlatforms, type Result, runEach, SCHEDULE, sendable, toggle, uploadRunning } from "@/lib/publishMany";
 import { PUBLISH_PREFS, readPrefs, type Way, type When } from "@/lib/publishPrefs";
 import { allows, cn } from "@/lib/utils";
 import type {
@@ -868,8 +868,8 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
   const open = platforms.filter((p) => !posted(p) || multi(p));
   const pendingOn = (p: Platform) => pending.filter((x) => x.platform === SCHEDULE[p]);
   const uploads: Record<Platform, { status: string; mode?: string } | null> = { tiktok: tt.upload, youtube_shorts: yt.upload, instagram_reels: ig.upload };
-  // En uppladdning som inte misslyckades och inte är länkad än. Med flera konton kan ett annat konto få klippet.
-  const uploadWaiting = (p: Platform) => !multi(p) && !!uploads[p] && uploads[p]!.status !== "failed";
+  // En uppladdning som pågår. Med flera konton kan ett annat konto få klippet.
+  const uploadWaiting = (p: Platform) => !multi(p) && uploadRunning(uploads[p]?.status);
   const scheduled = (p: Platform) => !multi(p) && pendingOn(p).length > 0;
   const [chosen, setChosen] = useState<Platform[] | null>(null);
   const selected = pickPlatforms(open, chosen, preset.platform, prefs.platforms, open.filter((p) => scheduled(p) || uploadWaiting(p)));
@@ -935,7 +935,7 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
     // Ett utkast på TikTok får skickas igen (Send the draft again). Instagram har sin egen spärr i igReason.
     const draft = p === "tiktok" && uploads.tiktok?.mode !== "direct";
     if (uploadWaiting(p) && !draft && p !== "instagram_reels" && option.way !== "sjalv") {
-      return `The clip is already uploaded to ${PLATFORM_NAME[SCHEDULE[p]]}. Save the link to the post, or wait until the upload is done.`;
+      return `The clip is still being uploaded to ${PLATFORM_NAME[SCHEDULE[p]]}. Wait until the upload is done.`;
     }
     return fieldsReason({
       youtube: p === "youtube_shorts" && ytDirect ? ytForm.reason : null,
