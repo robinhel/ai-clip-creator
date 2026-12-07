@@ -16,7 +16,7 @@ from campaign.config import Settings
 from .conftest import FakeClient, needs_ffmpeg
 
 VOD = "link_test"
-COLORS = ["red", "green", "blue", "yellow"]  # fyra skott, 2 s vardera
+COLORS = ["black", "white", "blue", "yellow"]  # fyra skott, 2 s vardera
 
 
 def _video(settings: Settings) -> Path:
