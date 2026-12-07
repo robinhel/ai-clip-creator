@@ -751,7 +751,7 @@ function TikTokDirect({ clip, creator, creatorError, account, openId, info, form
 /** En uppladdning till YouTube: kanal, förslag på text och fälten. */
 function YouTubeDirect({ clip, channels, form, info }: { clip: CampaignClip; channels: YouTubeChannel[]; form: YouTubeForm; info: ClipAccounts | null }) {
   return (
-    <YouTubeFields clip={clip} channels={channels} form={form} accounts={info}>
+    <YouTubeFields channels={channels} form={form} accounts={info}>
       <SuggestText
         clipId={clip.id}
         platform="youtube"
