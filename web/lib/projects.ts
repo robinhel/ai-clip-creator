@@ -11,7 +11,8 @@ export const STAGE_LABEL: Record<string, string> = {
   moments: "Finding moments",
   select: "Choosing clips",
   clip: "Cutting",
-  finish: "Making campaign-ready",
+  // Både Gör kampanjklara igen och korta klipp visar sig under finish, med egen text på sidan.
+  finish: "Finishing the clips",
 };
 
 export const countClips = (counts: Counts | undefined) =>

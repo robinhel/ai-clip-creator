@@ -146,6 +146,8 @@ export interface MediaTrack {
   end: number | null;
   transform: Transform;
   keyframes?: Keyframe[];
+  /** "montage": en bit i montaget. Tidslinjen visar alla bitar i en grupp på en rad. */
+  group?: string;
 }
 export type Track = CaptionTrack | TextTrack | ImageTrack | MusicTrack | SfxTrack | MediaTrack;
 
@@ -199,6 +201,8 @@ export interface Recipe {
   cuts: Cut[];
   cold_open: [number, number] | null;
   tracks: Track[];
+  /** Där är källans ljud tyst, [start, end] från source.in. Saknas: inget tyst. */
+  mute?: [number, number][];
 }
 
 /** En regel i regelpanelen. target: spårets id, "cuts" eller null. */
@@ -522,4 +526,18 @@ export function historyReducer(state: History, action: HistoryAction): History {
       // Servern svarade: det normaliserade receptet ersätter present utan att bli ett nytt steg.
       return { ...state, present: action.recipe };
   }
+}
+
+/** Om källans ljud är tyst vid tiden rel (från source.in). */
+export const mutedAt = (mute: [number, number][] | undefined, rel: number) => (mute ?? []).some(([a, b]) => a <= rel && rel < b);
+
+/** Byt bild: en annan fil på samma plats och tid. */
+export const swapMedia = (track: MediaTrack, file: MediaFile): MediaTrack => ({ ...track, src: file.src, kind: file.kind });
+
+/** Mediaspårens rader i tidslinjen: montagets bitar på en rad (först), annan media en rad var. */
+export function mediaLanes(tracks: Track[]): { montage: boolean; tracks: MediaTrack[] }[] {
+  const all = tracks.filter((tr): tr is MediaTrack => tr.type === "media");
+  const montage = all.filter((tr) => tr.group === "montage");
+  const rest = all.filter((tr) => tr.group !== "montage").map((tr) => ({ montage: false, tracks: [tr] }));
+  return montage.length ? [{ montage: true, tracks: montage }, ...rest] : rest;
 }

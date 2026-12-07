@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { Bell, Check, FolderOpen, ListChecks, Loader2, RotateCcw, Sparkles, Square, X } from "lucide-react";
+import { Bell, Check, Clapperboard, FolderOpen, ListChecks, Loader2, RotateCcw, Sparkles, Square, X } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DeleteVod } from "@/components/DeleteVod";
 import { ClipsSection } from "@/components/ProjectClient";
@@ -566,6 +566,37 @@ function FinishButton({ running, disabled, onClick }: { running: boolean; disabl
   );
 }
 
+/** Korta poängklipp med montage. Servern startar jobbet i bakgrunden; stegen och Cancel visas som för en körning. */
+function ShortClipsButton({ runId, disabled, onStarted }: { runId: number; disabled: boolean; onStarted: () => void }) {
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  async function start() {
+    setStarting(true);
+    setError(null);
+    try {
+      await api.campaign.runs.shortClips(runId);
+      onStarted();
+    } catch (err) {
+      setError(errorText(err, "Could not make short clips. Try again."));
+    } finally {
+      setStarting(false);
+    }
+  }
+  return (
+    <div>
+      <Button variant="outline" className="h-9" onClick={start} disabled={disabled || starting} title="Short clips: a point to the camera, then a montage on the beat of the music">
+        {starting ? <Loader2 className="animate-spin" aria-hidden /> : <Clapperboard aria-hidden />}
+        {starting ? "Starting…" : "Make short clips"}
+      </Button>
+      {error && (
+        <p role="alert" className="mt-2 max-w-[320px] text-sm text-[#fca5a5]">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export default function RunDetailPage() {
   const params = useParams();
   const router = useRouter();
@@ -583,7 +614,15 @@ export default function RunDetailPage() {
     const [data] = await Promise.all([fetchRun(), finish.poll()]);
     if (data) await fetchClips();
   }, [fetchRun, fetchClips, finish.poll]); // eslint-disable-line react-hooks/exhaustive-deps
-  usePolling(isActive || finish.running, poll);
+  // Efter Make short clips: läs om tills jobbet syns som running (det startar efter svaret), högst 30 s.
+  const [shortWaiting, setShortWaiting] = useState(false);
+  useEffect(() => {
+    if (!shortWaiting) return;
+    if (isActive) setShortWaiting(false);
+    const timer = setTimeout(() => setShortWaiting(false), 30_000);
+    return () => clearTimeout(timer);
+  }, [shortWaiting, isActive]);
+  usePolling(isActive || finish.running || shortWaiting, poll);
   useDoneNotice(run, isActive);
 
   async function handleRetry() {
@@ -645,6 +684,7 @@ export default function RunDetailPage() {
             run.status !== "failed" &&
             (canRedo || finish.running) && <FinishButton running={finish.running} disabled={isActive} onClick={finish.start} />
           )}
+          {run.status === "done" && <ShortClipsButton runId={run.run_id} disabled={isActive || finish.running || shortWaiting} onStarted={() => setShortWaiting(true)} />}
           <DeleteVod run={run} onDeleted={fetchRun} />
         </div>
       </div>
