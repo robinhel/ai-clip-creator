@@ -56,12 +56,21 @@ FAST_WINNERS_TABLE = """CREATE TABLE IF NOT EXISTS fast_winners (
 COLUMNS = (
     "id, vod_id, profile, start_s, end_s, title, format, signals, file, caption, status, "
     "problems, warnings, review, platform, url, views, likes, comments, shares, note, "
-    "created, updated, score, reason, subscores, version_of, headline, length_s, viral_format, reject_reason"
+    "created, updated, score, reason, subscores, version_of, headline, length_s, viral_format, reject_reason, tags"
 )
 
 # Robins snabbknappar efter Nej. Other får en kort fritext: "Other: <text>".
 REJECT_REASONS = ("Slow start", "No payoff", "Too long", "Bad picture", "Needs context", "Other")
 REJECT_NOTE_MAX = 100
+
+
+def _tag_list(value: str | None) -> list[str]:
+    """Kolumnen tags som lista: [] för NULL och trasig JSON."""
+    try:
+        tags = json.loads(value) if value else []
+    except ValueError:
+        return []
+    return tags if isinstance(tags, list) else []
 
 
 def check_reject_reason(value: str) -> str:
@@ -84,7 +93,8 @@ NEW_COLUMNS = {
               # Inte kampanjens format: det står i kolumnen format.
               "viral_format": "TEXT",
               "reject_reason": "TEXT",  # Robins orsak till Nej (REJECT_REASONS), NULL utan orsak
-              "cold_open": "INTEGER"},  # 1 när det färdiga klippet börjar med en cold open, 0 utan, NULL okänt
+              "cold_open": "INTEGER",  # 1 när det färdiga klippet börjar med en cold open, 0 utan, NULL okänt
+              "tags": "TEXT"},  # Claudes sökord som JSON-lista, NULL i gamla klipp; läses ut som lista
     "runs": {"focus": "TEXT", "min_s": "INTEGER", "max_s": "INTEGER", "title": "TEXT",
              "channel_name": "TEXT", "thumbnail_url": "TEXT", "duration_s": "INTEGER", "created": "TEXT",
              "start_s": "REAL", "end_s": "REAL",
@@ -385,6 +395,7 @@ class ClipLog:
         clip = dict(row)
         for key in ("signals", "problems", "warnings", "review", "subscores"):
             clip[key] = json.loads(clip[key]) if clip[key] else None
+        clip["tags"] = _tag_list(clip["tags"])
         return clip
 
     def add(self, *, vod_id: str, profile: str, file: str, title: str, caption: str,
@@ -393,7 +404,7 @@ class ClipLog:
             problems: list | None = None, warnings: list | None = None,
             review: dict | None = None, score: int | None = None, reason: str = "",
             subscores: dict | None = None, version_of: int | None = None, headline: str | None = None,
-            viral_format: str | None = None) -> int:
+            viral_format: str | None = None, tags: list[str] | None = None) -> int:
         """viral_format: namnet på formatmallen klippet gjordes i, för Statistik per format."""
         if status not in STATUSES:
             raise ValueError(f"Unknown status: {status}")
@@ -401,15 +412,15 @@ class ClipLog:
             cursor = db.execute(
                 """INSERT INTO clips (vod_id, profile, start_s, end_s, title, format, signals,
                    file, caption, status, problems, warnings, review, created, updated, score, reason,
-                   subscores, version_of, headline, viral_format)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   subscores, version_of, headline, viral_format, tags)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (vod_id, profile, start_s, end_s, title, clip_format,
                  json.dumps(signals or []), file, caption, status,
                  json.dumps(problems or [], ensure_ascii=False),
                  json.dumps(warnings or [], ensure_ascii=False),
                  json.dumps(review, ensure_ascii=False) if review else None,
                  _now(), _now(), score, reason, json.dumps(subscores) if subscores else None, version_of,
-                 headline, viral_format),
+                 headline, viral_format, json.dumps(tags or [], ensure_ascii=False)),
             )
             return int(cursor.lastrowid)
 
@@ -442,11 +453,12 @@ class ClipLog:
             raise ValueError(f"Unknown status: {fields['status']}")
         allowed = {"status", "platform", "url", "views", "likes", "comments", "shares",
                    "note", "format", "title", "caption", "problems", "warnings", "review", "file",
-                   "start_s", "end_s", "score", "reason", "subscores", "headline", "reject_reason", "cold_open"}
+                   "start_s", "end_s", "score", "reason", "subscores", "headline", "reject_reason", "cold_open",
+                   "tags"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Fields that cannot be changed: {sorted(unknown)}")
-        for key in ("problems", "warnings", "review", "subscores"):
+        for key in ("problems", "warnings", "review", "subscores", "tags"):
             if key in fields:
                 fields[key] = json.dumps(fields[key], ensure_ascii=False) if fields[key] is not None else None
         if fields.get("status", "nekad") != "nekad":

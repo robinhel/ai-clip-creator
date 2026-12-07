@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from campaign.profile import load_profile
@@ -37,3 +38,18 @@ def test_bad_values_are_refused(client, settings) -> None:  # noqa: F811
     for body in ({"frames": 9}, {"frames": -1}, {"music": "loud"}, {"music_mood": ""}):
         assert client.put(f"{URL}/settings", json=body).status_code == 422, body
     assert (settings.profiles_dir / "skiimasktimmy.yaml").read_bytes() == before
+
+
+def test_title_hashtags_is_read_from_the_caption_section(settings) -> None:
+    path = settings.profiles_dir / "skiimasktimmy.yaml"
+    assert load_profile("skiimasktimmy", settings.profiles_dir).caption_title_hashtags is None  # saknas: som förut
+    data = yaml.safe_load(path.read_text())
+    for value, expected in ((5, 5), ("10", 10), (1, 1)):
+        data["caption"]["title_hashtags"] = value
+        path.write_text(yaml.safe_dump(data))
+        assert load_profile("skiimasktimmy", settings.profiles_dir).caption_title_hashtags == expected
+    for value in (0, 11, "many"):
+        data["caption"]["title_hashtags"] = value
+        path.write_text(yaml.safe_dump(data))
+        with pytest.raises(SystemExit, match="caption.title_hashtags"):
+            load_profile("skiimasktimmy", settings.profiles_dir)

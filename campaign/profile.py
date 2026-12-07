@@ -40,6 +40,7 @@ class Profile:
     safe_bottom: float = 0.20
     caption_tag_line: str = ""  # egen rad efter texten, t.ex. "#ad #blizzardpartner"; hashtags följer på raden
     caption_max_extra_hashtags: int | None = None  # högst så många hashtags utöver taggraden
+    caption_title_hashtags: int | None = None  # så många hashtags i YouTube-titeln; None = titeln som förut
     caption_must_include: list[str] = field(default_factory=list)
     hashtags: list[str] = field(default_factory=list)
     game_hashtag: bool = True
@@ -155,6 +156,15 @@ def _number(section: dict, key: str, default: float, label: str, kind: type = fl
     except (TypeError, ValueError):
         what = "a whole number" if kind is int else "a number"
         raise SystemExit(f"{label} must be {what}, not {value!r}.") from None
+
+
+def _title_hashtags(caption: dict) -> int | None:
+    if caption.get("title_hashtags") is None:
+        return None
+    value = _number(caption, "title_hashtags", 0, "caption.title_hashtags", int)
+    if not 1 <= value <= 10:
+        raise SystemExit(f"caption.title_hashtags must be between 1 and 10, not {value}.")
+    return value
 
 
 def _max_candidates(clip: dict) -> int:
@@ -298,6 +308,7 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         caption_tag_line=str(caption.get("tag_line") or ""),
         caption_max_extra_hashtags=None if caption.get("max_extra_hashtags") is None else _number(
             caption, "max_extra_hashtags", 0, "caption.max_extra_hashtags", int),
+        caption_title_hashtags=_title_hashtags(caption),
         caption_must_include=list(caption.get("must_include") or []),
         hashtags=list(caption.get("hashtags") or []),
         game_hashtag=bool(caption.get("game_hashtag", True)),

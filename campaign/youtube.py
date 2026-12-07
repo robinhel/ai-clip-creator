@@ -37,6 +37,8 @@ SCOPES = f"{UPLOAD_SCOPE} {READ_SCOPE}"
 SHORT_MAX_S = 180  # vertikal video upp till 3 minuter blir en Short
 TITLE_MAX = 100  # tecken
 DESCRIPTION_MAX = 5000  # byte
+TAGS_MAX = 500  # tecken som YouTube räknar dem, se tags_length
+TAG_MAX = 100  # tecken i en tagg
 PRIVACY = ("public", "unlisted", "private")
 CATEGORY = "20"  # Gaming
 STATUS_CACHE_S = 60
@@ -69,6 +71,26 @@ class YouTubeError(Exception):
     def __init__(self, message: str, status: int = 502):
         super().__init__(message)
         self.status = status
+
+
+def tags_length(tags: list[str]) -> int:
+    """Taggarnas längd som YouTube räknar den: en tagg med blanksteg får citattecken, och komma mellan taggar."""
+    return sum(len(tag) + (2 if " " in tag else 0) for tag in tags) + max(len(tags) - 1, 0)
+
+
+def _tags_field(tags: object) -> dict:
+    """Taggarna till snippet: en lista med text, högst TAGS_MAX tecken i alla. None eller [] = inget fält."""
+    if not tags:
+        return {}
+    valid = isinstance(tags, list) and all(map(_valid_tag, tags)) and tags_length(tags) <= TAGS_MAX
+    if not valid:
+        raise YouTubeError(f"Each tag must be 1–{TAG_MAX} characters, without comma, line break, < and >, and "
+                           f"at most {TAGS_MAX} characters in all.", 400)
+    return {"tags": tags}
+
+
+def _valid_tag(tag: object) -> bool:
+    return isinstance(tag, str) and 0 < len(tag.strip()) and len(tag) <= TAG_MAX and not set(",\n\r<>") & set(tag)
 
 
 def _now() -> datetime:
@@ -294,13 +316,14 @@ class YouTube:
             raise YouTubeError(f"The description can be at most {DESCRIPTION_MAX} bytes, without < and >.", 400)
         if video.get("privacy") not in PRIVACY:
             raise YouTubeError("Choose who can see the video.", 400)
-        if not isinstance(video.get("made_for_kids"), bool):
-            raise YouTubeError("Choose whether the video is made for kids.", 400)
+        tags = _tags_field(video.get("tags"))
         if duration_s > SHORT_MAX_S:
             raise YouTubeError(f"The clip is {math.ceil(duration_s)} seconds. A YouTube Short can be at most "
                                f"{SHORT_MAX_S} seconds.", 400)
-        return {"snippet": {"title": title, "description": description, "categoryId": CATEGORY},
-                "status": {"privacyStatus": video["privacy"], "selfDeclaredMadeForKids": video["made_for_kids"],
+        snippet = {"title": title, "description": description, "categoryId": CATEGORY, **tags}
+        # E6: aldrig made for kids, i alla kampanjer; ett gammalt val i inlägget räknas inte.
+        return {"snippet": snippet,
+                "status": {"privacyStatus": video["privacy"], "selfDeclaredMadeForKids": False,
                            "containsSyntheticMedia": False}}
 
     def _start(self, http: httpx.Client, access: str, size: int, metadata: dict, notify: bool) -> str | None:
