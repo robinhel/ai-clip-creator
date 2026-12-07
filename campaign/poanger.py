@@ -65,22 +65,29 @@ def banned(text: str) -> bool:
     return bool(BANNED.search(text))
 
 
+def _split(words: list[dict]) -> list[tuple[str, float, float]]:
+    out: list[tuple[str, float, float]] = []
+    part: list[dict] = []
+    for i, word in enumerate(words):
+        part.append(word)
+        if END.search(str(word["word"]).strip()) or i == len(words) - 1:
+            text = " ".join(str(w["word"]).strip() for w in part).strip()
+            if text:
+                out.append((text, float(part[0]["start"]), float(part[-1]["end"])))
+            part = []
+    return out
+
+
 def sentences(segments: list[dict]) -> list[tuple[str, float, float]]:
     """Meningarna (text, start, slut) ur orden. En mening slutar på . ! ? eller där segmentet slutar."""
-    out: list[tuple[str, float, float]] = []
-    for seg in segments:
-        words = seg.get("words") or [
-            {"word": seg.get("text", ""), "start": seg["start"], "end": seg["end"]}
-        ]
-        part: list[dict] = []
-        for i, word in enumerate(words):
-            part.append(word)
-            if END.search(str(word["word"]).strip()) or i == len(words) - 1:
-                text = " ".join(str(w["word"]).strip() for w in part).strip()
-                if text:
-                    out.append((text, float(part[0]["start"]), float(part[-1]["end"])))
-                part = []
-    return out
+    return [
+        row
+        for seg in segments
+        for row in _split(
+            seg.get("words")
+            or [{"word": seg.get("text", ""), "start": seg["start"], "end": seg["end"]}]
+        )
+    ]
 
 
 def _point(vod_id: str, rows: list[tuple[str, float, float]], answer: dict) -> dict | None:
@@ -106,6 +113,10 @@ def _point(vod_id: str, rows: list[tuple[str, float, float]], answer: dict) -> d
     }
 
 
+def _points(vod_id: str, rows: list[tuple[str, float, float]], answers: list) -> list[dict]:
+    return [p for a in answers if isinstance(a, dict) and (p := _point(vod_id, rows, a))]
+
+
 def find(vod_id: str, *, brain: Brain | None = None, force: bool = False) -> list[dict]:
     """Poängerna {vod_id, start_s, end_s, text, kind, score, reason}. Läser work/<vod>/poanger.json om den finns
     (utan anrop), annars ett anrop via Brain. force=True frågar igen."""
@@ -116,11 +127,17 @@ def find(vod_id: str, *, brain: Brain | None = None, force: bool = False) -> lis
     cache = folder / "poanger.json"
     if cache.exists() and not force:
         return list(json.loads(cache.read_text(encoding="utf-8")))
-    segments = json.loads((folder / "transcript.json").read_text(encoding="utf-8"))["segments"]
-    rows = sentences(segments)
-    if brain is None:
-        brain = Brain(settings, budget_from_settings(settings))
-    answer = brain.ask(
+    rows = sentences(
+        json.loads((folder / "transcript.json").read_text(encoding="utf-8"))["segments"]
+    )
+    answer = _ask(rows, brain or Brain(settings, budget_from_settings(settings)))
+    found = _points(vod_id, rows, answer.get("points") or [])
+    cache.write_text(json.dumps(found, ensure_ascii=False, indent=2), encoding="utf-8")
+    return found
+
+
+def _ask(rows: list[tuple[str, float, float]], brain: Brain) -> dict:
+    return brain.ask(
         purpose="poanger",
         model=MODEL,
         system=SYSTEM,
@@ -128,10 +145,3 @@ def find(vod_id: str, *, brain: Brain | None = None, force: bool = False) -> lis
         schema=SCHEMA,
         max_tokens=4000,
     )
-    found = [
-        p
-        for a in answer.get("points") or []
-        if isinstance(a, dict) and (p := _point(vod_id, rows, a))
-    ]
-    cache.write_text(json.dumps(found, ensure_ascii=False, indent=2), encoding="utf-8")
-    return found
