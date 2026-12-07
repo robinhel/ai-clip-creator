@@ -14,7 +14,7 @@ from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
-from clipsmith.rendering.clipper import ZOOM_TOP
+from clipsmith.rendering.clipper import SQUARE_TOP, ZOOM_TOP
 from PIL import Image, ImageDraw, ImageFont, features
 
 from .audio import replace_audio
@@ -26,7 +26,9 @@ WIDTH, HEIGHT = 1080, 1920
 HOOK_FONT_SIZE = 64
 HOOK_LINE_PX = 960  # bredaste raden, så att texten inte når bildens kanter (1080 px)
 HOOK_MAX_LINES = 3
-HOOK_GAP = 24  # zoom: luft mellan hookens sista rad och bilden
+HOOK_GAP = 24  # zoom och square: luft mellan hookens sista rad och bilden
+# Bildlägen där bilden står på svart: bildens överkant. Hooken står på det svarta ovanför.
+PICTURE_TOP = {"zoom": ZOOM_TOP, "square": SQUARE_TOP}
 HOOK_LINE = 1.25  # hookens radavstånd som del av storleken
 HOOK_LINE_H = int(HOOK_FONT_SIZE * HOOK_LINE)  # en rad hook, med luft
 HOOK_PAD = 24  # det svarta fältets luft ovanför första raden; under sista raden är luften raden ut
@@ -138,10 +140,10 @@ def _hook_start(profile: Profile, text_on_top: bool) -> int:
 
 
 def _max_lines(start: int, frame: str) -> int:
-    """I zoom bara så många rader som ryms mellan start och bilden, minst en."""
-    if frame != "zoom":
+    """I zoom och square bara så många rader som ryms mellan start och bilden, minst en."""
+    if frame not in PICTURE_TOP:
         return HOOK_MAX_LINES
-    room = ZOOM_TOP - HOOK_GAP - HOOK_FONT_SIZE - start
+    room = PICTURE_TOP[frame] - HOOK_GAP - HOOK_FONT_SIZE - start
     return max(1, min(HOOK_MAX_LINES, 1 + room // HOOK_LINE_H))
 
 
@@ -212,11 +214,15 @@ def _hook_lines(
 
 
 def _hook_top(profile: Profile, text_on_top: bool, lines: int = 1, frame: str = "") -> int:
-    """Hookens första rad. I bildläget zoom står den på det svarta precis ovanför bilden, men aldrig i den
-    övre säkra zonen."""
+    """Hookens första rad. I bildläget zoom står den på det svarta precis ovanför bilden, i square mitt i det
+    svarta ovanför bilden, men aldrig i den övre säkra zonen."""
     top = _hook_start(profile, text_on_top)
+    block = HOOK_FONT_SIZE + (lines - 1) * HOOK_LINE_H
     if frame == "zoom":
-        top = max(top, ZOOM_TOP - HOOK_GAP - HOOK_FONT_SIZE - (lines - 1) * HOOK_LINE_H)
+        top = max(top, ZOOM_TOP - HOOK_GAP - block)
+    elif frame == "square":
+        # _max_lines keeps the block small, so centred it always ends HOOK_GAP or more above the picture
+        top = max(top, (SQUARE_TOP - block) // 2)
     return top
 
 
@@ -294,7 +300,7 @@ def _hook(
     hook_dir: Path | None = None,
 ) -> list[str]:
     """Titeln vit och centrerad under övre säkra zonen hela klippet, på upp till tre rader (_hook_top). Utom i
-    zoom, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
+    zoom och square, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
     kamera överst, så där får texten en svart kant i stället för fält.
     font: stilens font om None."""
     lines = _hook_lines(profile, title, text_on_top, frame, font is not None)
@@ -304,7 +310,7 @@ def _hook(
     color = "fontcolor=white"
     if frame == "stacked":
         color += ":borderw=5:bordercolor=black@0.9"
-    elif frame != "zoom":
+    elif frame not in PICTURE_TOP:
         height = HOOK_PAD + len(lines) * HOOK_LINE_H
         parts.append(f"[{last}]drawbox=x=0:y={top - HOOK_PAD}:w=iw:h={height}:color=black:t=fill[hookbar]")
         last = "hookbar"

@@ -270,7 +270,7 @@ def save_recipe(clip_id: int, recipe: dict, base_version: int) -> str:
       (src = a song id from list_music, start, volume, duck), media (pictures or video uploaded to the clip).
     - keyframes on text, captions, media and layout: [{t, x, y, scale, rotate, opacity, zoom, ease}] with ease
       linear|in|out|in-out.
-    - layout.mode: stacked, center, webcam, fit, zoom or face.
+    - layout.mode: stacked, center, webcam, fit, zoom, face or square.
     The headline, campaign text and campaign overlay keep their place; the campaign text must not change."""
     return _send("PUT", f"/campaign/clips/{clip_id}/edit", {"recipe": recipe, "base_version": base_version})
 

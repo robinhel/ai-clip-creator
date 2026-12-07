@@ -12,6 +12,7 @@ from clipsmith.models.transcript import Word
 from clipsmith.rendering.captions import (
     _ass_time,
     _caption_lines,
+    _placement,
     _render_ass,
     _write_ass,
 )
@@ -365,3 +366,12 @@ def test_sure_thank_you_is_real_speech_and_stays() -> None:
     t = _transcript(_seg(301.0, 301.6, " Thank you.", words))
     text = " ".join(line[2] for line in _caption_lines(t, 300.0, 310.0))
     assert "Thank" in text and "you." in text
+
+
+def test_square_box_captions_stand_in_the_middle_of_the_square() -> None:
+    # ASS alignment 5: the line's middle on y 960, the middle of the square (420-1500).
+    assert _placement(_cfg(style="box"), ReframeConfig(mode="square"))[0] == 5
+
+
+def test_square_outline_captions_also_stand_in_the_middle_of_the_square() -> None:
+    assert _placement(_cfg(style="outline"), ReframeConfig(mode="square"))[0] == 5

@@ -230,9 +230,16 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 px-[6%] py-[1.2%] text-center leading-tight font-extrabold text-white",
-            layout.mode !== "stacked" && layout.mode !== "zoom" && "bg-black"
+            layout.mode !== "stacked" && layout.mode !== "zoom" && layout.mode !== "square" && "bg-black"
           )}
-          style={{ top: H * 0.1, fontSize: H * HOOK_SIZE, fontFamily: "Montserrat", ...(layout.mode === "stacked" ? outline(H * 0.003) : {}) }}
+          style={{
+            top: H * 0.1,
+            fontSize: H * HOOK_SIZE,
+            fontFamily: "Montserrat",
+            ...(layout.mode === "stacked" ? outline(H * 0.003) : {}),
+            // square: centred on the black above the picture (0 to SQUARE_TOP 420 of 1920), as finish.py _hook_top
+            ...(layout.mode === "square" ? { top: 0, height: (H * 420) / 1920, display: "flex", alignItems: "center", justifyContent: "center" } : {}),
+          }}
         >
           {hook}
         </div>

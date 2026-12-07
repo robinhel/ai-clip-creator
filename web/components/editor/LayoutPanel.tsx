@@ -18,6 +18,7 @@ const MODES: { value: Layout["mode"]; label: string }[] = [
   { value: "fit", label: "Whole frame" },
   { value: "zoom", label: "Zoom" },
   { value: "face", label: "Follow face" },
+  { value: "square", label: "Square 1:1" },
 ];
 
 const EASES: { value: Ease; label: string }[] = [

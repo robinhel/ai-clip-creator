@@ -11,12 +11,12 @@ import pytest
 
 from campaign import editor, finish
 from campaign.cliplog import ClipLog
-from campaign.finish import HOOK_FONT_SIZE, build_filter
+from campaign.finish import HOOK_FONT_SIZE, HOOK_GAP, build_filter, top_text_end
 from campaign.media import probe
 from campaign.profile import load_profile
 from campaign.subtitles import load_words, save_words
 
-from clipsmith.rendering.clipper import ZOOM_TOP, _build_ffmpeg_cmd
+from clipsmith.rendering.clipper import SQUARE_TOP, ZOOM_TOP, _build_ffmpeg_cmd
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
 from .conftest import PAKET, make_clip, needs_ffmpeg, needs_subtitles
@@ -43,6 +43,18 @@ def test_the_title_stands_on_the_black_just_above_the_zoomed_picture(blizzard) -
     assert rows[-1] + HOOK_FONT_SIZE <= ZOOM_TOP  # the last line ends above the picture
     assert ZOOM_TOP - (rows[-1] + HOOK_FONT_SIZE) <= 40  # and close to it, not up in the corner
     assert rows[0] >= int(1920 * blizzard.safe_top)  # never in the top safe zone
+
+
+@pytest.mark.parametrize("title", ["No dignity sold", LONG])
+def test_the_title_is_centred_on_the_black_above_the_square(blizzard, settings, title) -> None:
+    graph = build_filter(blizzard, has_overlay=False, has_audio=True, font=None, title=title, frame="square")
+    rows = _hook_rows(graph)
+    top, bottom = rows[0], rows[-1] + HOOK_FONT_SIZE
+    safe = int(1920 * blizzard.safe_top)
+    assert "[hookbar]" not in graph  # the black is already there
+    assert top >= safe and bottom <= SQUARE_TOP - HOOK_GAP  # never in the safe zone or the picture
+    assert top == safe or abs((top + bottom) / 2 - SQUARE_TOP / 2) <= 1  # centred when it fits
+    assert top_text_end(blizzard, settings.root, title, frame="square") <= SQUARE_TOP
 
 
 def test_other_picture_modes_keep_the_title_at_the_top(blizzard) -> None:
@@ -102,3 +114,19 @@ def test_reframe_clip_refuses_without_the_source_video(settings, blizzard) -> No
     with pytest.raises(ValueError, match="The source video is missing"):
         editor.reframe_clip(log.get(clip_id), blizzard, settings, log)
     assert raw.read_bytes() == before
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("source", ["1920x1080", "1080x1920"])
+def test_the_square_filter_renders_a_picture_from_420_to_1500_on_black(source) -> None:
+    from clipsmith.rendering.clipper import _video_filter
+
+    vf = _video_filter(ReframeConfig(mode="square"), None)
+    frame = subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=white:s={source}:d=0.1", "-vf", vf,
+         "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+        capture_output=True, check=True).stdout
+    assert len(frame) == 1080 * 1920  # 1080 wide, 1920 high
+    rows = [frame[y * 1080:(y + 1) * 1080] for y in range(1920)]
+    assert all(max(rows[y]) < 32 for y in (*range(SQUARE_TOP), *range(SQUARE_TOP + 1080, 1920)))  # black
+    assert min(rows[SQUARE_TOP]) > 200 and min(rows[SQUARE_TOP + 1079]) > 200  # the picture's first and last row

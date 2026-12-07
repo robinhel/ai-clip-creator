@@ -159,6 +159,8 @@ def _face_crop(
 # zoom: the picture's top edge. Its bottom (ZOOM_TOP + 1000) leaves one caption line (about 110 px)
 # above the bottom safe zone (20 %, y 1536), where the captions stand.
 ZOOM_TOP = 416
+# square: the 1080x1080 picture's top edge, centred in 1920 (420 + 1080 + 420).
+SQUARE_TOP = 420
 
 
 def _video_filter(
@@ -182,6 +184,12 @@ def _video_filter(
         parts.append(
             "scale=1080:1000:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1000,"
             f"pad=1080:1920:0:{ZOOM_TOP}:black"
+        )
+    elif reframe.mode == "square":
+        # A centred square of the source, on black. The title stands above it, the captions in its middle.
+        parts.append(
+            "crop=min(iw\\,ih):min(iw\\,ih),scale=1080:1080:flags=lanczos,"
+            f"pad=1080:1920:0:{SQUARE_TOP}:black"
         )
     elif reframe.mode == "webcam" and reframe.webcam_rect:
         x, y, w, h = reframe.webcam_rect
