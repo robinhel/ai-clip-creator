@@ -427,6 +427,7 @@ def test_subscribers_are_notified_by_default(client, settings, fake) -> None:
 @pytest.mark.parametrize("fields", [
     {"privacy": None}, {"privacy": "friends"}, {"tags": ["ok", "<no>"]}, {"tags": ["x" * 501]},
     {"tags": ["a b"] * 84},
+    {"tags": [""]}, {"tags": ["  "]}, {"tags": ["a,b"]}, {"tags": ["a\nb"]}, {"tags": ["x" * 101]},
     {"title": ""}, {"title": "   "}, {"title": "x" * 101}, {"title": "No <way>"}, {"title": None},
     {"description": "å" * 2501}])  # 5002 byte
 def test_wrong_choices_are_refused(client, settings, fake, fields) -> None:
@@ -439,7 +440,7 @@ def test_wrong_choices_are_refused(client, settings, fake, fields) -> None:
 def test_limits_that_are_just_fine(client, settings, fake) -> None:
     _connect(settings)
     assert _send(client, _clip(settings), title="x" * 100, description="å" * 2500).status_code == 202
-    assert _send(client, _clip(settings), tags=["x" * 500]).status_code == 202
+    assert _send(client, _clip(settings), tags=["x" * 100] * 4).status_code == 202  # 100 tecken per tagg
     assert _send(client, _clip(settings), tags=["a b"] * 83).status_code == 202  # 83 * (3 + 2) + 82 kommatecken = 497
 
 

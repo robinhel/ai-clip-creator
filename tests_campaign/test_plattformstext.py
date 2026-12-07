@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import yaml
 
 from campaign.caption import check_caption
@@ -159,3 +160,59 @@ def test_youtube_tags_stop_at_500_characters_as_youtube_counts(settings):
     assert tags_length(tags) <= 500 < tags_length(tags + [many[len(tags) - 4]])
     assert tags[:4] == ["SkiiMaskTimmy", "twitchclips", "fps", "gaming"]
     assert tags_length(["a b", "c"]) == 3 + 2 + 1 + 1
+
+
+# ---------- fixrunda 1 ----------
+
+
+def test_with_title_hashtags_tiktok_and_instagram_are_unchanged(settings):  # E7
+    clip = _clip(settings, "Clutch 1v3")
+    clip["tags"] = ["bodycam"]
+    before = {platform: _fields(settings, clip, platform) for platform in ("tiktok", "instagram")}
+    _title_hashtags(settings, 5)
+    assert {platform: _fields(settings, clip, platform) for platform in ("tiktok", "instagram")} == before
+
+
+def test_a_sixth_campaign_hashtag_goes_to_the_description_and_it_passes_the_check(settings):
+    hashtags = ["#one", "#two", "#three", "#four", "#five", "#six"]
+    _title_hashtags(settings, 5, hashtags=hashtags)
+    text = _text(settings, "Big play")
+    assert text["title"] == "Big play #one #two #three #four #five #Shorts"
+    assert text["description"] == text["title"] + "\ntwitch.tv/skiimasktimmy #six"
+    assert check_caption(text["description"], _profile(settings)) == []
+
+
+def test_with_a_tag_line_the_hashtags_go_on_the_tag_line(settings):
+    _title_hashtags(settings, 2, hashtags=["#fps"], tag_line="#ad #partner")
+    text = _text(settings, "Big play", ["ad"])
+    assert text["title"] == "Big play #fps #ad #Shorts"
+    assert text["description"] == "Big play twitch.tv/skiimasktimmy\n#ad #partner #fps #Shorts"
+    assert check_caption(text["description"], _profile(settings)) == []
+
+
+def test_clip_tags_with_a_forbidden_word_or_a_swear_word_are_dropped(settings):
+    _title_hashtags(settings, 5, hashtags=["#fps"])
+    path = settings.profiles_dir / "skiimasktimmy.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["forbidden_words"] = ["giveaway"]
+    path.write_text(yaml.safe_dump(data, allow_unicode=True), encoding="utf-8")
+    text = _text(settings, "Big play", ["free giveaway", "bullshit", "clutch"])
+    assert text["title"] == "Big play #fps #clutch #Shorts"
+    assert text["tags"] == ["SkiiMaskTimmy", "fps", "clutch"]
+
+
+def test_a_description_that_breaks_the_rules_is_a_value_error(settings):
+    _title_hashtags(settings, 5, max_extra_hashtags=1)
+    with pytest.raises(ValueError, match="hashtags"):
+        _text(settings, "Big play", ["clutch"])
+
+
+def test_hashtags_keep_letters_like_a_with_ring_and_e_with_accent(settings):
+    _title_hashtags(settings, 5, hashtags=["#tjr trading"])
+    text = _text(settings, "Big play", ["fjällräven", "café", "x_y!"])
+    assert text["title"] == "Big play #tjrtrading #fjällräven #café #xy #Shorts"
+
+
+def test_youtube_tags_have_no_commas_line_breaks_or_empty_tags(settings):
+    tags = _text(settings, "x", ["a,b", "two\nlines", " ", ","])["tags"]
+    assert tags == ["SkiiMaskTimmy", "twitchclips", "fps", "gaming", "a b", "two lines"]

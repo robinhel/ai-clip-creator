@@ -346,6 +346,38 @@ def test_finish_again_on_a_new_raw_clip_uses_the_picks_not_the_old_edit(setup, s
     assert (clip["title"], clip["start_s"], clip["end_s"]) == ("No way", 100.0, 110.0)
 
 
+def _picks_with_tags(settings, tags: list[str]) -> None:
+    picks = settings.work_dir / "123" / "picks.json"
+    data = json.loads(picks.read_text())
+    data[0]["pick"]["tags"] = tags
+    picks.write_text(json.dumps(data))
+
+
+def test_finish_again_keeps_the_edited_titles_tags(setup, settings) -> None:
+    client, log, clip_id = setup
+    client.post(f"/campaign/clips/{clip_id}/edit", json={"in_s": 1.0, "out_s": 7.0, "title": "Huge clutch"})
+    log.update(clip_id, status="underkand", tags=["old"])
+    _picks_with_tags(settings, ["new"])
+    finish_vod("123", load_profile("skiimasktimmy", settings.profiles_dir), settings, log, game="Bodycam",
+               review=False)
+    clip = log.get(clip_id)
+    assert (clip["title"], clip["tags"]) == ("Huge clutch", ["old"])  # taggarna följer titeln
+
+
+def test_finish_again_with_the_picks_title_takes_the_picks_tags(setup, settings) -> None:
+    _, log, clip_id = setup
+    log.update(clip_id, status="underkand", tags=["old"])
+    _picks_with_tags(settings, ["new"])
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
+    finish_vod("123", profile, settings, log, game="Bodycam", review=False)
+    assert (log.get(clip_id)["title"], log.get(clip_id)["tags"]) == ("No way", ["new"])
+
+    log.update(clip_id, status="underkand")
+    _picks_with_tags(settings, [])  # picks utan taggar: klippets taggar är reserven
+    finish_vod("123", profile, settings, log, game="Bodycam", review=False)
+    assert log.get(clip_id)["tags"] == ["new"]
+
+
 # ---------- granskningen av redigeraren ----------
 
 

@@ -714,3 +714,26 @@ def test_undoing_the_approval_is_refused_while_the_clip_uploads(client, settings
     answer = client.patch(f"/campaign/clips/{clip_id}", json={"status": "renderad"})
     assert answer.status_code == 409 and "being uploaded" in answer.json()["detail"]
     assert ClipLog(settings.data_dir / "klipp.db").get(clip_id)["status"] == "godkand"
+
+
+# ---------- fixrunda 1 ----------
+
+
+def test_an_old_post_with_made_for_kids_true_goes_and_google_gets_false(client, settings, clip_id, notes):
+    at = _at(timedelta(hours=1))
+    answer = _post(client, clip_id, at=at, fields={**YT_FIELDS, "made_for_kids": True})
+    assert answer.status_code == 201, answer.text
+    _run(settings, at, timedelta(seconds=10))
+    ((_, _, video),) = FakeYouTube.calls
+    assert "made_for_kids" not in video
+    assert YouTube._check(video, 30)["status"]["selfDeclaredMadeForKids"] is False
+
+
+def test_a_campaign_file_that_cannot_be_read_uploads_without_tags(client, settings, clip_id, notes):
+    at = _at(timedelta(hours=1))
+    post = _post(client, clip_id, at=at).json()
+    (settings.profiles_dir / "skiimasktimmy.yaml").write_text("name: broken\n", encoding="utf-8")  # utan streamer
+    _run(settings, at, timedelta(seconds=10))
+    ((_, _, video),) = FakeYouTube.calls
+    assert video.get("tags") is None
+    assert _row(settings, post["id"])["status"] == "done"

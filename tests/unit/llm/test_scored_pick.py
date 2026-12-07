@@ -268,3 +268,8 @@ def test_v2_asks_for_tags_after_the_headline() -> None:
     from clipsmith.llm.prompts import SCORED_ANSWER_FORMAT
 
     assert SCORED_ANSWER_FORMAT.index('"headline"') < SCORED_ANSWER_FORMAT.index('"tags"')
+
+
+def test_a_comma_in_a_tag_becomes_a_space() -> None:
+    pick = ClipPick.from_dict({"include": True, "tags": ["gta, rp", "a,b", ","]})
+    assert pick.tags == ["gta rp", "a b"]

@@ -747,3 +747,12 @@ def test_the_options_tell_the_start_range_and_the_hooks(vclip, settings) -> None
         False, "", [], 0.0)
 
 
+
+
+@needs_ffmpeg
+def test_a_version_gets_the_clips_tags(vclip) -> None:
+    client, log, clip_id = vclip
+    log.update(clip_id, tags=["lobby", "clutch"])
+    answer = _make(client, clip_id)
+    assert answer.status_code == 201, answer.text
+    assert log.get(answer.json()["id"])["tags"] == ["lobby", "clutch"]
