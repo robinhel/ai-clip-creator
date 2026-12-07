@@ -48,6 +48,7 @@ def load_picks(path: Path) -> list[dict]:
                 "title": pick.get("title") or pick.get("title_es") or "",
                 # kort rad för bilden (val v2); tom i äldre picks
                 "headline": pick.get("headline", ""),
+                "tags": pick.get("tags") or [],  # Claudes sökord; tom i äldre picks
                 "format": pick.get("format"),
                 "signals": item.get("candidate", {}).get("sources", []),
                 # None för picks från före betyget och för snabbläget: inget betyg från Claude att visa
@@ -97,7 +98,8 @@ def _save(log: ClipLog, redo: dict | None, common: dict, **fields) -> int | None
         return log.add(**common, **fields)
     if log.get(redo["id"])["status"] != "underkand":
         return None
-    picked = {key: common[key] for key in ("title", "headline", "start_s", "end_s", "score", "reason", "subscores")}
+    picked = {key: common[key] for key in ("title", "headline", "start_s", "end_s", "score", "reason", "subscores",
+                                           "tags")}
     if common.get("clip_format"):
         picked["format"] = common["clip_format"]
     log.update(redo["id"], **picked, **fields)
@@ -178,6 +180,7 @@ def finish_vod(
             vod_id=vod_id, profile=profile.name, title=title, headline=headline, start_s=start, end_s=end,
             clip_format=pick.get("format"), signals=pick.get("signals"),
             score=pick.get("score"), reason=pick.get("reason", ""), subscores=pick.get("subscores"),
+            tags=(redo or {}).get("tags") or pick.get("tags") or [],  # ett omgjort klipp behåller sina taggar
         )
 
         source_problems = check_source(probe(src))

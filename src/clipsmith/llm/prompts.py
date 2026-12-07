@@ -126,6 +126,7 @@ Respond ONLY with a valid JSON object matching this schema (no markdown, no extr
   "end_quote": <string>,       // the clip's last 3-6 words, copied exactly from the transcript
   "title": <string>,           // 3-7 word title, no hashtags, no spoilers
   "headline": <string>,        // the short line shown on screen, see the headline rules below
+  "tags": [<string>],          // 5-8 search terms about the creator, the content and the moment: lowercase, 1-3 words each, no #, only what the clip shows
   "reason": <string>,          // 1-2 sentences: why, and the first sentence of the clip
   "hook": <integer>,           // 0-25
   "engagement": <integer>,     // 0-25
