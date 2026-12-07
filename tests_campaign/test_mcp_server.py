@@ -95,9 +95,12 @@ def test_annotations_say_what_publishes_and_what_only_reads():
      "/campaign/scout/blizzard%2Fwow/undismiss", None),
     ("get_campaign", {"profile_id": "a b"}, "GET", "/campaign/profiles/a%20b", None),
     ("tiktok_creator_info", {"open_id": "-_x/y"}, "GET", "/campaign/tiktok/accounts/-_x%2Fy/creator_info", None),
-    ("upload_youtube", {"clip_id": 5, "title": "Big play", "privacy": "public", "made_for_kids": False},
+    ("upload_youtube", {"clip_id": 5, "title": "Big play", "privacy": "public"},
      "POST", "/campaign/clips/5/youtube",
-     {"title": "Big play", "privacy": "public", "made_for_kids": False, "notify_subscribers": True}),
+     {"title": "Big play", "privacy": "public", "notify_subscribers": True}),
+    ("upload_youtube", {"clip_id": 5, "title": "Big play", "privacy": "public", "tags": ["timmy"]},
+     "POST", "/campaign/clips/5/youtube",
+     {"title": "Big play", "privacy": "public", "tags": ["timmy"], "notify_subscribers": True}),
     ("send_tiktok", {"clip_id": 5}, "POST", "/campaign/clips/5/tiktok", {"mode": "draft"}),
     ("schedule_upload", {"clip_id": 5, "platform": "youtube", "at": "2026-11-20T20:00:00+01:00",
                          "fields": {"privacy": "public"}}, "POST", "/campaign/clips/5/schedule",
@@ -126,7 +129,7 @@ def test_account_status_reads_both_platforms(app):
 
 def test_the_server_error_comes_back_as_its_text(app):
     app.answer = httpx.Response(400, json={"detail": "Only approved clips can be uploaded to YouTube."})
-    result = _call("upload_youtube", {"clip_id": 5, "title": "x", "privacy": "public", "made_for_kids": False})
+    result = _call("upload_youtube", {"clip_id": 5, "title": "x", "privacy": "public"})
     assert result.is_error
     assert "Only approved clips can be uploaded to YouTube." in result.content[0].text
 
@@ -231,7 +234,7 @@ def test_a_timeout_says_the_call_may_have_gone_through(monkeypatch):
     monkeypatch.setattr(mcp_server, "http_client",
                         lambda: httpx.Client(base_url=mcp_server.BASE_URL, transport=httpx.MockTransport(slow)))
     monkeypatch.setattr(mcp_server, "api_key", lambda: None)
-    result = _call("upload_youtube", {"clip_id": 5, "title": "x", "privacy": "public", "made_for_kids": False})
+    result = _call("upload_youtube", {"clip_id": 5, "title": "x", "privacy": "public"})
     assert result.is_error
     assert ("The app did not answer within 10 minutes. The call may have gone through. Check upload_status or "
             "list_schedule before you try again.") in result.content[0].text
@@ -303,3 +306,12 @@ def test_chat_tools_call_the_chat_routes(app):
     for name in ("chat_send", "chat_make_clips"):
         assert tools[name].annotations.open_world_hint and not tools[name].annotations.destructive_hint
         assert tools[name].description.startswith("Costs money"), name
+
+
+def test_upload_youtube_has_no_made_for_kids_choice_and_says_so():
+    tools = _tools()
+    youtube = tools["upload_youtube"]
+    assert "made_for_kids" not in youtube.inputSchema["properties"]
+    assert "tags" in youtube.inputSchema["properties"]
+    assert "not made for kids" in youtube.description
+    assert "made_for_kids" not in tools["schedule_upload"].description
