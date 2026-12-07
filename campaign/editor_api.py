@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import threading
 from collections.abc import Iterator
@@ -160,6 +161,8 @@ def start_editing(clip_id: int, settings: Settings = Depends(get_settings)) -> d
             except RuntimeError as error:  # ffprobe eller ffmpeg
                 raise HTTPException(500, f"The clip could not be read: {error}") from error
             recipe.save(r, settings)
+        if "mute" in r:  # kort klipp: Avbryt lägger tillbaka receptet som det var nu
+            shutil.copyfile(recipe.path(clip_id, settings), _opened(clip_id, settings))
         try:
             log.update(clip_id, status="redigeras")
         except UploadRunning as error:
@@ -176,10 +179,18 @@ def stop_editing(clip_id: int, settings: Settings = Depends(get_settings)) -> di
         if clip["status"] != "redigeras":
             raise HTTPException(400, NOT_IN_EDITING)
         log.update(clip_id, status="underkand" if clip["problems"] else "renderad")
-        r = recipe.load(clip_id, settings)
-        if r is None or "mute" not in r:  # kort klipp (montage): inget råklipp att bygga receptet ur igen
+        opened = _opened(clip_id, settings)
+        if opened.is_file():  # kort klipp (montage): inget råklipp att bygga receptet ur igen
+            os.replace(opened, recipe.path(clip_id, settings))
+        elif "mute" not in (recipe.load(clip_id, settings) or {}):
             recipe.remove(clip_id, settings)
     return _public(log.get(clip_id), settings)
+
+
+def _opened(clip_id: int, settings: Settings) -> Path:
+    """Kopian av ett kort klipps recept från när det öppnades."""
+    path = recipe.path(clip_id, settings)
+    return path.with_name(f".{path.stem}.opened.json")
 
 
 class RecipeBody(BaseModel):
@@ -239,6 +250,7 @@ def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: Clip
     with _recipe_lock:  # läs om: en PUT som hann före renderingen skrivs inte över
         saved = recipe.load(clip["id"], settings) or r
         recipe.save({**saved, "rendered_version": r["version"]}, settings)
+        _opened(clip["id"], settings).unlink(missing_ok=True)
     if problems or (profile.formats and not clip["format"]):
         return "granska"
     try:  # samma kontroll som ett ja med PATCH

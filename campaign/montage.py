@@ -67,8 +67,9 @@ def _own_broll(vod_id: str, brain: Any, settings: Settings) -> list[dict]:
 
 
 def _song(profile: Profile, settings: Settings) -> dict | None:
-    """Nästa låt med kampanjens stämning (K9). Ingen när kampanjen har musik av eller förbjuder den."""
-    if profile.music in ("off", "forbidden"):
+    """Nästa låt med kampanjens stämning (K9). Montaget får musik också vid förvalet off (K1), men aldrig
+    när kampanjen förbjuder musik."""
+    if profile.music == "forbidden":
         return None
     return music_library.next_track(settings.root, profile.name, profile.music_mood)
 
