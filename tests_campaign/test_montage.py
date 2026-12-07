@@ -525,3 +525,65 @@ def test_other_videos_are_mixed_in_every_other_piece() -> None:
     others = [_piece(9.0, vod="other")]
     assert montage._mix(own, others) == [own[0], others[0], own[1], own[2]]
     assert montage._mix(own, []) == own
+
+
+# ---------- fixrunda 5: ingen bildruta av källan mellan montagets bitar ----------
+
+
+def _color(path: Path, color: str, size: str, rate: str, seconds: float) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"color=c={color}:s={size}:r={rate}",
+         "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", str(seconds), "-c:v", "libx264",
+         "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(path)],
+        check=True,
+    )  # fmt: skip
+    return path
+
+
+def _middle_pixels(path: Path, start: float, length: float) -> list[tuple[int, int, int]]:
+    """Mittens pixel i varje bildruta mellan start och start + length."""
+    data = subprocess.run(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-vf",
+         f"select='between(t\\,{start}\\,{start + length})',scale=9:16", "-fps_mode", "passthrough",
+         "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+        capture_output=True, check=True,
+    ).stdout  # fmt: skip
+    size, mid = 9 * 16 * 3, (8 * 9 + 4) * 3
+    return [tuple(data[i + mid : i + mid + 3]) for i in range(0, len(data), size)]  # type: ignore[misc]
+
+
+@needs_ffmpeg
+def test_no_frame_of_the_source_shows_between_montage_pieces(settings) -> None:
+    """G1: källan (grön, 24000/1001 fps som TJR:s videor) syns aldrig mellan bitar kant i kant (30 fps, 0,4 s)."""
+    _color(settings.work_dir / VOD / f"{VOD}.mp4", "green", "640x360", "24000/1001", 10)
+    folder = settings.data_dir / "editor_media" / "1"
+    cuts = [1.0, 1.4, 1.8, 2.2, 2.6]
+    tracks = []
+    for i, (color, a, b) in enumerate(zip(("red", "blue", "yellow", "white"), cuts, cuts[1:]), 1):
+        _color(folder / f"b{i}.mp4", color, "1080x1080", "30", 1.2)
+        tracks.append(
+            {"id": f"b{i}", "type": "media", "kind": "video", "group": "montage",
+             "src": f"editor_media/1/b{i}.mp4", "start": a, "end": b,
+             "transform": {"x": 0.5, "y": 0.5, "scale": 1, "rotate": 0, "opacity": 1}}
+        )  # fmt: skip
+    r = _recipe(tracks=tracks)
+    r["source"]["fps"] = 24000 / 1001
+    out = settings.root / "done.mp4"
+    recipe_render.render(r, {"id": 1}, Profile(name="x", streamer="y"), settings, out)
+    pixels = _middle_pixels(out, 1.05, 1.5)
+    assert len(pixels) >= 30
+    green = [p for p in pixels if p[1] > 90 and p[0] < 80 and p[2] < 80]
+    assert green == []
+    assert any(p[1] > 90 and p[0] < 80 and p[2] < 80 for p in _middle_pixels(out, 0.2, 0.5))
+
+
+def test_when_every_shot_is_used_the_least_used_come_first() -> None:
+    """G3: när alla skott i poolen är använda tas de minst använda först, inte samma skott i varje klipp."""
+    pool = [_piece(100.0 * i, score=90 - i) for i in range(10)]
+    job = _job(pool)
+    uses: dict[float, int] = {}
+    for clip in range(6):  # 6 klipp x 3 bitar = 18 användningar av 10 skott
+        for b in montage._choose(job, 3, float(clip))[:3]:
+            uses[b["t_s"]] = uses.get(b["t_s"], 0) + 1
+    assert len(uses) == 10 and max(uses.values()) - min(uses.values()) <= 1
