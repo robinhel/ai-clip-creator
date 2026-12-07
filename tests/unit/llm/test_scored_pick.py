@@ -236,3 +236,35 @@ def test_no_swear_words_unless_the_campaign_allows_them() -> None:
     from clipsmith.llm.prompts import HEADLINE_RULES
 
     assert "- No swear words unless the campaign's rules allow them." in HEADLINE_RULES
+
+
+def test_v2_reads_the_tags_and_cleans_them() -> None:
+    tags = [
+        "  Timmy ",
+        "#GTA RP",
+        "gta  rp",
+        "",
+        5,
+        "x" * 31,
+        "car chase",
+        "a",
+        "b",
+        "c",
+        "d",
+        "e",
+        "f",
+    ]
+    pick = ClipPick.from_dict({"include": True, "title": "Solo boss", "tags": tags})
+    assert pick.tags == ["timmy", "gta rp", "car chase", "a", "b", "c", "d", "e"]
+    assert ClipPick.from_dict(pick.to_dict()).tags == pick.tags
+
+
+def test_tags_that_are_not_a_list_or_missing_give_no_tags() -> None:
+    assert ClipPick.from_dict({"include": True, "tags": "timmy, gta"}).tags == []
+    assert ClipPick.from_dict({"include": True, "title": "Solo boss"}).tags == []
+
+
+def test_v2_asks_for_tags_after_the_headline() -> None:
+    from clipsmith.llm.prompts import SCORED_ANSWER_FORMAT
+
+    assert SCORED_ANSWER_FORMAT.index('"headline"') < SCORED_ANSWER_FORMAT.index('"tags"')
