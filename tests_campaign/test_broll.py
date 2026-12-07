@@ -239,3 +239,27 @@ def test_poangens_inspelning_slapps_fore_claude(settings, budget):
 def test_prompten_raknar_varje_blick_in_i_kameran_som_prat():
     text = broll.SYSTEM.lower()
     assert "looks into the camera" in text and "talking_to_camera" in text
+
+
+# Fixrunda 4
+
+
+def test_talking_head_i_rummet_slapps_men_inte_bilder_i_bilen(tmp_path):
+    """F4: stort ansikte i mitten och ett rum som liknar poängens (0.7-0.9) räknas som talking head.
+    Ett ansikte i bilen eller ute, eller ett litet ansikte i rummet, får vara kvar."""
+    talk = [broll._hist(_jpg(tmp_path / "talk.jpg", (40, 90, 160), noise=200))]
+    import cv2
+    import numpy as np
+
+    close = np.full((180, 320, 3), (40, 90, 160), dtype=np.uint8)
+    close[20:170, 80:240] = (120, 120, 120)  # närbild i samma rum: korrelation cirka 0.83
+    cv2.imwrite(str(tmp_path / "close.jpg"), close)
+    close_hist = broll._hist(tmp_path / "close.jpg")
+    car = broll._hist(_jpg(tmp_path / "car.jpg", (200, 200, 30), noise=120))
+    full = broll._face_penalty([(110, 10, 100, 160)], width=320, height=180)
+    assert full >= broll.FULL_PENALTY
+    assert not broll._like_talk(close_hist, talk)  # SAME_ROOM 0.9 är som förut
+    assert broll._drop(close_hist, talk, full)
+    assert not broll._drop(close_hist, talk, full / 2)
+    assert not broll._drop(car, talk, full)
+    assert broll._drop(broll._hist(_jpg(tmp_path / "same.jpg", (40, 90, 160), noise=120)), talk, 0)

@@ -485,3 +485,43 @@ def test_without_a_title_the_text_is_cut_after_a_whole_sentence() -> None:
     long = "The race to get rich has already begun. That's why you need to start today and not wait any longer."
     assert montage._title({"text": long}) == "The race to get rich has already begun."
     assert montage._title({"text": "Money never sleeps"}) == "Money never sleeps"
+
+
+# ---------- fixrunda 4: omväxling ----------
+
+
+def _job(pool: list[dict]) -> montage._Job:
+    return montage._Job(VOD, None, None, None, None, pool)  # type: ignore[arg-type]
+
+
+def _wide_pool() -> list[dict]:
+    long_shot = [_piece(105.0 + 10 * i, dur=10.0, score=99) for i in range(4)]
+    return long_shot + [_piece(200.0 + 20 * i, score=90 - i) for i in range(40)]
+
+
+def test_two_clips_in_a_row_share_no_shot() -> None:
+    """F1: used gäller skott. Nästa klipp tar inte en annan bit ur ett skott som förra klippet använde."""
+    pool = _wide_pool()
+    job = _job(pool)
+    shot = montage._shots(pool)
+    first = {shot[montage._key(b)] for b in montage._choose(job, 8, 1.0)[:8]}
+    second = {shot[montage._key(b)] for b in montage._choose(job, 8, 2.0)[:8]}
+    assert not first & second
+
+
+def test_two_points_with_the_same_pool_get_different_order() -> None:
+    """F2: ordningen blandas med poängens start som frö. Samma poäng ger samma ordning, bästa biten först."""
+    pool = _wide_pool()
+    a = montage._choose(_job(pool), 8, 10.0)[:8]
+    b = montage._choose(_job(pool), 8, 55.0)[:8]
+    assert a != b and sorted(map(montage._key, a)) == sorted(map(montage._key, b))
+    assert a == montage._choose(_job(pool), 8, 10.0)[:8]
+    assert a[0]["score"] == 99 and b[0]["score"] == 99
+
+
+def test_other_videos_are_mixed_in_every_other_piece() -> None:
+    """F3: egna och andras bitar varannan, resten sist."""
+    own = [_piece(t) for t in (1.0, 2.0, 3.0)]
+    others = [_piece(9.0, vod="other")]
+    assert montage._mix(own, others) == [own[0], others[0], own[1], own[2]]
+    assert montage._mix(own, []) == own
