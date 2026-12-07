@@ -446,10 +446,20 @@ def test_a_point_longer_than_the_campaign_allows_is_skipped() -> None:
         montage.cut_times(20.0, (8.0, 17.0), None)
 
 
-def test_no_music_when_the_campaign_has_music_off(settings, monkeypatch) -> None:
+def test_no_music_when_the_campaign_forbids_it(settings, monkeypatch) -> None:
     monkeypatch.setattr(montage.music_library, "next_track", lambda *a: pytest.fail("no song"))
-    for mode in ("off", "forbidden"):
-        assert montage._song(Profile(name="x", streamer="y", music=mode), settings) is None
+    assert montage._song(Profile(name="x", streamer="y", music="forbidden"), settings) is None
+
+
+def test_the_montage_gets_music_when_the_campaign_has_music_off_or_auto(
+    settings, monkeypatch
+) -> None:
+    """K1: korta klipp får musik ur biblioteket, också när profilen har förvalet off."""
+    monkeypatch.setattr(montage.music_library, "next_track", lambda *a: {"id": "song"})
+    for mode in ("off", "auto"):
+        assert montage._song(Profile(name="x", streamer="y", music=mode), settings) == {
+            "id": "song"
+        }
 
 
 def test_no_points_means_no_b_roll(settings, monkeypatch) -> None:

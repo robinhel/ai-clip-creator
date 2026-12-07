@@ -3,11 +3,13 @@ campaign.montage.run_job lämnar aldrig videon i running och släpper alltid kö
 
 from __future__ import annotations
 
-from campaign import editor_api, montage
+from campaign import editor_api, montage, recipe
+from campaign.profile import load_profile
 
 from .test_api import client  # noqa: F401  (fixture)
 from .test_korta_api import VOD, run_id  # noqa: F401  (fixture)
 from .test_natt_lage import _status
+from .test_recipe_api import _fake_render, _open, _put, setup  # noqa: F401  (fixture)
 
 
 def _recipe(words: list[tuple[float, float, str]], mute: list | None = None) -> dict:
@@ -63,3 +65,36 @@ def test_an_error_before_the_job_starts_releases_the_lock(
     montage.run_job(run_id, VOD, "skiimasktimmy", None, settings, app=client.app)
     assert client.app.state.active_run_id is None
     assert _status(run_id)[0] == "done"
+
+
+def _short_clip(settings, log, clip_id) -> dict:
+    """Ett kort klipp: receptet har mute (montaget) redan när det öppnas."""
+    clip = log.get(clip_id)
+    r = recipe.default_recipe(clip, load_profile(clip["profile"], settings.profiles_dir), settings)
+    r["mute"] = [[5.0, 9.0]]
+    recipe.save(r, settings)
+    return r
+
+
+def test_cancel_in_the_editor_gives_back_the_montage_as_it_was(setup, settings) -> None:  # noqa: F811
+    web, log, clip_id = setup
+    before = _short_clip(settings, log, clip_id)
+    r = _open(web, clip_id)["recipe"]
+    r["source"]["in"] = 0.5
+    assert _put(web, clip_id, r).status_code == 200
+    assert web.delete(f"/campaign/clips/{clip_id}/editing").status_code == 200
+    again = _open(web, clip_id)["recipe"]
+    assert again["version"] == before["version"] and again["source"]["in"] == before["source"]["in"]
+    assert again["mute"] == [[5.0, 9.0]]
+
+
+def test_done_in_the_editor_keeps_the_change(setup, settings, monkeypatch) -> None:  # noqa: F811
+    web, log, clip_id = setup
+    _fake_render(settings, monkeypatch)
+    _short_clip(settings, log, clip_id)
+    r = _open(web, clip_id)["recipe"]
+    r["source"]["in"] = 0.5
+    r = _put(web, clip_id, r).json()["recipe"]
+    assert web.post(f"/campaign/clips/{clip_id}/edit/done").status_code == 200
+    again = _open(web, clip_id)["recipe"]
+    assert again["version"] == r["version"] and again["source"]["in"] == 0.5
