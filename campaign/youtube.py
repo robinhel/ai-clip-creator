@@ -77,14 +77,21 @@ def tags_length(tags: list[str]) -> int:
     return sum(len(tag) + (2 if " " in tag else 0) for tag in tags) + max(len(tags) - 1, 0)
 
 
-def _check_tags(tags: object) -> list[str]:
-    """Taggarna till snippet: en lista med text utan < och >, högst TAGS_MAX tecken. None = inga taggar."""
-    if tags is None:
-        return []
-    if (not isinstance(tags, list) or not all(isinstance(tag, str) and "<" not in tag and ">" not in tag
-                                              for tag in tags) or tags_length(tags) > TAGS_MAX):
+def _tags_field(tags: object) -> dict:
+    """Taggarna till snippet: en lista med text utan < och >, högst TAGS_MAX tecken. None eller [] = inget fält."""
+    if not tags:
+        return {}
+    if not _valid_tags(tags):
         raise YouTubeError(f"The tags must be text without < and >, at most {TAGS_MAX} characters in all.", 400)
-    return tags
+    return {"tags": tags}
+
+
+def _valid_tags(tags: object) -> bool:
+    return isinstance(tags, list) and all(map(_plain_tag, tags)) and tags_length(tags) <= TAGS_MAX
+
+
+def _plain_tag(tag: object) -> bool:
+    return isinstance(tag, str) and not {"<", ">"} & set(tag)
 
 
 def _now() -> datetime:
@@ -310,13 +317,11 @@ class YouTube:
             raise YouTubeError(f"The description can be at most {DESCRIPTION_MAX} bytes, without < and >.", 400)
         if video.get("privacy") not in PRIVACY:
             raise YouTubeError("Choose who can see the video.", 400)
-        tags = _check_tags(video.get("tags"))
+        tags = _tags_field(video.get("tags"))
         if duration_s > SHORT_MAX_S:
             raise YouTubeError(f"The clip is {math.ceil(duration_s)} seconds. A YouTube Short can be at most "
                                f"{SHORT_MAX_S} seconds.", 400)
-        snippet = {"title": title, "description": description, "categoryId": CATEGORY}
-        if tags:
-            snippet["tags"] = tags
+        snippet = {"title": title, "description": description, "categoryId": CATEGORY, **tags}
         # E6: aldrig made for kids, i alla kampanjer; ett gammalt val i inlägget räknas inte.
         return {"snippet": snippet,
                 "status": {"privacyStatus": video["privacy"], "selfDeclaredMadeForKids": False,

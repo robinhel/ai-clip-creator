@@ -52,13 +52,17 @@ def _youtube_title(clip: dict) -> str:
     return (title[: YOUTUBE_MAX - len(SHORTS)].rstrip() + SHORTS).strip()
 
 
+def _title_tags(clip: dict, profile: Profile) -> list[str]:
+    """Profilens hashtags och sedan klippets taggar som # och bara a-z0-9, utan tomma och dubbletter."""
+    own = ["#" + re.sub(r"[^a-z0-9]", "", str(tag).lower()) for tag in clip.get("tags") or []]
+    return [tag for tag in _unique(["#" + _plain(tag).lstrip("#") for tag in profile.hashtags] + own) if tag != "#"]
+
+
 def _hashtag_title(clip: dict, profile: Profile, count: int) -> str:
     """E3: titeln, profilens hashtags och klippets taggar som hashtags, högst count och högst 100 tecken.
     " #Shorts" bara när det får plats."""
     title = _plain(clip["title"] or "")[:YOUTUBE_MAX].rstrip()
-    own = ["#" + re.sub(r"[^a-z0-9]", "", str(tag).lower()) for tag in clip.get("tags") or []]
-    tags = [tag for tag in _unique(["#" + _plain(tag).lstrip("#") for tag in profile.hashtags] + own) if tag != "#"]
-    tags = tags[:count]
+    tags = _title_tags(clip, profile)[:count]
     while tags and len(" ".join([title, *tags])) > YOUTUBE_MAX:
         tags.pop()
     text = " ".join([title, *tags]).strip()
@@ -97,10 +101,7 @@ def platform_fields(clip: dict, platform: str, caption: str, profile: Profile) -
     if platform == "youtube":
         return {**youtube_text(clip, profile, caption), "privacy": YOUTUBE_PRIVACY, "notify_subscribers": True}
     if platform == "tiktok":
-        if len(caption.encode("utf-16-le")) // 2 > TIKTOK_MAX:
-            raise ValueError(
-                f"The caption is too long. TikTok takes at most {TIKTOK_MAX} characters."
-            )
+        _fits(len(caption.encode("utf-16-le")) // 2, TIKTOK_MAX, "TikTok")
         return {
             "title": caption,
             "allow_comment": True,
@@ -110,9 +111,11 @@ def platform_fields(clip: dict, platform: str, caption: str, profile: Profile) -
             "brand_content": False,
         }
     if platform == "instagram":
-        if len(caption) > INSTAGRAM_MAX:
-            raise ValueError(
-                f"The caption is too long. Instagram takes at most {INSTAGRAM_MAX} characters."
-            )
+        _fits(len(caption), INSTAGRAM_MAX, "Instagram")
         return {"caption": caption}
     raise ValueError(f"Unknown platform: {platform}")
+
+
+def _fits(length: int, limit: int, name: str) -> None:
+    if length > limit:
+        raise ValueError(f"The caption is too long. {name} takes at most {limit} characters.")

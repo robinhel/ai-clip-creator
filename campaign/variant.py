@@ -114,10 +114,17 @@ def suggest(settings: Settings, clip: dict, platform: str, account: str) -> dict
     problems = check_caption(caption, profile)
     if problems:
         raise VariantError(problems[0])
-    if platform == "youtube" and profile.caption_title_hashtags is not None:  # samma regel som uppladdningen
-        text = youtube_text({**clip, "title": title}, profile, caption)
-        return {"title": text["title"], "caption": caption, "description": text["description"]}
-    return {"title": title, "caption": caption, "description": caption if platform == "youtube" else None}
+    return _texts({**clip, "title": title}, profile, platform, caption)
+
+
+def _texts(clip: dict, profile: Profile, platform: str, caption: str) -> dict:
+    """Svaret: rubrik, caption och YouTubes beskrivning. Med caption.title_hashtags samma regel som uppladdningen."""
+    if platform != "youtube":
+        return {"title": clip["title"], "caption": caption, "description": None}
+    if profile.caption_title_hashtags is None:
+        return {"title": clip["title"], "caption": caption, "description": caption}
+    text = youtube_text(clip, profile, caption)
+    return {"title": text["title"], "caption": caption, "description": text["description"]}
 
 
 def _clean_hook(answer: dict) -> str:

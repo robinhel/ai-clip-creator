@@ -105,6 +105,14 @@ class YouTubeBody(BaseModel):
     notify_subscribers: bool = True
 
 
+def _video(body: YouTubeBody, clip: dict, settings: Settings) -> dict:
+    """Valen till YouTube.upload. Utan tags i inlägget: klippets taggar."""
+    video = body.model_dump(exclude={"channel_id"})
+    if body.tags is None:
+        video["tags"] = plattformstext.youtube_tags(clip, _profile(clip["profile"], settings))
+    return video
+
+
 @router.post("/clips/{clip_id}/youtube", status_code=202, summary="Upload the clip as a YouTube Short",
              dependencies=[Depends(verify_api_key)])
 def youtube_upload_clip(clip_id: int, body: YouTubeBody, settings: Settings = Depends(get_settings)) -> dict:
@@ -122,11 +130,8 @@ def youtube_upload_clip(clip_id: int, body: YouTubeBody, settings: Settings = De
     except ScheduleError as error:
         raise HTTPException(error.status, str(error)) from error
     duration_s = clip_seconds(clip, path)
-    video = body.model_dump(exclude={"channel_id"})
-    if body.tags is None:
-        video["tags"] = plattformstext.youtube_tags(clip, _profile(clip["profile"], settings))
     try:
-        return YouTube(settings).upload(clip_id, path, body.channel_id, video, duration_s)
+        return YouTube(settings).upload(clip_id, path, body.channel_id, _video(body, clip, settings), duration_s)
     except YouTubeError as error:
         raise HTTPException(error.status, str(error)) from error
 
