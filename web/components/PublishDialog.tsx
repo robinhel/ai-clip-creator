@@ -17,7 +17,7 @@ import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, tiktokUploadText, useTikTok
 import { useYouTubeForm, useYouTubeUpload, YouTubeFields, youtubeUploadText } from "@/components/YouTubeSend";
 import { api } from "@/lib/api";
 import { instagramBusy, instagramUploadText, uploadBlock, usableAccounts } from "@/lib/instagram";
-import { canLater, lockReason, manyText, ORDER, pickPlatforms, type Result, runEach, SCHEDULE, sendable, toggle } from "@/lib/publishMany";
+import { canLater, lockReason, manyText, notDone, ORDER, pickPlatforms, type Result, runEach, SCHEDULE, sendable, toggle } from "@/lib/publishMany";
 import { PUBLISH_PREFS, readPrefs, type Way, type When } from "@/lib/publishPrefs";
 import { allows, cn } from "@/lib/utils";
 import type {
@@ -421,7 +421,8 @@ function useSubmitHelper() {
 const pasteCaption = (clip: CampaignClip, copied: boolean, copiedText: string): ReactNode =>
   copied ? copiedText : <>Paste the caption. <CopyButton text={clip.caption ?? ""} label="Copy caption" /></>;
 
-function ScheduledDone({ post, onClose }: { post: ScheduledPost; onClose: () => void }) {
+/** onClose saknas med flera plattformar: då finns en gemensam Close under resultaten. */
+function ScheduledDone({ post, onClose }: { post: ScheduledPost; onClose?: () => void }) {
   return (
     <div className="space-y-3">
       <Good>{post.reminder ? "The reminder is scheduled. You get a notification on the Mac at that time." : "The clip is scheduled. The app uploads it at that time, if the Mac is on."}</Good>
@@ -431,9 +432,11 @@ function ScheduledDone({ post, onClose }: { post: ScheduledPost; onClose: () => 
           {post.warning}
         </p>
       )}
-      <Button className="h-10 w-full" variant="outline" onClick={onClose}>
-        Close
-      </Button>
+      {onClose && (
+        <Button className="h-10 w-full" variant="outline" onClick={onClose}>
+          Close
+        </Button>
+      )}
     </div>
   );
 }
@@ -597,7 +600,7 @@ function DoneView({ done, platform, clip, tt, yt, ig, helper, onSaved, onClose }
   ig: InstagramUploadState;
   helper: boolean;
   onSaved: (clip: CampaignClip) => void;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   if (done.kind === "scheduled") return <ScheduledDone post={done.post} onClose={onClose} />;
   if (done.kind === "draft") return <DraftDone clip={clip} done={done} upload={tt.upload} onSaved={onSaved} />;
@@ -863,8 +866,13 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
   const posted = (p: Platform) => (clip.posts ?? []).some((post) => post.platform === p);
   const platforms = PLATFORMS.filter((p) => allows(clip, p));
   const open = platforms.filter((p) => !posted(p) || multi(p));
+  const pendingOn = (p: Platform) => pending.filter((x) => x.platform === SCHEDULE[p]);
+  const uploads: Record<Platform, { status: string; mode?: string } | null> = { tiktok: tt.upload, youtube_shorts: yt.upload, instagram_reels: ig.upload };
+  // En uppladdning som inte misslyckades och inte är länkad än. Med flera konton kan ett annat konto få klippet.
+  const uploadWaiting = (p: Platform) => !multi(p) && !!uploads[p] && uploads[p]!.status !== "failed";
+  const scheduled = (p: Platform) => !multi(p) && pendingOn(p).length > 0;
   const [chosen, setChosen] = useState<Platform[] | null>(null);
-  const selected = pickPlatforms(open, chosen, preset.platform, prefs.platforms);
+  const selected = pickPlatforms(open, chosen, preset.platform, prefs.platforms, open.filter((p) => scheduled(p) || uploadWaiting(p)));
   const many = selected.length > 1;
 
   const ttAcc = useTikTokAccount(tiktok, ttInfo);
@@ -916,14 +924,18 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
   const igDirect = selected.includes("instagram_reels") && ways.instagram_reels === "direkt";
   // En uppladdning som redan är på väg får inte startas en gång till: då kunde klippet postas två gånger.
   const igReason = instagramBusy(ig.upload) ? "The clip is already on its way to Instagram. Wait until it is done." : igForm.reason;
-  const pendingOn = (p: Platform) => pending.filter((x) => x.platform === SCHEDULE[p]);
 
   /** Varför delen för plattformen inte är grön än, eller null. */
   function partReason(p: Platform): string | null {
     const option = optionOf(p);
     if (!option) return when === "senare" ? `${PLATFORM_LABEL[p]} can't be scheduled this way. Choose Now or uncheck it.` : "Choose how the clip is posted.";
-    if (pendingOn(p).length > 0 && !multi(p) && (option.way === "direkt" || when === "senare")) {
+    if (scheduled(p) && (option.way === "direkt" || when === "senare")) {
       return `The clip is already scheduled on ${PLATFORM_NAME[SCHEDULE[p]]}. Cancel the schedule above first.`;
+    }
+    // Ett utkast på TikTok får skickas igen (Send the draft again). Instagram har sin egen spärr i igReason.
+    const draft = p === "tiktok" && uploads.tiktok?.mode !== "direct";
+    if (uploadWaiting(p) && !draft && p !== "instagram_reels" && option.way !== "sjalv") {
+      return `The clip is already uploaded to ${PLATFORM_NAME[SCHEDULE[p]]}. Save the link to the post, or wait until the upload is done.`;
     }
     return fieldsReason({
       youtube: p === "youtube_shorts" && ytDirect ? ytForm.reason : null,
@@ -976,9 +988,11 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
     if (inFlight.current) return;
     inFlight.current = true;
     setSending(true);
+    // Förvalet läses om vid varje ritning. En uppladdning som lyckas gör plattformen upptagen; den får inte falla ur listan.
+    setChosen(selected);
     const choice = JSON.stringify({ platforms: selected, ways, when, ...(when === "senare" ? { local } : {}) });
     try {
-      const fresh = await runEach(list, callFor);
+      const fresh = await runEach(notDone(results, list), callFor);
       if (Object.values(fresh).some((r) => r?.ok)) localStorage.setItem(PUBLISH_PREFS, choice);
       setResults((prev) => ({ ...prev, ...fresh }));
     } finally {
@@ -992,9 +1006,13 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
     void run(toSend);
   }
 
+  // open krymper när servern sparar ett inlägg. Rubrikerna räknas också på resultaten, så att de inte försvinner.
+  const showName = many || Object.keys(results ?? {}).length > 1;
+
+  /** Med flera plattformar stänger en sparad länk inte fönstret: de andras resultat och Try again ska stå kvar. */
   function saved(updated: CampaignClip) {
     onUpdate(updated);
-    onClose(true);
+    if (!showName) onClose(true);
   }
 
   const one = toSend.length === 1 ? toSend[0] : undefined;
@@ -1006,8 +1024,8 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
   const part = (p: Platform) => {
     const way = ways[p];
     return (
-      <fieldset key={p} data-platform={p} disabled={!!results?.[p]?.ok} className={cn("space-y-4", many && "rounded-xl border border-line p-3")}>
-        {many && <legend className="px-1 text-sm font-semibold">{PLATFORM_LABEL[p]}</legend>}
+      <fieldset key={p} data-platform={p} disabled={!!results?.[p]?.ok} className={cn("space-y-4", showName && "rounded-xl border border-line p-3")}>
+        {showName && <legend className="px-1 text-sm font-semibold">{PLATFORM_LABEL[p]}</legend>}
         <ScheduleLines pending={pendingOn(p)} onChange={posting.onChanged} />
         {p === "tiktok" && tiktokFailed && <TikTokUnknown onRetry={posting.onRetryTikTok} />}
 
@@ -1084,15 +1102,20 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
                   const r = results[p]!;
                   return (
                     <div key={p} data-result={p} className="space-y-2">
-                      {many && <p className="text-sm font-semibold">{PLATFORM_LABEL[p]}</p>}
+                      {showName && <p className="text-sm font-semibold">{PLATFORM_LABEL[p]}</p>}
                       {r.ok ? (
-                        <DoneView done={r.value} platform={p} clip={clip} tt={tt} yt={yt} ig={ig} helper={helper} onSaved={saved} onClose={() => onClose(true)} />
+                        <DoneView done={r.value} platform={p} clip={clip} tt={tt} yt={yt} ig={ig} helper={helper} onSaved={saved} onClose={showName ? undefined : () => onClose(true)} />
                       ) : (
                         <RetryRow error={r.error} reason={whenReason(when, at) ?? partReason(p)} sending={sending} onRetry={() => void run([p])} />
                       )}
                     </div>
                   );
                 })}
+                {showName && (
+                  <Button className="h-10 w-full" variant="outline" disabled={sending} onClick={() => onClose(true)}>
+                    Close
+                  </Button>
+                )}
               </div>
             ) : (
               <SendArea

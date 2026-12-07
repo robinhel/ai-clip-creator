@@ -1,3 +1,4 @@
+import { errorText } from "./cleanupApi";
 import type { Way, When } from "./publishPrefs";
 import type { Platform, SchedulePlatform } from "./types";
 
@@ -10,11 +11,21 @@ export const SCHEDULE: Record<Platform, SchedulePlatform> = { tiktok: "tiktok", 
 const SHORT: Record<Platform, string> = { tiktok: "TikTok", youtube_shorts: "YouTube", instagram_reels: "Instagram" };
 export const shortName = (p: Platform) => SHORT[p];
 
-/** De ikryssade. Robins egna val gäller; innan dess preset, sedan de sparade, annars den första öppna. */
-export function pickPlatforms(open: Platform[], chosen: Platform[] | null, preset: Platform | undefined, saved: Platform[] | undefined): Platform[] {
+/** De ikryssade. Robins egna val gäller; innan dess preset, sedan de sparade, annars den första öppna.
+ * busy: plattformar som inte kan skickas nu (schemalagd, uppladdning som väntar). De sparade och reserven hoppar över dem. */
+export function pickPlatforms(
+  open: Platform[],
+  chosen: Platform[] | null,
+  preset: Platform | undefined,
+  saved: Platform[] | undefined,
+  busy: Platform[] = []
+): Platform[] {
   if (chosen) return chosen.filter((p) => open.includes(p));
-  const start = (preset ? [preset] : (saved ?? [])).filter((p) => open.includes(p));
-  return start.length ? ORDER.filter((p) => start.includes(p)) : open.slice(0, 1);
+  const free = open.filter((p) => !busy.includes(p));
+  const start = preset ? [preset].filter((p) => open.includes(p)) : (saved ?? []).filter((p) => free.includes(p));
+  if (start.length) return ORDER.filter((p) => start.includes(p));
+  // Går ingen att skicka blir den första öppna kvar, så att dess del visar varför.
+  return (free.length ? free : open).slice(0, 1);
 }
 
 export const toggle = (list: Platform[], p: Platform, on: boolean): Platform[] =>
@@ -31,7 +42,7 @@ export function sendable(selected: Platform[], ways: Partial<Record<Platform, Wa
 
 /** Knappens text med flera plattformar, till exempel "Post to TikTok + YouTube". */
 export const manyText = (platforms: Platform[], when: When) =>
-  `${when === "senare" ? "Schedule on" : "Post to"} ${platforms.map(shortName).join(" + ")}`;
+  platforms.length ? `${when === "senare" ? "Schedule on" : "Post to"} ${platforms.map(shortName).join(" + ")}` : "Post yourself above";
 
 /** Varför huvudknappen är låst, eller null när alla valda delar är gröna. */
 export function lockReason(r: {
@@ -53,7 +64,9 @@ export function lockReason(r: {
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
-export const errorText = (err: unknown) => (err instanceof Error ? err.message : "That did not work. Try again.");
+/** Det som ska skickas, utan plattformar som redan lyckades. Try again får aldrig posta dem en gång till. */
+export const notDone = <T>(results: Partial<Record<Platform, Result<T>>> | null, list: Platform[]) =>
+  list.filter((p) => !results?.[p]?.ok);
 
 /** Ett anrop per plattform, ett i taget. Ett fel stoppar inte de andra.
  * En i taget: varje plattform har eget lås, men samtidiga skrivningar i samma databas är inte provade. */
@@ -63,7 +76,7 @@ export async function runEach<T>(platforms: Platform[], call: (p: Platform) => P
     try {
       results[p] = { ok: true, value: await call(p) };
     } catch (err) {
-      results[p] = { ok: false, error: errorText(err) };
+      results[p] = { ok: false, error: errorText(err, "That did not work. Try again.") };
     }
   }
   return results;
