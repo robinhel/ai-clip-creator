@@ -597,3 +597,20 @@ def test_delete_run_never_leaves_out_with_a_strange_vod_id(client, settings, vod
     assert client.delete(f"/campaign/runs/{run_id}").status_code == 200
     assert keep.exists()
     assert settings.out_dir.exists()
+
+
+def test_delete_campaign_frees_its_youtube_channel_for_a_new_pack(client, settings, monkeypatch) -> None:
+    from campaign import schedule
+    from campaign.kanalpaket import Packs
+
+    from .test_kanalpaket import NOW, connect_accounts
+
+    monkeypatch.setattr(schedule, "_now", lambda: NOW)
+    connect_accounts(settings)
+    _campaign(settings, archived=False)
+    Packs(settings).create("gammal", {"name": "Gammal", "youtube": "UC1"})
+
+    assert client.delete("/campaign/profiles/gammal", params={"confirm": "gammal"}).status_code == 200
+
+    assert _sql(settings, "SELECT * FROM channel_packs WHERE profile = 'gammal'") == []
+    assert Packs(settings).create("skiimasktimmy", {"name": "Ny", "youtube": "UC1"})["youtube"] == "UC1"

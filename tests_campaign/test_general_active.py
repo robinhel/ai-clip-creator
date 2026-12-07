@@ -51,3 +51,10 @@ def test_saving_general_settings_keeps_general_off(client) -> None:
     assert (
         client.put("/campaign/general/settings", json=body, headers=KEY).json()["active"] is False
     )
+
+
+def test_turning_general_off_writes_a_comment_that_fits_general(client, general) -> None:
+    client.put("/campaign/general/active", json={"active": False}, headers=KEY)
+    line = next(x for x in (general.profiles_dir / "_ingen.yaml").read_text().splitlines() if x.startswith("active:"))
+    assert "Working in" in line
+    assert "except under Campaigns" not in line

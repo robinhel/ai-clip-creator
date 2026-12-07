@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from campaign.cliplog import ClipLog
 
+from .conftest import PAKET
+
 from .test_api import client  # noqa: F401  (fixture)
 from .test_omgang5 import _done_run, _node, _second_campaign, twitch_streams  # noqa: F401  (fixture)
 from .test_profiles_api import (
@@ -144,3 +146,13 @@ def test_summary_earnings_count_posted_clips_from_an_off_campaign(client, settin
     assert summary["counts"] == {"godkand": 1, "postad": 1}
     assert len(summary["todo"]) == 2
     assert not [item for item in summary["todo"] if f"#{ids['off_posted']} " in item or f"#{ids['off_sent']} " in item]
+
+
+def test_a_general_clip_is_not_marked_off_when_general_is_off(client, settings) -> None:  # noqa: F811
+    # Beslut 6: General av döljs bara i Working in. Klippen får inte märket Avstängd.
+    path = settings.profiles_dir / "_ingen.yaml"
+    path.write_text((PAKET / "profiles" / "_ingen.yaml").read_text() + "active: false\n")
+    clip_id = ClipLog(settings.data_dir / "klipp.db").add(vod_id="2925999999", profile="_ingen", file="g.mp4",
+                                                          title="g", caption="c", status="godkand")
+    shown = {c["id"]: c["campaign_off"] for c in client.get("/campaign/clips").json()}
+    assert shown[clip_id] is False
