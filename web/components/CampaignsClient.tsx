@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, KeyRound, Plus } from "lucide-react";
-import { ArchiveButton, CampaignArchive, ErrorLine, type ArchiveProfile } from "@/components/CampaignArchive";
+import { AlertTriangle, CheckCircle2, KeyRound, Plus, Trash2 } from "lucide-react";
+import { ArchiveButton, CampaignArchive, DeleteCampaignDialog, DeleteResult, ErrorLine, type ArchiveProfile } from "@/components/CampaignArchive";
 import { Toggle } from "@/components/CampaignSwitcher";
 import { ScoutClient } from "@/components/ScoutClient";
-import { buttonVariants } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { cleanupApi, errorText } from "@/lib/cleanupApi";
+import { cleanupApi, errorText, type DeleteCampaignResult } from "@/lib/cleanupApi";
 import { cn } from "@/lib/utils";
 import type { CampaignProfile } from "@/lib/types";
 
@@ -108,6 +108,8 @@ export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
   const [profiles, setProfiles] = useState<ArchiveProfile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<ArchiveProfile | null>(null);
+  const [deleted, setDeleted] = useState<DeleteCampaignResult | null>(null);
 
   async function toggle(p: CampaignProfile) {
     setBusy(p.name);
@@ -205,8 +207,13 @@ export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
           <p className="max-w-[760px] text-muted-foreground">
             A campaign clips streams from a Twitch channel or uploads. A stream can only become clips for campaigns with
             the same channel. A campaign that is off can still be opened and set up. Archive an old campaign to put it
-            away. Delete it from the Archive.
+            away, or delete it for good.
           </p>
+          {deleted && (
+            <div className="mt-4 max-w-[760px]">
+              <DeleteResult result={deleted} />
+            </div>
+          )}
           <MissingKeys problems={keys} className="mt-4 max-w-[760px]" />
           <div className="mt-4 max-w-[760px]">
             <ErrorLine text={error} />
@@ -233,20 +240,34 @@ export function CampaignsClient({ tab = "mina" }: { tab?: CampaignsTab }) {
                 busy={busy === p.name}
                 onToggle={() => toggle(p)}
                 onArchive={() => archive(p)}
+                onDelete={() => setDeleting(p)}
               />
             ))}
           </div>
+          {deleting && (
+            <DeleteCampaignDialog
+              profile={deleting}
+              onClose={() => setDeleting(null)}
+              onDone={(result) => {
+                setDeleting(null);
+                setDeleted(result);
+                setProfiles((list) => list?.filter((q) => q.name !== result.profile) ?? null);
+                router.refresh();
+              }}
+            />
+          )}
         </>
       )}
     </main>
   );
 }
 
-function CampaignCard({ profile: p, busy, onToggle, onArchive }: {
+function CampaignCard({ profile: p, busy, onToggle, onArchive, onDelete }: {
   profile: CampaignProfile;
   busy: boolean;
   onToggle: () => void;
   onArchive: () => void;
+  onDelete: () => void;
 }) {
   const problems = ownProblems(p);
   return (
@@ -276,6 +297,10 @@ function CampaignCard({ profile: p, busy, onToggle, onArchive }: {
             {p.active ? "On" : "Off"}
           </span>
           <ArchiveButton busy={busy} onClick={onArchive} />
+          <Button variant="destructive" className="relative z-10 h-8 text-[13px]" disabled={busy} onClick={onDelete}>
+            <Trash2 aria-hidden />
+            Delete
+          </Button>
         </div>
       </div>
       {!p.active ? (

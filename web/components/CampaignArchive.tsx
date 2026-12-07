@@ -33,7 +33,7 @@ export function ArchiveButton({ busy, onClick }: { busy: boolean; onClick: () =>
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function DeleteResult({ result }: { result: DeleteCampaignResult }) {
+export function DeleteResult({ result }: { result: DeleteCampaignResult }) {
   return (
     <p role="status" className="rounded-lg border border-[#174a2a] px-3 py-2 text-sm text-good">
       {result.profile} is deleted. {plural(result.clips_deleted.length, "clip")} deleted,{" "}
@@ -43,8 +43,11 @@ function DeleteResult({ result }: { result: DeleteCampaignResult }) {
   );
 }
 
-/** Frågan före radera: vad som tas bort och vad som sparas. Yes, delete skickar id:t som confirm (beslut 20). */
-function DeleteCampaignDialog({ profile: p, onClose, onDone }: { profile: ArchiveProfile; onClose: () => void; onDone: (r: DeleteCampaignResult) => void }) {
+/**
+ * Frågan före radera: vad som tas bort och vad som sparas. Yes, delete skickar id:t som confirm (beslut 20).
+ * Samma fråga i Archive, på kampanjkortet och i rutan bakom "Working in".
+ */
+export function DeleteCampaignDialog({ profile: p, onClose, onDone }: { profile: ArchiveProfile; onClose: () => void; onDone: (r: DeleteCampaignResult) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

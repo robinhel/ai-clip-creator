@@ -5,6 +5,8 @@ import type { OtherWinner } from "./types";
 
 /** Standardprofilen för General, under Settings (beslut 33). */
 export interface GeneralSettings {
+  /** false: General döljs under "Working in" när någon kampanj är igång. Saknas (demoläget): på. */
+  active?: boolean;
   forbidden_words: string[];
   /** has_image: overlays/_ingen.png finns, också när overlay är av och file är null. */
   overlay: { required: boolean; file: string | null; has_image: boolean };
@@ -12,7 +14,7 @@ export interface GeneralSettings {
 }
 
 /** Det som sparas med PUT. has_image räknar servern ut själv. */
-export type GeneralSettingsBody = Omit<GeneralSettings, "overlay"> & {
+export type GeneralSettingsBody = Omit<GeneralSettings, "overlay" | "active"> & {
   overlay: Omit<GeneralSettings["overlay"], "has_image">;
 };
 
@@ -45,6 +47,8 @@ export const generalApi = {
   settings: () => generalFetch<GeneralSettings>("/campaign/general/settings"),
   save: (settings: GeneralSettingsBody) =>
     generalFetch<GeneralSettings>("/campaign/general/settings", { method: "PUT", body: JSON.stringify(settings) }),
+  setActive: (active: boolean) =>
+    generalFetch<GeneralSettings>("/campaign/general/active", { method: "PUT", body: JSON.stringify({ active }) }),
   overlay: (file: File) => {
     const form = new FormData();
     form.append("file", file);
