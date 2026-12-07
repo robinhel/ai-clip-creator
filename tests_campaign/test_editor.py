@@ -444,7 +444,7 @@ def test_other_writes_wait_for_a_running_edit(setup, settings, fake_twitch, monk
     client, log, clip_id = setup
     init_db(settings.root / "clipsmith.db")  # POST /runs skapar en körning i clipsmiths databas
     client.app.include_router(tiktok_api.router)
-    settings.anthropic_api_key = settings.berget_api_key = "test"
+    settings.anthropic_api_key = settings.opper_api_key = "test"
     monkeypatch.setattr(estimate, "disk_gb", lambda path: (100.0, 228.0))
     monkeypatch.setattr(api, "run_campaign_vod", lambda *a, **k: None)
     monkeypatch.setattr(api, "finish_run", lambda *a, **k: None)

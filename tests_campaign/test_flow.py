@@ -1,5 +1,5 @@
 """Flödet som OpusClip: VOD-fakta, betyg, leta efter, längd och förlopp per steg.
-Inga riktiga AI-, Berget- eller Twitch-anrop."""
+Inga riktiga AI-, Opper- eller Twitch-anrop."""
 
 from __future__ import annotations
 
@@ -345,7 +345,7 @@ def _run_with_events(settings, stages: list[str], status: str = "running", minut
     for i, stage in enumerate(stages):
         db.add(PipelineEvent(run_id=run.id, stage=stage, pct=float(i * 10), created_at=start + timedelta(minutes=i)))
     if status == "failed":
-        run.error = "Berget svarade inte"
+        run.error = "Opper svarade inte"
     db.commit()
     run_id = run.id
     db.close()
@@ -382,7 +382,7 @@ def test_done_and_failed_runs_have_no_eta(client, settings) -> None:  # noqa: F8
     failed = _run_with_events(settings, ["download", "transcribe"], "failed")
     run = client.get(f"/campaign/runs/{failed}").json()
     assert [s["status"] for s in run["steps"]][:3] == ["done", "failed", "waiting"]
-    assert (run["error"], run["eta_s"]) == ("Berget svarade inte", None)
+    assert (run["error"], run["eta_s"]) == ("Opper svarade inte", None)
 
     assert client.get("/campaign/runs/999").status_code == 404
 
@@ -759,24 +759,24 @@ def test_retry_of_a_run_from_an_own_file_that_is_gone_says_why(client, settings,
     assert client.get(f"/campaign/runs/{twitch}").json()["retry_problem"] is None
 
 
-def test_the_cost_is_split_into_berget_and_claude_and_berget_follows_the_price_list(client, settings,  # noqa: F811
+def test_the_cost_is_split_into_opper_and_claude_and_opper_follows_the_price_list(client, settings,  # noqa: F811
                                                                                     fake_twitch, monkeypatch) -> None:
-    """13 950 s är 232,5 minuter. Berget kostar 0,0022 dollar per minut i priser.yaml, alltså 0,51.
-    Finns transkriberingen redan, kostar Berget inget i nästa körning."""
+    """13 950 s är 232,5 minuter. Opper kostar 0,0021 dollar per minut i priser.yaml, alltså 0,49.
+    Finns transkriberingen redan, kostar Opper inget i nästa körning."""
     monkeypatch.setattr(estimate, "disk_gb", lambda path: (500.0, 900.0))
     cost = client.get(f"/campaign/vod/{VOD}").json()["estimate"]["cost"]
-    assert cost == {"berget_usd": 0.51, "claude_usd": 0.30, "usd": 0.81}
+    assert cost == {"transcription_usd": 0.49, "claude_usd": 0.30, "usd": 0.79}
 
-    prices = settings.prices_path.read_text().replace("Systran/faster-whisper-large-v3: 0.0022",
-                                                       "Systran/faster-whisper-large-v3: 0.0044")
+    prices = settings.prices_path.read_text().replace("berget/Systran/faster-whisper-large-v3: 0.0021",
+                                                       "berget/Systran/faster-whisper-large-v3: 0.0042")
     settings.prices_path.write_text(prices)
-    assert client.get(f"/campaign/vod/{VOD}").json()["estimate"]["cost"]["berget_usd"] == 1.02
+    assert client.get(f"/campaign/vod/{VOD}").json()["estimate"]["cost"]["transcription_usd"] == 0.98
 
     transcript = settings.work_dir / VOD / "transcript.json"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("{}")
     cost = client.get(f"/campaign/vod/{VOD}").json()["estimate"]["cost"]
-    assert (cost["berget_usd"], cost["usd"]) == (0.0, 0.30)
+    assert (cost["transcription_usd"], cost["usd"]) == (0.0, 0.30)
 
 
 # ---------- Twitchs klipplista per VOD (work/<vod>/twitch_clips.json) ----------

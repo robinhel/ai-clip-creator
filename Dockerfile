@@ -18,7 +18,7 @@ RUN pip install --no-cache-dir -e ".[server,vision]" -r requirements-campaign.tx
 
 # No Whisper model is baked in. With Transcription set to Local (Settings), faster-whisper downloads the chosen
 # model the first time into HF_HOME. That is inside /app/data, which Compose mounts from ./data, so the model is
-# kept between starts (small about 0.5 GB, medium 1.5 GB, large-v3 3 GB). With Berget nothing is downloaded.
+# kept between starts (small about 0.5 GB, medium 1.5 GB, large-v3 3 GB). With Opper nothing is downloaded.
 
 # config.*.yaml: the clipsmith settings each campaign in profiles/ points to (clipsmith_config).
 COPY alembic.ini config.yaml config.*.yaml priser.yaml ./

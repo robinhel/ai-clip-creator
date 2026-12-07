@@ -320,7 +320,7 @@ export function runDetail(run: CampaignRunInfo): CampaignRunDetail {
     }),
     eta_s: null,
     cost_estimate_usd: 0.62,
-    cost_estimate: { berget_usd: 0.14, claude_usd: 0.48, usd: 0.62 },
+    cost_estimate: { transcription_usd: 0.14, claude_usd: 0.48, usd: 0.62 },
     retry_problem: null,
     fast: false,
   };
@@ -493,7 +493,7 @@ export const SCOUT: ScoutStatus = {
 
 export const KEY_GROUPS: KeyGroup[] = [
   { id: "anthropic", label: "Claude (Anthropic)", keys: [{ name: "ANTHROPIC_API_KEY", label: "API key", set: true }] },
-  { id: "berget", label: "Berget (transcription)", keys: [{ name: "BERGET_API_KEY", label: "API key", set: true }] },
+  { id: "opper", label: "Opper (transcription)", keys: [{ name: "OPPER_API_KEY", label: "API key", set: true }] },
   {
     id: "twitch",
     label: "Twitch",
@@ -531,7 +531,7 @@ export const KEY_GROUPS: KeyGroup[] = [
 
 export const SETUP: SetupCheck[] = [
   { id: "ffmpeg", label: "ffmpeg", ok: true, detail: "Sample: installed." },
-  { id: "keys", label: "Keys", ok: true, detail: "Sample: Claude, Berget and Twitch keys are saved." },
+  { id: "keys", label: "Keys", ok: true, detail: "Sample: Claude, Opper and Twitch keys are saved." },
   { id: "profile", label: "Campaigns", ok: true, detail: "Sample: 2 campaigns can be read." },
   { id: "disk", label: "Disk", ok: true, detail: "Sample: 312 GB free." },
 ];

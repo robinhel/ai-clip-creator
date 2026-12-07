@@ -119,7 +119,7 @@ describe("demoFetch", () => {
     const spy = vi.fn();
     vi.stubGlobal("fetch", spy);
     const start = await demoFetch<TranscriptionSetting>("/campaign/transcription");
-    expect(start.engine).toBe("berget");
+    expect(start.engine).toBe("opper");
     const local = await demoFetch<TranscriptionSetting>("/campaign/transcription", {
       method: "PUT",
       body: JSON.stringify({ engine: "local", model: "medium" }),
@@ -127,12 +127,12 @@ describe("demoFetch", () => {
     expect(local).toMatchObject({ engine: "local", model: "medium" });
     expect(local.models.find((m) => m.id === "medium")).toMatchObject({ size_gb: 1.5, downloaded: false });
     expect((await demoFetch<TranscriptionSetting>("/campaign/transcription")).engine).toBe("local");
-    for (const wrong of [{ engine: "cloud" }, { engine: "local", berget_key: false }, {}, []]) {
+    for (const wrong of [{ engine: "cloud" }, { engine: "local", opper_key: false }, {}, []]) {
       await expect(demoFetch("/campaign/transcription", { method: "PUT", body: JSON.stringify(wrong) })).rejects.toThrow();
     }
-    expect((await demoFetch<TranscriptionSetting>("/campaign/transcription")).berget_key).toBe(true);
+    expect((await demoFetch<TranscriptionSetting>("/campaign/transcription")).opper_key).toBe(true);
     resetDemo();
-    expect((await demoFetch<TranscriptionSetting>("/campaign/transcription")).engine).toBe("berget");
+    expect((await demoFetch<TranscriptionSetting>("/campaign/transcription")).engine).toBe("opper");
     expect(spy).not.toHaveBeenCalled();
   });
 

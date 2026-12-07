@@ -1,4 +1,4 @@
-"""Nattens rättningar B2: läge och säkerhet. Påhittad Twitch och Berget, inga riktiga anrop.
+"""Nattens rättningar B2: läge och säkerhet. Påhittad Twitch och Opper, inga riktiga anrop.
 
 Omstart mitt i en körning, pågående streams, halva filer, Gör klippen kampanjklara igen, budget,
 SSD:n, nycklarnas .env, bildgranskningens beskrivningar, loopback och GET /campaign/setup.
@@ -120,8 +120,8 @@ def test_a_stream_in_progress_is_shown_as_a_hindrance_and_cannot_start(client, v
 
 def _half_download(settings) -> dict:
     folder = settings.work_dir / VOD
-    (folder / "berget").mkdir(parents=True)
-    files = {name: folder / name for name in (f"{VOD}.mp4", "transcript.json", "chat.json", "berget/del_01.json")}
+    (folder / "delar").mkdir(parents=True)
+    files = {name: folder / name for name in (f"{VOD}.mp4", "transcript.json", "chat.json", "delar/del_01.json")}
     for path in files.values():
         path.write_text("x")
     return files
@@ -140,7 +140,7 @@ def test_a_half_downloaded_vod_is_removed_before_the_run(client, settings, vod, 
     monkeypatch.setattr(api.estimate, "disk_gb", lambda path: (100.0, 228.0))
     assert client.post("/campaign/runs", json=BODY).status_code == 201
     assert not any(path.exists() for path in files.values())
-    assert not (settings.work_dir / VOD / "berget").exists()
+    assert not (settings.work_dir / VOD / "delar").exists()
     assert len(started) == 1
 
 
@@ -228,11 +228,11 @@ def test_a_run_does_not_start_when_the_budget_is_used(client, settings, vod, sta
     assert started == []
 
 
-def test_bergets_minutes_are_priced_from_the_price_list(settings) -> None:
+def test_oppers_minutes_are_priced_from_the_price_list(settings) -> None:
     budget = budget_from_settings(settings)
-    price = budget.prices["transcription"]["Systran/faster-whisper-large-v3"]
+    price = budget.prices["transcription"]["berget/Systran/faster-whisper-large-v3"]
     assert price > 0
-    assert budget.record_audio("Systran/faster-whisper-large-v3", 30.0) == pytest.approx(30 * price)
+    assert budget.record_audio("berget/Systran/faster-whisper-large-v3", 30.0) == pytest.approx(30 * price)
     assert budget.record_audio("okänd/modell", 30.0) == 0.0
     assert budget.summary()["by_purpose"]["transkribering"]["calls"] == 2
 
@@ -243,7 +243,7 @@ def test_transcribe_vod_logs_each_sent_part_in_the_budget(settings) -> None:
 
     mp4 = make_clip(settings.work_dir / "123" / "123.mp4", size="320x180", seconds=5)
     budget: Budget = budget_from_settings(settings)
-    model = "Systran/faster-whisper-large-v3"
+    model = "berget/Systran/faster-whisper-large-v3"
     out = mp4.parent / "transcript.json"
     transcribe_vod(mp4, "123", out, post=lambda audio, fields: {"segments": []}, model=model, language="en",
                    chunk_s=3, budget=budget)
@@ -260,7 +260,7 @@ def test_make_clips_gives_the_transcription_the_budget(settings, monkeypatch) ->
     from .conftest import PAKET
 
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
-    settings.berget_api_key = "test"
+    settings.opper_api_key = "test"
     mp4 = settings.work_dir / "123" / "123.mp4"
     mp4.parent.mkdir(parents=True)
     mp4.touch()
@@ -323,7 +323,7 @@ def test_env_is_read_and_written_under_one_lock(settings, env, twitch, monkeypat
     monkeypatch.setattr(keys, "_write_env",
                         lambda path, values: seen.append(("write", keys._env_lock.locked())) or write(path, values))
     local = _client(settings)
-    assert local.put("/campaign/keys", json={"values": {"BERGET_API_KEY": CLIENT_ID}}).status_code == 200
+    assert local.put("/campaign/keys", json={"values": {"OPPER_API_KEY": CLIENT_ID}}).status_code == 200
     local.get("/campaign/keys")
     assert ("write", True) in seen and ("read", True) in seen
     assert all(locked for _, locked in seen)
@@ -332,7 +332,7 @@ def test_env_is_read_and_written_under_one_lock(settings, env, twitch, monkeypat
 @pytest.mark.parametrize("value", [f"{CLIENT_ID}$", "abc${HOME}def"])
 def test_a_dollar_sign_is_refused(settings, env, twitch, value) -> None:  # noqa: F811
     before = env.read_text()
-    response = _client(settings).put("/campaign/keys", json={"values": {"BERGET_API_KEY": value}})
+    response = _client(settings).put("/campaign/keys", json={"values": {"OPPER_API_KEY": value}})
     assert response.status_code == 400
     assert "$" in response.json()["detail"] and value not in response.text
     assert env.read_text() == before
@@ -349,7 +349,7 @@ def test_the_real_line_is_changed_and_not_the_comment(settings, env, twitch) -> 
     ("192.168.1.20", 403), ("::ffff:192.168.1.20", 403), ("0.0.0.0", 403), ("testclient", 403),
 ])
 def test_every_loopback_address_counts_as_this_computer(settings, env, twitch, host, status) -> None:  # noqa: F811
-    body = {"values": {"BERGET_API_KEY": CLIENT_ID}}
+    body = {"values": {"OPPER_API_KEY": CLIENT_ID}}
     assert _client(settings, host=host).put("/campaign/keys", json=body).status_code == status
 
 
@@ -396,13 +396,13 @@ def _checks(settings) -> dict:
 def test_setup_checks_tools_keys_campaigns_budget_ssd_and_space(settings, env, tools, monkeypatch) -> None:  # noqa: F811
     monkeypatch.setattr(api.estimate, "disk_gb", lambda path: (100.0, 228.0))
     monkeypatch.setenv("ANTHROPIC_API_KEY", CLIENT_ID)
-    settings.transcribe_engine = "berget"  # Berget valt utan nyckel; utan val blir det Local
+    settings.transcribe_engine = "opper"  # Opper valt utan nyckel; utan val blir det Local
     inactive = (settings.profiles_dir / "skiimasktimmy.yaml").read_text() + "\nactive: false\n"
     (settings.profiles_dir / "avstangd.yaml").write_text(inactive)
     checks = _checks(settings)
-    assert list(checks) == ["ffmpeg", "ffprobe", "anthropic", "berget", "apify", "profile:skiimasktimmy", "budget",
+    assert list(checks) == ["ffmpeg", "ffprobe", "anthropic", "opper", "apify", "profile:skiimasktimmy", "budget",
                             "ssd", "disk"]
-    assert [checks[i]["ok"] for i in ("ffmpeg", "ffprobe", "anthropic", "berget", "budget", "ssd", "disk")] == [
+    assert [checks[i]["ok"] for i in ("ffmpeg", "ffprobe", "anthropic", "opper", "budget", "ssd", "disk")] == [
         True, True, True, False, True, True, True]
     assert "drawtext" in checks["ffmpeg"]["detail"]
     assert "100" in checks["disk"]["detail"] and "hours" in checks["disk"]["detail"]
@@ -456,5 +456,5 @@ def test_setup_and_the_campaigns_page_give_the_same_answer(settings, env, tools,
         assert "key" not in row["detail"].lower()  # nycklarna har egna rader
     assert checks["profile:testkanal"]["ok"] is False and "Facecam" in checks["profile:testkanal"]["detail"]
     assert "Not ready" in checks["profile:testkanal"]["detail"]
-    assert "Keys" not in checks["berget"]["detail"]
+    assert "Keys" not in checks["opper"]["detail"]
     assert "dollar" not in checks["budget"]["detail"] and "US$" in checks["budget"]["detail"]

@@ -263,7 +263,7 @@ class Calls(list):
 
 @pytest.fixture
 def vod(settings, monkeypatch) -> Calls:
-    """VOD 777 med ett engelskt transkript. Motorerna och viral.run är falska: inget går mot Berget eller Whisper."""
+    """VOD 777 med ett engelskt transkript. Motorerna och viral.run är falska: inget går mot Opper eller Whisper."""
     from dataclasses import replace
 
     from clipsmith.models.transcript import Transcript
@@ -277,9 +277,9 @@ def vod(settings, monkeypatch) -> Calls:
         calls.append(("local", out.parent.name, model, language))
         return "lokalt"
 
-    def berget(mp4, video_id, out, *, post, model, language, budget=None, **kwargs):
-        calls.append(("berget", video_id, model, language))
-        return "berget"
+    def opper(mp4, video_id, out, *, post, model, language, budget=None, **kwargs):
+        calls.append(("opper", video_id, model, language))
+        return "opper"
 
     def fake_run(vod_id, sources, work_dir, transcribe):
         clip = work_dir / vod_id / "viral" / "a"
@@ -287,7 +287,7 @@ def vod(settings, monkeypatch) -> Calls:
         return 0
 
     monkeypatch.setattr(cli, "transcribe_local", local)
-    monkeypatch.setattr(cli, "transcribe_vod", berget)
+    monkeypatch.setattr(cli, "transcribe_vod", opper)
     monkeypatch.setattr(real_viral, "run", fake_run)
     calls.settings = lambda **changes: monkeypatch.setattr(cli, "load_settings", lambda: replace(settings, **changes))
     calls.settings()
@@ -296,27 +296,27 @@ def vod(settings, monkeypatch) -> Calls:
 
 def test_viral_vod_transcribes_locally_when_the_engine_is_local(vod, monkeypatch, capsys) -> None:
     monkeypatch.setattr(cli, "loading_message", lambda model: f"Laddar Whisper {model}")
-    vod.settings(transcribe_engine="local", berget_api_key="nyckel")
+    vod.settings(transcribe_engine="local", opper_api_key="nyckel")
     assert cli.main(["viral", "vod", "777", "klipp.mp4"]) == 0
     assert vod == [("local", "a", "small", "en"), ("klar", "lokalt")]
     assert "Laddar Whisper small" in capsys.readouterr().out  # som pipeline.py, före anropet
 
 
-def test_viral_vod_transcribes_with_berget_when_the_engine_is_berget(vod) -> None:
-    vod.settings(transcribe_engine="berget", berget_api_key="nyckel")
+def test_viral_vod_transcribes_with_opper_when_the_engine_is_opper(vod) -> None:
+    vod.settings(transcribe_engine="opper", opper_api_key="nyckel")
     assert cli.main(["viral", "vod", "777", "klipp.mp4"]) == 0
-    assert vod == [("berget", "a", "Systran/faster-whisper-large-v3", "en"), ("klar", "berget")]
+    assert vod == [("opper", "a", "berget/Systran/faster-whisper-large-v3", "en"), ("klar", "opper")]
 
 
-def test_viral_vod_with_berget_and_no_key_says_berget_missing(vod) -> None:
-    from campaign.config import BERGET_MISSING
+def test_viral_vod_with_opper_and_no_key_says_opper_missing(vod) -> None:
+    from campaign.config import OPPER_MISSING
 
-    vod.settings(transcribe_engine="berget")
-    with pytest.raises(SystemExit, match="BERGET_API_KEY"):
+    vod.settings(transcribe_engine="opper")
+    with pytest.raises(SystemExit, match="OPPER_API_KEY"):
         cli.main(["viral", "vod", "777", "klipp.mp4"])
     with pytest.raises(SystemExit) as stopped:
         cli.main(["viral", "vod", "777", "klipp.mp4"])
-    assert str(stopped.value) == BERGET_MISSING and [c[0] for c in vod] == []
+    assert str(stopped.value) == OPPER_MISSING and [c[0] for c in vod] == []
 
 
 @pytest.mark.parametrize(

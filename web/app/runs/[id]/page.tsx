@@ -20,7 +20,7 @@ import type { CampaignClip, CampaignProfile, CampaignRunCost, CampaignRunDetail,
 const POLL_INTERVAL_MS = 3000;
 const day = new Intl.DateTimeFormat("en-US", { day: "numeric", month: "short" });
 
-/** Nycklar läggs in under Inställningar. Texten kommer från servern, till exempel "Berget-nyckeln (BERGET_API_KEY) saknas. Lägg in den under Inställningar. Den behövs för transkriberingen." */
+/** Nycklar läggs in under Inställningar. Texten kommer från servern, till exempel "Opper-nyckeln (OPPER_API_KEY) saknas. Lägg in den under Inställningar. Den behövs för transkriberingen." */
 function KeyFix({ text }: { text?: string | null }) {
   if (!text || !/API_KEY|nyckel|key/i.test(text)) return null;
   return (
@@ -43,7 +43,7 @@ function stepTime(step: RunStep, now: number): string {
   return step.estimate_s ? `${elapsed} of about ${duration(step.estimate_s)}` : elapsed;
 }
 
-/** Tunn stapel när steget säger "Part N of M" (Berget) eller "Transcribing locally with Whisper small, part N of M". */
+/** Tunn stapel när steget säger "Part N of M" (Opper) eller "Transcribing locally with Whisper small, part N of M". */
 function PartBar({ message }: { message?: string | null }) {
   const m = message?.match(/(?:^|, )(?:[Pp]art|Del) (\d+) (?:of|av) (\d+)$/);
   if (!m || Number(m[2]) === 0) return null;
@@ -128,12 +128,12 @@ function runPart(run: CampaignRunDetail): string | null {
   return `${hms(start)}–${last ? hms(last) : "the end"}`;
 }
 
-/** "Kostar cirka 0,05 US$ (Berget 0,01 US$, Claude 0,04 US$). " I snabbläget bara Berget. Lokal transkribering
- * kostar inget, så Berget-delen visas inte då. */
+/** "Kostar cirka 0,05 US$ (Opper 0,01 US$, Claude 0,04 US$). " I snabbläget bara Opper. Lokal transkribering
+ * kostar inget, så Opper-delen visas inte då. */
 function costText(run: CampaignRunDetail): string {
   const cost = run.cost_estimate;
   if (run.fast && cost) {
-    const transcription = cost.berget_usd === 0 ? FREE_TRANSCRIPTION : `Estimated cost: about ${usd.format(cost.berget_usd)} at Berget.`;
+    const transcription = cost.transcription_usd === 0 ? FREE_TRANSCRIPTION : `Estimated cost: about ${usd.format(cost.transcription_usd)} at Opper.`;
     return `${transcription} The signals choose, without Claude. `;
   }
   if (run.cost_estimate_usd == null) return "";

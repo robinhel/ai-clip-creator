@@ -1,5 +1,5 @@
 """Omgång 5: senaste streams, poster per klipp, förlopp i transkriberingen och intäkter.
-Påhittad Twitch och påhittad Berget. Inga riktiga anrop."""
+Påhittad Twitch och påhittad Opper. Inga riktiga anrop."""
 
 from __future__ import annotations
 
@@ -227,7 +227,7 @@ def test_make_clips_emits_one_event_per_part_between_15_and_40(settings, monkeyp
     from campaign.profile import load_profile
 
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
-    settings.berget_api_key = "test"
+    settings.opper_api_key = "test"
     mp4 = settings.work_dir / "123" / "123.mp4"
     mp4.parent.mkdir(parents=True)
     mp4.touch()
@@ -254,7 +254,7 @@ def test_make_clips_emits_one_event_per_part_between_15_and_40(settings, monkeyp
 def test_progress_has_the_latest_message_per_step_and_for_the_run() -> None:
     start = datetime(2026, 11, 12, 10, 0, tzinfo=UTC)
     events = [(stage, pct, start + timedelta(minutes=i), message) for i, (stage, pct, message) in enumerate([
-        ("download", 5.0, "Downloading the VOD"), ("transcribe", 15.0, "Transcribing with Berget"),
+        ("download", 5.0, "Downloading the VOD"), ("transcribe", 15.0, "Transcribing with Opper"),
         ("transcribe", 15.0, "Part 1 of 3"), ("transcribe", 23.3, "Part 2 of 3")])]
     progress = estimate.progress("running", events, 13950, now=start)
     steps = {s["id"]: s["message"] for s in progress["steps"]}

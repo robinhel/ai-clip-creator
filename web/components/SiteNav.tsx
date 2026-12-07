@@ -120,14 +120,14 @@ type Tone = "good" | "warn" | "bad";
 const toneFor = (value: number, bad: (v: number) => boolean, warn: (v: number) => boolean): Tone =>
   bad(value) ? "bad" : warn(value) ? "warn" : "good";
 
-/** Budgeten som text, stapel och färg. Berget sparas med syftet transkribering; allt annat är Claude. */
+/** Budgeten som text, stapel och färg. Opper sparas med syftet transkribering; allt annat är Claude. */
 function budgetMeter(budget: CampaignSummary["budget"]) {
   if (!budget) return null;
-  const bergetUsd = budget.by_purpose?.transkribering?.usd ?? 0;
+  const opperUsd = budget.by_purpose?.transkribering?.usd ?? 0;
   const pct = budget.month_cap_usd > 0 ? (budget.month_usd / budget.month_cap_usd) * 100 : 0;
   return {
     spent: `${usd.format(budget.month_usd)} of ${usd.format(budget.month_cap_usd)}`,
-    split: `Berget ${usd.format(bergetUsd)}, Claude ${usd.format(budget.month_usd - bergetUsd)}`,
+    split: `Opper ${usd.format(opperUsd)}, Claude ${usd.format(budget.month_usd - opperUsd)}`,
     pct,
     tone: toneFor(pct, (p) => p >= 90, (p) => p >= 70),
   };

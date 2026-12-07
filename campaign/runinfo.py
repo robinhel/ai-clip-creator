@@ -71,13 +71,13 @@ def describe(meta: dict, db: Session, clips: list[dict], settings: Settings) -> 
     return out, progress
 
 
-def steps_and_cost(progress: dict, duration_s: float | None, berget_usd_per_min: float | None,
+def steps_and_cost(progress: dict, duration_s: float | None, opper_usd_per_min: float | None,
                    fast_mode: bool) -> dict:
     """Stegen, tid kvar och kostnaden för projektsidan. I snabbläget väljer signalerna, utan anrop till Claude."""
-    cost = estimate.cost(duration_s, berget_usd_per_min)
+    cost = estimate.cost(duration_s, opper_usd_per_min)
     steps = progress["steps"]
     if fast_mode and cost:
-        cost = {**cost, "claude_usd": 0.0, "usd": cost["berget_usd"]}
+        cost = {**cost, "claude_usd": 0.0, "usd": cost["transcription_usd"]}
         steps = [{**s, "label": SIGNALS_STEP} if s["id"] == "select" else s for s in steps]
     return {"steps": steps, "eta_s": progress["eta_s"], "fast": fast_mode,
             "cost_estimate_usd": cost and cost["usd"], "cost_estimate": cost}

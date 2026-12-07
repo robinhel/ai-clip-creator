@@ -169,8 +169,8 @@ def test_cancel_when_clips_are_made_again_keeps_the_project_done(client, setting
 def test_a_local_file_without_transcript_fails_on_the_transcribe_step(client, settings, monkeypatch) -> None:  # noqa: F811
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     monkeypatch.chdir(settings.root)
-    settings.berget_api_key = ""
-    settings.transcribe_engine = "berget"  # utan val blir det Local när nyckeln saknas
+    settings.opper_api_key = ""
+    settings.transcribe_engine = "opper"  # utan val blir det Local när nyckeln saknas
     (settings.work_dir / "egen_fil").mkdir(parents=True)
     (settings.work_dir / "egen_fil" / "egen_fil.mp4").touch()
     run_id = _run("pending", vod_id="egen_fil")
@@ -181,7 +181,7 @@ def test_a_local_file_without_transcript_fails_on_the_transcribe_step(client, se
     run = client.get(f"/campaign/runs/{run_id}").json()
     assert [s["status"] for s in run["steps"][:3]] == ["done", "failed", "waiting"]
     # Samma ord som Kampanjer: nyckeln läggs in under Inställningar, inte i .env.
-    assert run["error"] == pipeline.BERGET_MISSING
+    assert run["error"] == pipeline.OPPER_MISSING
 
 
 def test_signals_mode_shows_no_claude_step_and_no_claude_cost(client, settings) -> None:  # noqa: F811
@@ -190,7 +190,7 @@ def test_signals_mode_shows_no_claude_step_and_no_claude_cost(client, settings) 
     steps = {s["id"]: s for s in run["steps"]}
     assert steps["select"]["label"] == "The signals choose, without Claude"
     assert run["cost_estimate"]["claude_usd"] == 0
-    assert run["cost_estimate_usd"] == run["cost_estimate"]["berget_usd"]
+    assert run["cost_estimate_usd"] == run["cost_estimate"]["transcription_usd"]
     assert run["fast"] is True
 
 
