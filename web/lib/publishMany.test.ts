@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canLater, lockReason, manyText, notDone, pickPlatforms, runEach, sendable, toggle } from "./publishMany";
+import { canLater, lockReason, manyText, notDone, pickPlatforms, runEach, sendable, toggle, uploadRunning } from "./publishMany";
 
 describe("pickPlatforms", () => {
   const open = ["tiktok", "youtube_shorts"] as const;
@@ -156,5 +156,16 @@ describe("Try again", () => {
 
   it("utan resultat skickas alla", () => {
     expect(notDone(null, ["tiktok", "instagram_reels"])).toEqual(["tiktok", "instagram_reels"]);
+  });
+});
+
+describe("uploadRunning", () => {
+  it("spärrar medan uppladdningen pågår, så att ett nytt försök inte ger dubbelpost", () => {
+    // YouTube: uploading, uploaded (behandlas). TikTok direkt: processing och TikToks processing_upload. Instagram: processing.
+    for (const s of ["uploading", "uploaded", "processing", "processing_upload", "processing_download"]) expect(uploadRunning(s)).toBe(true);
+  });
+
+  it("en avslutad uppladdning spärrar inte, även om inlägget aldrig länkas (privat YouTube-video)", () => {
+    for (const s of ["processed", "published", "publish_complete", "failed", undefined]) expect(uploadRunning(s)).toBe(false);
   });
 });
