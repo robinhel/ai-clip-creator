@@ -226,9 +226,11 @@ def _effects(recipe: dict, settings: Settings, base: Path, shift: float) -> None
         n += 1
         more, chain, place, (lo, hi) = found
         inputs += more
+        # En montagebit (30 fps) kan ta slut en bildruta före hi; repeat håller sista rutan i stället för källan.
+        eof = "repeat" if track.get("group") == "montage" else "pass"
         parts += [
             chain,
-            f"[{last}][m{n}]overlay={place}:eof_action=pass:enable='between(t,{lo:.4f},{hi:.4f})'[o{n}]",
+            f"[{last}][m{n}]overlay={place}:eof_action={eof}:enable='between(t,{lo:.4f},{hi:.4f})'[o{n}]",
         ]
         last = f"o{n}"
     out = base.with_name("effekter.mp4")
@@ -365,9 +367,7 @@ def _render(
         moved = [(round(x - first, 6), round(y - first, 6)) for x, y in pieces]
         cuts = recipe["cuts"]
         # borttagen början (timemap.plan via _plan_cuts): den enda tystnaden som börjar vid 0
-        head = next(
-            (c["end"] for c in cuts if c["start"] <= 0 and c.get("why") == "tystnad"), 0.0
-        )
+        head = next((c["end"] for c in cuts if c["start"] <= 0 and c.get("why") == "tystnad"), 0.0)
         plan = {
             "pieces": moved,
             "cold_open": cold_open,

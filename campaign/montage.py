@@ -17,6 +17,7 @@ import os
 import random
 import re
 import shutil
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -212,7 +213,7 @@ class _Job:
     log: ClipLog
     game: str | None
     pool: list[dict]
-    used: set = field(default_factory=set)
+    used: Counter = field(default_factory=Counter)
 
 
 def _campaign_tracks(job: _Job) -> list[dict]:
@@ -374,14 +375,10 @@ def _spread(pieces: list[dict], count: int) -> list[dict]:
 
 
 def _choose(job: _Job, count: int, seed: float) -> list[dict]:
-    """count bitar och RESERVE reserver, skott som inget klipp i jobbet har använt först. Montagets ordning
+    """count bitar och RESERVE reserver, de skott som klippen i jobbet har använt minst först. Montagets ordning
     blandas med poängens start som frö (samma poäng ger samma klipp); den bästa biten står kvar först."""
     shot = _shots(job.pool)
-    pieces = _spread(
-        [b for b in job.pool if shot[_key(b)] not in job.used]
-        + [b for b in job.pool if shot[_key(b)] in job.used],
-        count,
-    )
+    pieces = _spread(sorted(job.pool, key=lambda b: job.used[shot[_key(b)]]), count)
     job.used.update(shot[_key(b)] for b in pieces[:count])
     rest = pieces[1:count]
     random.Random(round(seed * 10)).shuffle(rest)  # nosec B311: ordning i ett montage, inte säkerhet
