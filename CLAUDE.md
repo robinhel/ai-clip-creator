@@ -176,8 +176,16 @@ uppgiften kräver det, så att `git pull upstream` fortsätter fungera.
 - Varje anrop loggas i tabellen `usage` med motor (`engine`) och körning (`run_id`).
 - Budgettaket räknar bara API-anrop. Abonnemangets anrop loggas med tokens och 0 USD.
 - Underprocessen `claude -p` får aldrig `ANTHROPIC_*` eller `CLAUDE*` i miljön.
-- Kör `python -m pytest tests_campaign -q` efter varje ändring i `campaign/`,
+- Kör de testfiler i `tests_campaign/` som berör ändringen efter varje ändring i `campaign/`,
   och `python -m pytest tests/unit -q` efter ändringar i `src/clipsmith/`.
+- Kör tester, `clipsmith` och `python -m campaign` med låg prioritet:
+  `taskpolicy -b nice -n 10 python -m pytest tests_campaign/test_x.py -q`.
+  Då körs de bara på sparkärnorna och datorn blir inte så varm.
+- Nya ffmpeg-anrop som kodar video får `-threads 4`.
+- Kör bara de tester som berör ändringen. Kör en testsvit i taget.
+- Kör aldrig hela `tests_campaign` lokalt. Den tar över en timme och kan hänga.
+  "Hela paketet på slutet" betyder här alla berörda testfiler, inte hela sviten.
+  Hela sviten körs av CI efter push.
 - Använd inte `cloud:`-delen i clipsmiths `config.yaml` eller `clipsmith cloud`.
   Originalets config har en incheckad inloggningsuppgift där. Ta bort den delen i forken.
 - Ett klipp får inte postas utan att regelkontrollen är grön och Robin har sagt ja.
