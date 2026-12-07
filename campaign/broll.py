@@ -243,13 +243,11 @@ def _ask(brain: Brain, model: str, tiles: list[Path]) -> dict:
 
 def _merge(vod_id: str, picked: list[_Candidate], answer: dict) -> list[dict]:
     """Claudes poäng och etikett per ruta. Prat i kameran och rutor utan svar kommer inte med."""
+    by_n = {int(tile.get("n", 0)): tile for tile in answer.get("tiles", [])}  # en ruta per nummer
     result: list[dict] = []
-    seen: set[int] = set()
-    for tile in answer.get("tiles", []):
-        n = int(tile.get("n", 0))
-        if not 1 <= n <= len(picked) or n in seen or tile.get("talking_to_camera"):
+    for n, tile in by_n.items():
+        if n not in range(1, len(picked) + 1) or tile.get("talking_to_camera"):
             continue
-        seen.add(n)
         cand = picked[n - 1]
         score = max(0, min(100, int(tile.get("score", 0))))
         result.append(
