@@ -121,6 +121,8 @@ describe("moveIn med montage", () => {
     } as unknown as Recipe;
     const next = moveIn(recipe, 11) as unknown as { mute: number[][]; tracks: { start: number; end: number | null }[] };
     expect(next.mute).toEqual([[5, 13]]);
+    // Servern kräver start >= 0: mute före nya in-punkten kortas eller tas bort.
+    expect((moveIn({ ...recipe, mute: [[0, 1], [6, 14]] }, 17) as unknown as { mute: number[][] }).mute).toEqual([[0, 7]]);
     expect(next.tracks.map((t) => [t.start, t.end])).toEqual([
       [5, 5.5],
       [5.5, null],

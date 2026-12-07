@@ -339,7 +339,8 @@ function isCut(word: RecipeWord, cuts: Cut[]): boolean {
 
 /** Orden på det färdiga klippets tidslinje, som timemap.move_words. Cold openens ord visas två gånger. */
 export function outputWords(recipe: Recipe): RecipeWord[] {
-  const words = captionTrack(recipe)?.words ?? [];
+  // Ord som börjar inom mute visas inte, som vid renderingen.
+  const words = (captionTrack(recipe)?.words ?? []).filter((w) => !mutedAt(recipe.mute, w.start));
   const pieces = keptPieces(recipe);
   const offsets = [0];
   for (const [s, e] of pieces) offsets.push(offsets.at(-1)! + e - s);
