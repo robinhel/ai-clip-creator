@@ -21,12 +21,18 @@ export function runningCampaigns<T extends CampaignChoice>(profiles: T[]): T[] {
   return profiles.filter((p) => p.active && !p.archived);
 }
 
-/** Cookiens val om det är General eller en kampanj som är igång, annars den första som är igång, annars General. */
-export function pickCampaign(profiles: CampaignChoice[], cookie: string | null | undefined): string {
-  if (cookie === NO_CAMPAIGN) return NO_CAMPAIGN;
+/**
+ * Cookiens val om det är General (och General är på) eller en kampanj som är igång, annars den första som är igång,
+ * annars General. General visas också när den är av, om ingen kampanj är igång (beslut 9).
+ */
+export function pickCampaign(profiles: CampaignChoice[], cookie: string | null | undefined, generalOn = true): string {
+  if (cookie === NO_CAMPAIGN && generalOn) return NO_CAMPAIGN;
   const running = runningCampaigns(profiles);
   return running.find((p) => p.name === cookie)?.name ?? running[0]?.name ?? NO_CAMPAIGN;
 }
+
+/** General i listan under "Working in": när den är på, eller när ingen kampanj är igång (beslut 9). */
+export const showGeneral = (generalOn: boolean, running: number): boolean => generalOn || running === 0;
 
 // Sidorna som finns i General (beslut 24). De andra leder till /create.
 const GENERAL_PAGES = ["/create", "/queue", "/learning"];

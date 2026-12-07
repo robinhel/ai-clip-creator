@@ -1,12 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronDown, Loader2 } from "lucide-react";
+import { ChevronDown, Loader2, Trash2 } from "lucide-react";
+import { DeleteCampaignDialog } from "@/components/CampaignArchive";
 import { api } from "@/lib/api";
+import { generalApi } from "@/lib/generalApi";
 import { campaignLabel, NO_CAMPAIGN } from "@/lib/campaignName";
-import { runningCampaigns, setSelectedCampaign } from "@/lib/selectedCampaign";
+import { runningCampaigns, setSelectedCampaign, showGeneral } from "@/lib/selectedCampaign";
 import { cn } from "@/lib/utils";
 import type { CampaignProfile } from "@/lib/types";
 
@@ -36,15 +38,25 @@ export function Toggle({ on, busy, onClick, name }: { on: boolean; busy: boolean
 }
 
 /**
- * Växlaren överst i sidomenyn (beslut 17 och 27): General överst, alltid, och under det kampanjerna som är igång.
- * Det valda är markerat.
- * Ett klick på rubriken visar alla kampanjer utom arkiverade, med på och av.
+ * Växlaren överst i sidomenyn (beslut 17 och 27): General överst, och under det kampanjerna som är igång.
+ * Det valda är markerat. General av döljs, utom när ingen kampanj är igång.
+ * Ett klick på rubriken visar General och alla kampanjer utom arkiverade, med på och av och Delete.
  */
 export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] | null; selected: string }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [generalOn, setGeneralOn] = useState(true);
+  const [deleting, setDeleting] = useState<Profile | null>(null);
+
+  // shortcut: läses i webbläsaren, så General av syns först efter laddningen. Skicka från layout.tsx för att slippa det.
+  useEffect(() => {
+    generalApi
+      .settings()
+      .then((s) => setGeneralOn(s.active !== false))
+      .catch(() => {});
+  }, []);
 
   if (profiles === null) {
     return <p className="px-2 pb-3 text-xs text-muted-foreground">Could not load the campaigns. Is the app server running?</p>;
@@ -69,6 +81,23 @@ export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] |
       .finally(() => setBusy(null));
   }
 
+  function toggleGeneral() {
+    setBusy(NO_CAMPAIGN);
+    setError(null);
+    // Är General vald och stängs av väljer servern den första kampanjen som är igång vid omladdningen.
+    generalApi
+      .setActive(!generalOn)
+      .then((s) => {
+        setGeneralOn(s.active !== false);
+        router.refresh();
+      })
+      .catch((err) => setError(err instanceof Error ? err.message : "Could not change General. Try again."))
+      .finally(() => setBusy(null));
+  }
+
+  const general = { name: NO_CAMPAIGN, label: campaignLabel(NO_CAMPAIGN) };
+  const shown = [...(showGeneral(generalOn, running.length) ? [general] : []), ...running.map((p) => ({ name: p.name, label: label(p) }))];
+
   return (
     <section aria-label="Campaign" className="px-2 pb-2 md:px-0 md:pb-4">
       <button
@@ -82,7 +111,7 @@ export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] |
       </button>
 
       <ul className="mt-1 flex flex-wrap gap-1 md:flex-col">
-        {[{ name: NO_CAMPAIGN, label: campaignLabel(NO_CAMPAIGN) }, ...running.map((p) => ({ name: p.name, label: label(p) }))].map((p) => (
+        {shown.map((p) => (
           // max-w-full: ett långt namn kortas med … i stället för att göra raden bredare än en mobil.
           <li key={p.name} className="max-w-full">
             <button
@@ -110,11 +139,28 @@ export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] |
         <div className="mt-2 rounded-lg border border-line bg-panel p-2">
           <p className="px-1 pb-1.5 text-xs text-muted-foreground">Turn campaigns on and off. Archived ones are under Campaigns.</p>
           <ul className="space-y-1">
+            <li className="flex items-center gap-2 px-1 py-0.5 text-sm">
+              <span className={cn("min-w-0 flex-1 truncate", !generalOn && "text-muted-foreground")}>{general.label}</span>
+              {busy === NO_CAMPAIGN && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden />}
+              <Toggle on={generalOn} busy={busy !== null} onClick={toggleGeneral} name={general.label} />
+              {/* Lika bred som Delete, så att reglagen står i en rad. General kan inte raderas. */}
+              <span className="size-6 shrink-0" aria-hidden />
+            </li>
             {all.map((p) => (
               <li key={p.name} className="flex items-center gap-2 px-1 py-0.5 text-sm">
                 <span className={cn("min-w-0 flex-1 truncate", !p.active && "text-muted-foreground")}>{label(p)}</span>
                 {busy === p.name && <Loader2 className="size-3.5 animate-spin text-muted-foreground" aria-hidden />}
                 <Toggle on={p.active} busy={busy !== null} onClick={() => toggle(p)} name={label(p)} />
+                <button
+                  type="button"
+                  aria-label={`Delete ${label(p)}`}
+                  title="Delete"
+                  disabled={busy !== null}
+                  onClick={() => setDeleting(p)}
+                  className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-[#1c0f10] hover:text-[#fca5a5] focus-visible:outline-2 focus-visible:outline-brand disabled:opacity-50"
+                >
+                  <Trash2 className="size-3.5" aria-hidden />
+                </button>
               </li>
             ))}
           </ul>
@@ -132,6 +178,17 @@ export function CampaignSwitcher({ profiles, selected }: { profiles: Profile[] |
             </p>
           )}
         </div>
+      )}
+      {/* Raderas den valda väljer servern nästa som är igång vid omladdningen (beslut 11). */}
+      {deleting && (
+        <DeleteCampaignDialog
+          profile={deleting}
+          onClose={() => setDeleting(null)}
+          onDone={() => {
+            setDeleting(null);
+            router.refresh();
+          }}
+        />
       )}
     </section>
   );
