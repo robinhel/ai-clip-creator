@@ -35,7 +35,7 @@ def _video(path: Path, seconds: float, silent_from: float | None = None) -> Path
     """Liggande video med en ton; efter silent_from är ljudet helt tyst."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tone = (
-        "sin(2*PI*440*t)" if silent_from is None else f"if(lt(t,{silent_from}),sin(2*PI*440*t),0)"
+        "sin(2*PI*440*t)" if silent_from is None else f"if(lt(t\\,{silent_from})\\,sin(2*PI*440*t)\\,0)"
     )
     subprocess.run(
         [
@@ -199,8 +199,8 @@ def test_no_song_or_an_unsure_beat_gives_half_seconds() -> None:
 
 @pytest.fixture
 def made(settings, monkeypatch):
-    """Ett kort klipp ur en falsk poäng: VOD:en är tyst efter 12 s, b-roll ur samma och en annan TJR-video."""
-    _video(settings.work_dir / VOD / f"{VOD}.mp4", 30, silent_from=12.0)
+    """Ett kort klipp ur en falsk poäng: VOD:en är tyst efter 8 s, b-roll ur samma och en annan TJR-video."""
+    _video(settings.work_dir / VOD / f"{VOD}.mp4", 30, silent_from=8.0)
     _video(settings.work_dir / OTHER / f"{OTHER}.mp4", 20)
     _transcript(
         settings.work_dir / VOD,
@@ -254,7 +254,7 @@ def test_a_point_becomes_a_short_square_clip_in_to_review(made) -> None:
     info = probe(Path(clip["file"]))
     assert (info["width"], info["height"]) == (1080, 1920)
     assert 8.0 <= info["duration"] <= 17.0
-    # Tystnaden i VOD:en efter 12 s klipps inte bort: filen är lika lång som receptet.
+    # Tystnaden i VOD:en efter 8 s klipps inte bort: filen är lika lång som receptet.
     saved = recipe.load(clip["id"], settings)
     assert info["duration"] == pytest.approx(recipe.length(saved), abs=0.1)
     assert saved["layout"]["mode"] == "square"

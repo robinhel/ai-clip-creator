@@ -256,6 +256,40 @@ def _effects(recipe: dict, settings: Settings, base: Path, shift: float) -> None
     os.replace(out, base)
 
 
+def _silence(recipe: dict, base: Path, shift: float) -> None:
+    """Källans ljud tyst i receptets mute (tider från source.in) i base.mp4, vars tid är källans minus shift.
+    Bilden kopieras. Musiken blandas in efteråt och hörs."""
+    spans = recipe.get("mute") or []
+    if not spans or not probe(base)["has_audio"]:
+        return
+    when = "+".join(f"between(t,{a - shift:.4f},{b - shift:.4f})" for a, b in spans)
+    out = base.with_name("tyst.mp4")
+    run(
+        [
+            need("ffmpeg"),
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(base),
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-c:v",
+            "copy",
+            "-af",
+            f"volume=0:enable='{when}'",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "160k",
+            str(out),
+        ]
+    )
+    os.replace(out, base)
+
+
 def _speech(words: list[dict]) -> list[tuple[float, float]]:
     """Talet på det färdiga klippet: orden, sammanslagna när uppehållet är kortare än SPEECH_GAP_S."""
     found: list[tuple[float, float]] = []
@@ -319,6 +353,8 @@ def _render(
         else:
             _trim(path, base, a, b, settings.encoder)
         _effects(recipe, settings, base, first)
+        if sound:  # frame() har inget ljud
+            _silence(recipe, base, first)
         write_ass(
             recipe,
             output_words(recipe),
