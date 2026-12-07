@@ -190,7 +190,7 @@ def test_signals_mode_shows_no_claude_step_and_no_claude_cost(client, settings) 
     steps = {s["id"]: s for s in run["steps"]}
     assert steps["select"]["label"] == "The signals choose, without Claude"
     assert run["cost_estimate"]["claude_usd"] == 0
-    assert run["cost_estimate_usd"] == run["cost_estimate"]["berget_usd"]
+    assert run["cost_estimate_usd"] == run["cost_estimate"]["transcription_usd"]
     assert run["fast"] is True
 
 

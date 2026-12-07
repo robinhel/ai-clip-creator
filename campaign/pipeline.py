@@ -314,11 +314,13 @@ def make_clips(
         report("transcribe", 15.0, f"Transcribing with Opper ({settings.transcribe_model})")
         if not settings.opper_api_key:
             raise ValueError(OPPER_MISSING)
+        budget = budget_from_settings(settings)
+        budget.check()  # som cli.py: inget betalt anrop när ett tak är nått
         transcribe_vod(mp4, vod_id, transcript, post=opper_post(settings.opper_api_key),
                        model=settings.transcribe_model, language=profile.language,
                        on_part=lambda n, total: report("transcribe", 15.0 + 25.0 * (n - 1) / total,
                                                        f"Part {n} of {total}"),
-                       budget=budget_from_settings(settings))
+                       budget=budget)
 
     own = local or bool(url)  # en egen fil eller en länk: ingen Twitch
     secrets = load_secrets()

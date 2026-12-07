@@ -144,10 +144,15 @@ class Budget:
         with self._db() as db:
             db.execute(INSERT, (*row, cache_read, cache_write, usd, current_run_id.get(), engine))
 
+    def audio_price(self, model: str) -> float | None:
+        """Oppers pris per minut ljud för modellen, från transcription i priser.yaml. None om det inte står där."""
+        price = (self.prices.get("transcription") or {}).get(model)
+        return None if price is None else float(price)
+
     def record_audio(self, model: str, minutes: float) -> float:
         """Spara en transkribering via Opper. Priset per minut ljud står under transcription i priser.yaml.
         En modell som inte står där kostar 0, eftersom priset inte är känt."""
-        usd = minutes * float((self.prices.get("transcription") or {}).get(model, 0.0))
+        usd = minutes * (self.audio_price(model) or 0.0)
         self._insert(model, "transkribering", 0, 0, 0, 0, usd)
         return usd
 

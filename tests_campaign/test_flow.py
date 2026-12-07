@@ -765,18 +765,18 @@ def test_the_cost_is_split_into_opper_and_claude_and_opper_follows_the_price_lis
     Finns transkriberingen redan, kostar Opper inget i nästa körning."""
     monkeypatch.setattr(estimate, "disk_gb", lambda path: (500.0, 900.0))
     cost = client.get(f"/campaign/vod/{VOD}").json()["estimate"]["cost"]
-    assert cost == {"berget_usd": 0.49, "claude_usd": 0.30, "usd": 0.79}
+    assert cost == {"transcription_usd": 0.49, "claude_usd": 0.30, "usd": 0.79}
 
     prices = settings.prices_path.read_text().replace("berget/Systran/faster-whisper-large-v3: 0.0021",
                                                        "berget/Systran/faster-whisper-large-v3: 0.0042")
     settings.prices_path.write_text(prices)
-    assert client.get(f"/campaign/vod/{VOD}").json()["estimate"]["cost"]["berget_usd"] == 0.98
+    assert client.get(f"/campaign/vod/{VOD}").json()["estimate"]["cost"]["transcription_usd"] == 0.98
 
     transcript = settings.work_dir / VOD / "transcript.json"
     transcript.parent.mkdir(parents=True)
     transcript.write_text("{}")
     cost = client.get(f"/campaign/vod/{VOD}").json()["estimate"]["cost"]
-    assert (cost["berget_usd"], cost["usd"]) == (0.0, 0.30)
+    assert (cost["transcription_usd"], cost["usd"]) == (0.0, 0.30)
 
 
 # ---------- Twitchs klipplista per VOD (work/<vod>/twitch_clips.json) ----------

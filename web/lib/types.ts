@@ -1084,7 +1084,7 @@ export interface CaptionWord {
 
 /** Ungefärlig kostnad för en körning: Opper transkriberar, Claude väljer och granskar. */
 export interface CostParts {
-  berget_usd: number;
+  transcription_usd: number;
   claude_usd: number;
   usd: number;
 }

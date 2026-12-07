@@ -27,15 +27,15 @@ describe("transcription choice", () => {
   });
 
   it("leaves out Opper from the cost when the transcription is local", () => {
-    expect(costParts({ berget_usd: 0.14, claude_usd: 0.48, usd: 0.62 })).toBe("Opper $0.14, Claude $0.48");
-    expect(costParts({ berget_usd: 0, claude_usd: 0.48, usd: 0.48 })).toBe("Claude $0.48");
+    expect(costParts({ transcription_usd: 0.14, claude_usd: 0.48, usd: 0.62 })).toBe("Opper $0.14, Claude $0.48");
+    expect(costParts({ transcription_usd: 0, claude_usd: 0.48, usd: 0.48 })).toBe("Claude $0.48");
     expect(FREE_TRANSCRIPTION).toBe("Free transcription on this computer.");
   });
 });
 
 describe("cost to finish a VOD", () => {
-  const cloud = { berget_usd: 0.14, claude_usd: 0.48, usd: 0.62 };
-  const local = { berget_usd: 0, claude_usd: 0.48, usd: 0.48 };
+  const cloud = { transcription_usd: 0.14, claude_usd: 0.48, usd: 0.62 };
+  const local = { transcription_usd: 0, claude_usd: 0.48, usd: 0.48 };
 
   it("shows Opper only when it costs something", () => {
     expect(finishCost(0.62, cloud, false)).toBe(" and $0.62 to finish (Opper $0.14, Claude $0.48)");

@@ -267,7 +267,7 @@ def test_the_estimate_has_no_opper_cost_and_a_slower_transcription_when_local(se
     cloud = estimate.estimate(4 * 3600, 100.0, True, api._opper_price(settings), transcribe_rate=rate())
     settings.transcribe_engine = "local"
     local = estimate.estimate(4 * 3600, 100.0, True, api._opper_price(settings), transcribe_rate=rate())
-    assert cloud["cost"]["berget_usd"] > 0 and local["cost"]["berget_usd"] == 0
+    assert cloud["cost"]["transcription_usd"] > 0 and local["cost"]["transcription_usd"] == 0
     assert 30 <= local["minutes"] - cloud["minutes"] + 8 <= 90  # small: 30-90 min för 4 timmar
     settings.local_whisper_model = "large-v3"
     large = estimate.estimate(4 * 3600, 100.0, True, 0.0, transcribe_rate=rate())

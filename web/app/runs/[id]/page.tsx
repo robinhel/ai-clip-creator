@@ -133,7 +133,7 @@ function runPart(run: CampaignRunDetail): string | null {
 function costText(run: CampaignRunDetail): string {
   const cost = run.cost_estimate;
   if (run.fast && cost) {
-    const transcription = cost.berget_usd === 0 ? FREE_TRANSCRIPTION : `Estimated cost: about ${usd.format(cost.berget_usd)} at Opper.`;
+    const transcription = cost.transcription_usd === 0 ? FREE_TRANSCRIPTION : `Estimated cost: about ${usd.format(cost.transcription_usd)} at Opper.`;
     return `${transcription} The signals choose, without Claude. `;
   }
   if (run.cost_estimate_usd == null) return "";

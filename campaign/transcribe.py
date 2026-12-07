@@ -36,18 +36,19 @@ def to_segments(answer: dict, offset_s: float) -> list[Segment]:
     """Gör om Oppers svar till clipsmiths meningar med ord.
 
     Opper ger meningarna och orden i två platta listor. Varje ord läggs i den
-    mening där det börjar. Utan ord får meningarna tomma ordlistor. Alla tider
-    flyttas med offset_s, bitens start i videon.
+    mening där det börjar. Utan ord får meningarna tomma ordlistor. En tyst bit har
+    varken segments eller words och ger inga meningar. Alla tider flyttas med
+    offset_s, bitens start i videon.
     """
     words = sorted(answer.get("words") or [], key=lambda w: w["start"])
     segments: list[Segment] = []
-    for seg in answer["segments"]:
+    for seg in answer.get("segments") or []:
         mine = [
             Word(
                 start=round(w["start"] + offset_s, 3),
                 end=round(w["end"] + offset_s, 3),
                 word=w["word"],
-                probability=w.get("confidence", w.get("score", 1.0)),
+                probability=w.get("confidence", 1.0),
             )
             for w in words
             if seg["start"] <= w["start"] < seg["end"]
@@ -119,6 +120,18 @@ def opper_post(
     return post
 
 
+def _check_segments(answer: dict, model: str) -> None:
+    """Text utan meningar går inte att klippa. En tyst del har varken text eller meningar och är normal."""
+    if "segments" not in answer and str(answer.get("text") or "").strip():
+        raise RuntimeError(f"Opper model {model} gave text but no sentence times (segments). "
+                           "Choose a Whisper model in OPPER_TRANSCRIBE_MODEL.")
+
+
+def _lacks_word_times(answer: dict) -> bool:
+    """Meningar utan ord. En tyst del har inga meningar och räknas inte."""
+    return bool(answer.get("segments")) and answer.get("words") is None
+
+
 def _save_json(path: Path, data: dict) -> None:
     """Skriv atomiskt, så att en avbruten körning aldrig lämnar en halv fil."""
     tmp = path.with_name(path.name + ".tmp")
@@ -172,15 +185,16 @@ def transcribe_vod(
             audio = _audio_part(mp4, start, length)
             try:
                 answer = post(audio, fields)
+                if budget is not None:  # varje svar kostar, också ett utan meningar; sparade delar är redan betalda
+                    budget.record_audio(model, length / 60)
+                _check_segments(answer, model)
             except Exception as exc:
                 raise RuntimeError(
                     f"Part {number} of {parts} failed: {exc}\n"
                     f"Finished parts are saved in {saved}. Run the project again and it continues where it stopped."
                 ) from exc
             _save_json(part_file, answer)
-            if budget is not None:  # bara skickade delar kostar; sparade delar är redan betalda
-                budget.record_audio(model, length / 60)
-        if answer.get("words") is None and not warned:
+        if not warned and _lacks_word_times(answer):
             print(f"  warning: {model} gave no word times. The text is kept, without times per word.", flush=True)
             warned = True
         segments += to_segments(answer, offset_s=start - LEAD_S)  # svarets tider räknar med tystnaden

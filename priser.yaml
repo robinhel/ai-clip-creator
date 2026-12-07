@@ -30,8 +30,7 @@ default:
   output: 40.00
 
 # Transkribering via Opper: dollar per minut ljud. Budgeten räknas i dollar.
-# Priserna kommer från opper.ai/provider/berget och opper.ai/mistral/voxtral-mini-2602 (december 2026).
+# Priset kommer från opper.ai/provider/berget (december 2026).
 # En modell som inte står här räknas som 0, eftersom priset inte är känt.
 transcription:
   berget/Systran/faster-whisper-large-v3: 0.0021
-  mistral/voxtral-mini-2602: 0.0033

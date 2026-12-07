@@ -256,8 +256,7 @@ def _opper_price(settings: Settings) -> float | None:
     0 när den lokala modellen transkriberar: den kostar inget."""
     if settings.engine == "local":
         return 0.0
-    price = (budget_from_settings(settings).prices.get("transcription") or {}).get(settings.transcribe_model)
-    return None if price is None else float(price)
+    return budget_from_settings(settings).audio_price(settings.transcribe_model)
 
 
 def _estimate(facts: dict, settings: Settings, disk: dict) -> dict:

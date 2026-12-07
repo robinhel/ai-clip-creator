@@ -36,16 +36,16 @@ export const FREE_TRANSCRIPTION = "Free transcription on this computer.";
 /** "Opper $0.14, Claude $0.48", or only Claude when the transcription is local (Opper costs 0). */
 export function costParts(cost: CostParts): string {
   const claude = `Claude ${usd.format(cost.claude_usd)}`;
-  return cost.berget_usd === 0 ? claude : `Opper ${usd.format(cost.berget_usd)}, ${claude}`;
+  return cost.transcription_usd === 0 ? claude : `Opper ${usd.format(cost.transcription_usd)}, ${claude}`;
 }
 
 /** The start page's text after "About N min", up to the full stop: what finishing the VOD costs. In the fast mode only
  * the transcription costs, and nothing when it is local. */
 export function finishCost(costUsd: number | null, cost: CostParts | null | undefined, fast: boolean): string {
   if (fast && cost) {
-    return cost.berget_usd === 0
+    return cost.transcription_usd === 0
       ? ` to finish. ${FREE_TRANSCRIPTION} The signals choose, without Claude`
-      : ` and ${usd.format(cost.berget_usd)} to finish (Opper only: the signals choose, without Claude)`;
+      : ` and ${usd.format(cost.transcription_usd)} to finish (Opper only: the signals choose, without Claude)`;
   }
   const total = costUsd != null ? ` and ${usd.format(costUsd)}` : ", unknown cost,";
   return `${total} to finish${cost ? ` (${costParts(cost)})` : ""}`;

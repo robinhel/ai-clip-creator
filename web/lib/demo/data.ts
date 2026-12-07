@@ -320,7 +320,7 @@ export function runDetail(run: CampaignRunInfo): CampaignRunDetail {
     }),
     eta_s: null,
     cost_estimate_usd: 0.62,
-    cost_estimate: { berget_usd: 0.14, claude_usd: 0.48, usd: 0.62 },
+    cost_estimate: { transcription_usd: 0.14, claude_usd: 0.48, usd: 0.62 },
     retry_problem: null,
     fast: false,
   };

@@ -148,7 +148,7 @@ def _transcribe_with_opper(mp4: Path, model: str | None, language: str, settings
         raise SystemExit(OPPER_MISSING)
     model = model or settings.transcribe_model
     minutes = probe(mp4)["duration"] / 60
-    usd_per_minute = float((_budget(settings).prices.get("transcription") or {}).get(model, 0.0))
+    usd_per_minute = _budget(settings).audio_price(model) or 0.0
     print(f"Transcribing {minutes:.0f} minutes with {model} ({language}), "
           f"about {minutes * usd_per_minute:.2f} US dollars.")
     return transcribe_vod(mp4, mp4.stem, mp4.with_name("transcript.json"), post=opper_post(settings.opper_api_key),

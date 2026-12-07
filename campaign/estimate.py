@@ -72,12 +72,12 @@ def step_seconds(duration_s: float | None, downloaded: bool = False,
 def cost(duration_s: float | None, opper_usd_per_min: float | None = None,
          transcribed: bool = False) -> dict | None:
     """Ungefärlig kostnad, delad i Opper (transkribering) och Claude (val och bildgranskning).
-    En VOD som redan är transkriberad kostar inget hos Opper. Nyckeln berget_usd är kvar, för webben läser den."""
+    En VOD som redan är transkriberad kostar inget hos Opper."""
     if not duration_s:
         return None
     per_s = OPPER_USD_PER_VOD_S if opper_usd_per_min is None else opper_usd_per_min / 60
     opper = 0.0 if transcribed else round(duration_s * per_s, 2)
-    return {"berget_usd": opper, "claude_usd": CLAUDE_USD, "usd": round(opper + CLAUDE_USD, 2)}
+    return {"transcription_usd": opper, "claude_usd": CLAUDE_USD, "usd": round(opper + CLAUDE_USD, 2)}
 
 
 def cost_usd(duration_s: float | None, opper_usd_per_min: float | None = None,
