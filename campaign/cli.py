@@ -16,14 +16,14 @@ from clipsmith.models.transcript import Transcript
 from .brain import Brain
 from .budget import Budget, budget_from_settings
 from .cliplog import METRIC_KEYS, POST_STATUSES, STATUSES, ClipLog, UploadRunning
-from .config import BERGET_MISSING, Settings, load_settings
+from .config import OPPER_MISSING, Settings, load_settings
 from .facit import load_facit, score
 from .local_whisper import loading_message, transcribe_local
 from .media import probe
 from .pipeline import clipsmith_config
 from .profile import Profile, load_profile
 from .rules import approval_problems
-from .transcribe import EUR_PER_MINUTE, berget_post, transcribe_vod
+from .transcribe import opper_post, transcribe_vod
 from .workflow import finish_vod, load_picks
 
 
@@ -90,9 +90,9 @@ def cmd_check_setup(args, settings: Settings) -> int:
     if settings.engine == "local":  # den lokala modellen behöver ingen nyckel
         print(f"OK  transcription: local Whisper {settings.local_whisper_model}")
     else:
-        has_berget = bool(settings.berget_api_key)
-        print("OK  BERGET_API_KEY in .env (transcription with Berget)" if has_berget else f"FAIL {BERGET_MISSING}")
-        ok = ok and has_berget
+        has_opper = bool(settings.opper_api_key)
+        print("OK  OPPER_API_KEY in .env (transcription with Opper)" if has_opper else f"FAIL {OPPER_MISSING}")
+        ok = ok and has_opper
     profile = _profile(settings, args.profile)
     problems = profile.problems(settings.root)
     print(f"{'OK ' if not problems else 'FAIL'} profile {profile.name}")
@@ -122,7 +122,7 @@ def cmd_transcribe(args, settings: Settings) -> int:
     if settings.engine == "local":
         transcript = _transcribe_locally(mp4, profile, settings)
     else:
-        transcript = _transcribe_with_berget(mp4, args.model, profile.language, settings)
+        transcript = _transcribe_with_opper(mp4, args.model, profile.language, settings)
     print(f"Done: {len(transcript.segments)} sentences in {out}")
     print(next_step)
     return 0
@@ -142,15 +142,16 @@ def _transcribe_locally(mp4: Path, profile: Profile, settings: Settings) -> Tran
                             on_part=lambda n, total: print(f"Part {n} of {total}"))
 
 
-def _transcribe_with_berget(mp4: Path, model: str | None, language: str, settings: Settings) -> Transcript:
-    """work/<id>/<id>.mp4 till transcript.json bredvid, via Berget (kostar, se raden)."""
-    if not settings.berget_api_key:
-        raise SystemExit(BERGET_MISSING)
+def _transcribe_with_opper(mp4: Path, model: str | None, language: str, settings: Settings) -> Transcript:
+    """work/<id>/<id>.mp4 till transcript.json bredvid, via Opper (kostar, se raden; priset står i priser.yaml)."""
+    if not settings.opper_api_key:
+        raise SystemExit(OPPER_MISSING)
     model = model or settings.transcribe_model
     minutes = probe(mp4)["duration"] / 60
+    usd_per_minute = float((_budget(settings).prices.get("transcription") or {}).get(model, 0.0))
     print(f"Transcribing {minutes:.0f} minutes with {model} ({language}), "
-          f"about {minutes * EUR_PER_MINUTE:.2f} euros.")
-    return transcribe_vod(mp4, mp4.stem, mp4.with_name("transcript.json"), post=berget_post(settings.berget_api_key),
+          f"about {minutes * usd_per_minute:.2f} US dollars.")
+    return transcribe_vod(mp4, mp4.stem, mp4.with_name("transcript.json"), post=opper_post(settings.opper_api_key),
                           model=model, language=language)
 
 
@@ -448,14 +449,14 @@ def _viral_vod(args, settings: Settings) -> int:
             print(loading_message(settings.local_whisper_model), flush=True)  # första gången laddas modellen ner
             return transcribe_local(mp4, out.parent.name, out, TranscribeConfig(),
                                     model=settings.local_whisper_model, language=language)
-        if not settings.berget_api_key:
-            raise SystemExit(BERGET_MISSING)
+        if not settings.opper_api_key:
+            raise SystemExit(OPPER_MISSING)
         budget = _budget(settings)
         try:
             budget.check()
         except BudgetExceeded as error:
             raise SystemExit(str(error)) from None
-        return transcribe_vod(mp4, out.parent.name, out, post=berget_post(settings.berget_api_key),
+        return transcribe_vod(mp4, out.parent.name, out, post=opper_post(settings.opper_api_key),
                               model=settings.transcribe_model, language=language, budget=budget)
 
     return viral.run(args.vod_id, args.sources, settings.work_dir, transcribe)
@@ -633,9 +634,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--profile")
     p.set_defaults(func=cmd_check_setup)
 
-    p = sub.add_parser("transcribe", help="Transcribe a downloaded VOD (Berget or local Whisper, as in Settings)")
+    p = sub.add_parser("transcribe", help="Transcribe a downloaded VOD (Opper or local Whisper, as in Settings)")
     p.add_argument("vod_id", help="VOD ID, same as the folder name in work/")
-    p.add_argument("--model", help="Berget's model, e.g. Systran/faster-whisper-large-v3 (Berget only)")
+    p.add_argument("--model", help="Opper's model, e.g. berget/Systran/faster-whisper-large-v3 (Opper only)")
     p.add_argument("--profile")
     p.add_argument("--overwrite", action="store_true", help="Redo an existing transcription")
     p.set_defaults(func=cmd_transcribe)

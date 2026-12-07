@@ -17,9 +17,9 @@ from clipsmith.config.models import TranscribeConfig
 from clipsmith.models.transcript import Transcript
 
 from .budget import budget_from_settings
-from .config import BERGET_MISSING, load_settings
+from .config import OPPER_MISSING, load_settings
 from .local_whisper import transcribe_local
-from .transcribe import berget_post, transcribe_vod
+from .transcribe import opper_post, transcribe_vod
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ def _transcript_words(transcript: Transcript) -> list[dict]:
 
 
 def _transcribe_clip(clip: dict) -> list[dict]:
-    """Klippets ord, med Berget eller lokal whisper som valt i Settings. Bara en lokal fil; en adress måste
+    """Klippets ord, med Opper eller lokal whisper som valt i Settings. Bara en lokal fil; en adress måste
     laddas ner först."""
     source = clip.get("path") or clip.get("video_url") or ""
     if not source or not Path(source).is_file():
@@ -81,15 +81,15 @@ def _transcribe_clip(clip: dict) -> list[dict]:
 
 
 def _transcribe(video: Path, video_id: str, out_path: Path) -> Transcript:
-    """Samma motorval som pipeline: Berget kostar och loggas i budgeten, lokal whisper är gratis.
+    """Samma motorval som pipeline: Opper kostar och loggas i budgeten, lokal whisper är gratis.
     Språket skickas inte (None), så att whisper gissar det; "auto" är ingen giltig språkkod."""
     settings = load_settings()
     if settings.engine == "local":
         return transcribe_local(video, video_id, out_path, TranscribeConfig(),
                                 model=settings.local_whisper_model, language=None)
-    if not settings.berget_api_key:
-        raise ValueError(BERGET_MISSING)
-    post = berget_post(settings.berget_api_key)
+    if not settings.opper_api_key:
+        raise ValueError(OPPER_MISSING)
+    post = opper_post(settings.opper_api_key)
     return transcribe_vod(
         video, video_id, out_path,
         post=post,

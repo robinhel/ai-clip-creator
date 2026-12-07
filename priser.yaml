@@ -29,9 +29,9 @@ default:
   input: 8.00
   output: 40.00
 
-# Transkribering via Berget: dollar per minut ljud.
-# Berget tar 1,98 euro per 1 000 minuter (docs.berget.ai/models/overview, november 2026).
-# Budgeten räknas i dollar. Här räknas 1 euro som 1,10 dollar, avrundat uppåt.
+# Transkribering via Opper: dollar per minut ljud. Budgeten räknas i dollar.
+# Priserna kommer från opper.ai/provider/berget och opper.ai/mistral/voxtral-mini-2602 (december 2026).
 # En modell som inte står här räknas som 0, eftersom priset inte är känt.
 transcription:
-  Systran/faster-whisper-large-v3: 0.0022
+  berget/Systran/faster-whisper-large-v3: 0.0021
+  mistral/voxtral-mini-2602: 0.0033

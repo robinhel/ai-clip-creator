@@ -145,7 +145,7 @@ class Budget:
             db.execute(INSERT, (*row, cache_read, cache_write, usd, current_run_id.get(), engine))
 
     def record_audio(self, model: str, minutes: float) -> float:
-        """Spara en transkribering via Berget. Priset per minut ljud står under transcription i priser.yaml.
+        """Spara en transkribering via Opper. Priset per minut ljud står under transcription i priser.yaml.
         En modell som inte står där kostar 0, eftersom priset inte är känt."""
         usd = minutes * float((self.prices.get("transcription") or {}).get(model, 0.0))
         self._insert(model, "transkribering", 0, 0, 0, 0, usd)

@@ -1,4 +1,4 @@
-"""En körning från appen: hämta VOD, transkribera via Berget eller lokalt, låt clipsmith välja och klippa,
+"""En körning från appen: hämta VOD, transkribera via Opper eller lokalt, låt clipsmith välja och klippa,
 och gör sedan klippen kampanjklara. Allt med den valda kampanjens inställningar."""
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from . import berattelse, explain, repliker
 from .brain import Brain
 from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog
-from .config import BERGET_MISSING, Settings
+from .config import OPPER_MISSING, Settings
 from .download import download_vod
 from .finish import mellanfil_args
 from .link import download_link
@@ -48,7 +48,7 @@ from .rules import is_general
 from .smak import load_taste
 from .subtitles import pick_words, save_words
 from .timemap import hook_span
-from .transcribe import berget_post, transcribe_vod
+from .transcribe import opper_post, transcribe_vod
 from .vodinfo import vod_facts
 from .workflow import RunCancelled, finish_vod
 
@@ -311,10 +311,10 @@ def make_clips(
                                                          f"part {n} of {total}"))
     elif not transcript.exists():
         # Steget först, så att ett fel här syns på Transkriberar och inte på hämtningen.
-        report("transcribe", 15.0, f"Transcribing with Berget ({settings.transcribe_model})")
-        if not settings.berget_api_key:
-            raise ValueError(BERGET_MISSING)
-        transcribe_vod(mp4, vod_id, transcript, post=berget_post(settings.berget_api_key),
+        report("transcribe", 15.0, f"Transcribing with Opper ({settings.transcribe_model})")
+        if not settings.opper_api_key:
+            raise ValueError(OPPER_MISSING)
+        transcribe_vod(mp4, vod_id, transcript, post=opper_post(settings.opper_api_key),
                        model=settings.transcribe_model, language=profile.language,
                        on_part=lambda n, total: report("transcribe", 15.0 + 25.0 * (n - 1) / total,
                                                        f"Part {n} of {total}"),
