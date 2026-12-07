@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { stageText } from "./projects";
-import { mediaLanes, mutedAt, swapMedia, type MediaFile, type MediaTrack, type Track } from "./recipe";
+import { mediaLanes, mutedAt, outputWords, swapMedia, type MediaFile, type MediaTrack, type Recipe, type Track } from "./recipe";
 
 const media = (id: string, over: Partial<MediaTrack> = {}): MediaTrack => ({
   id,
@@ -41,6 +41,22 @@ describe("mute i förhandsvisningen", () => {
   it("är tyst inom ett intervall och hörs utanför", () => {
     const mute: [number, number][] = [[5, 12]];
     expect([mutedAt(mute, 4.9), mutedAt(mute, 5), mutedAt(mute, 11.9), mutedAt(mute, 12), mutedAt(undefined, 6)]).toEqual([false, true, true, false, false]);
+  });
+});
+
+describe("orden inom mute", () => {
+  it("döljs i outputWords när ordet börjar inom mute, som vid renderingen", () => {
+    const w = (text: string, start: number) => ({ text, start, end: start + 0.4 });
+    const recipe = {
+      source: { in: 0, out: 10, min: 0, max: 10, offset: null, width: 1920, height: 1080, fps: 30 },
+      format: { width: 1080, height: 1920, fps: 30 },
+      layout: { mode: "stacked", webcam: null, game: null, split: 0.4 },
+      cuts: [],
+      cold_open: null,
+      tracks: [{ id: "captions", type: "captions", words: [w("poäng", 1), w("slut", 4.8), w("nästa", 5), w("tal", 7)] }],
+      mute: [[5, 10]],
+    } as unknown as Recipe;
+    expect(outputWords(recipe).map((x) => x.text)).toEqual(["poäng", "slut"]);
   });
 });
 

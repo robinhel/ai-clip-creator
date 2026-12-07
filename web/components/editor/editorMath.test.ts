@@ -105,6 +105,31 @@ describe("moveIn", () => {
   });
 });
 
+describe("moveIn med montage", () => {
+  it("flyttar mute, montagets bitar och musiken med, men inte annan media", () => {
+    const recipe = {
+      source: { in: 10, out: 30 },
+      cuts: [],
+      cold_open: null,
+      mute: [[6, 14]],
+      tracks: [
+        { id: "m1", type: "media", group: "montage", start: 6, end: 6.5 },
+        { id: "m2", type: "media", group: "montage", start: 6.5, end: null },
+        { id: "b", type: "media", start: 3, end: 4 },
+        { id: "mu", type: "music", start: 6, end: 14 },
+      ],
+    } as unknown as Recipe;
+    const next = moveIn(recipe, 11) as unknown as { mute: number[][]; tracks: { start: number; end: number | null }[] };
+    expect(next.mute).toEqual([[5, 13]]);
+    expect(next.tracks.map((t) => [t.start, t.end])).toEqual([
+      [5, 5.5],
+      [5.5, null],
+      [3, 4],
+      [5, 13],
+    ]);
+  });
+});
+
 describe("snapCenter och toPixels", () => {
   it("fäster vid mitten och räknar om till pixlar", () => {
     expect(snapCenter(0.51)).toEqual({ value: 0.5, snapped: true });
