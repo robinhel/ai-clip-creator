@@ -22,6 +22,7 @@ from .cliplog import ClipLog
 from .config import Settings
 from .editor import _game
 from .finish import hook_clean, hook_fits
+from .plattformstext import youtube_text
 from .profile import Profile, load_profile
 from .rubrik import headline_problems
 from .schedule import NAMES, Schedule, _norm
@@ -113,6 +114,9 @@ def suggest(settings: Settings, clip: dict, platform: str, account: str) -> dict
     problems = check_caption(caption, profile)
     if problems:
         raise VariantError(problems[0])
+    if platform == "youtube" and profile.caption_title_hashtags is not None:  # samma regel som uppladdningen
+        text = youtube_text({**clip, "title": title}, profile, caption)
+        return {"title": text["title"], "caption": caption, "description": text["description"]}
     return {"title": title, "caption": caption, "description": caption if platform == "youtube" else None}
 
 

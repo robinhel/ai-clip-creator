@@ -465,7 +465,7 @@ def schedule_upload(clip_id: int, platform: Literal["youtube", "tiktok"], at: st
     """Publishes externally. Ask Robin first.
     Schedule the upload of an approved clip. at is ISO time with time zone (Swedish time: +01:00 or +02:00).
     account is YouTube's channel_id or TikTok's open_id. fields as in upload_youtube (title, description, privacy,
-    made_for_kids, notify_subscribers) or send_tiktok (title, privacy_level, allow_*, brand_*). TikTok without
+    tags, notify_subscribers) or send_tiktok (title, privacy_level, allow_*, brand_*). TikTok without
     privacy_level becomes a reminder instead of a post."""
     return _send("POST", f"/campaign/clips/{clip_id}/schedule",
                  {"platform": platform, "at": at, "account": account, "fields": fields})
@@ -482,13 +482,14 @@ def cancel_schedule(post_id: int) -> str:
 
 @server.tool(annotations=OUT)
 def upload_youtube(clip_id: int, title: str, privacy: Literal["public", "unlisted", "private"],
-                   made_for_kids: bool, description: str | None = None, channel_id: str | None = None,
-                   notify_subscribers: bool = True) -> str:
+                   description: str | None = None, channel_id: str | None = None,
+                   notify_subscribers: bool = True, tags: list[str] | None = None) -> str:
     """Publishes externally. Ask Robin first.
-    Upload an approved clip as a YouTube Short. description is the caption. channel_id is needed when several channels
-    are connected (account_status)."""
+    Upload an approved clip as a YouTube Short. The video is always "not made for kids". description is the caption.
+    tags are YouTube's tags; left empty, the clip's tags are used. channel_id is needed when several channels are
+    connected (account_status)."""
     return _send("POST", f"/campaign/clips/{clip_id}/youtube",
-                 {"title": title, "privacy": privacy, "made_for_kids": made_for_kids, "description": description,
+                 {"title": title, "privacy": privacy, "description": description, "tags": tags,
                   "channel_id": channel_id, "notify_subscribers": notify_subscribers})
 
 

@@ -311,7 +311,7 @@ def test_chat_tools_call_the_chat_routes(app):
 def test_upload_youtube_has_no_made_for_kids_choice_and_says_so():
     tools = _tools()
     youtube = tools["upload_youtube"]
-    assert "made_for_kids" not in youtube.inputSchema["properties"]
-    assert "tags" in youtube.inputSchema["properties"]
+    assert "made_for_kids" not in youtube.input_schema["properties"]
+    assert "tags" in youtube.input_schema["properties"]
     assert "not made for kids" in youtube.description
     assert "made_for_kids" not in tools["schedule_upload"].description

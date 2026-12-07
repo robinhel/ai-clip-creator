@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import re
+
 from .caption import build_caption, check_caption
 from .cliplog import ClipLog
 from .config import Settings
 from .editor import _game
-from .profile import load_profile
+from .profile import Profile, load_profile
 from .tiktok import TITLE_MAX as TIKTOK_MAX
+from .youtube import TAGS_MAX, tags_length
 from .youtube import TITLE_MAX as YOUTUBE_MAX
 
 SHORTS = " #Shorts"
@@ -30,23 +33,69 @@ def caption(settings: Settings, clip: dict) -> str:
     return built
 
 
+def _plain(text: str) -> str:
+    """Utan < och > (YouTube tar dem inte) och med ett blanksteg mellan orden."""
+    return " ".join(str(text).replace("<", "").replace(">", "").split())
+
+
+def _unique(items: list[str]) -> list[str]:
+    """Utan tomma och utan dubbletter, oavsett stora och små bokstäver. Första förekomsten behålls."""
+    found: dict[str, str] = {}
+    for item in items:
+        if item:
+            found.setdefault(item.lower(), item)
+    return list(found.values())
+
+
 def _youtube_title(clip: dict) -> str:
-    title = " ".join((clip["title"] or "").replace("<", "").replace(">", "").split())
+    title = _plain(clip["title"] or "")
     return (title[: YOUTUBE_MAX - len(SHORTS)].rstrip() + SHORTS).strip()
 
 
-def platform_fields(clip: dict, platform: str, caption: str) -> dict:
+def _hashtag_title(clip: dict, profile: Profile, count: int) -> str:
+    """E3: titeln, profilens hashtags och klippets taggar som hashtags, högst count och högst 100 tecken.
+    " #Shorts" bara när det får plats."""
+    title = _plain(clip["title"] or "")[:YOUTUBE_MAX].rstrip()
+    own = ["#" + re.sub(r"[^a-z0-9]", "", str(tag).lower()) for tag in clip.get("tags") or []]
+    tags = [tag for tag in _unique(["#" + _plain(tag).lstrip("#") for tag in profile.hashtags] + own) if tag != "#"]
+    tags = tags[:count]
+    while tags and len(" ".join([title, *tags])) > YOUTUBE_MAX:
+        tags.pop()
+    text = " ".join([title, *tags]).strip()
+    if "#shorts" not in text.lower().split() and len(text + SHORTS) <= YOUTUBE_MAX:
+        text = (text + SHORTS).strip()
+    return text
+
+
+def youtube_tags(clip: dict, profile: Profile) -> list[str]:
+    """E5: streamern, profilens hashtags utan # och klippets taggar, högst TAGS_MAX tecken som YouTube räknar."""
+    tags = _unique([_plain(profile.streamer or ""), *(_plain(tag).lstrip("#") for tag in profile.hashtags),
+                    *(_plain(tag) for tag in clip.get("tags") or [])])
+    while tags_length(tags) > TAGS_MAX:
+        tags.pop()
+    return tags
+
+
+def youtube_text(clip: dict, profile: Profile, caption: str) -> dict:
+    """Titel, beskrivning och taggar till YouTube. Utan caption.title_hashtags: titeln med " #Shorts" och
+    captionen som beskrivning, som förut. Med den: E3 och E4, beskrivningen är titeln plus det som saknas av
+    must_include på en egen rad."""
+    tags = youtube_tags(clip, profile)
+    if profile.caption_title_hashtags is None:
+        return {"title": _youtube_title(clip), "description": caption.replace("<", "").replace(">", ""),
+                "tags": tags}
+    title = _hashtag_title(clip, profile, profile.caption_title_hashtags)
+    missing = [_plain(text) for text in profile.caption_must_include if _plain(text).lower() not in title.lower()]
+    description = "\n".join([title, " ".join(missing)]) if missing else title
+    return {"title": title, "description": description, "tags": tags}
+
+
+def platform_fields(clip: dict, platform: str, caption: str, profile: Profile) -> dict:
     """Fälten till Schedule.add, med klippets caption (caption ovan, en gång per klipp): YouTubes som YouTubeBody,
     TikToks som UploadBody och Instagrams som knappens body. TikTok får inget privacy_level: schemats post blir
     en påminnelse och Robin väljer själv vem som får se det (TikTok kräver att användaren väljer)."""
     if platform == "youtube":
-        return {
-            "title": _youtube_title(clip),
-            "description": caption.replace("<", "").replace(">", ""),
-            "privacy": YOUTUBE_PRIVACY,
-            "made_for_kids": False,
-            "notify_subscribers": True,
-        }
+        return {**youtube_text(clip, profile, caption), "privacy": YOUTUBE_PRIVACY, "notify_subscribers": True}
     if platform == "tiktok":
         if len(caption.encode("utf-16-le")) // 2 > TIKTOK_MAX:
             raise ValueError(

@@ -16,8 +16,8 @@ from pydantic import BaseModel
 
 from clipsmith.api.deps import verify_api_key
 
-from . import editor
-from .api import _get, _log, get_settings
+from . import editor, plattformstext
+from .api import _get, _log, _profile, get_settings
 from .config import Settings
 from .keys import only_local
 from .schedule import Schedule, ScheduleError, clip_file, clip_seconds
@@ -100,7 +100,8 @@ class YouTubeBody(BaseModel):
     description: str | None = None
     # Inget förval. Kontrolleras i YouTube.upload, så att ett fel blir 400 med svensk text.
     privacy: str | None = None
-    made_for_kids: bool | None = None
+    # Made for kids är alltid false (E6). Ett gammalt inlägg med made_for_kids går: okända fält tas bort.
+    tags: list[str] | None = None  # None = klippets taggar (plattformstext.youtube_tags)
     notify_subscribers: bool = True
 
 
@@ -121,11 +122,24 @@ def youtube_upload_clip(clip_id: int, body: YouTubeBody, settings: Settings = De
     except ScheduleError as error:
         raise HTTPException(error.status, str(error)) from error
     duration_s = clip_seconds(clip, path)
+    video = body.model_dump(exclude={"channel_id"})
+    if body.tags is None:
+        video["tags"] = plattformstext.youtube_tags(clip, _profile(clip["profile"], settings))
     try:
-        return YouTube(settings).upload(clip_id, path, body.channel_id, body.model_dump(exclude={"channel_id"}),
-                                        duration_s)
+        return YouTube(settings).upload(clip_id, path, body.channel_id, video, duration_s)
     except YouTubeError as error:
         raise HTTPException(error.status, str(error)) from error
+
+
+@router.get("/clips/{clip_id}/youtube/text", summary="YouTube title, description and tags made from the clip")
+def youtube_clip_text(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
+    clip = _get(_log(settings), clip_id)
+    profile = _profile(clip["profile"], settings)
+    try:
+        caption = plattformstext.caption(settings, clip)
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return plattformstext.youtube_text(clip, profile, caption)
 
 
 @router.get("/clips/{clip_id}/youtube", summary="The latest upload to YouTube for the clip")

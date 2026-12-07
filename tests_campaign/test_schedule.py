@@ -19,8 +19,7 @@ from campaign.youtube import BUSY, YouTube, YouTubeError
 
 from .conftest import set_helper, set_profile
 
-YT_FIELDS = {"title": "Big play", "description": "#ad", "privacy": "public", "made_for_kids": False,
-             "notify_subscribers": True}
+YT_FIELDS = {"title": "Big play", "description": "#ad", "privacy": "public", "notify_subscribers": True}
 
 
 class FakeYouTube(YouTube):
@@ -113,7 +112,9 @@ def test_post_runs_after_its_time_and_only_once(client, settings, clip_id, notes
 
     _run(settings, at, timedelta(seconds=10))
     _run(settings, at, timedelta(seconds=40))
-    assert FakeYouTube.calls == [(clip_id, "UC1", {**YT_FIELDS})]
+    # utan tags i posten: klippets taggar, som knappen (streamern och kampanjens hashtags för ett gammalt klipp)
+    assert FakeYouTube.calls == [(clip_id, "UC1", {**YT_FIELDS, "tags": ["SkiiMaskTimmy", "twitchclips", "fps",
+                                                                          "gaming"]})]
     row = _row(settings, post["id"])
     assert row["status"] == "done" and json.loads(row["result"])["video_id"] == "v1"
     assert len(notes) == 1
@@ -307,8 +308,7 @@ def test_time_in_the_past_is_400(client, clip_id):
     assert answer.status_code == 400 and "passed" in answer.json()["detail"]
 
 
-@pytest.mark.parametrize("fields", [{**YT_FIELDS, "privacy": None}, {k: v for k, v in YT_FIELDS.items()
-                                                                     if k != "made_for_kids"}])
+@pytest.mark.parametrize("fields", [{**YT_FIELDS, "privacy": None}, {**YT_FIELDS, "tags": ["<no>"]}])
 def test_invalid_youtube_fields_are_400(client, clip_id, fields):
     assert _post(client, clip_id, fields=fields).status_code == 400
 
