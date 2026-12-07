@@ -66,14 +66,19 @@ type SetText = React.Dispatch<React.SetStateAction<string>>;
 function useServerText(clip: CampaignClip, setTitle: SetText, setDescription: SetText) {
   const [tags, setTags] = useState<string[]>([]);
   useEffect(() => {
+    let cancelled = false;
     api.campaign.clips
       .youtubeText(clip.id)
       .then((t) => {
+        if (cancelled) return;
         setTitle((cur) => serverText(cur, clip.title ?? "", t.title));
         setDescription((cur) => serverText(cur, clip.caption ?? "", t.description));
         setTags(t.tags);
       })
       .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [clip.id, clip.title, clip.caption, setTitle, setDescription]);
   return tags;
 }
