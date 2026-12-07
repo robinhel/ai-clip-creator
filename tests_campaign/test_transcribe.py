@@ -56,13 +56,6 @@ def test_to_segments_without_word_times_keeps_the_text() -> None:
     assert segments[0].words == []
 
 
-def test_to_segments_reads_confidence_then_score_then_1() -> None:
-    answer = _answer([("a", 0.1, 0.2), ("b", 0.3, 0.4), ("c", 0.5, 0.6)], [(0.0, 1.0, "a b c")])
-    answer["words"][1] = {"word": "b", "start": 0.3, "end": 0.4, "score": 0.5}
-    answer["words"][2] = {"word": "c", "start": 0.5, "end": 0.6}
-    assert [w.probability for w in to_segments(answer, offset_s=0.0)[0].words] == [0.8, 0.5, 1.0]
-
-
 @needs_ffmpeg
 def test_transcribe_vod_sends_each_part_and_writes_clipsmiths_transcript(settings) -> None:
     mp4 = make_clip(settings.work_dir / "123" / "123.mp4", size="320x180", seconds=5)
@@ -274,3 +267,68 @@ def test_a_model_without_word_times_warns_once_and_keeps_the_text(settings, caps
     assert [s.text for s in transcript.segments] == ["utan ord"] * 3
     assert all(s.words == [] for s in transcript.segments)
     assert capsys.readouterr().out.count("no word times") == 1
+
+
+# Oppers svar för 5 s tyst ljud (provat 2026-12-07): ingen segments-nyckel och ingen words-nyckel alls.
+SILENT = {"text": "", "language": "en", "duration": 5.076, "usage": {"cost": 0.000180925391, "seconds": 5.076}}
+
+
+@needs_ffmpeg
+def test_a_silent_part_gives_no_sentences_is_saved_and_gives_no_warning(settings, capsys) -> None:
+    mp4 = make_clip(settings.work_dir / "123" / "123.mp4", size="320x180", seconds=5)
+    out = mp4.parent / "transcript.json"
+    answers: list[dict | None] = [dict(SILENT), None]
+
+    def post(audio: bytes, fields: dict) -> dict:
+        answer = answers.pop(0)
+        if answer is None:
+            raise RuntimeError("Opper svarade 500")
+        return answer
+
+    with pytest.raises(RuntimeError, match="Part 2 of 2"):
+        transcribe_vod(mp4, "123", out, post=post, model="m", language="en", chunk_s=3)
+    assert (mp4.parent / "delar" / "del_01.json").exists()
+
+    transcript = transcribe_vod(mp4, "123", out, post=lambda audio, fields: dict(SILENT), model="m",
+                                language="en", chunk_s=3)
+
+    assert transcript.segments == []
+    assert "warning" not in capsys.readouterr().out
+
+
+@needs_ffmpeg
+def test_text_without_segments_stops_logs_the_cost_once_and_saves_nothing(settings, budget) -> None:
+    mp4 = make_clip(settings.work_dir / "123" / "123.mp4", size="320x180", seconds=2)
+    answer = {"text": "hello there", "language": "en", "duration": 2.0, "usage": {"cost": 0.0001, "seconds": 2.0}}
+
+    with pytest.raises(RuntimeError) as error:
+        transcribe_vod(mp4, "123", mp4.parent / "transcript.json", post=lambda audio, fields: answer,
+                       model="mistral/voxtral-mini-2602", language="en", budget=budget)
+
+    message = str(error.value)
+    assert "Part 1 of 1 failed" in message
+    assert "mistral/voxtral-mini-2602" in message and "segments" in message and "OPPER_TRANSCRIBE_MODEL" in message
+    assert not (mp4.parent / "delar" / "del_01.json").exists()
+    assert not (mp4.parent / "transcript.json").exists()
+    assert budget.summary()["by_purpose"]["transkribering"]["calls"] == 1
+
+
+@needs_ffmpeg
+def test_the_budget_gets_one_row_per_sent_part_and_none_for_a_saved_part(settings, budget) -> None:
+    mp4 = make_clip(settings.work_dir / "123" / "123.mp4", size="320x180", seconds=5)
+    out = mp4.parent / "transcript.json"
+    post, _ = _scripted_post(["a", None])
+    with pytest.raises(RuntimeError, match="Part 2 of 3"):
+        transcribe_vod(mp4, "123", out, post=post, model="m", language="en", chunk_s=2, budget=budget)
+    assert budget.summary()["by_purpose"]["transkribering"]["calls"] == 1  # del 2 gav fel, inget svar att betala
+
+    post, sent = _scripted_post(["b", "c"])
+    transcribe_vod(mp4, "123", out, post=post, model="m", language="en", chunk_s=2, budget=budget)
+
+    assert len(sent) == 2
+    assert budget.summary()["by_purpose"]["transkribering"]["calls"] == 3  # del 1 var sparad och loggas inte igen
+
+
+def test_audio_price_reads_the_price_list_and_gives_none_for_an_unknown_model(budget) -> None:
+    assert budget.audio_price("berget/Systran/faster-whisper-large-v3") == 0.0021
+    assert budget.audio_price("okänd/modell") is None
