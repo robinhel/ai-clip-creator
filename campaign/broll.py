@@ -91,7 +91,7 @@ def find(
         candidates = _candidates(cuts, len(frames) / FPS)
         for cand in candidates:
             cand.prescore -= _faces_penalty(frames[_frame_index(cand.t_s, len(frames))])
-        picked = sorted(candidates, key=lambda c: -c.prescore)[:MAX_TILES]
+        picked = _pick(candidates, MAX_TILES)
         tiles = [frames[_frame_index(c.t_s, len(frames))] for c in picked]
         answer = _ask(brain, settings.review_model, tiles)
     result = _merge(vod_id, picked, answer)
@@ -148,6 +148,18 @@ def _candidates(cuts: list[float], duration: float) -> list[_Candidate]:
             _Candidate(round(start + piece * (i + 0.5), 2), round(piece, 2)) for i in range(pieces)
         ]
     return out
+
+
+def _pick(candidates: list[_Candidate], count: int) -> list[_Candidate]:
+    """De `count` bästa efter förpoäng. Vid lika poäng på gränsen tas de jämnt utspridda i tid,
+    så att inte bara början av videon kommer med."""
+    if len(candidates) <= count:
+        return candidates
+    cutoff = sorted((c.prescore for c in candidates), reverse=True)[count - 1]
+    above = [c for c in candidates if c.prescore > cutoff]
+    ties = [c for c in candidates if c.prescore == cutoff]
+    need = count - len(above)
+    return above + [ties[i * len(ties) // need] for i in range(need)]
 
 
 def _frame_index(t_s: float, count: int) -> int:
