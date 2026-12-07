@@ -168,11 +168,19 @@ def _old_campaign(settings) -> dict:
     }
 
 
-def test_delete_campaign_needs_archived_and_the_name_as_confirm(client, settings) -> None:
+def test_delete_campaign_that_is_on_and_not_archived(client, settings) -> None:
     _campaign(settings, archived=False)
+    path = settings.profiles_dir / "gammal.yaml"
+    path.write_text(path.read_text() + "active: true\n", encoding="utf-8")
+
     response = client.delete("/campaign/profiles/gammal", params={"confirm": "gammal"})
-    assert response.status_code == 409, response.text
-    assert "archive" in response.json()["detail"]["message"].lower()
+
+    assert response.status_code == 200, response.text
+    assert not path.exists()
+    assert (settings.data_dir / "raderade" / "gammal.yaml").exists()
+
+
+def test_delete_campaign_needs_the_name_as_confirm(client, settings) -> None:
     _campaign(settings, archived=True)
     assert client.delete("/campaign/profiles/gammal").status_code == 400
     assert (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { menuFor, oldCampaignLink, pickCampaign, runningCampaigns } from "./selectedCampaign";
+import { menuFor, oldCampaignLink, pickCampaign, runningCampaigns, showGeneral } from "./selectedCampaign";
 
 const profiles = [
   { name: "av", active: false },
@@ -30,6 +30,25 @@ describe("pickCampaign", () => {
   });
   it("picks the first running one when the cookie points at a campaign that is gone", () => {
     expect(pickCampaign(profiles, "borta")).toBe("timmy");
+  });
+});
+
+describe("General turned off", () => {
+  it("picks the first running campaign when the cookie says General", () => {
+    expect(pickCampaign(profiles, "_ingen", false)).toBe("timmy");
+  });
+  it("still picks General when no campaign is running", () => {
+    expect(pickCampaign([{ name: "av", active: false }], "_ingen", false)).toBe("_ingen");
+    expect(pickCampaign([], null, false)).toBe("_ingen");
+  });
+  it("picks the first running one when the selected campaign was deleted", () => {
+    expect(pickCampaign(profiles, "raderad", false)).toBe("timmy");
+    expect(pickCampaign(profiles, "raderad")).toBe("timmy");
+  });
+  it("hides General in the list only when a campaign is running", () => {
+    expect(showGeneral(true, 2)).toBe(true);
+    expect(showGeneral(false, 2)).toBe(false);
+    expect(showGeneral(false, 0)).toBe(true);
   });
 });
 
