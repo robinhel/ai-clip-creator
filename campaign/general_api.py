@@ -4,6 +4,7 @@ och toppklippen från alla kampanjer. Vägarna registreras på campaign.api.rout
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, File, HTTPException, UploadFile
@@ -25,7 +26,9 @@ OVERLAY_FILE = f"overlays/{NO_CAMPAIGN}.png"  # Generals enda overlay-bild
 
 class Overlay(BaseModel):
     required: bool = False
-    file: str | None = None  # sparas bara när overlay är på (finish lägger på bilden när overlay.file finns)
+    file: str | None = (
+        None  # sparas bara när overlay är på (finish lägger på bilden när overlay.file finns)
+    )
 
 
 class Caption(BaseModel):
@@ -41,11 +44,17 @@ class GeneralSettings(BaseModel):
 
 def _read(settings: Settings) -> dict:
     profile = _profile(NO_CAMPAIGN, settings)
-    return {"forbidden_words": profile.forbidden_words,
-            "overlay": {"required": profile.overlay_required, "file": profile.overlay_file,
-                        # bilden kan finnas fast overlay är av (file null), så webben frågar inte efter en ny
-                        "has_image": edit.overlay_target(settings.root, OVERLAY_FILE).is_file()},
-            "caption": {"template": profile.caption_template, "hashtags": profile.hashtags}}
+    return {
+        "active": profile.active,  # av: General döljs bara i "Working in" (beslut 6)
+        "forbidden_words": profile.forbidden_words,
+        "overlay": {
+            "required": profile.overlay_required,
+            "file": profile.overlay_file,
+            # bilden kan finnas fast overlay är av (file null), så webben frågar inte efter en ny
+            "has_image": edit.overlay_target(settings.root, OVERLAY_FILE).is_file(),
+        },
+        "caption": {"template": profile.caption_template, "hashtags": profile.hashtags},
+    }
 
 
 def _changes(body: GeneralSettings, settings: Settings) -> dict[str, object]:
@@ -64,11 +73,15 @@ def _changes(body: GeneralSettings, settings: Settings) -> dict[str, object]:
         file = None  # av: bilden ligger kvar på disken, så att overlay går att slå på igen utan ny uppladdning
     elif file is None or not edit.overlay_target(settings.root, file).is_file():
         raise ValueError("Upload an image first.")
-    return {"forbidden_words": body.forbidden_words,
-            "overlay.required": body.overlay.required,
-            "overlay.file": edit.DELETE if file is None else file,
-            "caption.template": body.caption.template,
-            "caption.hashtags": [tag if tag.startswith("#") else f"#{tag}" for tag in body.caption.hashtags]}
+    return {
+        "forbidden_words": body.forbidden_words,
+        "overlay.required": body.overlay.required,
+        "overlay.file": edit.DELETE if file is None else file,
+        "caption.template": body.caption.template,
+        "caption.hashtags": [
+            tag if tag.startswith("#") else f"#{tag}" for tag in body.caption.hashtags
+        ],
+    }
 
 
 @router.get("/general/settings", summary="General's forbidden words, overlay and caption style")
@@ -76,9 +89,29 @@ def get_general(settings: Settings = Depends(get_settings)) -> dict:
     return _read(settings)
 
 
-@router.put("/general/settings", summary="Save General's settings. The rest of the profile is untouched",
-            dependencies=KEY)
+@router.put(
+    "/general/settings",
+    summary="Save General's settings. The rest of the profile is untouched",
+    dependencies=KEY,
+)
 def put_general(body: GeneralSettings, settings: Settings = Depends(get_settings)) -> dict:
+    return _save(settings, lambda text: edit.update_profile(text, _changes(body, settings)))
+
+
+class ActiveBody(BaseModel):
+    active: bool
+
+
+@router.put(
+    "/general/active",
+    summary="Show or hide General under Working in. The rest of the profile is untouched",
+    dependencies=KEY,
+)
+def put_general_active(body: ActiveBody, settings: Settings = Depends(get_settings)) -> dict:
+    return _save(settings, lambda text: edit.set_active(text, body.active))
+
+
+def _save(settings: Settings, change: Callable[[str], str]) -> dict:
     from .profiles_api import _write_lock  # i funktionen, se _changes
 
     path = settings.profiles_dir / f"{NO_CAMPAIGN}.yaml"
@@ -87,19 +120,27 @@ def put_general(body: GeneralSettings, settings: Settings = Depends(get_settings
     try:
         with _write_lock:
             text = path.read_bytes().decode("utf-8")
-            new_text = edit.update_profile(text, _changes(body, settings))
+            new_text = change(text)
             edit.check_profile_text(new_text, NO_CAMPAIGN, settings.root)
             if new_text != text:
-                edit.write_atomic(settings.profiles_dir / f".{NO_CAMPAIGN}.yaml.bak", text.encode("utf-8"))
+                edit.write_atomic(
+                    settings.profiles_dir / f".{NO_CAMPAIGN}.yaml.bak", text.encode("utf-8")
+                )
                 edit.write_atomic(path, new_text.encode("utf-8"))
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     return _read(settings)
 
 
-@router.post("/general/overlay", summary="Upload General's overlay image (PNG 1080x1920, at most 10 MB). "
-             "The overlay is turned on with PUT /general/settings", dependencies=KEY)
-def post_general_overlay(file: UploadFile = File(...), settings: Settings = Depends(get_settings)) -> dict:
+@router.post(
+    "/general/overlay",
+    summary="Upload General's overlay image (PNG 1080x1920, at most 10 MB). "
+    "The overlay is turned on with PUT /general/settings",
+    dependencies=KEY,
+)
+def post_general_overlay(
+    file: UploadFile = File(...), settings: Settings = Depends(get_settings)
+) -> dict:
     from .profiles_api import OVERLAY_MAX, _write_lock  # i funktionen, se _changes
 
     data = file.file.read(OVERLAY_MAX + 1)
@@ -108,7 +149,10 @@ def post_general_overlay(file: UploadFile = File(...), settings: Settings = Depe
     size = edit.png_size(data[:24])
     if size is None:
         raise HTTPException(400, "The file is not a PNG image.")
-    if size != (edit.PANEL_W, edit.PANEL_H):  # ingen banner: Generals bild är 9:16 ur mitten, utan skarv
+    if size != (
+        edit.PANEL_W,
+        edit.PANEL_H,
+    ):  # ingen banner: Generals bild är 9:16 ur mitten, utan skarv
         raise HTTPException(400, "Upload a 1080x1920 image.")
     with _write_lock:  # bara bilden, inte profilen: overlay av förblir av
         edit.write_atomic(edit.overlay_target(settings.root, OVERLAY_FILE), data)

@@ -569,9 +569,7 @@ def _check_campaign(profile_id: str, confirm: str | None, settings: Settings) ->
     path = _profile_path(profile_id, settings)
     if confirm != profile_id:
         raise BadRequest(f"Type the campaign ID ({profile_id}) to confirm.")
-    raw = _raw(path)
-    if raw.get("archived") is not True:
-        raise Blocked("Archive the campaign first. Only archived campaigns can be deleted.", [])
+    raw = _raw(path)  # arkiverad eller inte: Delete finns också på kampanjkortet (beslut 7)
     if _saved_path(profile_id, settings).exists():
         raise _saved_before(profile_id, settings)
     return path, raw

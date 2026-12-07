@@ -22,13 +22,17 @@ def test_general_can_be_turned_off_and_on_and_the_rest_of_the_file_is_kept(clien
     assert client.get("/campaign/general/settings").json()["active"] is False
     text = path.read_text()
     assert "active: false" in text
-    assert [line for line in text.splitlines() if not line.startswith("active:")] == before.splitlines()
+    assert [
+        line for line in text.splitlines() if not line.startswith("active:")
+    ] == before.splitlines()
 
     on = client.put("/campaign/general/active", json={"active": True}, headers=KEY)
 
     assert on.json()["active"] is True
     assert client.get("/campaign/general/settings").json()["active"] is True
-    assert [line for line in path.read_text().splitlines() if not line.startswith("active:")] == before.splitlines()
+    assert [
+        line for line in path.read_text().splitlines() if not line.startswith("active:")
+    ] == before.splitlines()
 
 
 def test_turning_general_off_needs_the_api_key(client, general) -> None:
@@ -39,6 +43,11 @@ def test_turning_general_off_needs_the_api_key(client, general) -> None:
 
 def test_saving_general_settings_keeps_general_off(client) -> None:
     client.put("/campaign/general/active", json={"active": False}, headers=KEY)
-    body = {"forbidden_words": [], "overlay": {"required": False, "file": None},
-            "caption": {"template": "{title}", "hashtags": []}}
-    assert client.put("/campaign/general/settings", json=body, headers=KEY).json()["active"] is False
+    body = {
+        "forbidden_words": [],
+        "overlay": {"required": False, "file": None},
+        "caption": {"template": "{title}", "hashtags": []},
+    }
+    assert (
+        client.put("/campaign/general/settings", json=body, headers=KEY).json()["active"] is False
+    )
