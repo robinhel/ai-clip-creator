@@ -1,0 +1,136 @@
+"""b-roll: bilder ur TJR:s egna videor som passar i ett montage (campaign/broll.py)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from campaign import broll
+from campaign.brain import Brain
+from campaign.budget import Budget
+from campaign.config import Settings
+
+from .conftest import FakeClient, needs_ffmpeg
+
+VOD = "link_test"
+COLORS = ["red", "green", "blue", "yellow"]  # fyra skott, 2 s vardera
+
+
+def _video(settings: Settings) -> Path:
+    """Fyra färgrutor som byts var 2:a sekund: scenbyten vid 2, 4 och 6 s."""
+    mp4 = settings.work_dir / VOD / f"{VOD}.mp4"
+    mp4.parent.mkdir(parents=True)
+    args = ["ffmpeg", "-y", "-v", "error"]
+    for color in COLORS:
+        args += ["-f", "lavfi", "-i", f"color=c={color}:size=640x360:rate=24:d=2"]
+    concat = "".join(f"[{i}:v]" for i in range(len(COLORS))) + f"concat=n={len(COLORS)}:v=1:a=0[v]"
+    args += [
+        "-filter_complex",
+        concat,
+        "-map",
+        "[v]",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        str(mp4),
+    ]
+    subprocess.run(args, check=True)
+    return mp4
+
+
+def _answer(talking: set[int] = frozenset()) -> dict:
+    return {
+        "tiles": [
+            {"n": n, "score": 90 - n * 10, "label": f"bild {n}", "talking_to_camera": n in talking}
+            for n in range(1, len(COLORS) + 1)
+        ]
+    }
+
+
+def _brain(settings: Settings, budget: Budget, answer: dict) -> Brain:
+    return Brain(settings, budget, client=FakeClient(answer))
+
+
+@needs_ffmpeg
+def test_scenbyten_ger_en_kandidat_mitt_i_varje_skott(settings, budget):
+    _video(settings)
+    brain = _brain(settings, budget, _answer())
+
+    result = broll.find(VOD, brain=brain, settings=settings)
+
+    assert sorted(item["t_s"] for item in result) == pytest.approx([1.0, 3.0, 5.0, 7.0], abs=0.3)
+    assert all(item["dur_s"] == pytest.approx(2.0, abs=0.3) for item in result)
+
+
+@needs_ffmpeg
+def test_prat_i_kameran_kommer_inte_med(settings, budget):
+    _video(settings)
+    brain = _brain(settings, budget, _answer(talking={2}))
+
+    result = broll.find(VOD, brain=brain, settings=settings)
+
+    assert len(result) == 3
+    assert "bild 2" not in {item["label"] for item in result}
+
+
+@needs_ffmpeg
+def test_resultatet_foljer_kontraktet_och_ar_sorterat(settings, budget):
+    _video(settings)
+    brain = _brain(settings, budget, _answer())
+
+    result = broll.find(VOD, brain=brain, settings=settings)
+
+    assert all(set(item) == {"vod_id", "t_s", "dur_s", "score", "label"} for item in result)
+    assert all(item["vod_id"] == VOD and 0 <= item["score"] <= 100 for item in result)
+    assert [item["score"] for item in result] == sorted(
+        (item["score"] for item in result), reverse=True
+    )
+    saved = json.loads((settings.work_dir / VOD / "broll.json").read_text(encoding="utf-8"))
+    assert saved == result
+
+
+@needs_ffmpeg
+def test_cache_lases_utan_avkodning_och_anrop_force_gor_om(settings, budget, monkeypatch):
+    _video(settings)
+    first = _brain(settings, budget, _answer())
+    broll.find(VOD, brain=first, settings=settings)
+
+    def no_decode(*args, **kwargs):
+        raise AssertionError("avkodning trots cache")
+
+    monkeypatch.setattr(broll, "_decode", no_decode)
+    cached = _brain(settings, budget, _answer())
+    again = broll.find(VOD, brain=cached, settings=settings)
+    assert len(again) == 4
+    assert cached._client.messages.calls == []
+
+    monkeypatch.undo()
+    monkeypatch.setenv("KLIPP_AI_ENGINE", "api")
+    forced = _brain(settings, budget, _answer(talking={1}))
+    assert len(broll.find(VOD, brain=forced, settings=settings, force=True)) == 3
+    assert len(forced._client.messages.calls) == 1
+
+
+@needs_ffmpeg
+def test_anropet_gar_via_brain_med_bild_och_loggas_i_budgeten(settings, budget):
+    _video(settings)
+    brain = _brain(settings, budget, _answer())
+
+    broll.find(VOD, brain=brain, settings=settings)
+
+    call = brain._client.messages.calls[0]
+    kinds = [block["type"] for block in call["messages"][0]["content"]]
+    assert "image" in kinds
+    assert call["model"] == settings.review_model
+    assert budget.summary()["by_purpose"]["broll"]["calls"] == 1
+
+
+def test_stort_ansikte_i_mitten_sanker_poangen():
+    assert broll._face_penalty([(140, 60, 60, 80)], width=320, height=180) > broll._face_penalty(
+        [(10, 10, 15, 15)], width=320, height=180
+    )
+    assert broll._face_penalty([], width=320, height=180) == 0
