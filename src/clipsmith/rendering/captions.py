@@ -203,6 +203,10 @@ def _placement(config: CaptionConfig, reframe: ReframeConfig | None) -> tuple[in
         return 5, 80  # middle-centre: y 960, the middle of the square, for both styles
     if config.style == "outline":
         return _alignment(config.position), 80
+    return _box_placement(config, reframe)
+
+
+def _box_placement(config: CaptionConfig, reframe: ReframeConfig | None) -> tuple[int, int]:
     if reframe is not None and reframe.mode == "stacked":
         # bottom-aligned, so the line's middle sits on the seam between facecam and gameplay
         return 2, int(1920 * (1 - reframe.split_ratio) - config.font_size / 2)
