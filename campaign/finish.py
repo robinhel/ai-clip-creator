@@ -221,7 +221,8 @@ def _hook_top(profile: Profile, text_on_top: bool, lines: int = 1, frame: str = 
     if frame == "zoom":
         top = max(top, ZOOM_TOP - HOOK_GAP - block)
     elif frame == "square":
-        top = max(top, min((SQUARE_TOP - block) // 2, SQUARE_TOP - HOOK_GAP - block))
+        # _max_lines keeps the block small, so centred it always ends HOOK_GAP or more above the picture
+        top = max(top, (SQUARE_TOP - block) // 2)
     return top
 
 

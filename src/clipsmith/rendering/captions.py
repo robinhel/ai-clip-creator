@@ -198,14 +198,14 @@ def _alignment(position: str) -> int:
 
 def _placement(config: CaptionConfig, reframe: ReframeConfig | None) -> tuple[int, int]:
     """(alignment, MarginV). box: on the seam when stacked, else above the bottom safe zone.
-    outline: the old placement, MarginV 80."""
+    outline: the old placement, MarginV 80. square: the middle of the square for both."""
+    if reframe is not None and reframe.mode == "square":
+        return 5, 80  # middle-centre: y 960, the middle of the square, for both styles
     if config.style == "outline":
         return _alignment(config.position), 80
     if reframe is not None and reframe.mode == "stacked":
         # bottom-aligned, so the line's middle sits on the seam between facecam and gameplay
         return 2, int(1920 * (1 - reframe.split_ratio) - config.font_size / 2)
-    if reframe is not None and reframe.mode == "square":
-        return 5, 80  # middle-centre: y 960, the middle of the square
     alignment = _alignment(config.position)
     return alignment, int(1920 * _SAFE_BOTTOM) if alignment == 2 else 80
 
