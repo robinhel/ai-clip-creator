@@ -195,3 +195,45 @@ def test_ett_tomt_svar_cachas_inte(settings, budget, monkeypatch):
 
     assert broll.find(VOD, brain=_brain(settings, budget, _answer()), settings=settings) == []
     assert not (folder / "broll.json").exists()
+
+
+# Fixrunda 3
+
+
+def _jpg(path: Path, bgr: tuple[int, int, int], noise: int = 0) -> Path:
+    import cv2
+    import numpy as np
+
+    image = np.full((180, 320, 3), bgr, dtype=np.uint8)
+    if noise:  # en person i rummet: lite annat i mitten
+        image[60:120, 140:180] = (noise, noise, noise)
+    cv2.imwrite(str(path), image)
+    return path
+
+
+def test_bilder_ur_samma_rum_som_poangen_slapps(tmp_path):
+    """D2: en kandidat vars bild liknar poängens inspelning (talking head) räknas som prat i kameran."""
+    talk = [broll._hist(_jpg(tmp_path / "talk.jpg", (40, 90, 160), noise=200))]
+    same_room = broll._hist(_jpg(tmp_path / "same.jpg", (40, 90, 160), noise=120))
+    car = broll._hist(_jpg(tmp_path / "car.jpg", (200, 200, 30)))
+    assert broll._like_talk(same_room, talk)
+    assert not broll._like_talk(car, talk)
+    assert not broll._like_talk(car, [])
+
+
+@needs_ffmpeg
+def test_poangens_inspelning_slapps_fore_claude(settings, budget):
+    """D2: med poanger.json i mappen kommer bilder som liknar poängens tid inte till Claude eller i listan."""
+    _video(settings)
+    (settings.work_dir / VOD / "poanger.json").write_text(
+        json.dumps([{"vod_id": VOD, "start_s": 2.2, "end_s": 3.8, "text": "x"}]), encoding="utf-8"
+    )
+    brain = _brain(settings, budget, _answer())
+    result = broll.find(VOD, brain=brain, settings=settings)
+    times = sorted(item["t_s"] for item in result)
+    assert len(times) == 3 and all(abs(t - 3.0) > 0.5 for t in times)  # den vita rutan (2-4 s) är borta
+
+
+def test_prompten_raknar_varje_blick_in_i_kameran_som_prat():
+    text = broll.SYSTEM.lower()
+    assert "looks into the camera" in text and "talking_to_camera" in text

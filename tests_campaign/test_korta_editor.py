@@ -98,3 +98,28 @@ def test_done_in_the_editor_keeps_the_change(setup, settings, monkeypatch) -> No
     assert web.post(f"/campaign/clips/{clip_id}/edit/done").status_code == 200
     again = _open(web, clip_id)["recipe"]
     assert again["version"] == r["version"] and again["source"]["in"] == 0.5
+
+
+# Fixrunda 3
+
+
+def test_the_editor_shows_no_headline_for_a_short_clip(setup, settings) -> None:  # noqa: F811
+    """D4: korta klipp renderas utan rubrik, så editorn visar ingen heller."""
+    web, log, clip_id = setup
+    assert web.get(f"/campaign/clips/{clip_id}/edit").json()["headline_shown"] is True
+    log.update(clip_id, note=montage.NOTE)
+    assert web.get(f"/campaign/clips/{clip_id}/edit").json()["headline_shown"] is False
+
+
+def test_done_keeps_the_points_own_span_for_a_short_clip(setup, settings, monkeypatch) -> None:  # noqa: F811
+    """D6: Klar i editorn ändrar inte start_s/end_s för ett kort klipp (poängens eget spann, inte montaget)."""
+    web, log, clip_id = setup
+    _fake_render(settings, monkeypatch)
+    _short_clip(settings, log, clip_id)
+    log.update(clip_id, note=montage.NOTE, start_s=100.0, end_s=104.0)
+    r = _open(web, clip_id)["recipe"]
+    r["source"]["in"] = 0.5
+    _put(web, clip_id, r)
+    assert web.post(f"/campaign/clips/{clip_id}/edit/done").status_code == 200
+    clip = log.get(clip_id)
+    assert (clip["start_s"], clip["end_s"]) == (100.0, 104.0)

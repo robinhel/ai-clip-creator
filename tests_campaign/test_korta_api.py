@@ -96,3 +96,41 @@ def test_the_command_calls_the_endpoint(app, capsys) -> None:  # noqa: F811
     app.answer = mcp_server.httpx.Response(409, json={"detail": "A project is running."})
     assert cli.main(["short-clips", "8"]) == 1
     assert "A project is running." in capsys.readouterr().err
+
+
+# Fixrunda 3
+
+
+def test_the_run_shows_the_job_while_it_runs(client, settings, run_id, monkeypatch) -> None:  # noqa: F811
+    """D1: GET /runs/<id> har job "short-clips" medan jobbet pågår, annars null."""
+    seen = []
+
+    def fake(vod_id, profile, settings, **kwargs):
+        run = client.get(f"/campaign/runs/{run_id}").json()
+        seen.append((run["job"], run["cancellable"]))
+        return []
+
+    monkeypatch.setattr(montage, "make", fake)
+    assert client.get(f"/campaign/runs/{run_id}").json()["job"] is None
+    montage.run_job(run_id, VOD, "skiimasktimmy", None, settings)
+    assert seen == [("short-clips", True)]  # webben visar Cancel
+    run = client.get(f"/campaign/runs/{run_id}").json()
+    assert (run["job"], run["cancellable"]) == (None, False)
+
+
+def test_cancel_stops_the_job_and_keeps_the_project_done(client, settings, run_id, monkeypatch) -> None:  # noqa: F811
+    """D1: Cancel godtas under jobbet fast videon är done. Jobbet stannar vid nästa stopp."""
+    answers = []
+
+    def fake(vod_id, profile, settings, **kwargs):
+        answers.append(client.post(f"/campaign/runs/{run_id}/cancel").status_code)
+        kwargs["stop"]()
+        return [{"id": 1, "problems": []}]
+
+    monkeypatch.setattr(montage, "make", fake)
+    montage.run_job(run_id, VOD, "skiimasktimmy", None, settings)
+    assert answers == [202]
+    run = client.get(f"/campaign/runs/{run_id}").json()
+    assert run["status"] == "done" and run["message"].startswith("You cancelled")
+    assert _status(run_id)[0] == "done"
+    assert client.post(f"/campaign/runs/{run_id}/cancel").status_code == 409  # inget jobb längre

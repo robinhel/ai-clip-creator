@@ -102,6 +102,7 @@ def test_sentence_indexes_become_seconds_on_whole_sentences(work) -> None:
             "kind": "joke",
             "score": 90,
             "reason": "stark poäng",
+            "title": "",
         }
     ]
     assert len(brain.calls) == 1
@@ -240,3 +241,29 @@ def test_a_long_video_is_asked_in_windows_of_30_minutes_without_duplicates(work)
     assert "[72]" in third and "[83]" in third
     assert sorted(p["start_s"] for p in found) == [1750.0, 2000.0]
     assert next(p for p in found if p["start_s"] == 1750.0)["score"] == 80
+
+
+# Fixrunda 3
+
+
+def test_the_point_gets_its_hook_title(work) -> None:
+    """D3: Claude skriver en kort krok-titel i samma anrop. Den kortas på helt ord till högst 80 tecken."""
+    answer = {**_point(0, 1), "title": "  Love is   fake, money is real "}
+    long = {**_point(4, 5) , "title": "x"}  # för lång poäng, släpps ändå
+    found = poanger.find(VOD, brain=FakeBrain({"points": [answer, long]}))
+    assert [p["title"] for p in found] == ["Love is fake, money is real"]
+    assert "title" in poanger.SCHEMA["properties"]["points"]["items"]["required"]
+
+
+def test_points_with_swear_words_are_dropped(work) -> None:
+    """D5: regelkontrollen nekar svordomar (rubrik.SWEAR), så sådana poänger tas bort, i texten och i titeln."""
+    assert poanger.banned("this is fucking crazy") and poanger.banned("that's bullshit")
+    assert not poanger.banned("love is fake")
+    swear_title = {**_point(0, 1), "title": "Holy shit"}
+    assert poanger.find(VOD, brain=FakeBrain({"points": [swear_title]})) == []
+
+
+def test_the_prompt_asks_for_all_points_and_no_swearing() -> None:
+    """D5: alla självständiga poänger, 8-12 per 30 min när de finns, inga svordomar."""
+    assert "8 to 12" in poanger.SYSTEM and "swear" in poanger.SYSTEM.lower()
+    assert "title" in poanger.SYSTEM
