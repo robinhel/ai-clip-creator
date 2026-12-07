@@ -30,6 +30,7 @@ MAX_PIECE_S = 10.0  # ett långt skott (vlogg) delas i bitar så att det ger fle
 SHEET_COLS, SHEET_ROWS = 6, 4
 MAX_TILES = 144  # sex kontaktark till Claude
 KEEP = 60
+VOD_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # samma kontroll som poanger.find
 
 SCHEMA = {
     "type": "object",
@@ -49,8 +50,12 @@ SCHEMA = {
                         "type": "boolean",
                         "description": "True if a person sits or stands still and talks into the camera.",
                     },
+                    "unsafe": {
+                        "type": "boolean",
+                        "description": "True if the tile shows anything the system prompt rules out.",
+                    },
                 },
-                "required": ["n", "score", "label", "talking_to_camera"],
+                "required": ["n", "score", "label", "talking_to_camera", "unsafe"],
             },
         }
     },
@@ -60,7 +65,9 @@ SCHEMA = {
 SYSTEM = (
     "You pick b-roll for a fast lifestyle montage in a short vertical video: cars, houses, views, money, "
     "luxury, the creator moving or doing something. Shots where someone sits or stands still and talks "
-    "into the camera are not b-roll. Report only what you can see."
+    "into the camera are not b-roll. Mark a tile unsafe if it shows gambling or betting sites, a casino, "
+    "slots or cards, a screen with stream chat or donation alerts, sponsors, or logos of gambling brands. "
+    "Report only what you can see."
 )
 
 
@@ -79,7 +86,9 @@ def find(
     settings: Settings | None = None,
 ) -> list[dict]:
     """b-roll för work/<vod_id>/<vod_id>.mp4. Finns broll.json och force=False läses den, utan avkodning
-    och utan anrop. `settings` pekar ut work-mappen (förval: load_settings())."""
+    och utan anrop. En tom lista sparas inte. `settings` pekar ut work-mappen (förval: load_settings())."""
+    if not VOD_ID.match(vod_id):
+        raise ValueError(f"{vod_id!r} is not a VOD id.")
     settings = settings or load_settings()
     folder = settings.work_dir / vod_id
     cache = folder / "broll.json"
@@ -95,7 +104,8 @@ def find(
         tiles = [frames[_frame_index(c.t_s, len(frames))] for c in picked]
         answer = _ask(brain, settings.review_model, tiles)
     result = _merge(vod_id, picked, answer)
-    cache.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
+    if result:
+        cache.write_text(json.dumps(result, ensure_ascii=False, indent=1), encoding="utf-8")
     return result
 
 
@@ -239,7 +249,8 @@ def _ask(brain: Brain, model: str, tiles: list[Path]) -> dict:
             "text": (
                 f"These contact sheets show {len(tiles)} numbered tiles (number in the top left corner), "
                 "each a frame from the same video. For every tile give a score 0-100 for how well it fits a fast "
-                "lifestyle montage, a short label, and whether someone is talking into the camera."
+                "lifestyle montage, a short label, whether someone is talking into the camera, and whether it "
+                "is unsafe."
             ),
         }
     )
@@ -249,16 +260,20 @@ def _ask(brain: Brain, model: str, tiles: list[Path]) -> dict:
         system=SYSTEM,
         content=content,
         schema=SCHEMA,
-        max_tokens=40 * len(tiles) + 200,
+        max_tokens=60 * len(tiles) + 200,
     )
 
 
 def _merge(vod_id: str, picked: list[_Candidate], answer: dict) -> list[dict]:
-    """Claudes poäng och etikett per ruta. Prat i kameran och rutor utan svar kommer inte med."""
+    """Claudes poäng och etikett per ruta. Prat i kameran, osäkra rutor och rutor utan svar kommer inte med."""
     by_n = {int(tile.get("n", 0)): tile for tile in answer.get("tiles", [])}  # en ruta per nummer
     result: list[dict] = []
     for n, tile in by_n.items():
-        if n not in range(1, len(picked) + 1) or tile.get("talking_to_camera"):
+        if (
+            n not in range(1, len(picked) + 1)
+            or tile.get("talking_to_camera")
+            or tile.get("unsafe")
+        ):
             continue
         cand = picked[n - 1]
         score = max(0, min(100, int(tile.get("score", 0))))
