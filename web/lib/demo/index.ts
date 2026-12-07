@@ -55,9 +55,9 @@ const GENERAL: GeneralSettings = {
 };
 
 const TRANSCRIPTION: TranscriptionSetting = {
-  engine: "berget",
+  engine: "opper",
   model: "small",
-  berget_key: true,
+  opper_key: true,
   models: [
     { id: "small", size_gb: 0.5, downloaded: false },
     { id: "medium", size_gb: 1.5, downloaded: false },
@@ -342,10 +342,10 @@ const WRITE: [string, RegExp, Handler][] = [
     // Samma kontroll som servern: ett objekt med engine och/eller model, inget annat.
     const change = (body && typeof body === "object" && !Array.isArray(body) ? body : {}) as { engine?: unknown; model?: unknown };
     const { engine, model } = change;
-    if ((engine !== undefined && engine !== "berget" && engine !== "local") ||
+    if ((engine !== undefined && engine !== "opper" && engine !== "local") ||
         (model !== undefined && !TRANSCRIPTION.models.some((m) => m.id === model)) || (engine === undefined && model === undefined) ||
         Object.keys(change).some((key) => key !== "engine" && key !== "model")) {
-      throw new DemoError("Choose berget or local, and small, medium or large-v3.", 400);
+      throw new DemoError("Choose opper or local, and small, medium or large-v3.", 400);
     }
     state().transcription = { ...state().transcription, ...(change as Partial<TranscriptionSetting>) };
     return state().transcription;

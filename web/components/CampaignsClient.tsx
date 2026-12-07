@@ -32,7 +32,7 @@ const FIX = [
   { start: "Facecam and game boxes", href: (id: string) => `/campaigns/${id}?tab=installningar&del=facecam`, label: "Set up the boxes" },
   { start: "The campaign has no clipsmith_config", href: (id: string) => `/campaigns/${id}?tab=installningar&del=profil`, label: "Open Advanced (YAML)" },
   { start: "Claude key", href: () => "/settings#anthropic", label: "Add the key in Settings" },
-  { start: "Berget key", href: () => "/settings#berget", label: "Add the key in Settings" },
+  { start: "Opper key", href: () => "/settings#opper", label: "Add the key in Settings" },
 ];
 
 /** Länken till stället där problemet rättas, eller inget. */
@@ -53,14 +53,14 @@ export function ProblemFix({ id, problem }: { id: string; problem: string }) {
 /** En rad överst om nycklar saknas, i stället för en gång per kampanj. */
 export function MissingKeys({ problems, className }: { problems: string[]; className?: string }) {
   if (problems.length === 0) return null;
-  const names = problems.map((p) => (p.startsWith("Berget") || p.startsWith("BERGET") ? "The Berget key" : "The Claude key"));
+  const names = problems.map((p) => (p.startsWith("Opper") || p.startsWith("OPPER") ? "The Opper key" : "The Claude key"));
   return (
     <p className={cn("flex gap-2 rounded-lg border border-[#5a4416] bg-[#1b160b] px-3 py-2 text-sm text-warn", className)}>
       <KeyRound className="mt-0.5 size-4 shrink-0" aria-hidden />
       <span>
         {names.length === 1 ? `${names[0]} is missing.` : `Two keys are missing: ${names.join(" and ")}.`} Without them the app cannot
         get clips.{" "}
-        <Link href={`/settings#${names[0] === "The Berget key" ? "berget" : "anthropic"}`} className="font-medium underline underline-offset-4 hover:text-foreground">
+        <Link href={`/settings#${names[0] === "The Opper key" ? "opper" : "anthropic"}`} className="font-medium underline underline-offset-4 hover:text-foreground">
           Add {names.length === 1 ? "it" : "them"} under Settings
         </Link>
       </span>

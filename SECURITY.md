@@ -5,7 +5,7 @@ and no shared server.
 
 ## Your keys stay on your computer
 
-- API keys (Twitch, Claude, Berget, TikTok, YouTube) are saved in a `.env` file in
+- API keys (Twitch, Claude, Opper, TikTok, YouTube) are saved in a `.env` file in
   your copy of the repository. The app writes this file with permissions `0600`
   (only your user can read it).
 - `.env` is listed in `.gitignore`. Never commit it, and never paste a key into an

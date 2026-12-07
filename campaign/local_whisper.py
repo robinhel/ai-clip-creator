@@ -1,7 +1,7 @@
-"""Transkribering på den egna datorn med clipsmiths faster-whisper, i stället för via Berget.
+"""Transkribering på den egna datorn med clipsmiths faster-whisper, i stället för via Opper.
 
 Modellen laddas ner från Hugging Face första gången (till HF_HOME, i Docker en volym) och används sedan
-därifrån. Resultatet är samma transcript.json som Berget-vägen skriver, så resten av flödet märker ingen
+därifrån. Resultatet är samma transcript.json som Opper-vägen skriver, så resten av flödet märker ingen
 skillnad. Lokal transkribering kostar inget och loggas inte i budgeten.
 """
 
@@ -65,7 +65,7 @@ def transcribe_local(
     on_part: Callable[[int, int], None] | None = None,
 ) -> Transcript:
     """Transkribera med kampanjens transcribe-inställningar (compute_type, bitar, trådar), den valda modellen
-    och kampanjens språk (None: whisper gissar). on_part(n, total) anropas när del n börjar, som för Berget.
+    och kampanjens språk (None: whisper gissar). on_part(n, total) anropas när del n börjar, som för Opper.
 
     Delarna överlappar inte: clipsmith tar inte bort det dubbla talet i ett överlapp."""
     settings = config.model_copy(update={"model": _model_path(model), "language": language, "chunk_overlap_s": 0})

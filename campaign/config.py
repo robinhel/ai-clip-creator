@@ -6,15 +6,15 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-ENGINES = ("berget", "local")
+ENGINES = ("opper", "local")
 # Hur Claude väljer klipp: candidates = ett anrop per kandidat (förval), full = ett anrop med hela transkriptet.
 SELECTIONS = ("candidates", "full")
 # Vem som svarar: abonnemang = claude -p med Robins abonnemang (förval, API:t vid fel), api = bara API:t.
 AI_ENGINES = ("abonnemang", "api")
 # faster-whisper-modellerna som går att välja, med ungefärlig storlek i GB (Hugging Face, Systran/faster-whisper-*).
 LOCAL_MODELS = {"small": 0.5, "medium": 1.5, "large-v3": 3.0}
-# Samma text överallt där Berget är valt men nyckeln saknas. Webben känner igen början "Berget key".
-BERGET_MISSING = ("Berget key (BERGET_API_KEY) is missing, and Berget is chosen for transcription. Add the key "
+# Samma text överallt där Opper är valt men nyckeln saknas. Webben känner igen början "Opper key".
+OPPER_MISSING = ("Opper key (OPPER_API_KEY) is missing, and Opper is chosen for transcription. Add the key "
                   "under Settings, or choose Local under Settings > Transcription to transcribe on this computer "
                   "for free.")
 
@@ -35,9 +35,9 @@ class Settings:
     budget_day_usd: float = 10.0
     encoder: str = "libx264"  # libx264 | h264_nvenc | h264_videotoolbox
     selection: str = "candidates"  # candidates | full (campaign/hela_transkriptet.py)
-    berget_api_key: str = ""
-    transcribe_model: str = "Systran/faster-whisper-large-v3"  # KB-Whisper översätter engelska till svenska
-    transcribe_engine: str = ""  # berget | local; tomt: berget om nyckeln finns, annars local
+    opper_api_key: str = ""
+    transcribe_model: str = "berget/Systran/faster-whisper-large-v3"  # Oppers modellnamn
+    transcribe_engine: str = ""  # opper | local; tomt: opper om nyckeln finns, annars local
     local_whisper_model: str = "small"  # small | medium | large-v3
     tiktok_client_key: str = ""
     tiktok_client_secret: str = ""
@@ -66,10 +66,10 @@ class Settings:
 
     @property
     def engine(self) -> str:
-        """Vem som transkriberar: valet i Settings, annars Berget om nyckeln finns och den lokala modellen om inte."""
+        """Vem som transkriberar: valet i Settings, annars Opper om nyckeln finns och den lokala modellen om inte."""
         if self.transcribe_engine in ENGINES:
             return self.transcribe_engine
-        return "berget" if self.berget_api_key else "local"
+        return "opper" if self.opper_api_key else "local"
 
     @property
     def work_dir(self) -> Path:
@@ -124,8 +124,8 @@ def load_settings(root: str | Path | None = None) -> Settings:
         budget_day_usd=_float("BUDGET_USD_PER_DAY", 10.0),
         encoder=os.environ.get("KLIPP_ENCODER", "libx264").strip() or "libx264",
         selection=_choice("KLIPP_SELECTION", SELECTIONS, "candidates"),
-        berget_api_key=os.environ.get("BERGET_API_KEY", "").strip(),
-        transcribe_model=os.environ.get("KLIPP_TRANSCRIBE_MODEL", "").strip() or "Systran/faster-whisper-large-v3",
+        opper_api_key=os.environ.get("OPPER_API_KEY", "").strip(),
+        transcribe_model=_text("OPPER_TRANSCRIBE_MODEL", "berget/Systran/faster-whisper-large-v3"),
         transcribe_engine=_choice("TRANSCRIBE_ENGINE", ENGINES, ""),
         local_whisper_model=_choice("LOCAL_WHISPER_MODEL", tuple(LOCAL_MODELS), "small"),
         tiktok_client_key=os.environ.get("TIKTOK_CLIENT_KEY", "").strip(),

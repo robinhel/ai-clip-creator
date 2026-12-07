@@ -291,7 +291,7 @@ def world(settings, tmp_path, monkeypatch) -> World:
     from clipsmith.db.session import init_db
 
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
-    settings.berget_api_key = "test"
+    settings.opper_api_key = "test"
     monkeypatch.chdir(tmp_path)  # clipsmiths work_dir är ./work
     init_db(tmp_path / "clipsmith.db")
     found = World()
@@ -636,8 +636,8 @@ def test_a_campaign_that_is_off_or_not_ready_is_not_watched(world, settings, why
     if why == "avstängd":
         set_profile(settings, active=False)
     else:
-        settings.berget_api_key = None
-        settings.transcribe_engine = "berget"  # utan val blir det Local, som inte behöver nyckeln
+        settings.opper_api_key = None
+        settings.transcribe_engine = "opper"  # utan val blir det Local, som inte behöver nyckeln
     world.watcher.latest = lambda channel: pytest.fail("Twitch frågades")
     world.watcher.check()
     state = live.LiveState(settings).channel(PROFILE)
@@ -670,8 +670,8 @@ def test_a_new_transcription_choice_counts_without_a_restart(world, settings, mo
     """Settings sparar valet i miljön. Bevakningen läser det vid varje kontroll och körning."""
     world.watcher.load = world.watcher._current
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
-    monkeypatch.setenv("BERGET_API_KEY", "")
-    monkeypatch.setenv("TRANSCRIBE_ENGINE", "berget")  # Berget utan nyckel: går inte att bevaka
+    monkeypatch.setenv("OPPER_API_KEY", "")
+    monkeypatch.setenv("TRANSCRIBE_ENGINE", "opper")  # Opper utan nyckel: går inte att bevaka
     world.watcher.check()
     assert live.LiveState(settings).channel(PROFILE)["error"] == live.NOT_WATCHABLE
 

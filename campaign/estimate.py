@@ -3,7 +3,8 @@
 Siffrorna bygger på en körning av VOD 2925991945 (2026-11-12) och några antaganden:
 - Storlek: 1080p60 tog 13 GB för 13 950 s, alltså ungefär 0,93 MB per sekund VOD. Mätt.
 - Nedladdning: ungefär 20 MB/s. Antagande, inte mätt.
-- Transkribering via Berget: 4 timmar VOD tog cirka 8 minuter och 0,46 euro. Mätt.
+- Transkribering via Opper: tiden mättes med samma modell direkt hos Berget, 4 timmar VOD tog cirka 8 minuter.
+  Priset står i priser.yaml (0,0021 USD per minut, alltså cirka 0,50 USD för 4 timmar).
 - Lokal transkribering (faster-whisper, int8, vanlig CPU): small cirka 60 minuter för 4 timmar VOD (30-90),
   medium dubbelt så lång tid och large-v3 fyra gånger. Antagande, inte mätt på en hel VOD. Kostar inget.
 - Stegen efter transkriberingen: fasta tider (se FIXED_S). Antagande.
@@ -22,8 +23,7 @@ MB_PER_VOD_S = 0.93
 DOWNLOAD_MB_PER_S = 20.0
 TRANSCRIBE_S_PER_VOD_S = 8 * 60 / (4 * 3600)
 LOCAL_S_PER_VOD_S = {"small": 60 * 60 / (4 * 3600), "medium": 120 * 60 / (4 * 3600), "large-v3": 240 * 60 / (4 * 3600)}
-USD_PER_EUR = 1.08
-BERGET_USD_PER_VOD_S = 0.46 * USD_PER_EUR / (4 * 3600)
+OPPER_USD_PER_VOD_S = 0.0021 / 60  # förvald modell, när priset inte står i priser.yaml
 CLAUDE_USD = 0.30
 FIXED_S = {"moments": 120, "select": 150, "clip": 120, "finish": 180}
 
@@ -55,7 +55,7 @@ def download_gb(duration_s: float) -> float:
 
 
 def transcribe_rate(engine: str, model: str) -> float:
-    """Sekunder transkribering per sekund VOD: Berget eller den lokala modellen."""
+    """Sekunder transkribering per sekund VOD: Opper eller den lokala modellen."""
     return LOCAL_S_PER_VOD_S[model] if engine == "local" else TRANSCRIBE_S_PER_VOD_S
 
 
@@ -69,24 +69,24 @@ def step_seconds(duration_s: float | None, downloaded: bool = False,
             **FIXED_S}
 
 
-def cost(duration_s: float | None, berget_usd_per_min: float | None = None,
+def cost(duration_s: float | None, opper_usd_per_min: float | None = None,
          transcribed: bool = False) -> dict | None:
-    """Ungefärlig kostnad, delad i Berget (transkribering) och Claude (val och bildgranskning).
-    En VOD som redan är transkriberad kostar inget hos Berget."""
+    """Ungefärlig kostnad, delad i Opper (transkribering) och Claude (val och bildgranskning).
+    En VOD som redan är transkriberad kostar inget hos Opper."""
     if not duration_s:
         return None
-    per_s = BERGET_USD_PER_VOD_S if berget_usd_per_min is None else berget_usd_per_min / 60
-    berget = 0.0 if transcribed else round(duration_s * per_s, 2)
-    return {"berget_usd": berget, "claude_usd": CLAUDE_USD, "usd": round(berget + CLAUDE_USD, 2)}
+    per_s = OPPER_USD_PER_VOD_S if opper_usd_per_min is None else opper_usd_per_min / 60
+    opper = 0.0 if transcribed else round(duration_s * per_s, 2)
+    return {"transcription_usd": opper, "claude_usd": CLAUDE_USD, "usd": round(opper + CLAUDE_USD, 2)}
 
 
-def cost_usd(duration_s: float | None, berget_usd_per_min: float | None = None,
+def cost_usd(duration_s: float | None, opper_usd_per_min: float | None = None,
              transcribed: bool = False) -> float | None:
-    parts = cost(duration_s, berget_usd_per_min, transcribed)
+    parts = cost(duration_s, opper_usd_per_min, transcribed)
     return parts and parts["usd"]
 
 
-def estimate(duration_s: float, free_gb: float, downloaded: bool, berget_usd_per_min: float | None = None,
+def estimate(duration_s: float, free_gb: float, downloaded: bool, opper_usd_per_min: float | None = None,
              transcribed: bool = False, transcribe_rate: float = TRANSCRIBE_S_PER_VOD_S) -> dict:
     """Plats, tid och kostnad för en VOD. En nedladdad VOD behöver ingen ny plats."""
     size = 0.0 if downloaded else download_gb(duration_s)
@@ -95,8 +95,8 @@ def estimate(duration_s: float, free_gb: float, downloaded: bool, berget_usd_per
         "disk_free_gb": free_gb,
         "fits": downloaded or free_gb >= size * 1.1 + 1,
         "minutes": round(sum(step_seconds(duration_s, downloaded, transcribe_rate).values()) / 60),
-        "cost_usd": cost_usd(duration_s, berget_usd_per_min, transcribed),
-        "cost": cost(duration_s, berget_usd_per_min, transcribed),
+        "cost_usd": cost_usd(duration_s, opper_usd_per_min, transcribed),
+        "cost": cost(duration_s, opper_usd_per_min, transcribed),
     }
 
 

@@ -25,14 +25,14 @@ from clipsmith.twitch.client import TwitchClient
 from . import estimate, local_whisper, streams
 from .api import SSD_MISSING, _describe_profile, _profile_names, get_settings, storage
 from .budget import BudgetExceeded, budget_from_settings
-from .config import BERGET_MISSING, ENGINES, LOCAL_MODELS, Settings, load_settings
+from .config import ENGINES, OPPER_MISSING, LOCAL_MODELS, Settings, load_settings
 
 router = APIRouter(prefix="/campaign", tags=["campaign"])
 
 GROUPS = [
     ("twitch", "Twitch", [("TWITCH_CLIENT_ID", "Client ID"), ("TWITCH_CLIENT_SECRET", "Client secret")]),
     ("anthropic", "Claude", [("ANTHROPIC_API_KEY", "API key")]),
-    ("berget", "Berget (transcription)", [("BERGET_API_KEY", "API key")]),
+    ("opper", "Opper (transcription)", [("OPPER_API_KEY", "API key")]),
     ("tiktok", "TikTok", [("TIKTOK_CLIENT_KEY", "Client key"), ("TIKTOK_CLIENT_SECRET", "Client secret")]),
     ("youtube", "YouTube", [("YOUTUBE_CLIENT_ID", "Client ID"), ("YOUTUBE_CLIENT_SECRET", "Client secret")]),
     ("instagram", "Instagram", [("INSTAGRAM_APP_ID", "App ID"), ("INSTAGRAM_APP_SECRET", "App secret"),
@@ -202,31 +202,31 @@ def post_test_twitch(settings: Settings = Depends(get_settings)) -> dict:
     return check_twitch(settings.root)
 
 
-# ---------- transkribering: Berget eller en lokal Whisper-modell ----------
+# ---------- transkribering: Opper eller en lokal Whisper-modell ----------
 
 def _transcription(settings: Settings) -> dict:
     """Valet i klartext (inget av det är hemligt), och för varje lokal modell storleken och om den redan ligger
     i cachen."""
     return {"engine": settings.engine, "model": settings.local_whisper_model,
-            "berget_key": bool(settings.berget_api_key),
+            "opper_key": bool(settings.opper_api_key),
             "models": [{"id": name, "size_gb": size, "downloaded": local_whisper.is_downloaded(name)}
                        for name, size in LOCAL_MODELS.items()]}
 
 
-@router.get("/transcription", summary="Who transcribes: Berget or a local Whisper model")
+@router.get("/transcription", summary="Who transcribes: Opper or a local Whisper model")
 def get_transcription(settings: Settings = Depends(get_settings)) -> dict:
     return _transcription(settings)
 
 
-@router.put("/transcription", summary="Choose Berget or a local Whisper model",
+@router.put("/transcription", summary="Choose Opper or a local Whisper model",
             dependencies=[Depends(verify_api_key), Depends(only_local)])
 def put_transcription(body: Any = Body(None), settings: Settings = Depends(get_settings)) -> dict:
     if not isinstance(body, dict) or not ({"engine", "model"} & body.keys()) or body.keys() - {"engine", "model"}:
-        raise HTTPException(400, 'Send {"engine": "berget" | "local", "model": "small" | "medium" | "large-v3"}.')
+        raise HTTPException(400, 'Send {"engine": "opper" | "local", "model": "small" | "medium" | "large-v3"}.')
     values = {}
     if "engine" in body:
         if body["engine"] not in ENGINES:
-            raise HTTPException(400, "Choose berget or local.")
+            raise HTTPException(400, "Choose opper or local.")
         values["TRANSCRIBE_ENGINE"] = body["engine"]
     if "model" in body:
         if body["model"] not in LOCAL_MODELS:
@@ -342,13 +342,13 @@ def _apify_row(settings: Settings) -> dict:
 
 
 def _transcription_row(settings: Settings) -> dict:
-    """Berget behöver nyckeln. Den lokala modellen behöver ingen; den laddas ner vid första körningen."""
+    """Opper behöver nyckeln. Den lokala modellen behöver ingen; den laddas ner vid första körningen."""
     if settings.engine == "local":
         model = settings.local_whisper_model
         ready = "downloaded" if local_whisper.is_downloaded(model) else (
             f"downloads about {LOCAL_MODELS[model]:g} GB the first time")
-        return _row("berget", "Transcription", True, f"Local Whisper {model} on this computer, {ready}.",
+        return _row("opper", "Transcription", True, f"Local Whisper {model} on this computer, {ready}.",
                     "#transcription")
-    if _value("BERGET_API_KEY", settings.root):
-        return _row("berget", "Transcription", True, "Berget, the key is saved.", "#berget")
-    return _row("berget", "Transcription", False, BERGET_MISSING, "#berget")
+    if _value("OPPER_API_KEY", settings.root):
+        return _row("opper", "Transcription", True, "Opper, the key is saved.", "#opper")
+    return _row("opper", "Transcription", False, OPPER_MISSING, "#opper")

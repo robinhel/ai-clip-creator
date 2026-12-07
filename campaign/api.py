@@ -27,7 +27,7 @@ from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
                       UploadRunning, card_runs, check_reject_reason)
-from .config import BERGET_MISSING, Settings, load_settings
+from .config import OPPER_MISSING, Settings, load_settings
 from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
 from .moments import Moments
@@ -111,8 +111,8 @@ def _turned_off(settings: Settings) -> set[str]:
 
 # Nycklarna gäller hela appen. De står i problems, så att en körning stoppas, och i key_problems, så att
 # webben kan visa dem en gång i stället för på varje kampanj.
-# Berget-nyckeln behövs bara när Berget är valt för transkriberingen (Settings > Transcription).
-KEY_PROBLEMS = (("berget_api_key", BERGET_MISSING),
+# Opper-nyckeln behövs bara när Opper är valt för transkriberingen (Settings > Transcription).
+KEY_PROBLEMS = (("opper_api_key", OPPER_MISSING),
                 # med abonnemanget och claude -p behövs ingen nyckel (Settings.claude_ready)
                 ("claude_ready", "Claude key (ANTHROPIC_API_KEY) is missing. Add it under Settings."))
 # Profilens problem som gör varje klipp underkänt i regelkontrollen (campaign/rules.py).
@@ -161,7 +161,7 @@ def _describe_profile(name: str, settings: Settings, path: Path | None = None) -
             if mode == "stacked" and not rects_set:
                 blocking.append("Facecam and game boxes are not set up. Drag them under Facecam.")
     keys = [text for field, text in KEY_PROBLEMS
-            if not getattr(settings, field) and (field != "berget_api_key" or settings.engine == "berget")]
+            if not getattr(settings, field) and (field != "opper_api_key" or settings.engine == "opper")]
     return {
         "name": name,
         "streamer": profile.streamer,
@@ -248,16 +248,15 @@ def _remove_half_download(vod_id: str, settings: Settings) -> None:
     folder = settings.work_dir / vod_id
     for name in (f"{vod_id}.mp4", "transcript.json", "chat.json"):
         (folder / name).unlink(missing_ok=True)
-    shutil.rmtree(folder / "berget", ignore_errors=True)
+    shutil.rmtree(folder / "delar", ignore_errors=True)
 
 
-def _berget_price(settings: Settings) -> float | None:
-    """Bergets pris per minut ljud för modellen i .env, från priser.yaml. None om det inte står där.
+def _opper_price(settings: Settings) -> float | None:
+    """Oppers pris per minut ljud för modellen i .env, från priser.yaml. None om det inte står där.
     0 när den lokala modellen transkriberar: den kostar inget."""
     if settings.engine == "local":
         return 0.0
-    price = (budget_from_settings(settings).prices.get("transcription") or {}).get(settings.transcribe_model)
-    return None if price is None else float(price)
+    return budget_from_settings(settings).audio_price(settings.transcribe_model)
 
 
 def _estimate(facts: dict, settings: Settings, disk: dict) -> dict:
@@ -265,7 +264,7 @@ def _estimate(facts: dict, settings: Settings, disk: dict) -> dict:
     transcribed = (settings.work_dir / facts["vod_id"] / "transcript.json").exists()
     return {"downloaded": downloaded,
             "estimate": estimate.estimate(facts["duration_s"], disk["free_gb"], downloaded,
-                                          _berget_price(settings), transcribed,
+                                          _opper_price(settings), transcribed,
                                           estimate.transcribe_rate(settings.engine, settings.local_whisper_model))}
 
 
@@ -631,7 +630,7 @@ def get_run(run_id: int, db: Session = Depends(get_db),
         raise HTTPException(404, "The project does not exist.")
     meta = _with_facts(meta, log)
     out, progress = runinfo.describe(meta, db, log.list(), settings)
-    out.update(runinfo.steps_and_cost(progress, meta["duration_s"], _berget_price(settings),
+    out.update(runinfo.steps_and_cost(progress, meta["duration_s"], _opper_price(settings),
                                       runinfo.fast(meta["profile"], settings)))
     out["retry_problem"] = _own_file_missing(meta["vod_id"], settings, meta.get("source_url"))  # varför Kör igen inte går
     out["moments"] = Moments(log.db_path).count(run_id) if meta["mode"] in ("ogonblick", "sok") else 0
