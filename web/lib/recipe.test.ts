@@ -17,8 +17,12 @@ import {
   removeKeyframe,
   setKeyframe,
   sourceTime,
+  swapChoices,
   valueAt,
   type Keyframe,
+  type MediaFile,
+  type MediaTrack,
+  type Track,
   type MusicTrack,
   type CaptionTrack,
   type Recipe,
@@ -346,5 +350,17 @@ describe("adviceAfterSave", () => {
   });
   it("keeps the shown advice when the answer has none (older server)", () => {
     expect(adviceAfterSave(["Old advice."], {})).toEqual(["Old advice."]);
+  });
+});
+
+describe("swapChoices", () => {
+  const piece = (id: string, src: string, group?: string): Track =>
+    ({ id, type: "media", kind: "video", src, start: 0, end: 1, transform: { x: 0.5, y: 0.5, scale: 1, rotate: 0 }, group }) as MediaTrack;
+  const file = (src: string): MediaFile => ({ src, kind: "video", width: 720, height: 720, duration_s: 2 }) as MediaFile;
+
+  it("visar inte bilder som en annan bit i montaget redan använder, men behåller bitens egen", () => {
+    const tracks = [piece("m1", "a.mp4", "montage"), piece("m2", "b.mp4", "montage"), piece("x", "c.mp4")];
+    const files = ["a.mp4", "b.mp4", "c.mp4", "d.mp4"].map(file);
+    expect(swapChoices(files, tracks, tracks[0] as MediaTrack).map((f) => f.src)).toEqual(["a.mp4", "c.mp4", "d.mp4"]);
   });
 });
