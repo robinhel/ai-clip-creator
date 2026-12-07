@@ -145,3 +145,53 @@ def test_lika_poang_sprids_over_hela_videon():
     assert len(picked) == 10
     assert times[0] < 100 and times[-1] > 800
     assert 999.0 not in times
+
+
+# Fixrunda 1
+
+
+def test_en_dalig_vod_id_vagras(settings, budget):
+    with pytest.raises(ValueError):
+        broll.find("../x", brain=_brain(settings, budget, _answer()), settings=settings)
+
+
+def test_prompten_utesluter_spel_chatt_och_sponsorer():
+    text = broll.SYSTEM.lower()
+    for word in ("gambling", "casino", "chat", "donation", "sponsor", "logo"):
+        assert word in text, word
+    assert "unsafe" in broll.SCHEMA["properties"]["tiles"]["items"]["required"]
+
+
+def test_osakra_rutor_slapps():
+    picked = [broll._Candidate(t_s=1.0, dur_s=2.0), broll._Candidate(t_s=3.0, dur_s=2.0)]
+    answer = {
+        "tiles": [
+            {"n": 1, "score": 90, "label": "kasino", "talking_to_camera": False, "unsafe": True},
+            {"n": 2, "score": 80, "label": "bil", "talking_to_camera": False, "unsafe": False},
+        ]
+    }
+    assert [r["label"] for r in broll._merge(VOD, picked, answer)] == ["bil"]
+
+
+def test_max_tokens_ar_60_per_ruta(monkeypatch):
+    monkeypatch.setattr(broll, "_sheets", lambda tiles: [b"jpg"])
+    calls: list[dict] = []
+
+    class Spy:
+        def ask(self, **kwargs):
+            calls.append(kwargs)
+            return {"tiles": []}
+
+    broll._ask(Spy(), "modell", [Path("a.jpg")] * 10)
+    assert calls[0]["max_tokens"] == 60 * 10 + 200
+
+
+def test_ett_tomt_svar_cachas_inte(settings, budget, monkeypatch):
+    folder = settings.work_dir / VOD
+    folder.mkdir(parents=True)
+    monkeypatch.setattr(broll, "_decode", lambda mp4, tmp: ([], [Path("a.jpg")] * 4))
+    monkeypatch.setattr(broll, "_faces_penalty", lambda frame: 0.0)
+    monkeypatch.setattr(broll, "_ask", lambda brain, model, tiles: {"tiles": []})
+
+    assert broll.find(VOD, brain=_brain(settings, budget, _answer()), settings=settings) == []
+    assert not (folder / "broll.json").exists()

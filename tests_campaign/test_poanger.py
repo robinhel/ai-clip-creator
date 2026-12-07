@@ -150,3 +150,93 @@ def test_the_cache_is_read_without_a_new_call_and_force_asks_again(work) -> None
 def test_a_bad_vod_id_is_refused(work) -> None:
     with pytest.raises(ValueError):
         poanger.find("../x", brain=FakeBrain())
+
+
+# Fixrunda 1
+
+
+def test_the_word_filter_catches_more_gambling_and_advice() -> None:
+    for text in (
+        "we play for high stakes",
+        "I won at poker",
+        "roulette is fun",
+        "blackjack all night",
+        "the casino was crazy",
+        "I bet on the game",
+        "never gamble",
+        "you should buy this now",
+        "buy bitcoin today",
+        "put your money in index funds",
+    ):
+        assert poanger.banned(text), text
+    assert not poanger.banned("I bought a house for cash")
+
+
+def test_the_answer_goes_through_brain_with_sonnet_and_is_logged_in_the_budget(
+    settings, budget
+) -> None:
+    from campaign.brain import Brain
+
+    from .conftest import FakeClient
+
+    folder = settings.work_dir / VOD
+    folder.mkdir(parents=True)
+    (folder / "transcript.json").write_text(json.dumps({"segments": SEGMENTS}), encoding="utf-8")
+    brain = Brain(settings, budget, client=FakeClient({"points": [_point(0, 1)]}))
+
+    found = poanger.find(VOD, brain=brain, settings=settings)
+
+    assert len(found) == 1
+    call = brain._client.messages.calls[0]
+    assert "sonnet" in call["model"]
+    assert budget.summary()["by_purpose"]["poanger"]["calls"] == 1
+
+
+def test_settings_point_out_the_work_folder(settings) -> None:
+    """Utan KLIPP_ROOT: settings styr var transkriptet och cachen ligger."""
+    folder = settings.work_dir / VOD
+    folder.mkdir(parents=True)
+    (folder / "transcript.json").write_text(json.dumps({"segments": SEGMENTS}), encoding="utf-8")
+    found = poanger.find(VOD, brain=FakeBrain({"points": [_point(0, 1)]}), settings=settings)
+    assert len(found) == 1 and (folder / "poanger.json").exists()
+
+
+def test_an_empty_answer_is_not_cached(work) -> None:
+    assert poanger.find(VOD, brain=FakeBrain({"points": []})) == []
+    assert not (work / "poanger.json").exists()
+    again = FakeBrain({"points": [_point(0, 1)]})
+    assert len(poanger.find(VOD, brain=again)) == 1 and len(again.calls) == 1
+
+
+def _long_segments() -> list[dict]:
+    """En mening var 50:e sekund i 70 minuter (rad i börjar på i * 50 s och är 5 s lång)."""
+    return [
+        {
+            "start": i * 50.0,
+            "end": i * 50.0 + 5,
+            "text": f" Point number {i}.",
+            "words": [_w(f" Point number {i}.", i * 50.0, i * 50.0 + 5)],
+        }
+        for i in range(84)
+    ]
+
+
+def test_a_long_video_is_asked_in_windows_of_30_minutes_without_duplicates(work) -> None:
+    (work / "transcript.json").write_text(
+        json.dumps({"segments": _long_segments()}), encoding="utf-8"
+    )
+    # Rad 35 (1750 s) ligger i överlappet mellan fönster 1 och 2.
+    brain = FakeBrain(
+        {"points": [_point(35, 35, score=70)]},
+        {"points": [_point(35, 35, score=80), _point(40, 40)]},
+        {"points": []},
+    )
+    found = poanger.find(VOD, brain=brain)
+
+    assert len(brain.calls) == 3
+    first, second, third = (call["content"] for call in brain.calls)
+    assert "[0]" in first and "[35]" in first and "[36]" not in first
+    assert "[35]" in second and "[71]" in second and "[0]" not in second
+    assert "[72]" in third and "[83]" in third
+    assert sorted(p["start_s"] for p in found) == [1750.0, 2000.0]
+    assert next(p for p in found if p["start_s"] == 1750.0)["score"] == 80
