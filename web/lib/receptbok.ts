@@ -52,24 +52,40 @@ export function timeline(parts: BookPart[], length: number) {
   });
 }
 
-/** Meddelandet till kampanjens chatt: konceptet, annars det första klippet som lyckades. */
+/** Chattens gräns för ett meddelande, samma som MAX_MESSAGE i campaign/chat.py. */
+export const MAX_MESSAGE = 1000;
+
+/** En lista som text med semikolon. Ett gammalt eller skadat svar kan vara en sträng. */
+export const joined = (v: string[] | string | null | undefined) => (Array.isArray(v) ? v.join("; ") : v ?? "");
+
+const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
+
+/** Meddelandet till kampanjens chatt: konceptet, annars det första klippet som lyckades. Alltid under MAX_MESSAGE. */
 export function recipeMessage(recipe: BookRecipe): string {
-  const head = `Find moments in my streams that match the recipe "${recipe.title}".`;
+  return cut(messageLines(recipe).join("\n"), MAX_MESSAGE - 1);
+}
+
+function messageLines(recipe: BookRecipe): string[] {
+  const head = `Find moments in my streams that match the recipe "${cut(recipe.title, 100)}".`;
   const c = recipe.concept;
   if (c) {
-    return [head, `What the clips have in common: ${c.common.join("; ")}.`, `What varies: ${c.varies.join("; ")}.`, `Why they are popular: ${c.why_popular}`].join("\n");
+    return [
+      head,
+      `What the clips have in common: ${cut(joined(c.common), 280)}.`,
+      `What varies: ${cut(joined(c.varies), 220)}.`,
+      `Why they are popular: ${cut(joined(c.why_popular), 200)}`,
+    ];
   }
   const clip = recipe.clips.find((k) => !k.error && k.hook);
-  if (!clip?.hook) return head;
-  const parts = (clip.parts ?? []).map((p) => `${p.part} ${spanText(p.start, p.end)}: ${p.what}`).join("; ");
+  if (!clip?.hook) return [head];
+  const h = clip.hook;
+  const parts = (clip.parts ?? []).map((p) => `${p.part} ${spanText(p.start, p.end)}: ${cut(p.what, 80)}`).join("; ");
   return [
     head,
-    `Hook (first 2 seconds): picture: ${clip.hook.visual}; sound: ${clip.hook.audio}; text: ${clip.hook.text}.`,
-    `Moment type: ${clip.moment_type ?? "unknown"}. Arc: ${clip.arc ?? "other"}.`,
-    parts && `Parts: ${parts}.`,
-  ]
-    .filter(Boolean)
-    .join("\n");
+    `Hook (first 2 seconds): picture: ${cut(h.visual, 120)}; sound: ${cut(h.audio, 120)}; text: ${cut(h.text, 120)}.`,
+    `Moment type: ${cut(clip.moment_type ?? "unknown", 60)}. Arc: ${clip.arc ?? "other"}.`,
+    parts && `Parts: ${cut(parts, 300)}.`,
+  ].filter(Boolean);
 }
 
 /** Det som ska analyseras: filerna när några är valda, annars länkarna. Ett fel om något är fel. */

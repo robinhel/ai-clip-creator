@@ -101,7 +101,7 @@ describe("recipeMessage", () => {
     const concept = {
       common: [1, 2, 3, 4, 5].map(point),
       varies: [6, 7, 8, 9, 10].map(point),
-      why_popular: "Viewers love the contrast between the calm setup and the explosive payoff. ".repeat(6),
+      why_popular: "Viewers love the contrast between the calm setup and the explosive payoff. ".repeat(10),
     };
     const long = { ...recipe, title: "A very long recipe title that Claude wrote about calm calls before big wins".repeat(2), concept };
     expect(concept.common.join("").length + concept.varies.join("").length + concept.why_popular.length).toBeGreaterThan(2_500);
@@ -127,13 +127,6 @@ describe("recipeMessage", () => {
     expect(text).toContain("fast hook");
     expect(text).toContain("the game");
   });
-});
-
-describe("joined", () => {
-  it("slår ihop en lista med semikolon och lämnar en sträng som den är", () => {
-    expect(joined(["a", "b"])).toBe("a; b");
-    expect(joined("a")).toBe("a");
-    expect(joined(undefined)).toBe("");
 
   it("använder annars det första klippet som lyckades: hook, moment_type, arc och delarna", () => {
     const failed: BookClip = { source: { ...clip.source, title: "Broken" }, error: "Could not download." };
@@ -150,5 +143,13 @@ describe("analysisInput", () => {
     expect(analysisInput("inte en länk", [f])).toEqual({ files: [f] });
     expect(analysisInput("https://youtu.be/x", [])).toEqual({ urls: ["https://youtu.be/x"] });
     expect(analysisInput("", [{ name: "big.mp4", size: MAX_FILE_BYTES + 1 }])).toHaveProperty("error");
+  });
+});
+
+describe("joined", () => {
+  it("slår ihop en lista med semikolon och lämnar en sträng som den är", () => {
+    expect(joined(["a", "b"])).toBe("a; b");
+    expect(joined("a")).toBe("a");
+    expect(joined(undefined)).toBe("");
   });
 });

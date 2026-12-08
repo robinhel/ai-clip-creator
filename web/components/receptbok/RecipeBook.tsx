@@ -33,10 +33,10 @@ export function RecipeBook({ initialProfile }: { initialProfile: string }) {
   const load = useCallback(
     () =>
       receptbokApi
-        .list(choice)
+        .list({ profile: profile || null })
         .then(setBook)
         .catch((err) => setError(message(err))),
-    [profile, genre]
+    [profile]
   );
 
   useEffect(() => {
@@ -138,7 +138,7 @@ export function RecipeBook({ initialProfile }: { initialProfile: string }) {
         {error && <Alert>{error}</Alert>}
       </form>
 
-      <Section title="Recipes" hint="Newest first, for the chosen campaign or genre.">
+      <Section title="Recipes" hint="Newest first, for the chosen campaign. Without a campaign, all recipes.">
         {book === null ? (
           !error && <Empty>Loading…</Empty>
         ) : book.recipes.length === 0 ? (

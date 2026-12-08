@@ -31,14 +31,10 @@ async function send<T>(path: string, init: RequestInit = {}): Promise<T> {
 type Choice = { profile: string | null; genre: Genre | null };
 
 export const receptbokApi = {
-  /** Recepten, nyast först. 404 (demoläget eller en server utan Receptboken) ger en tom lista. */
-  list: async ({ profile, genre }: Choice): Promise<BookList> => {
-    const q = new URLSearchParams();
-    if (profile) q.set("profile", profile);
-    else if (genre) q.set("genre", genre);
-    const query = q.toString();
+  /** Recepten, nyast först: kampanjens, eller alla utan kampanj. 404 (demoläget eller en server utan Receptboken) ger en tom lista. */
+  list: async ({ profile }: { profile: string | null }): Promise<BookList> => {
     try {
-      return await send<BookList>(`${BASE}${query ? `?${query}` : ""}`);
+      return await send<BookList>(`${BASE}${profile ? `?${new URLSearchParams({ profile })}` : ""}`);
     } catch (err) {
       if ((err as { status?: number }).status === 404) return { running: false, recipes: [] };
       throw err;

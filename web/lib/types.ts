@@ -1592,11 +1592,14 @@ export interface BookClip {
   music?: boolean;
   music_mood?: string;
   cold_open?: boolean;
+  /** True när appens transkribering inte gav något tal på grund av ett fel. Saknas i gamla rader. */
+  speech_missing?: boolean;
 }
 
 export interface BookConcept {
-  common: string[];
-  varies: string[];
+  // Backend lovar list[str], men gamla rader kan ha en sträng.
+  common: string[] | string;
+  varies: string[] | string;
   why_popular: string;
 }
 

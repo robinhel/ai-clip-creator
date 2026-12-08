@@ -8,7 +8,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Alert, CARD, dateText, message, num } from "@/components/learning/shared";
 import { api } from "@/lib/api";
 import { genreLabel } from "@/lib/genre";
-import { recipeMessage, spanText, timeline } from "@/lib/receptbok";
+import { joined, recipeMessage, spanText, timeline } from "@/lib/receptbok";
 import { receptbokApi } from "@/lib/receptbokApi";
 import { arcName } from "@/lib/subscores";
 import type { BookClip, BookPartName, BookRecipe, CampaignProfile } from "@/lib/types";
@@ -36,18 +36,18 @@ export function RecipeCard({ recipe, campaigns }: { recipe: BookRecipe; campaign
           {where} · {dateText(recipe.created_at)} · {recipe.clips.length} {recipe.clips.length === 1 ? "clip" : "clips"}
           {recipe.status === "running" && " · analysing…"}
         </p>
-        {recipe.status === "failed" && recipe.error && <Alert>{recipe.error}</Alert>}
+        {recipe.error && <Alert>{recipe.error}</Alert>}
       </header>
       {recipe.concept && (
         <div className="space-y-1 text-sm">
           <p>
-            <span className="text-muted-foreground">In all clips:</span> {recipe.concept.common.join("; ")}
+            <span className="text-muted-foreground">In all clips:</span> {joined(recipe.concept.common)}
           </p>
           <p>
-            <span className="text-muted-foreground">Varies:</span> {recipe.concept.varies.join("; ")}
+            <span className="text-muted-foreground">Varies:</span> {joined(recipe.concept.varies)}
           </p>
           <p>
-            <span className="text-muted-foreground">Why popular:</span> {recipe.concept.why_popular}
+            <span className="text-muted-foreground">Why popular:</span> {joined(recipe.concept.why_popular)}
           </p>
         </div>
       )}
@@ -119,6 +119,7 @@ function ClipView({ recipeId, index, clip }: { recipeId: number; index: number; 
         </div>
       )}
       <Source clip={clip} />
+      {clip.speech_missing && <p className="text-sm text-muted-foreground">No speech could be read.</p>}
       <Timeline clip={clip} />
       <dl className="grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
         {facts.map(([k, v]) => (
