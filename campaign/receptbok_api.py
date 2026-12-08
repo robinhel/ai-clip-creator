@@ -10,7 +10,8 @@ from __future__ import annotations
 import shutil
 import threading
 from pathlib import Path
-from typing import Annotated
+from collections.abc import Callable
+from typing import Annotated, NamedTuple
 
 from fastapi import BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -32,6 +33,11 @@ _lock = threading.Lock()
 BUSY = "An analysis is already running. Wait until it is done."
 
 
+class Choice(NamedTuple):
+    campaign: Profile | None
+    genre: str | None
+
+
 class Analyse(BaseModel):
     urls: list[str]
     profile: str | None = None
@@ -43,18 +49,21 @@ def _count(n: int) -> None:
         raise HTTPException(400, f"Give 1 to {MAX_CLIPS} clips.")
 
 
-def _choice(
-    profile: str | None, genre: str | None, settings: Settings
-) -> tuple[Profile | None, str | None]:
-    """Kampanjen (streamer och genre kommer därifrån), annars bara genren."""
+def _genre(genre: str | None) -> str | None:
     if genre and genre not in GENRES:
         raise HTTPException(400, f"The genre must be one of {', '.join(GENRES)}.")
+    return genre or None
+
+
+def _choice(profile: str | None, genre: str | None, settings: Settings) -> Choice:
+    """Kampanjen (streamer och genre kommer därifrån), annars bara genren."""
+    genre = _genre(genre)
     if not profile:
-        return None, genre or None
+        return Choice(None, genre)
     if profile not in _profile_names(settings):  # bara ett namn, ingen sökväg
         raise HTTPException(400, f"The campaign {profile} does not exist.")
     campaign = _profile(profile, settings)
-    return campaign, campaign.genre or genre or None
+    return Choice(campaign, campaign.genre or genre)
 
 
 def _ready(settings: Settings) -> None:
@@ -65,14 +74,10 @@ def _ready(settings: Settings) -> None:
 
 
 def _start(
-    settings: Settings,
-    tasks: BackgroundTasks,
-    campaign: Profile | None,
-    genre: str | None,
-    sources: list[dict],
-    tmp: Path,
+    settings: Settings, tasks: BackgroundTasks, choice: Choice, sources: list[dict], tmp: Path
 ) -> dict:
     """Skapa raden och starta jobbet. 409 när en analys redan körs; då raderas tmp."""
+    campaign = choice.campaign
     with _lock:
         if RUNNING["id"] is not None:
             shutil.rmtree(tmp, ignore_errors=True)
@@ -81,19 +86,17 @@ def _start(
             settings,
             campaign.name if campaign else None,
             campaign.streamer if campaign else None,
-            genre,
+            choice.genre,
             len(sources),
         )
         RUNNING["id"] = row["id"]
-    tasks.add_task(_run, settings, row["id"], sources, campaign, tmp)
+    tasks.add_task(_run, lambda: receptbok.analyse(settings, row["id"], sources, campaign, tmp))
     return row
 
 
-def _run(
-    settings: Settings, rid: int, sources: list[dict], campaign: Profile | None, tmp: Path
-) -> None:
+def _run(work: Callable[[], None]) -> None:
     try:
-        receptbok.analyse(settings, rid, sources, campaign, tmp)
+        work()
     finally:
         RUNNING["id"] = None
 
@@ -114,19 +117,25 @@ def analyse_links(
             viral.check_link(url)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
-    campaign, genre = _choice(body.profile, body.genre, settings)
+    choice = _choice(body.profile, body.genre, settings)
     _ready(settings)
     return _start(
-        settings,
-        tasks,
-        campaign,
-        genre,
-        [{"url": url} for url in urls],
-        receptbok.new_tmp(settings),
+        settings, tasks, choice, [{"url": url} for url in urls], receptbok.new_tmp(settings)
     )
 
 
-def _save(file: UploadFile, target: Path) -> None:
+def _video_suffixes(files: list[UploadFile]) -> list[str]:
+    suffixes = [Path(file.filename or "").suffix.lower() for file in files]
+    for file, suffix in zip(files, suffixes, strict=True):
+        if suffix not in VIDEO_TYPES:
+            raise HTTPException(
+                400, f"{file.filename} is not a video. Choose {', '.join(VIDEO_TYPES)}."
+            )
+    return suffixes
+
+
+def _save(file: UploadFile, target: Path) -> dict:
+    """Spara filen i analysens tillfälliga mapp. Ger källan till analysen."""
     size = 0
     with target.open("wb") as out:
         while chunk := file.file.read(1024 * 1024):
@@ -134,6 +143,7 @@ def _save(file: UploadFile, target: Path) -> None:
             if size > MAX_BYTES:
                 raise HTTPException(400, f"{file.filename} is larger than 100 MB.")
             out.write(chunk)
+    return {"path": str(target), "filename": file.filename}
 
 
 @router.post(
@@ -150,25 +160,19 @@ def analyse_files(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     _count(len(files))
-    suffixes = [Path(file.filename or "").suffix.lower() for file in files]
-    for file, suffix in zip(files, suffixes, strict=True):
-        if suffix not in VIDEO_TYPES:
-            raise HTTPException(
-                400, f"{file.filename} is not a video. Choose {', '.join(VIDEO_TYPES)}."
-            )
-    campaign, genre = _choice(profile, genre, settings)
+    suffixes = _video_suffixes(files)
+    choice = _choice(profile, genre, settings)
     _ready(settings)
     tmp = receptbok.new_tmp(settings)
-    sources = []
     try:
-        for n, (file, suffix) in enumerate(zip(files, suffixes, strict=True)):
-            target = tmp / f"upload_{n}{suffix}"
-            _save(file, target)
-            sources.append({"path": str(target), "filename": file.filename})
+        sources = [
+            _save(file, tmp / f"upload_{n}{suffix}")
+            for n, (file, suffix) in enumerate(zip(files, suffixes, strict=True))
+        ]
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    return _start(settings, tasks, campaign, genre, sources, tmp)
+    return _start(settings, tasks, choice, sources, tmp)
 
 
 @router.get("/receptbok", summary="The recipes, newest first")

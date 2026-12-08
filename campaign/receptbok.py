@@ -20,8 +20,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
 from contextlib import closing
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -142,26 +142,28 @@ def _update(settings: Settings, rid: int, **fields: Any) -> None:
 # ---------- mätningen ----------
 
 
+def _texts(breakdown: dict, timeline: dict) -> list[dict[str, Any]]:
+    """Text i bild med tider, högst 8: ur timeline.json, annars packaging.text_cues."""
+    cues = (timeline or {}).get("text") or (breakdown.get("packaging") or {}).get("text_cues") or []
+    found: list[dict[str, Any]] = [
+        {"start": float(c["t0"]), "end": float(c["t1"]), "text": str(c["text"])}
+        for c in cues
+        if c.get("text") and not c.get("part_of_picture")
+    ]
+    return sorted(found, key=lambda t: t["start"])[:MAX_TEXTS]
+
+
 def measure(breakdown: dict, timeline: dict) -> dict:
     """Det rea-video mäter, så att Claude inte gissar det: längd, klipprytm, text i bild och musik."""
     length = float((breakdown.get("source") or {}).get("duration") or 0.0)
     shots = sorted(breakdown.get("shots") or [], key=lambda s: s["start"])
-    cuts = max(len(shots) - 1, 0)
-    cues = (timeline or {}).get("text") or (breakdown.get("packaging") or {}).get("text_cues") or []
-    texts: list[dict[str, Any]] = sorted(
-        (
-            {"start": float(c["t0"]), "end": float(c["t1"]), "text": str(c["text"])}
-            for c in cues
-            if c.get("text") and not c.get("part_of_picture")
-        ),
-        key=lambda t: t["start"],
-    )
+    music = ((breakdown.get("audio") or {}).get("music") or {}).get("present")
     return {
         "length_s": length,
-        "cuts_per_min": round(cuts / length * 60, 1) if length else 0.0,
+        "cuts_per_min": round((len(shots) - 1) / length * 60, 1) if length and shots else 0.0,
         "first_cut_s": float(shots[1]["start"]) if len(shots) > 1 else None,
-        "text_on_screen": texts[:MAX_TEXTS],
-        "music": bool(((breakdown.get("audio") or {}).get("music") or {}).get("present")),
+        "text_on_screen": _texts(breakdown, timeline),
+        "music": bool(music),
     }
 
 
@@ -446,44 +448,71 @@ def _parts(parts: list[dict], length: float) -> list[dict]:
     return clean
 
 
-def _ask_clip(
-    brain: Brain,
-    model: str,
-    source: dict,
-    facts: dict,
-    breakdown: dict,
-    words: list[dict],
-    frames: list[Path],
-) -> dict:
-    answer = brain.ask(
-        purpose="receptbok",
-        model=model,
-        system=SYSTEM
-        + " The result describes how the clip is built, so the same shape can be cut from the "
-        "creator's own material.",
-        content=[
-            *(_image(f) for f in frames),
-            {"type": "text", "text": _clip_text(source, facts, breakdown, words)},
-        ],
-        schema=CLIP_SCHEMA,
-        max_tokens=1500,
-    )
-    arc = answer.get("arc")
+@dataclass
+class Job:
+    """En analys medan den körs: raden, kampanjen, den tillfälliga mappen och Claude."""
+
+    settings: Settings
+    rid: int
+    profile: Profile | None
+    tmp: Path
+    brain: Brain
+    total: int
+
+    def update(self, **fields: Any) -> None:
+        _update(self.settings, self.rid, **fields)
+
+    def step(self, n: int, text: str) -> None:
+        self.update(step=f"Clip {n + 1} of {self.total}: {text}")
+
+
+@dataclass
+class Reading:
+    """Det som är läst ur ett klipp: videon, rea-videos mapp och fakta, mätningen och talet."""
+
+    video: Path
+    out: Path
+    breakdown: dict
+    facts: dict
+    words: list[dict]
+
+
+def _text(answer: dict, key: str) -> str:
+    return str(answer.get(key) or "")
+
+
+def _clip_recipe(answer: dict, source: dict, length: float) -> dict:
+    """Claudes svar i ClipRecipe-form, med titeln för receptet."""
+    hook = answer.get("hook") or {}
     return {
-        "title": str(answer.get("title") or source["title"]),
-        "hook": {
-            k: str((answer.get("hook") or {}).get(k) or "") for k in ("visual", "audio", "text")
-        },
-        "moment_type": str(answer.get("moment_type") or ""),
-        "arc": arc if arc in ARCS else "other",
-        "parts": _parts(answer.get("parts") or [], facts["length_s"]),
-        "caption_style": str(answer.get("caption_style") or ""),
-        "music_mood": str(answer.get("music_mood") or ""),
+        "title": _text(answer, "title") or source["title"],
+        "hook": {k: _text(hook, k) for k in ("visual", "audio", "text")},
+        "moment_type": _text(answer, "moment_type"),
+        "arc": answer["arc"] if answer.get("arc") in ARCS else "other",
+        "parts": _parts(answer.get("parts") or [], length),
+        "caption_style": _text(answer, "caption_style"),
+        "music_mood": _text(answer, "music_mood"),
         "cold_open": bool(answer.get("cold_open")),
     }
 
 
-def _ask_concept(brain: Brain, model: str, clips: list[dict]) -> dict:
+def _ask_clip(job: Job, source: dict, read: Reading) -> dict:
+    text = _clip_text(source, read.facts, read.breakdown, read.words)
+    frames = pick_frames(read.breakdown, read.out)
+    answer = job.brain.ask(
+        purpose="receptbok",
+        model=job.settings.review_model,
+        system=SYSTEM
+        + " The result describes how the clip is built, so the same shape can be cut from the "
+        "creator's own material.",
+        content=[*(_image(f) for f in frames), {"type": "text", "text": text}],
+        schema=CLIP_SCHEMA,
+        max_tokens=1500,
+    )
+    return _clip_recipe(answer, source, read.facts["length_s"])
+
+
+def _ask_concept(job: Job, clips: list[dict]) -> dict:
     summary = [
         {
             k: c[k]
@@ -504,9 +533,9 @@ def _ask_concept(brain: Brain, model: str, clips: list[dict]) -> dict:
         | {"views": c["source"]["views"]}
         for c in clips
     ]
-    return brain.ask(
+    return job.brain.ask(
         purpose="receptbok-koncept",
-        model=model,
+        model=job.settings.review_model,
         system=SYSTEM
         + " Compare these recipes: what all of them share (common), what changes between them "
         "(varies) and what most likely makes them popular (why_popular), as one concept the creator can reuse.",
@@ -537,6 +566,18 @@ def new_tmp(settings: Settings) -> Path:
     return Path(tempfile.mkdtemp(prefix="receptbok-", dir=settings.work_dir))
 
 
+def _download(url: str, folder: Path) -> tuple[dict, Path]:
+    """Hämta med yt-dlp. Instagram som kräver inloggning ger en text som föreslår uppladdning."""
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        info, video = viral._download(url, str(folder))
+    except (RuntimeError, ValueError) as error:
+        if platform(url) == "instagram":
+            raise RuntimeError(INSTAGRAM_LOGIN) from error
+        raise
+    return info, Path(video)
+
+
 def _fetch(item: dict, folder: Path) -> tuple[dict, Path]:
     """Källans fakta och videon. En uppladdad fil finns redan; en länk hämtas med yt-dlp."""
     if item.get("path"):
@@ -545,36 +586,39 @@ def _fetch(item: dict, folder: Path) -> tuple[dict, Path]:
             item["path"]
         )
     url = item["url"]
-    folder.mkdir(parents=True, exist_ok=True)
-    try:
-        info, video = viral._download(url, str(folder))
-    except (RuntimeError, ValueError) as error:
-        if platform(url) == "instagram":
-            raise RuntimeError(INSTAGRAM_LOGIN) from error
-        raise
-    return (
-        {
-            "url": url,
-            "filename": None,
-            "title": str(info.get("title") or ""),
-            "platform": platform(url),
-            "duration_s": float(info.get("duration") or 0.0),
-        },
-        Path(video),
-    )
+    info, video = _download(url, folder)
+    facts = {
+        "url": url,
+        "filename": None,
+        "title": _text(info, "title"),
+        "platform": platform(url),
+        "duration_s": float(info.get("duration") or 0.0),
+    }
+    return facts, video
 
 
-def _one(
-    settings: Settings,
-    rid: int,
-    n: int,
-    item: dict,
-    step: Callable[[str], None],
-    brain: Brain,
-    profile: Profile | None,
-    tmp: Path,
-) -> dict:
-    """Ett klipp: hämta, läs med rea-video, lyssna, fråga Claude och spara miniatyrer. Ger ClipRecipe."""
+def _read(job: Job, n: int, source: dict, item: dict) -> Reading:
+    """Hämta, läs med rea-video och lyssna. source får hämtningens fakta och samlingens visningar."""
+    job.step(n, "downloading")
+    fetched, video = _fetch(item, job.tmp / f"clip_{n}")
+    source.update(fetched)
+    source.update(collection_facts(source["url"], job.profile, job.settings))
+    job.step(n, "reading the video")
+    out = job.tmp / f"rea_{n}"
+    breakdown, timeline = read_video(video, out, job.settings)
+    facts = measure(breakdown, timeline)
+    source["duration_s"] = facts["length_s"] or source["duration_s"]
+    job.step(n, "listening to the speech")
+    clip = {
+        "id": source["url"] or source["filename"],
+        "path": str(video),
+        "duration": facts["length_s"],
+    }
+    return Reading(video, out, breakdown, facts, locate.try_words(clip))
+
+
+def _one(job: Job, n: int, item: dict) -> dict:
+    """Ett klipp: läs det, fråga Claude och spara miniatyrer. Ger ClipRecipe, med title när det gick."""
     source: dict[str, Any] = {
         "url": item.get("url"),
         "filename": item.get("filename"),
@@ -587,42 +631,58 @@ def _one(
         "thumbs": 0,
     }
     try:
-        step("downloading")
-        fetched, video = _fetch(item, tmp / f"clip_{n}")
-        source.update(fetched)
-        source.update(collection_facts(source["url"], profile, settings))
-        step("reading the video")
-        out = tmp / f"rea_{n}"
-        breakdown, timeline = read_video(video, out, settings)
-        facts = measure(breakdown, timeline)
-        source["duration_s"] = facts["length_s"] or source["duration_s"]
-        step("listening to the speech")
-        words = locate.try_words(
-            {
-                "id": source["url"] or source["filename"],
-                "path": str(video),
-                "duration": facts["length_s"],
-            }
-        )
-        step("asking Claude")
-        recipe = _ask_clip(
-            brain,
-            settings.review_model,
-            source,
-            facts,
-            breakdown,
-            words,
-            pick_frames(breakdown, out),
-        )
-        source["thumbs"] = save_thumbs(
-            breakdown, out, settings.data_dir / "receptbok" / str(rid), n
-        )
+        read = _read(job, n, source, item)
+        job.step(n, "asking Claude")
+        recipe = _ask_clip(job, source, read)
+        folder = job.settings.data_dir / "receptbok" / str(job.rid)
+        source["thumbs"] = save_thumbs(read.breakdown, read.out, folder, n)
     except BudgetExceeded:
         raise
     except Exception as error:  # ett klipp som inte går att läsa stoppar inte de andra
         log.warning("Receptboken: klipp %s gick inte (%s)", n, type(error).__name__)
         return {"source": source, "error": str(error) or type(error).__name__}
-    return {"source": source, "error": None, **recipe, **facts}
+    return {"source": source, "error": None, **recipe, **read.facts}
+
+
+def _concept(job: Job, good: list[dict]) -> tuple[dict | None, str | None, str | None]:
+    """Det gemensamma konceptet: (koncept, titel, fel). Ett fel här behåller klippens recept."""
+    job.update(step="Comparing the clips")
+    try:
+        answer = _ask_concept(job, good)
+    except BudgetExceeded:
+        raise
+    except Exception as exc:  # klippens recept står kvar utan koncept
+        return None, None, f"The common concept could not be made: {exc}"
+    concept = {k: answer.get(k) for k in ("common", "varies", "why_popular")}
+    return concept, _text(answer, "title") or None, None
+
+
+def _analyse(job: Job, sources: list[dict], clips: list[dict], cost: list[float]) -> None:
+    titles: list[str] = []  # Claudes namn per lyckat klipp; med ett klipp blir det receptets titel
+    for n, item in enumerate(sources):
+        job.brain.last_usd = 0.0
+        clip = _one(job, n, item)
+        cost[0] += job.brain.last_usd
+        titles += [clip.pop("title")] if "title" in clip else []
+        clips.append(clip)
+        job.update(clips=clips, cost_usd=round(cost[0], 4))
+    good = [c for c in clips if c["error"] is None]
+    if not good:
+        job.update(status="failed", step=None, error="No clip could be analysed.")
+        return
+    concept, title, error = None, None, None
+    if len(good) >= 2:
+        job.brain.last_usd = 0.0
+        concept, title, error = _concept(job, good)
+        cost[0] += job.brain.last_usd
+    job.update(
+        status="done",
+        step=None,
+        error=error,
+        title=title or titles[0],
+        concept=concept,
+        cost_usd=round(cost[0], 4),
+    )
 
 
 def analyse(
@@ -635,61 +695,28 @@ def analyse(
 ) -> None:
     """Analysen av en rad. sources är {"url": ...} eller {"path": ..., "filename": ...} (filer i tmp).
     tmp raderas alltid. Radens status blir done, eller failed när inget klipp gick eller budgeten tog slut."""
-    brain = brain or Brain(settings, budget_from_settings(settings))
+    job = Job(
+        settings,
+        rid,
+        profile,
+        tmp,
+        brain or Brain(settings, budget_from_settings(settings)),
+        len(sources),
+    )
     clips: list[dict] = []
-    titles: list[str] = []  # Claudes namn per lyckat klipp; med ett klipp blir det receptets titel
-    cost = 0.0
+    cost = [0.0]
     try:
-        for n, item in enumerate(sources):
-
-            def step(text: str, n: int = n) -> None:
-                _update(settings, rid, step=f"Clip {n + 1} of {len(sources)}: {text}")
-
-            brain.last_usd = 0.0
-            clip = _one(settings, rid, n, item, step, brain, profile, tmp)
-            cost += brain.last_usd
-            titles += [clip.pop("title")] if "title" in clip else []
-            clips.append(clip)
-            _update(settings, rid, clips=clips, cost_usd=round(cost, 4))
-        good = [c for c in clips if c["error"] is None]
-        if not good:
-            _update(settings, rid, status="failed", step=None, error="No clip could be analysed.")
-            return
-        title, concept, error = titles[0], None, None
-        if len(good) >= 2:
-            _update(settings, rid, step="Comparing the clips")
-            brain.last_usd = 0.0
-            try:
-                answer = _ask_concept(brain, settings.review_model, good)
-                concept = {k: answer.get(k) for k in ("common", "varies", "why_popular")}
-                title = str(answer.get("title") or title)
-            except BudgetExceeded:
-                raise
-            except Exception as exc:  # klippens recept står kvar utan koncept
-                error = f"The common concept could not be made: {exc}"
-            cost += brain.last_usd
-        _update(
-            settings,
-            rid,
-            status="done",
-            step=None,
-            error=error,
-            title=title,
-            concept=concept,
-            cost_usd=round(cost, 4),
-        )
+        _analyse(job, sources, clips, cost)
     except BudgetExceeded as exc:
-        _update(
-            settings,
-            rid,
+        job.update(
             status="failed",
             step=None,
             error=f"{exc} Nothing more was analysed.",
             clips=clips,
-            cost_usd=round(cost, 4),
+            cost_usd=round(cost[0], 4),
         )
     except Exception as exc:  # raden får aldrig stå kvar som running
         log.warning("Receptboken %s misslyckades (%s)", rid, type(exc).__name__)
-        _update(settings, rid, status="failed", step=None, error=str(exc) or type(exc).__name__)
+        job.update(status="failed", step=None, error=str(exc) or type(exc).__name__)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
