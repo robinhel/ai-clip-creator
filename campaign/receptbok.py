@@ -11,11 +11,15 @@ analysen är klar, även vid fel. Bara receptet och 3 små miniatyrer per klipp 
 from __future__ import annotations
 
 import base64
+import contextlib
+import importlib.util
 import io
 import json
 import logging
 import os
+import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -30,6 +34,7 @@ from urllib.parse import urlparse
 from clipsmith.llm.base import ARC_TYPES
 
 from . import locate, samling, viral
+from .ai_engine import KEEP_ENV
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .config import Settings
@@ -40,7 +45,20 @@ log = logging.getLogger(__name__)
 INSTAGRAM_LOGIN = (
     "Instagram wants a login for this video. Download it yourself and upload the file."
 )
-REA_TIMEOUT_S = 900
+LOGIN = re.compile(r"log\s?-?in|cookies", re.IGNORECASE)
+STOPPED = "The app stopped during the analysis."
+REA_MISSING = 'rea-video is not installed. Run: pip install -e ".[receptbok]"'
+REA_FLOOR_S = 600
+REA_S_PER_VIDEO_S = 30  # sett: 129 s för 7,5 s med modellerna på plats; marginal för låg prioritet
+UNKNOWN_S = 180  # shortcut: en uppladdad fil har ingen längd före rea-video; antar 3 minuter
+MODELS_TIMEOUT_S = 1800  # första gången laddas cirka 225 MB modeller ner (sett: cirka 13 minuter)
+MAX_ERROR = 300
+# Laddar ner rea-videos modeller till REA_VIDEO_MODELS. Redan nedladdade kontrolleras bara.
+PRELOAD = (
+    "from rea_video import effects, faces, overlay, stems; "
+    "stems.ensure_model(); effects.ensure_model(); overlay.rec_model('en'); faces._ensure_model()"
+)
+TEXT_KINDS = {"huazi": "pop-up caption"}
 HOOK_S = 2.0
 MAX_TEXTS = 8
 MAX_FRAMES = 6
@@ -90,7 +108,7 @@ def create(
     with closing(_db(settings)) as db, db:
         db.execute(
             "UPDATE recipes SET status = 'failed', step = NULL, error = ? WHERE status = 'running'",
-            ("The app stopped during the analysis. Start it again.",),
+            (STOPPED,),
         )
         cur = db.execute(
             "INSERT INTO recipes (created_at, profile, streamer, genre, title, status, step, clips) "
@@ -170,9 +188,13 @@ def measure(breakdown: dict, timeline: dict) -> dict:
 # ---------- rea-video ----------
 
 
+def rea_installed() -> bool:
+    return importlib.util.find_spec("rea_video") is not None
+
+
 def rea_env(settings: Settings) -> dict[str, str]:
-    """Miljön till rea-video: utan Claudes nycklar, med 4 trådar och modellerna på work-mappen (SSD:n)."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith(("ANTHROPIC_", "CLAUDE"))}
+    """Miljön till rea-video: bara en vitlista (som claude -p), med 4 trådar och modellerna på work-mappen."""
+    env = {k: os.environ[k] for k in (*KEEP_ENV, "PATH") if k in os.environ}
     env["REA_VIDEO_THREADS"] = "4"
     env["REA_VIDEO_HOME"] = os.environ.get("REA_VIDEO_HOME") or str(
         settings.work_dir / "_rea_video" / "home"
@@ -183,40 +205,71 @@ def rea_env(settings: Settings) -> dict[str, str]:
     return env
 
 
-def read_video(video: Path, out: Path, settings: Settings) -> tuple[dict, dict]:
-    """Kör rea-video decompose offline och läs breakdown.json och packaging/timeline.json."""
-    cmd = [
-        sys.executable,
-        "-m",
-        "rea_video",
-        "decompose",
-        str(video),
-        "-o",
-        str(out),
-        "--lang",
-        "en",
-        "--no-vlm",
-        "--ocr-lang",
-        "en",
-        "--no-asr",
-        "--no-survey",
-        "--no-moments",
-    ]
-    try:
-        done = subprocess.run(
-            cmd,
-            env=rea_env(settings),
-            capture_output=True,
-            text=True,
-            timeout=REA_TIMEOUT_S,
-            preexec_fn=lambda: os.nice(10),
-            check=False,
-        )  # noqa: PLW1509
-    except subprocess.TimeoutExpired as error:
-        raise RuntimeError("Reading the video took more than 15 minutes.") from error
+def rea_timeout(duration: float) -> int:
+    """Sekunder för ett klipp: efter klippets längd, aldrig under golvet."""
+    return round(max(REA_FLOOR_S, REA_S_PER_VIDEO_S * (duration or UNKNOWN_S)))
+
+
+def _python(args: list[str]) -> list[str]:
+    return ["nice", "-n", "10", sys.executable, *args]
+
+
+def _run(cmd: list[str], *, env: dict[str, str], timeout: int) -> subprocess.CompletedProcess:
+    """Kör i en egen processgrupp, så att en timeout också stoppar ffmpeg och andra barn till rea-video."""
+    with subprocess.Popen(  # nosec B603 — fast kommando, ingen skal
+        cmd,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        start_new_session=True,
+    ) as proc:
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired as error:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.communicate()
+            raise RuntimeError(f"rea-video took more than {timeout // 60} minutes.") from error
+    return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
+
+
+def _last_line(stderr: str | None) -> str:
+    return ((stderr or "").strip().splitlines()[-1:] or ["no message"])[0][:MAX_ERROR]
+
+
+def load_models(settings: Settings) -> None:
+    """Ladda ner rea-videos modeller i ett eget steg med egen timeout, så att första klippets tid inte går åt."""
+    done = _run(_python(["-c", PRELOAD]), env=rea_env(settings), timeout=MODELS_TIMEOUT_S)
     if done.returncode != 0:
-        last = (done.stderr or "").strip().splitlines()[-1:] or ["no message"]
-        raise RuntimeError(f"rea-video could not read the video: {last[0][:300]}")
+        raise RuntimeError(f"rea-video's models could not be loaded: {_last_line(done.stderr)}")
+
+
+def read_video(
+    video: Path, out: Path, settings: Settings, timeout: int = REA_FLOOR_S
+) -> tuple[dict, dict]:
+    """Kör rea-video decompose offline och läs breakdown.json och packaging/timeline.json."""
+    cmd = _python(
+        [
+            "-m",
+            "rea_video",
+            "decompose",
+            str(video),
+            "-o",
+            str(out),
+            "--lang",
+            "en",
+            "--no-vlm",
+            "--ocr-lang",
+            "en",
+            "--no-asr",
+            "--no-survey",
+            "--no-moments",
+        ]
+    )
+    done = _run(cmd, env=rea_env(settings), timeout=timeout)
+    if done.returncode != 0:
+        raise RuntimeError(f"rea-video could not read the video: {_last_line(done.stderr)}")
     timeline = out / "packaging" / "timeline.json"
     return (
         json.loads((out / "breakdown.json").read_text(encoding="utf-8")),
@@ -227,7 +280,7 @@ def read_video(video: Path, out: Path, settings: Settings) -> tuple[dict, dict]:
 # ---------- virala samlingen ----------
 
 
-def _key(url: str) -> str:
+def link_key(url: str) -> str:
     found = viral.TIKTOK_ID.search(url)
     return f"tiktok:{found.group(1)}" if found else samling.normalize(url)
 
@@ -238,10 +291,10 @@ def collection_facts(url: str | None, profile: Profile | None, settings: Setting
     if not url:
         return empty
     clips = (viral.load(profile) if profile else []) + viral.load_general(settings.data_dir)
-    wanted = _key(url)
+    wanted = link_key(url)
     for clip in clips:
         links = {clip.get(k) for k in ("url", "post_url", "video_url", "id")} - {None, ""}
-        if any(_key(str(link)) == wanted for link in links):
+        if any(link_key(str(link)) == wanted for link in links):
             return {k: clip.get(k) for k in empty}
     return empty
 
@@ -406,10 +459,27 @@ def _energy(breakdown: dict) -> str:
     )
 
 
-def _clip_text(source: dict, facts: dict, breakdown: dict, words: list[dict]) -> str:
+def _styles(breakdown: dict) -> str:
+    """rea-videos textstilar (sort och utseende), så att Claude inte gissar caption_style."""
+    cues = (breakdown.get("packaging") or {}).get("text_cues") or []
+    styles = dict.fromkeys(
+        f"{TEXT_KINDS.get(c.get('kind'), c.get('kind') or 'text')}: {c['style_zh']}"
+        for c in cues
+        if c.get("style_zh") and not c.get("part_of_picture")
+    )
+    return "; ".join(list(styles)[:MAX_TEXTS]) or "unknown"
+
+
+def _clip_text(source: dict, read: Reading) -> str:
+    facts, breakdown = read.facts, read.breakdown
     shots = sorted(breakdown.get("shots") or [], key=lambda s: s["start"])
     texts = "\n".join(
         f"[{_clock(t['start'])}-{_clock(t['end'])}] {t['text']}" for t in facts["text_on_screen"]
+    )
+    speech = (
+        "The speech could not be read, so it is unknown."
+        if read.speech_missing
+        else _speech(read.words)
     )
     times = ", ".join(f"{_clock(s['start'])}-{_clock(s['end'])}" for s in shots) or "unknown"
     views = source.get("views")
@@ -421,31 +491,48 @@ def _clip_text(source: dict, facts: dict, breakdown: dict, words: list[dict]) ->
         f"music: {'yes' if facts['music'] else 'no'}.\n"
         f"Shot times: {times}.\n"
         f"Loudness (dB): {_energy(breakdown)}.\n"
-        f"Speech with times:\n{_speech(words)}\n"
+        f"Speech with times:\n{speech}\n"
         f"Text on screen with times:\n{texts or 'none'}\n"
+        f"Text styles: {_styles(breakdown)}.\n"
         "The images are frames in time order; the first ones are from the first 2 seconds."
     )
 
 
-def _parts(parts: list[dict], length: float) -> list[dict]:
-    """I tidsordning, inom 0 till length och täcker hela klippet."""
-    clean = sorted(
-        (
-            {
-                "part": p["part"],
-                "start": max(0.0, min(float(p["start"]), length)),
-                "end": max(0.0, min(float(p["end"]), length)),
-                "what": str(p.get("what") or ""),
-            }
-            for p in parts
-            if p.get("part") in PARTS
-        ),
-        key=lambda p: (p["start"], PARTS.index(p["part"])),
+def _num(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
+
+
+def _part(part: Any, length: float) -> dict | None:
+    """En del inom 0 till length, utan slut före start. Fel form ger None."""
+    if not isinstance(part, dict) or part.get("part") not in PARTS:
+        return None
+    start, end = _num(part.get("start")), _num(part.get("end"))
+    if start is None or end is None:
+        return None
+    start = max(0.0, min(start, length))
+    return {
+        "part": part["part"],
+        "start": start,
+        "end": max(start, min(end, length)),
+        "what": str(part.get("what") or ""),
+    }
+
+
+def _parts(parts: Any, length: float) -> list[dict]:
+    """Hook först från 0, sedan resten i tidsordning, och sista delen till length. Delar med fel form hoppas över."""
+    clean = [p for p in (_part(x, length) for x in (parts if isinstance(parts, list) else [])) if p]
+    if not clean:
+        return []
+    hooks = [p for p in clean if p["part"] == "hook"]
+    hook = (
+        hooks[0]
+        if hooks
+        else {"part": "hook", "start": 0.0, "end": min(HOOK_S, length), "what": ""}
     )
-    if clean:
-        clean[0]["start"] = 0.0
-        clean[-1]["end"] = length
-    return clean
+    hook["start"] = 0.0
+    result = [hook, *sorted((p for p in clean if p["part"] != "hook"), key=lambda p: p["start"])]
+    result[-1]["end"] = length
+    return result
 
 
 @dataclass
@@ -468,13 +555,14 @@ class Job:
 
 @dataclass
 class Reading:
-    """Det som är läst ur ett klipp: videon, rea-videos mapp och fakta, mätningen och talet."""
+    """Det som är läst ur ett klipp: videon, rea-videos mapp och fakta, mätningen och talet (saknas vid fel)."""
 
     video: Path
     out: Path
     breakdown: dict
     facts: dict
     words: list[dict]
+    speech_missing: bool
 
 
 def _text(answer: dict, key: str) -> str:
@@ -483,13 +571,14 @@ def _text(answer: dict, key: str) -> str:
 
 def _clip_recipe(answer: dict, source: dict, length: float) -> dict:
     """Claudes svar i ClipRecipe-form, med titeln för receptet."""
-    hook = answer.get("hook") or {}
+    hook = answer.get("hook")
+    hook = hook if isinstance(hook, dict) else {}
     return {
         "title": _text(answer, "title") or source["title"],
         "hook": {k: _text(hook, k) for k in ("visual", "audio", "text")},
         "moment_type": _text(answer, "moment_type"),
         "arc": answer["arc"] if answer.get("arc") in ARCS else "other",
-        "parts": _parts(answer.get("parts") or [], length),
+        "parts": _parts(answer.get("parts"), length),
         "caption_style": _text(answer, "caption_style"),
         "music_mood": _text(answer, "music_mood"),
         "cold_open": bool(answer.get("cold_open")),
@@ -497,7 +586,7 @@ def _clip_recipe(answer: dict, source: dict, length: float) -> dict:
 
 
 def _ask_clip(job: Job, source: dict, read: Reading) -> dict:
-    text = _clip_text(source, read.facts, read.breakdown, read.words)
+    text = _clip_text(source, read)
     frames = pick_frames(read.breakdown, read.out)
     answer = job.brain.ask(
         purpose="receptbok",
@@ -530,7 +619,7 @@ def _ask_concept(job: Job, clips: list[dict]) -> dict:
                 "cold_open",
             )
         }
-        | {"views": c["source"]["views"]}
+        | {"title": c["source"]["title"], "views": c["source"]["views"]}
         for c in clips
     ]
     return job.brain.ask(
@@ -538,7 +627,9 @@ def _ask_concept(job: Job, clips: list[dict]) -> dict:
         model=job.settings.review_model,
         system=SYSTEM
         + " Compare these recipes: what all of them share (common), what changes between them "
-        "(varies) and what most likely makes them popular (why_popular), as one concept the creator can reuse.",
+        "(varies) and what most likely makes them popular (why_popular), as one concept the creator can reuse. "
+        "Give 3 to 5 short points in common and in varies. Name the clips by their title, never as "
+        "'recipe 1' or 'clip 2'.",
         content=[{"type": "text", "text": json.dumps(summary, ensure_ascii=False)}],
         schema=CONCEPT_SCHEMA,
         max_tokens=1000,
@@ -560,6 +651,13 @@ def platform(url: str | None) -> str:
     return "file"
 
 
+def clean_tmp(settings: Settings, keep: Path) -> None:
+    """Radera tillfälliga mappar som en app som stängdes mitt i en analys lämnade kvar. Bara när ingen analys körs."""
+    for old in settings.work_dir.glob("receptbok-*"):
+        if old != keep:
+            shutil.rmtree(old, ignore_errors=True)
+
+
 def new_tmp(settings: Settings) -> Path:
     """Den tillfälliga mappen för en analys, under work/ (på SSD:n lokalt). analyse raderar den."""
     settings.work_dir.mkdir(parents=True, exist_ok=True)
@@ -572,29 +670,27 @@ def _download(url: str, folder: Path) -> tuple[dict, Path]:
     try:
         info, video = viral._download(url, str(folder))
     except (RuntimeError, ValueError) as error:
-        if platform(url) == "instagram":
+        if platform(url) == "instagram" and LOGIN.search(str(error)):
             raise RuntimeError(INSTAGRAM_LOGIN) from error
         raise
     return info, Path(video)
 
 
 def _fetch(item: dict, folder: Path) -> tuple[dict, Path]:
-    """Källans fakta och videon. En uppladdad fil finns redan; en länk hämtas med yt-dlp."""
+    """Videon och det hämtningen vet utöver _one: titel och längd. En uppladdad fil finns redan."""
     if item.get("path"):
-        name = item.get("filename") or Path(item["path"]).name
-        return {"url": None, "filename": name, "title": name, "platform": "file"}, Path(
-            item["path"]
-        )
-    url = item["url"]
-    info, video = _download(url, folder)
-    facts = {
-        "url": url,
-        "filename": None,
-        "title": _text(info, "title"),
-        "platform": platform(url),
-        "duration_s": float(info.get("duration") or 0.0),
-    }
-    return facts, video
+        return {}, Path(item["path"])
+    info, video = _download(item["url"], folder)
+    return {"title": _text(info, "title"), "duration_s": float(info.get("duration") or 0.0)}, video
+
+
+def _words(clip: dict) -> tuple[list[dict], bool]:
+    """Klippets ord, och True när transkriberingen gick fel (inte när ingen talar)."""
+    try:
+        return locate._transcribe_clip(clip), False
+    except Exception as error:  # klippet går vidare utan tal; kortet säger det
+        log.warning("Receptboken: talet gick inte att läsa (%s)", type(error).__name__)
+        return [], True
 
 
 def _read(job: Job, n: int, source: dict, item: dict) -> Reading:
@@ -605,7 +701,7 @@ def _read(job: Job, n: int, source: dict, item: dict) -> Reading:
     source.update(collection_facts(source["url"], job.profile, job.settings))
     job.step(n, "reading the video")
     out = job.tmp / f"rea_{n}"
-    breakdown, timeline = read_video(video, out, job.settings)
+    breakdown, timeline = read_video(video, out, job.settings, rea_timeout(source["duration_s"]))
     facts = measure(breakdown, timeline)
     source["duration_s"] = facts["length_s"] or source["duration_s"]
     job.step(n, "listening to the speech")
@@ -614,7 +710,7 @@ def _read(job: Job, n: int, source: dict, item: dict) -> Reading:
         "path": str(video),
         "duration": facts["length_s"],
     }
-    return Reading(video, out, breakdown, facts, locate.try_words(clip))
+    return Reading(video, out, breakdown, facts, *_words(clip))
 
 
 def _one(job: Job, n: int, item: dict) -> dict:
@@ -622,7 +718,7 @@ def _one(job: Job, n: int, item: dict) -> dict:
     source: dict[str, Any] = {
         "url": item.get("url"),
         "filename": item.get("filename"),
-        "title": item.get("filename") or "",
+        "title": item.get("filename") or Path(item.get("path") or "").name,
         "platform": platform(item.get("url")),
         "duration_s": 0.0,
         "views": None,
@@ -634,14 +730,34 @@ def _one(job: Job, n: int, item: dict) -> dict:
         read = _read(job, n, source, item)
         job.step(n, "asking Claude")
         recipe = _ask_clip(job, source, read)
-        folder = job.settings.data_dir / "receptbok" / str(job.rid)
-        source["thumbs"] = save_thumbs(read.breakdown, read.out, folder, n)
     except BudgetExceeded:
         raise
     except Exception as error:  # ett klipp som inte går att läsa stoppar inte de andra
         log.warning("Receptboken: klipp %s gick inte (%s)", n, type(error).__name__)
-        return {"source": source, "error": str(error) or type(error).__name__}
-    return {"source": source, "error": None, **recipe, **read.facts}
+        return {"source": source, "error": str(error)[:MAX_ERROR] or type(error).__name__}
+    try:
+        folder = job.settings.data_dir / "receptbok" / str(job.rid)
+        source["thumbs"] = save_thumbs(read.breakdown, read.out, folder, n)
+    except Exception as error:  # miniatyrerna är en bonus; receptet är redan betalt
+        log.warning("Receptboken: miniatyrer för klipp %s gick inte (%s)", n, type(error).__name__)
+    return {
+        "source": source,
+        "error": None,
+        **recipe,
+        **read.facts,
+        "speech_missing": read.speech_missing,
+    }
+
+
+def _strings(value: Any) -> list[str]:
+    """Claudes svar som list[str]: en sträng blir en punkt, en JSON-lista i en sträng läses."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value) if value.lstrip().startswith("[") else [value]
+        except ValueError:
+            value = [value]
+    items = value if isinstance(value, list) else []
+    return [text for text in (str(v).strip() for v in items) if text]
 
 
 def _concept(job: Job, good: list[dict]) -> tuple[dict | None, str | None, str | None]:
@@ -653,12 +769,18 @@ def _concept(job: Job, good: list[dict]) -> tuple[dict | None, str | None, str |
         raise
     except Exception as exc:  # klippens recept står kvar utan koncept
         return None, None, f"The common concept could not be made: {exc}"
-    concept = {k: answer.get(k) for k in ("common", "varies", "why_popular")}
+    concept = {
+        "common": _strings(answer.get("common")),
+        "varies": _strings(answer.get("varies")),
+        "why_popular": " ".join(_strings(answer.get("why_popular"))),
+    }
     return concept, _text(answer, "title") or None, None
 
 
 def _analyse(job: Job, sources: list[dict], clips: list[dict], cost: list[float]) -> None:
     titles: list[str] = []  # Claudes namn per lyckat klipp; med ett klipp blir det receptets titel
+    job.update(step="Getting rea-video ready")
+    load_models(job.settings)
     for n, item in enumerate(sources):
         job.brain.last_usd = 0.0
         clip = _one(job, n, item)

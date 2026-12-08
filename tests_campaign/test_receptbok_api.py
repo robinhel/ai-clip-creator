@@ -162,7 +162,9 @@ def test_thumbs(client, settings):
 
 
 def test_the_same_link_twice_is_analysed_once(client, calls):
-    response = client.post("/campaign/receptbok", json={"urls": [LINK, f" {LINK} ", LINK + "?lang=en"]})
+    response = client.post(
+        "/campaign/receptbok", json={"urls": [LINK, f" {LINK} ", LINK + "?lang=en"]}
+    )
     assert response.status_code == 202, response.text
     assert calls[0]["sources"] == [{"url": LINK}]
     assert response.json()["title"] == "Analysing 1 clip"

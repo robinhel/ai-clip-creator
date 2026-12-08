@@ -90,6 +90,7 @@ def fake(monkeypatch, settings):
 
     monkeypatch.setattr(viral, "_download", download)
     monkeypatch.setattr(viral, "load", lambda profile: [])
+
     def words(clip):
         if state.words_fail:
             raise RuntimeError("whisper broke")
@@ -248,7 +249,10 @@ def test_a_timeout_kills_the_whole_process_group(monkeypatch):
 
 
 def test_the_models_load_once_before_the_first_clip_with_their_own_timeout(settings, fake):
-    sources = [{"url": "https://www.tiktok.com/@a/video/1"}, {"url": "https://www.tiktok.com/@a/video/2"}]
+    sources = [
+        {"url": "https://www.tiktok.com/@a/video/1"},
+        {"url": "https://www.tiktok.com/@a/video/2"},
+    ]
     rid, tmp = _start(settings, sources)
     receptbok.analyse(settings, rid, sources, None, tmp, brain=FakeBrain())
     assert len(fake.preloads) == 1
@@ -508,7 +512,10 @@ def test_thumbs_that_fail_keep_the_paid_recipe(monkeypatch, settings, fake):
 
 
 def test_the_concept_is_forced_to_lists_and_a_text(settings, fake):
-    sources = [{"url": "https://www.tiktok.com/@a/video/1"}, {"url": "https://www.tiktok.com/@a/video/2"}]
+    sources = [
+        {"url": "https://www.tiktok.com/@a/video/1"},
+        {"url": "https://www.tiktok.com/@a/video/2"},
+    ]
     rid, tmp = _start(settings, sources)
     brain = FakeBrain()
     real_ask = brain.ask
@@ -587,6 +594,14 @@ def test_a_source_has_each_field_once(settings, fake):
     receptbok.analyse(settings, rid, sources, None, tmp, brain=FakeBrain())
     source = receptbok.get(settings, rid)["clips"][0]["source"]
     assert set(source) == {
-        "url", "filename", "title", "platform", "duration_s", "views", "views_per_day", "outlier", "thumbs",
+        "url",
+        "filename",
+        "title",
+        "platform",
+        "duration_s",
+        "views",
+        "views_per_day",
+        "outlier",
+        "thumbs",
     }
     assert source["duration_s"] == 7.5

@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import shutil
 import threading
-from pathlib import Path
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated, NamedTuple
 
 from fastapi import BackgroundTasks, Depends, File, Form, HTTPException, UploadFile
@@ -67,6 +67,8 @@ def _choice(profile: str | None, genre: str | None, settings: Settings) -> Choic
 
 
 def _ready(settings: Settings) -> None:
+    if not receptbok.rea_installed():
+        raise HTTPException(400, receptbok.REA_MISSING)
     if not api.storage(settings)["connected"]:
         raise HTTPException(400, SSD_MISSING)
     if RUNNING["id"] is not None:
@@ -82,6 +84,7 @@ def _start(
         if RUNNING["id"] is not None:
             shutil.rmtree(tmp, ignore_errors=True)
             raise HTTPException(409, BUSY)
+        receptbok.clean_tmp(settings, tmp)  # ingen analys körs: gamla mappar är rester
         row = receptbok.create(
             settings,
             campaign.name if campaign else None,
@@ -117,10 +120,17 @@ def analyse_links(
             viral.check_link(url)
         except ValueError as error:
             raise HTTPException(400, str(error)) from error
+    unique: dict[str, str] = {}  # samma länk två gånger analyseras en gång
+    for url in urls:
+        unique.setdefault(receptbok.link_key(url), url)
     choice = _choice(body.profile, body.genre, settings)
     _ready(settings)
     return _start(
-        settings, tasks, choice, [{"url": url} for url in urls], receptbok.new_tmp(settings)
+        settings,
+        tasks,
+        choice,
+        [{"url": url} for url in unique.values()],
+        receptbok.new_tmp(settings),
     )
 
 
@@ -175,13 +185,20 @@ def analyse_files(
     return _start(settings, tasks, choice, sources, tmp)
 
 
+def _shown(recipe: dict) -> dict:
+    """En running-rad utan levande jobb är kvar från en app som stängdes mitt i: den visas som failed."""
+    if recipe["status"] == "running" and recipe["id"] != RUNNING["id"]:
+        return {**recipe, "status": "failed", "step": None, "error": receptbok.STOPPED}
+    return recipe
+
+
 @router.get("/receptbok", summary="The recipes, newest first")
 def list_recipes(
     profile: str | None = None, genre: str | None = None, settings: Settings = Depends(get_settings)
 ) -> dict:
     return {
         "running": RUNNING["id"] is not None,
-        "recipes": receptbok.list_recipes(settings, profile, genre),
+        "recipes": [_shown(r) for r in receptbok.list_recipes(settings, profile, genre)],
     }
 
 
@@ -190,7 +207,7 @@ def get_recipe(recipe_id: int, settings: Settings = Depends(get_settings)) -> di
     recipe = receptbok.get(settings, recipe_id)
     if recipe is None:
         raise HTTPException(404, "The recipe does not exist.")
-    return recipe
+    return _shown(recipe)
 
 
 @router.get(

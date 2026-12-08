@@ -180,6 +180,38 @@ def _value(value: object) -> str:
     return str(value)
 
 
+def _trait_values(row: dict, f: dict) -> dict:
+    """Ett inläggs värde per egenskap."""
+    return {
+        "genre": f.get("genre"),
+        "game": f.get("game"),
+        "arc": f.get("arc"),
+        "hook_type": f.get("hook_type"),
+        "length": _bucket(f.get("length_s"), LENGTHS, "50+"),
+        "cold_open": f.get("cold_open"),
+        "hour": _bucket(f.get("hour"), HOURS, "evening"),
+        "weekday": f.get("weekday"),
+        "account": row["account"],
+        "platform": row["platform"],
+        "recipe": f.get("recipe"),
+    }
+
+
+def _counts(rows: list[tuple[dict, dict]], saved: set) -> dict[tuple[str, str], list[int]]:
+    """[vinnare, alla] per (egenskap, värde)."""
+    counts: dict[tuple[str, str], list[int]] = {}
+    # utan recept i kampanjen blir recept bara "unknown" för alla: då visas det inte
+    skip = set() if any(f.get("recipe") for _, f in rows) else {"recipe"}
+    for row, f in rows:
+        values = {k: v for k, v in _trait_values(row, f).items() if k not in skip}
+        won = row["ratio"] >= WINNER_RATIO or row["clip_id"] in saved
+        for feature, value in values.items():
+            count = counts.setdefault((feature, _value(value)), [0, 0])
+            count[0] += won
+            count[1] += 1
+    return counts
+
+
 def traits(clips: ClipLog, profile: str) -> dict:
     """Andel vinnare per egenskap bland kampanjens egna inlägg med dom (ratio). Tom lista under MIN_TRAITS.
     share är en andel 0-1. En vinnare är ett inlägg med kvot minst WINNER_RATIO eller ett sparat i fast_winners."""
@@ -188,27 +220,8 @@ def traits(clips: ClipLog, profile: str) -> dict:
     if len(judged) < MIN_TRAITS:
         return result
     saved = {w["clip_id"] for w in clips.fast_winners(profile)}
-    counts: dict[tuple[str, str], list[int]] = {}
-    for row in judged:
-        f = clips.post_features(row["post_id"]) or {}  # läser bara: check fyller i gamla inlägg
-        values = {
-            "genre": f.get("genre"),
-            "game": f.get("game"),
-            "arc": f.get("arc"),
-            "hook_type": f.get("hook_type"),
-            "length": _bucket(f.get("length_s"), LENGTHS, "50+"),
-            "cold_open": f.get("cold_open"),
-            "hour": _bucket(f.get("hour"), HOURS, "evening"),
-            "weekday": f.get("weekday"),
-            "account": row["account"],
-            "platform": row["platform"],
-            "recipe": f.get("recipe"),
-        }
-        won = row["ratio"] >= WINNER_RATIO or row["clip_id"] in saved
-        for feature, value in values.items():
-            count = counts.setdefault((feature, _value(value)), [0, 0])
-            count[0] += won
-            count[1] += 1
+    rows = [(row, clips.post_features(row["post_id"]) or {}) for row in judged]  # läser bara
+    counts = _counts(rows, saved)
     result["traits"] = [
         {
             "feature": feature,
