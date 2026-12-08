@@ -202,6 +202,7 @@ def traits(clips: ClipLog, profile: str) -> dict:
             "weekday": f.get("weekday"),
             "account": row["account"],
             "platform": row["platform"],
+            "recipe": f.get("recipe"),
         }
         won = row["ratio"] >= WINNER_RATIO or row["clip_id"] in saved
         for feature, value in values.items():
