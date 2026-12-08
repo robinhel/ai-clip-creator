@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { ExternalLink, Loader2, RotateCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CopyButton } from "@/components/CopyButton";
 import { api } from "@/lib/api";
 import { usd } from "@/lib/utils";
 import type { CampaignExamples } from "@/lib/types";
@@ -144,14 +145,17 @@ export function CampaignExampleClips({ id, link }: { id: string; link?: string |
                 </p>
                 {c.title && <p className="line-clamp-2 text-xs text-muted-foreground" title={c.title}>{c.title}</p>}
                 {c.post_url && (
-                  <a
-                    href={c.post_url}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex items-center gap-1 text-xs underline underline-offset-4 hover:text-foreground"
-                  >
-                    Open the post <ExternalLink className="size-3" aria-hidden />
-                  </a>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <a
+                      href={c.post_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs underline underline-offset-4 hover:text-foreground"
+                    >
+                      Open the post <ExternalLink className="size-3" aria-hidden />
+                    </a>
+                    <CopyButton text={c.post_url} label="Copy link" />
+                  </div>
                 )}
               </li>
             ))}
