@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analysisInput, checkFiles, MAX_FILE_BYTES, parseLinks, recipeMessage, timeline } from "./receptbok";
+import { analysisInput, checkFiles, joined, MAX_FILE_BYTES, MAX_MESSAGE, parseLinks, recipeMessage, timeline } from "./receptbok";
 import type { BookClip, BookRecipe } from "./types";
 
 describe("parseLinks", () => {
@@ -94,6 +94,46 @@ describe("recipeMessage", () => {
     expect(text).toContain("Pure joy.");
     expect(text).not.toContain("face close-up");
   });
+
+  it("håller ett långt koncept (cirka 2 700 tecken) under chattens gräns på 1000 tecken", () => {
+    const point = (n: number) =>
+      `Point ${n}: the streamer stays calm while the chat goes wild, then the camera cuts to a close-up of the face as the big moment lands and the caption repeats the punchline in capitals`;
+    const concept = {
+      common: [1, 2, 3, 4, 5].map(point),
+      varies: [6, 7, 8, 9, 10].map(point),
+      why_popular: "Viewers love the contrast between the calm setup and the explosive payoff. ".repeat(6),
+    };
+    const long = { ...recipe, title: "A very long recipe title that Claude wrote about calm calls before big wins".repeat(2), concept };
+    expect(concept.common.join("").length + concept.varies.join("").length + concept.why_popular.length).toBeGreaterThan(2_500);
+    const text = recipeMessage(long);
+    expect(text.length).toBeLessThan(MAX_MESSAGE);
+    expect(text).toContain("Point 1");
+    expect(text).toContain("Point 6");
+    expect(text).toContain("Viewers love");
+  });
+
+  it("håller ett klipp med långa fält under 1000 tecken", () => {
+    const what = "x".repeat(400);
+    const big: BookClip = {
+      ...clip,
+      hook: { visual: what, audio: what, text: what },
+      parts: Array.from({ length: 8 }, (_, i) => ({ part: "setup" as const, start: i, end: i + 1, what })),
+    };
+    expect(recipeMessage({ ...recipe, clips: [big] }).length).toBeLessThan(MAX_MESSAGE);
+  });
+
+  it("tål att common och varies är en sträng", () => {
+    const text = recipeMessage({ ...recipe, concept: { common: "fast hook", varies: "the game", why_popular: "Joy." } });
+    expect(text).toContain("fast hook");
+    expect(text).toContain("the game");
+  });
+});
+
+describe("joined", () => {
+  it("slår ihop en lista med semikolon och lämnar en sträng som den är", () => {
+    expect(joined(["a", "b"])).toBe("a; b");
+    expect(joined("a")).toBe("a");
+    expect(joined(undefined)).toBe("");
 
   it("använder annars det första klippet som lyckades: hook, moment_type, arc och delarna", () => {
     const failed: BookClip = { source: { ...clip.source, title: "Broken" }, error: "Could not download." };

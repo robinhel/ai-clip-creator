@@ -52,10 +52,16 @@ describe("receptbokens API", () => {
 
   it("list läser med filter och tål 404 som en tom lista", async () => {
     const spy = stubFetch({ running: true, recipes: [] });
-    expect(await receptbokApi.list({ profile: "tjr", genre: null })).toEqual({ running: true, recipes: [] });
+    expect(await receptbokApi.list({ profile: "tjr" })).toEqual({ running: true, recipes: [] });
     expect(call(spy)[0]).toBe("/api/campaign/receptbok?profile=tjr");
     stubFetch({ detail: "Not Found" }, 404);
-    expect(await receptbokApi.list({ profile: null, genre: "fps" })).toEqual({ running: false, recipes: [] });
+    expect(await receptbokApi.list({ profile: null })).toEqual({ running: false, recipes: [] });
+  });
+
+  it("list utan kampanj skickar inget filter, så att alla recept visas", async () => {
+    const spy = stubFetch({ running: false, recipes: [] });
+    await receptbokApi.list({ profile: null });
+    expect(call(spy)[0]).toBe("/api/campaign/receptbok");
   });
 
   it("thumbUrl pekar på miniatyren", () => {
