@@ -21,6 +21,7 @@ export const FEATURE_LABEL: Record<string, string> = {
   weekday: "Weekday",
   account: "Account",
   platform: "Platform",
+  recipe: "Recipe",
 };
 
 const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];

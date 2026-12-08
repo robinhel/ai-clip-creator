@@ -2,7 +2,7 @@
 
 Beslutad 5 december 2026.
 
-- `plan-ogonblickssok-och-klipp-sjalv.md`: Hela planen: momentfinder med sök, läget "Visa ögonblicken", Editing-fliken, viral-grunden per genre, AI-motorn via abonnemanget, musik kampanjbetyget, postningsstrategin och faserna 0–7.
+- `plan-ogonblickssok-och-klipp-sjalv.md`: Hela planen: momentfinder med sök, läget "Visa ögonblicken", Editing-fliken, viral-grunden per genre, AI-motorn via abonnemanget, musik kampanjbetyget, postningsstrategin och faserna 0–8. Fas 8 är kvalitetsläget med Receptboken.
 - `blueprint-editing-fliken.md`: Ritningen för editorn: receptet (`edit.json`), skärmen, byggordning, acceptanstester och licensnoter.
 - `PROMPT-fas-0.md`: Prompten som startar fas 0 i Claude Code.
 

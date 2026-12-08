@@ -555,5 +555,18 @@ def delete_post(post_id: int) -> str:
     return _send("DELETE", f"/campaign/posts/{post_id}")
 
 
+# ---------- receptboken ----------
+
+
+@server.tool(annotations=PAID)
+def analyze_reference(urls: list[str], profile: str | None = None, genre: str | None = None) -> str:
+    """Costs money (download, transcription and Claude). Ask Robin first.
+    Analyse 1 to 5 reference clips (TikTok, YouTube or Instagram links) into a recipe: the hook, the parts with
+    times, the pace and, with 2 or more clips, a common concept. profile is a campaign (its streamer and genre are
+    used); otherwise genre (fps, gta, prat or irl). Runs in the background: read the result with GET
+    /campaign/receptbok/{id}. Only one analysis at a time."""
+    return _send("POST", "/campaign/receptbok", {"urls": urls, "profile": profile, "genre": genre})
+
+
 if __name__ == "__main__":
     server.run()

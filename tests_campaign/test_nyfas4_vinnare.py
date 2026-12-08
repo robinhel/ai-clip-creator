@@ -516,6 +516,7 @@ def test_add_post_saves_features(settings):
         "weekday": 0,
         "account": "a1",
         "platform": "tiktok",
+        "recipe": None,
     }
     with sqlite3.connect(log.db_path) as db:  # ifylld en gång
         assert json.loads(db.execute("SELECT features FROM posts").fetchone()[0]) == features
@@ -647,12 +648,29 @@ def test_traits_give_shares_at_thirty(settings):
         "hour",
         "weekday",
         "platform",
-    }
+    }  # recipe syns inte när inget klipp i kampanjen har ett recept
     length = [t for t in result["traits"] if t["feature"] == "length"]
     assert [t["value"] for t in length] == ["20-34"]
     # ett konto per inlägg: färre än MIN_PER_VALUE inlägg per värde visas inte
     assert not [t for t in result["traits"] if t["feature"] == "account"]
     assert all(t["total"] >= vinnare.MIN_PER_VALUE for t in result["traits"])
+
+
+def test_traits_show_the_recipe_when_a_post_has_one(settings):
+    log = _log(settings)
+    ids = _campaign(log, speeds=(400, 400, *[100] * 28))
+    with sqlite3.connect(log.db_path) as db:  # add_post har fyllt i features
+        db.execute(
+            "UPDATE posts SET features = json_set(features, '$.recipe', 'Rich at a young age') "
+            "WHERE id IN (?, ?, ?)",
+            ids[:3],
+        )
+    recipe = {
+        t["value"]: t["total"]
+        for t in vinnare.traits(log, "skiimasktimmy")["traits"]
+        if t["feature"] == "recipe"
+    }
+    assert recipe == {"Rich at a young age": 3, "unknown": 27}
 
 
 def test_traits_judge_only_posts_with_an_early_ratio(settings):

@@ -55,6 +55,7 @@ TABLES = (
 )
 HIT_FIELDS = ("vod_id", "start_s", "end_s", "title", "reason", "grade", "quote", "model_url")
 NEW_COLUMNS = {"model_url": "TEXT"}  # etapp 4: förebilden som sökningen utgick från
+CHAT_COLUMNS = {"recipe_id": "INTEGER"}  # receptboken: receptet som chatten söker med, klippen får det
 
 INTERPRET = """Du hjälper Robin att hitta klipp i en kampanjs videor. Du ser kampanjens material, träffarna som \
 finns och samtalet. Välj action:
@@ -156,10 +157,11 @@ class Chats:
         with self._db() as db:
             for table in TABLES:
                 db.execute(table)
-            have = {row[1] for row in db.execute("PRAGMA table_info(chat_hits)")}
-            for name, kind in NEW_COLUMNS.items():
-                if name not in have:  # en äldre klipp.db
-                    db.execute(f"ALTER TABLE chat_hits ADD COLUMN {name} {kind}")
+            for table, columns in (("chat_hits", NEW_COLUMNS), ("chats", CHAT_COLUMNS)):
+                have = {row[1] for row in db.execute(f"PRAGMA table_info({table})")}
+                for name, kind in columns.items():
+                    if name not in have:  # en äldre klipp.db
+                        db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
 
     def _db(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.db_path)
@@ -190,13 +192,14 @@ class Chats:
                            [(*fields.values(), hit_id) for hit_id in hit_ids])
 
     def add_turn(self, chat_id: int | None, profile: str, messages: list[dict], *, hits: list[dict] | None = None,
-                 refined: dict[int, dict] | None = None) -> int:
+                 refined: dict[int, dict] | None = None, recipe_id: int | None = None) -> int:
         """Spara en tur i en transaktion: meddelandena, och nya träffar (byter ut de med status ny) eller
         ändrade träffar (ny-träffar som inte finns i `refined` tas bort)."""
         with self._db() as db:
             if chat_id is None:
-                cursor = db.execute("INSERT INTO chats (profile, title, messages, created, updated) "
-                                    "VALUES (?, ?, '[]', ?, ?)", (profile, messages[0]["text"][:60], _now(), _now()))
+                cursor = db.execute("INSERT INTO chats (profile, title, messages, created, updated, recipe_id) "
+                                    "VALUES (?, ?, '[]', ?, ?, ?)",
+                                    (profile, messages[0]["text"][:60], _now(), _now(), recipe_id))
                 chat_id = int(cursor.lastrowid or 0)
             old = json.loads(db.execute("SELECT messages FROM chats WHERE id = ?", (chat_id,)).fetchone()[0])
             db.execute("UPDATE chats SET messages = ?, updated = ? WHERE id = ?",
@@ -487,9 +490,9 @@ def _found_text(hits: list[dict], sources: list[dict], skipped: list[dict]) -> s
 
 
 def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, message: str = "",
-         confirm: bool = False) -> int:
+         confirm: bool = False, recipe_id: int | None = None) -> int:
     """Ett meddelande i chatten, eller Robins ja till en dyr sökning. Sparas först när svaret är klart, så att
-    BudgetExceeded inte lämnar något halvt. Returnerar chattens id."""
+    BudgetExceeded inte lämnar något halvt. Returnerar chattens id. recipe_id sparas bara i en ny chatt."""
     clip_log = ClipLog(settings.data_dir / "klipp.db")
     store = Chats(clip_log.db_path)
     profile = load_profile(profile_name, settings.profiles_dir)
@@ -517,7 +520,7 @@ def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, m
         reply = {"role": "assistant", "text": _found_text(found, chosen, []), "created": _now(),
                  "sources": [m["vod_id"] for m in chosen], "cost_usd": round(cost, 4), "confirm": None,
                  "model_url": last.get("model_url")}
-        return store.add_turn(chat_id, profile.name, [reply], hits=found)
+        return store.add_turn(chat_id, profile.name, [reply], hits=found, recipe_id=recipe_id)
 
     user = {"role": "user", "text": message, "created": _now()}
     reply = {"role": "assistant", "text": "", "created": _now(), "sources": [], "cost_usd": 0.0, "confirm": None}
@@ -533,9 +536,9 @@ def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, m
         action = decision.get("action")
         if action == "refine":
             refined = _refine(decision, hits, cfg, settings)
-            return store.add_turn(chat_id, profile.name, [user, reply], refined=refined)
+            return store.add_turn(chat_id, profile.name, [user, reply], refined=refined, recipe_id=recipe_id)
         if action != "search":
-            return store.add_turn(chat_id, profile.name, [user, reply])
+            return store.add_turn(chat_id, profile.name, [user, reply], recipe_id=recipe_id)
         asked = [by_id[str(vod)] for vod in decision.get("sources") or [] if str(vod) in by_id]  # andras ignoreras
         query = str(decision.get("query") or message)
 
@@ -544,7 +547,7 @@ def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, m
     if not chosen:
         reply.update(text=_found_text([], [], skipped) if skipped else "There is no material with a transcript "
                      "to search in.", cost_usd=round(cost, 4))
-        return store.add_turn(chat_id, profile.name, [user, reply])
+        return store.add_turn(chat_id, profile.name, [user, reply], recipe_id=recipe_id)
     transcripts = {m["vod_id"]: _transcript(settings, m["vod_id"]) for m in chosen}
     estimate = _estimate(_calls(chosen, transcripts), SEARCH, query, cfg.llm.model_anthropic, settings)
     if estimate > CONFIRM_USD:
@@ -552,10 +555,10 @@ def send(settings: Settings, profile_name: str, *, chat_id: int | None = None, m
         reply.update(text=f"The search costs about {estimate:.2f} dollars: {minutes} minutes in {len(chosen)} "
                           "videos. Should I run it?", cost_usd=round(cost, 4), query=query,
                      confirm={"cost_usd": round(estimate, 4), "sources": reply["sources"], "minutes": minutes})
-        return store.add_turn(chat_id, profile.name, [user, reply])
+        return store.add_turn(chat_id, profile.name, [user, reply], recipe_id=recipe_id)
     found, search_cost = _search(b, query, chosen, cfg, kept, settings, reply.get("model_url"))
     reply.update(text=_found_text(found, chosen, skipped), cost_usd=round(cost + search_cost, 4))
-    return store.add_turn(chat_id, profile.name, [user, reply], hits=found)
+    return store.add_turn(chat_id, profile.name, [user, reply], hits=found, recipe_id=recipe_id)
 
 
 def _scope(profile: Profile, sources: list[dict], asked: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -629,25 +632,36 @@ def clip_picks(db, run_id: int, vod_id: str, picks: list[PickResult], game: str 
 
 
 def _clip_vod(db, run_id: int, vod_id: str, hits: list[dict], game: str | None, profile: Profile,
-              settings: Settings, store: Chats) -> None:
+              settings: Settings, store: Chats) -> list[int]:
+    """Klipp träffarna i en video. Ger id för klippen som blev av, också underkända."""
     picks = [PickResult(candidate=CandidateMoment(t_center=(h["start_s"] + h["end_s"]) / 2, score=0.0,
                                                   sources=["chatt"], reasons=[]),
                         pick=ClipPick(include=True, start_offset_s=h["start_s"], end_offset_s=h["end_s"],
                                       title=h["title"], reason=h["reason"], score=(h["grade"] or 0) * 10))
              for h in hits]
-    done = 0
+    made = []
     left = []
     for hit, result in zip(hits, clip_picks(db, run_id, vod_id, picks, game, profile, settings), strict=True):
         if result is None:
             left.append(hit["id"])
         elif "id" in result:
             store.set_hits([hit["id"]], status="gjord", clip_id=result["id"], problem=None)
-            done += 1
+            made.append(result["id"])
         else:
             store.set_hits([hit["id"]], status="ny", problem=f"No clip: {result['skipped']}.")
     if left:
         store.set_hits(sorted(left), status="ny", problem="The clip was not made.")
+    done = len(made)
     _emit(db, run_id, "done", 100.0, f"{done} clip{'' if done == 1 else 's'} from the chat.", status=RunStatus.done)
+    return made
+
+
+def _set_recipe(clip_log: ClipLog, clip_ids: list[int], found: dict | None) -> None:
+    """Chattens recept på klippen den gjorde, så att lärorundan kan räkna vinnare per recept."""
+    recipe_id = (found or {}).get("recipe_id")
+    if recipe_id is not None:
+        for clip_id in clip_ids:
+            clip_log.update(clip_id, recipe_id=recipe_id)
 
 
 def make_clips(chat_id: int, jobs: list[tuple[int, str, list[int]]], profile_name: str, settings: Settings,
@@ -655,6 +669,7 @@ def make_clips(chat_id: int, jobs: list[tuple[int, str, list[int]]], profile_nam
     """Bakgrundsjobb för POST /campaign/chats/{id}/clips: en körning per video, i tur och ordning."""
     clip_log = ClipLog(settings.data_dir / "klipp.db")
     store = Chats(clip_log.db_path)
+    found = store.get(chat_id)
     db = get_session()
     try:
         for run_id, vod_id, hit_ids in jobs:
@@ -664,7 +679,8 @@ def make_clips(chat_id: int, jobs: list[tuple[int, str, list[int]]], profile_nam
                 profile = load_profile(profile_name, settings.profiles_dir)
                 game = (clip_log.run(run_id) or {}).get("game")
                 with run_scope(run_id):  # kostnaden per körning
-                    _clip_vod(db, run_id, vod_id, hits, game, profile, settings, store)
+                    made = _clip_vod(db, run_id, vod_id, hits, game, profile, settings, store)
+                _set_recipe(clip_log, made, found)
             except BaseException as error:  # SystemExit från kampanjlagret ska också synas i appen
                 pipeline._fail(db, run_id, error)
                 store.set_hits(hit_ids, status="ny", problem=f"The clip could not be made: {error}")

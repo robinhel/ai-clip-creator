@@ -1192,4 +1192,4 @@ def _earnings(clips: list[dict], settings: Settings, posts: list[dict]) -> dict:
 
 
 # Vägarna för inlägg ligger i posts_api.py och registreras på samma router.
-from . import chat_api, general_api, moments_api, posts_api, uploads_api, versions_api  # noqa: E402, F401
+from . import chat_api, general_api, moments_api, posts_api, receptbok_api, uploads_api, versions_api  # noqa: E402, F401

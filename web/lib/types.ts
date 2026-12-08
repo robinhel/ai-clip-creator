@@ -1553,3 +1553,75 @@ export interface WinnerTraits {
   /** share: winners/total som 0-1. */
   traits: { feature: string; value: string; winners: number; total: number; share: number }[];
 }
+
+// --- Receptboken (kontraktet i receptboken-kontrakt.md). Recipe och lib/recipe.ts är editorns, därav Book-prefixet. ---
+
+export type BookPartName = "hook" | "setup" | "tension" | "payoff";
+
+export interface BookPart {
+  part: BookPartName;
+  start: number;
+  end: number;
+  what: string;
+}
+
+export interface BookSource {
+  url: string | null;
+  filename: string | null;
+  title: string;
+  platform: "tiktok" | "youtube" | "instagram" | "file";
+  duration_s: number;
+  views: number | null;
+  views_per_day: number | null;
+  outlier: number | null;
+  /** Antal miniatyrer, 0 till 3. */
+  thumbs: number;
+}
+
+/** Ett klipp. När det inte gick att analysera finns bara source och error. */
+export interface BookClip {
+  source: BookSource;
+  error: string | null;
+  hook?: { visual: string; audio: string; text: string };
+  moment_type?: string;
+  arc?: string;
+  parts?: BookPart[];
+  length_s?: number;
+  cuts_per_min?: number;
+  first_cut_s?: number | null;
+  text_on_screen?: { start: number; end: number; text: string }[];
+  caption_style?: string;
+  music?: boolean;
+  music_mood?: string;
+  cold_open?: boolean;
+  /** True när appens transkribering inte gav något tal på grund av ett fel. Saknas i gamla rader. */
+  speech_missing?: boolean;
+}
+
+export interface BookConcept {
+  // Backend lovar list[str], men gamla rader kan ha en sträng.
+  common: string[] | string;
+  varies: string[] | string;
+  why_popular: string;
+}
+
+export interface BookRecipe {
+  id: number;
+  created_at: string;
+  profile: string | null;
+  streamer: string | null;
+  genre: Genre | null;
+  title: string;
+  status: "running" | "done" | "failed";
+  step: string | null;
+  error: string | null;
+  clips: BookClip[];
+  concept: BookConcept | null;
+  cost_usd: number;
+}
+
+/** GET /campaign/receptbok. */
+export interface BookList {
+  running: boolean;
+  recipes: BookRecipe[];
+}

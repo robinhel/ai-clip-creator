@@ -14,7 +14,7 @@ COPY src/ src/
 COPY campaign/ campaign/
 
 # API server, webcam detection and the campaign layer. No cloud or observability extras.
-RUN pip install --no-cache-dir -e ".[server,vision]" -r requirements-campaign.txt
+RUN pip install --no-cache-dir -e ".[server,vision,receptbok]" -r requirements-campaign.txt
 
 # No Whisper model is baked in. With Transcription set to Local (Settings), faster-whisper downloads the chosen
 # model the first time into HF_HOME. That is inside /app/data, which Compose mounts from ./data, so the model is
