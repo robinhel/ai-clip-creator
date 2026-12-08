@@ -191,6 +191,14 @@ def finish_run(run_id: int) -> str:
     return _send("POST", f"/campaign/runs/{run_id}/finish")
 
 
+@server.tool(annotations=PAID)
+def make_short_clips(run_id: int) -> str:
+    """Costs money (Claude finds the points and the b-roll). Ask Robin first.
+    Make short point clips with a b-roll montage on the music's beat from the project's video (the Make short
+    clips button). They land in To review. Runs in the background; follow it with get_project."""
+    return _send("POST", f"/campaign/runs/{run_id}/short-clips")
+
+
 # ---------- klipp ----------
 
 

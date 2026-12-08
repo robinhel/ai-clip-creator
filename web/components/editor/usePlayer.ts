@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { musicFileUrl } from "@/lib/api";
-import { keptPieces, outputWords, recipeLength, type MusicTrack, type Recipe, type SfxTrack } from "@/lib/recipe";
+import { keptPieces, mutedAt, outputWords, recipeLength, type MusicTrack, type Recipe, type SfxTrack } from "@/lib/recipe";
 import { clamp, duckGain, locate, outputAt, relToOutput } from "./editorMath";
 
 type Sound = MusicTrack | SfxTrack;
@@ -35,11 +35,12 @@ export function usePlayer(recipe: Recipe) {
   const cold = recipe.cold_open !== null;
   const sounds = useMemo(() => recipe.tracks.filter((tr): tr is Sound => tr.type === "music" || tr.type === "sfx"), [recipe.tracks]);
   const speech = useMemo(() => outputWords(recipe), [recipe]);
-  const live = useRef({ pieces, start: recipe.source.in, cold, sounds, speech, length });
+  const mute = recipe.mute;
+  const live = useRef({ pieces, start: recipe.source.in, cold, sounds, speech, length, mute });
   useEffect(() => {
-    live.current = { pieces, start: recipe.source.in, cold, sounds, speech, length };
+    live.current = { pieces, start: recipe.source.in, cold, sounds, speech, length, mute };
     if (index.current >= pieces.length) index.current = Math.max(0, pieces.length - 1);
-  }, [pieces, recipe.source.in, cold, sounds, speech, length]);
+  }, [pieces, recipe.source.in, cold, sounds, speech, length, mute]);
 
   // Musik och ljudeffekter: ett <audio> per spår, som följer den färdiga tiden.
   const audios = useRef(new Map<string, HTMLAudioElement>());
@@ -114,10 +115,12 @@ export function usePlayer(recipe: Recipe) {
     const tick = () => {
       const v = video.current;
       if (!v) return;
-      const { pieces: list, start } = live.current;
+      const { pieces: list, start, mute: muted } = live.current;
       const piece = list[index.current];
       if (piece) {
         const r = v.currentTime - start;
+        // Källans ljud är tyst inom mute, som vid renderingen.
+        v.muted = mutedAt(muted, r);
         if (r >= piece[1] || r < piece[0] - 0.05) {
           const next = r < piece[0] - 0.05 ? index.current : index.current + 1;
           if (next >= list.length) {

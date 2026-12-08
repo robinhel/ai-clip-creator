@@ -206,6 +206,8 @@ export interface CampaignRunDetail extends CampaignRunInfo {
   cost_estimate?: CostParts | null;
   /** Varför Kör igen inte går, till exempel att källfilen till en egen fil är borta. null när det går. */
   retry_problem?: string | null;
+  /** Jobb som går på en klar video, till exempel "short-clips". null när inget jobb går. Texten står i message. */
+  job?: string | null;
 }
 
 export interface ClipTranscript {

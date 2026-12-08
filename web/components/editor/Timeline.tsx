@@ -6,6 +6,7 @@ import {
   captionTrack,
   normalizeCuts,
   clipDuration,
+  mediaLanes,
   removeKeyframe,
   setKeyframe,
   type Keyframe,
@@ -190,7 +191,7 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
   const cuts = normalizeCuts(recipe.cuts, duration);
   const words = captionTrack(recipe)?.words ?? [];
   const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text");
-  const layers = (type: "media" | "music" | "sfx") => recipe.tracks.filter((tr): tr is MediaTrack | MusicTrack | SfxTrack => tr.type === type);
+  const layers = (type: "music" | "sfx") => recipe.tracks.filter((tr): tr is MediaTrack | MusicTrack | SfxTrack => tr.type === type);
   const selCut = selection?.kind === "cut" ? recipe.cuts[selection.index] : undefined;
   const diamonds = (id: string, list: { t: number }[] | undefined) =>
     (list ?? []).map((k) => (
@@ -310,12 +311,24 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
             {diamonds(tr.id, tr.keyframes)}
           </Lane>
         ))}
-        {layers("media").map((tr) => (
-          <Lane key={tr.id} label={`Media: ${tr.src.split("/").at(-1)}`} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
-            {bar(tr, `${tr.type === "media" && tr.kind === "video" ? "Video" : "Image"}: ${tr.src.split("/").at(-1)}`, "bg-[#0e7490]/70")}
-            {diamonds(tr.id, keyframesOf(tr))}
-          </Lane>
-        ))}
+        {mediaLanes(recipe.tracks).map(({ montage, tracks }) =>
+          montage ? (
+            <Lane key="montage" label="Montage" active={tracks.some((tr) => tr.id === sel)} onClick={() => {}}>
+              {tracks.map((tr) => (
+                <span key={tr.id} className="contents">
+                  {bar(tr, tr.src.split("/").at(-1) ?? "", cn("bg-[#0e7490]/70", sel === tr.id && "ring-1 ring-white"))}
+                </span>
+              ))}
+            </Lane>
+          ) : (
+            tracks.map((tr) => (
+              <Lane key={tr.id} label={`Media: ${tr.src.split("/").at(-1)}`} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
+                {bar(tr, `${tr.kind === "video" ? "Video" : "Image"}: ${tr.src.split("/").at(-1)}`, "bg-[#0e7490]/70")}
+                {diamonds(tr.id, keyframesOf(tr))}
+              </Lane>
+            ))
+          ),
+        )}
         {layers("music").map((tr) => (
           <Lane key={tr.id} label={`Music: ${song(tr.src)}`} active={sel === tr.id} onClick={() => onSelect({ kind: "track", id: tr.id })}>
             {bar(tr, `Music: ${song(tr.src)}`, "bg-[#7c3aed]/60")}

@@ -701,6 +701,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tolerance", type=float, default=10.0)
     p.set_defaults(func=cmd_facit)
 
+    p = sub.add_parser("short-clips", help="Make short point clips with a montage (asks the app on :8000)")
+    p.add_argument("run_id", type=int, help="The project's id, as on its page /runs/<id>")
+    p.set_defaults(func=cmd_short_clips)
+
     _add_viral(sub)
 
     p = sub.add_parser("efterlikna", help="Gör egna versioner av de virala momenten ur streamerns VOD")
@@ -728,6 +732,21 @@ def build_parser() -> argparse.ArgumentParser:
     q.add_argument("--min", type=float, default=3.0, help="lägsta kvot för utvalda.txt (förval 3)")
     p.set_defaults(func=cmd_samla)
     return parser
+
+
+def cmd_short_clips(args: argparse.Namespace, settings: Settings) -> int:
+    """Samma anrop som knappen, via appens API, så att appens körningslås gäller."""
+    from mcp.server.mcpserver.exceptions import ToolError
+
+    from .mcp_server import _send
+
+    try:
+        print(_send("POST", f"/campaign/runs/{args.run_id}/short-clips"))
+    except ToolError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print("The short clips are being made. Follow them on the project's page.")
+    return 0
 
 
 def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:

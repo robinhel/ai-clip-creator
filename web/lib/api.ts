@@ -225,6 +225,9 @@ export const api = {
         apiFetch<{ id: number }>(`/campaign/runs/${runId}/retry`, { method: "POST" }),
       finish: (runId: number) =>
         apiFetch<{ started: boolean }>(`/campaign/runs/${runId}/finish`, { method: "POST" }),
+      /** Korta poängklipp med montage i bakgrunden. 202, 409 när en körning pågår. */
+      shortClips: (runId: number) =>
+        apiFetch<{ started: boolean }>(`/campaign/runs/${runId}/short-clips`, { method: "POST" }),
       /** Signalerna i VOD:en och AI:ns val. 404 med text när kandidaterna inte är sparade än. */
       timeline: (runId: number) => apiFetch<Timeline>(`/campaign/runs/${runId}/timeline`),
       moments: (runId: number) => apiFetch<RunMoments>(`/campaign/runs/${runId}/moments`),

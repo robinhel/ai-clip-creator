@@ -51,7 +51,7 @@ export function splitTrack(track: TextTrack, t: number, end: number, newId: stri
   ];
 }
 
-/** Flytta in-punkten. Tider i receptet räknas från source.in, så cuts, cold_open, ord och textlager flyttas lika
+/** Flytta in-punkten. Tider i receptet räknas från source.in, så cuts, cold_open, ord, textlager och montaget flyttas lika
  * mycket åt andra hållet och ligger kvar på samma ställe i källan. */
 export function moveIn(recipe: Recipe, nextIn: number): Recipe {
   const d = nextIn - recipe.source.in;
@@ -62,8 +62,12 @@ export function moveIn(recipe: Recipe, nextIn: number): Recipe {
     source: { ...recipe.source, in: nextIn },
     cuts: recipe.cuts.map(shift).filter((c) => c.end > 0),
     cold_open: recipe.cold_open ? [recipe.cold_open[0] - d, recipe.cold_open[1] - d] : null,
+    // Montaget (mute, bitarna i group montage och musiken) ligger kvar efter poängen.
+    ...(recipe.mute && { mute: recipe.mute.filter(([, b]) => b - d > 0).map(([a, b]) => [Math.max(0, a - d), b - d] as [number, number]) }),
     tracks: recipe.tracks.map((tr) => {
       if (tr.type === "captions") return { ...tr, words: tr.words.map((w: RecipeWord) => shift(w)) };
+      if (tr.type === "music" || (tr.type === "media" && tr.group === "montage"))
+        return { ...tr, start: tr.start - d, end: tr.end == null ? tr.end : tr.end - d };
       if (tr.type === "text" && !("role" in tr && tr.role)) {
         const t = tr as TextTrack;
         return {

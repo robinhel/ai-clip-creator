@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import cleanup, editor, estimate, link, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
+from . import cleanup, editor, estimate, link, montage, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
@@ -31,6 +31,7 @@ from .config import OPPER_MISSING, Settings, load_settings
 from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
 from .moments import Moments
+from .montage import run_job as short_clips_job
 from .pipeline import finish_run, run_campaign_vod
 from .profile import PLATFORMS, Profile, load_profile
 from .rules import NO_FORMAT, OLD_NO_FORMAT, approval_problems, current_problems, is_general
@@ -653,6 +654,7 @@ def cancel_run(run_id: int, db: Session = Depends(get_db), settings: Settings = 
         raise HTTPException(404, "The project does not exist.")
     run = db.get(Run, run_id)
     in_progress = run is not None and run.status in (RunStatus.pending, RunStatus.running)
+    in_progress = in_progress or run_id in montage.JOBS  # korta klipp: videon står som done under jobbet
     if not (in_progress and pipeline.cancel(run_id)):
         raise HTTPException(409, "The project is not getting clips right now, so there is nothing to cancel.")
     return {"cancelling": True}
@@ -713,6 +715,33 @@ def refinish_run(
             raise HTTPException(409, "A clip is being edited right now. Wait until the edit is done.")
         request.app.state.active_run_id = run_id
     background_tasks.add_task(finish_run, run_id, meta["vod_id"], meta["profile"], meta["game"],
+                              settings, app=request.app)
+    return {"started": True}
+
+
+@router.post("/runs/{run_id}/short-clips", status_code=202, summary="Make short point clips with a montage",
+             dependencies=[Depends(verify_api_key)])
+def make_short_clips(
+    run_id: int,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Korta poängklipp (campaign.montage) i bakgrunden, under körningslåset som Make clips campaign-ready."""
+    meta = _log(settings).run(run_id)
+    if meta is None:
+        raise HTTPException(404, "The project does not belong to any campaign.")
+    run = db.get(Run, run_id)
+    if run is not None and run.status == RunStatus.failed:
+        raise HTTPException(400, "The project failed. Press Run again.")
+    with _start_lock:
+        if request.app.state.active_run_id is not None:
+            raise HTTPException(409, "A project is running. Wait until it is done.")
+        if editor.lock.locked():
+            raise HTTPException(409, "A clip is being edited right now. Wait until the edit is done.")
+        request.app.state.active_run_id = run_id
+    background_tasks.add_task(short_clips_job, run_id, meta["vod_id"], meta["profile"], meta["game"],
                               settings, app=request.app)
     return {"started": True}
 

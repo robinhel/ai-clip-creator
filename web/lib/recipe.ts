@@ -146,6 +146,8 @@ export interface MediaTrack {
   end: number | null;
   transform: Transform;
   keyframes?: Keyframe[];
+  /** "montage": en bit i montaget. Tidslinjen visar alla bitar i en grupp på en rad. */
+  group?: string;
 }
 export type Track = CaptionTrack | TextTrack | ImageTrack | MusicTrack | SfxTrack | MediaTrack;
 
@@ -199,6 +201,8 @@ export interface Recipe {
   cuts: Cut[];
   cold_open: [number, number] | null;
   tracks: Track[];
+  /** Där är källans ljud tyst, [start, end] från source.in. Saknas: inget tyst. */
+  mute?: [number, number][];
 }
 
 /** En regel i regelpanelen. target: spårets id, "cuts" eller null. */
@@ -333,9 +337,12 @@ function isCut(word: RecipeWord, cuts: Cut[]): boolean {
   return cuts.reduce((sum, c) => sum + overlap(word, c.start, c.end), 0) > (word.end - word.start) / 2;
 }
 
+/** Undertextens ord utom de som börjar inom mute: de hörs och visas inte, som vid renderingen. */
+const spokenWords = (recipe: Recipe): RecipeWord[] => (captionTrack(recipe)?.words ?? []).filter((w) => !mutedAt(recipe.mute, w.start));
+
 /** Orden på det färdiga klippets tidslinje, som timemap.move_words. Cold openens ord visas två gånger. */
 export function outputWords(recipe: Recipe): RecipeWord[] {
-  const words = captionTrack(recipe)?.words ?? [];
+  const words = spokenWords(recipe);
   const pieces = keptPieces(recipe);
   const offsets = [0];
   for (const [s, e] of pieces) offsets.push(offsets.at(-1)! + e - s);
@@ -370,12 +377,12 @@ const isFiller = (w: RecipeWord) => FILLERS.has(w.text.toLowerCase().replace(/[^
 
 /** Utfyllnadsorden som cuts. */
 export function fillerCuts(recipe: Recipe): Cut[] {
-  return (captionTrack(recipe)?.words ?? []).filter(isFiller).map((w) => ({ start: w.start, end: w.end, why: "utfyllnad" }));
+  return spokenWords(recipe).filter(isFiller).map((w) => ({ start: w.start, end: w.end, why: "utfyllnad" }));
 }
 
 /** Luckor över 0,6 s mellan två ord, utom 0,15 s på varje sida. */
 export function pauseCuts(recipe: Recipe): Cut[] {
-  const words = captionTrack(recipe)?.words ?? [];
+  const words = spokenWords(recipe);
   return words.slice(1).flatMap((w, i): Cut[] =>
     w.start - words[i].end > PAUSE_S ? [{ start: round6(words[i].end + PAD_S), end: round6(w.start - PAD_S), why: "paus" }] : []
   );
@@ -522,4 +529,24 @@ export function historyReducer(state: History, action: HistoryAction): History {
       // Servern svarade: det normaliserade receptet ersätter present utan att bli ett nytt steg.
       return { ...state, present: action.recipe };
   }
+}
+
+/** Om källans ljud är tyst vid tiden rel (från source.in). */
+export const mutedAt = (mute: [number, number][] | undefined, rel: number) => (mute ?? []).some(([a, b]) => a <= rel && rel < b);
+
+/** Byt bild: en annan fil på samma plats och tid. */
+export const swapMedia = (track: MediaTrack, file: MediaFile): MediaTrack => ({ ...track, src: file.src, kind: file.kind });
+
+/** Filerna Byt bild visar: inte de som en annan bit i montaget redan använder, så att samma bild inte kommer två gånger. */
+export function swapChoices(files: MediaFile[], tracks: Track[], track: MediaTrack): MediaFile[] {
+  const used = new Set(tracks.filter((tr) => tr.type === "media" && tr.group === "montage" && tr.id !== track.id).map((tr) => (tr as MediaTrack).src));
+  return files.filter((f) => !used.has(f.src));
+}
+
+/** Mediaspårens rader i tidslinjen: montagets bitar på en rad (först), annan media en rad var. */
+export function mediaLanes(tracks: Track[]): { montage: boolean; tracks: MediaTrack[] }[] {
+  const all = tracks.filter((tr): tr is MediaTrack => tr.type === "media");
+  const montage = all.filter((tr) => tr.group === "montage");
+  const rest = all.filter((tr) => tr.group !== "montage").map((tr) => ({ montage: false, tracks: [tr] }));
+  return montage.length ? [{ montage: true, tracks: montage }, ...rest] : rest;
 }

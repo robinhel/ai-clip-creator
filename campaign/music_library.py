@@ -117,6 +117,33 @@ def pick(root: Path, profile: str, mood: str) -> dict | None:
     return next((s for s in load(root, profile) if s["mood"] == mood and s["license"]), None)
 
 
+def _last_path(root: Path) -> Path:
+    return Path(root) / "klippdata" / "senaste_lat.json"
+
+
+def next_track(root: Path, profile: str, mood: str) -> dict | None:
+    """Nästa låt i tur och ordning (bokstavsordning) bland kampanjens låtar med stämningen och en licens, efter den
+    som användes senast. None när ingen låt passar. Den senaste sparas per kampanj och stämning i
+    klippdata/senaste_lat.json, så att korta klipp i rad får olika låtar (K9)."""
+    songs = [s for s in load(root, profile) if s["mood"] == mood and s["license"]]
+    if not songs:
+        return None
+    key, state = f"{profile}/{mood}", _last_path(root)
+    with _lock:
+        try:
+            last = json.loads(state.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            last = {}
+        last = last if isinstance(last, dict) else {}
+        ids = [s["id"] for s in songs]
+        song = songs[(ids.index(last[key]) + 1) % len(songs) if last.get(key) in ids else 0]
+        state.parent.mkdir(parents=True, exist_ok=True)
+        state.write_text(
+            json.dumps({**last, key: song["id"]}, ensure_ascii=False), encoding="utf-8"
+        )
+    return song
+
+
 def _clean(value: str | None, name: str, required: bool = False) -> str | None:
     text = " ".join((value or "").split())
     if required and not text:
