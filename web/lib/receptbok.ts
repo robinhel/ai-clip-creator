@@ -71,3 +71,10 @@ export function recipeMessage(recipe: BookRecipe): string {
     .filter(Boolean)
     .join("\n");
 }
+
+/** Det som ska analyseras: filerna när några är valda, annars länkarna. Ett fel om något är fel. */
+export function analysisInput<F extends { name: string; size: number }>(links: string, files: F[]): { files: F[] } | { urls: string[] } | { error: string } {
+  if (files.length === 0) return parseLinks(links);
+  const error = checkFiles(files);
+  return error ? { error } : { files };
+}

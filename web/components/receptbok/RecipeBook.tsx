@@ -8,7 +8,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Alert, CARD, Empty, message, Section } from "@/components/learning/shared";
 import { api } from "@/lib/api";
 import { GENRES } from "@/lib/genre";
-import { checkFiles, parseLinks } from "@/lib/receptbok";
+import { analysisInput } from "@/lib/receptbok";
 import { receptbokApi } from "@/lib/receptbokApi";
 import { pollWhileVisible } from "@/lib/poll";
 import { runningCampaigns } from "@/lib/selectedCampaign";
@@ -47,14 +47,13 @@ export function RecipeBook({ initialProfile }: { initialProfile: string }) {
   useEffect(() => (running ? pollWhileVisible(() => void load(), 5_000) : undefined), [running, load]);
 
   async function analyze() {
-    setError(null);
-    const problem = files.length ? checkFiles(files) : null;
-    const parsed = files.length ? null : parseLinks(links);
-    if (problem || (parsed && "error" in parsed)) return setError(problem ?? (parsed as { error: string }).error);
+    const input = analysisInput(links, files);
+    setError("error" in input ? input.error : null);
+    if ("error" in input) return;
     setSending(true);
     try {
-      if (files.length) await receptbokApi.upload(files, choice.profile, choice.genre);
-      else await receptbokApi.analyze({ urls: (parsed as { urls: string[] }).urls, ...choice });
+      if ("files" in input) await receptbokApi.upload(input.files, choice.profile, choice.genre);
+      else await receptbokApi.analyze({ urls: input.urls, ...choice });
       setLinks("");
       setFiles([]);
       if (fileInput.current) fileInput.current.value = "";

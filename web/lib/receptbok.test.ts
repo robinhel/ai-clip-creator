@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkFiles, MAX_FILE_BYTES, parseLinks, recipeMessage, timeline } from "./receptbok";
+import { analysisInput, checkFiles, MAX_FILE_BYTES, parseLinks, recipeMessage, timeline } from "./receptbok";
 import type { BookClip, BookRecipe } from "./types";
 
 describe("parseLinks", () => {
@@ -101,5 +101,14 @@ describe("recipeMessage", () => {
     for (const part of ["face close-up", "loud scream", "NO WAY", "big win", "calm_to_hype", "hook 0–2s: the scream", "payoff 2–20s: the win"]) {
       expect(text).toContain(part);
     }
+  });
+});
+
+describe("analysisInput", () => {
+  it("tar filerna före länkarna, och länkarna utan filer", () => {
+    const f = { name: "a.mp4", size: 1 };
+    expect(analysisInput("inte en länk", [f])).toEqual({ files: [f] });
+    expect(analysisInput("https://youtu.be/x", [])).toEqual({ urls: ["https://youtu.be/x"] });
+    expect(analysisInput("", [{ name: "big.mp4", size: MAX_FILE_BYTES + 1 }])).toHaveProperty("error");
   });
 });
