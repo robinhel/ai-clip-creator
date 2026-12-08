@@ -516,6 +516,7 @@ def test_add_post_saves_features(settings):
         "weekday": 0,
         "account": "a1",
         "platform": "tiktok",
+        "recipe": None,
     }
     with sqlite3.connect(log.db_path) as db:  # ifylld en gång
         assert json.loads(db.execute("SELECT features FROM posts").fetchone()[0]) == features
@@ -647,6 +648,7 @@ def test_traits_give_shares_at_thirty(settings):
         "hour",
         "weekday",
         "platform",
+        "recipe",
     }
     length = [t for t in result["traits"] if t["feature"] == "length"]
     assert [t["value"] for t in length] == ["20-34"]
