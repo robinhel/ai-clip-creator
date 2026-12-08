@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  BookOpen,
   Clapperboard,
   Clock,
   Film,
@@ -40,6 +41,7 @@ const LINKS = [
 const APP_LINKS = [
   { href: "/campaigns", label: "Campaigns", icon: Megaphone, also: ["/scout"] },
   { href: "/uploads", label: "Uploads", icon: Upload, also: [] },
+  { href: "/receptbok", label: "Recipe book", icon: BookOpen, also: [] },
   { href: "/settings", label: "Settings", icon: Settings, also: [] },
   { href: "/how-it-works", label: "How it works", icon: Workflow, also: [] },
 ];

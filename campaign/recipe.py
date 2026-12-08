@@ -263,11 +263,16 @@ def _overlap(word: dict, piece: tuple[float, float]) -> float:
     return max(0.0, min(word["end"], piece[1]) - max(word["start"], piece[0]))
 
 
+def muted(recipe: dict, t: float) -> bool:
+    """Källans ljud är tyst vid t (från source.in): t ligger i ett intervall i mute."""
+    return any(a <= t < b for a, b in recipe.get("mute") or [])
+
+
 def output_words(recipe: dict) -> list[dict]:
     """Orden på det färdiga klippets tidslinje, som timemap.move_words. Ett ord med mer än hälften i cuts tas
-    bort. Orden i cold_open visas två gånger."""
+    bort. Orden i cold_open visas två gånger. Ett ord som börjar där källan är tyst (mute) visas inte."""
     track = _captions(recipe)
-    words = track["words"] if track else []
+    words = [w for w in (track["words"] if track else []) if not muted(recipe, w["start"])]
     pieces = kept_pieces(recipe)
     offsets = [0.0]
     for a, b in pieces:
@@ -556,7 +561,25 @@ def validate(recipe: dict) -> dict:
         a = _num(cold[0], "The cold open's start", 0, duration)
         _num(cold[1], "The cold open's end", a + 0.1, duration)
     _tracks(recipe.get("tracks"), duration)
+    if recipe.get("mute") is not None:
+        recipe["mute"] = _mute(recipe["mute"], duration)
     return recipe
+
+
+def _mute(mute: object, duration: float) -> list[list[float]]:
+    """mute: lista med [start, end] från source.in, där källans ljud är tyst. Klampas till klippets längd, så
+    att Robin kan korta klippet; ett intervall helt efter slutet försvinner."""
+    if not isinstance(mute, list) or len(mute) > CUTS_MAX:
+        raise ValueError(f"mute must be a list of at most {CUTS_MAX} [start, end].")
+    out = []
+    for span in mute:
+        if not isinstance(span, list) or len(span) != 2:
+            raise ValueError("Each mute must be [start, end].")
+        a = _num(span[0], "A mute's start", 0)
+        b = _num(span[1], "A mute's end", a)
+        if a < duration:
+            out.append([a, min(b, duration)])
+    return out
 
 
 # ---------- regelpanelen ----------
@@ -931,6 +954,8 @@ def _new_words(recipe: dict, clip: dict, profile: Profile, settings: Settings) -
         return
     old = captions["words"]  # tider från det nya in, som orden ur källan: källtiden jämförs direkt
     words = _source_words(recipe, clip, profile, settings)
+    if words is not None:  # orden under montaget (mute) hör inte till texten, som i montage._recipe
+        words = [w for w in words if not muted(recipe, w["start"])]
     if words is None:  # källan går inte att läsa: Robins ord inom det nya intervallet behålls
         captions["words"] = [
             w for w in old if 0 <= w["start"] and w["end"] <= _duration(recipe) + 0.5

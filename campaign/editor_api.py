@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import threading
 from collections.abc import Iterator
@@ -21,7 +22,7 @@ from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.rendering import face
 
-from . import edit_templates, editor, editor_media, music_library, rad, recipe, recipe_render
+from . import edit_templates, editor, editor_media, montage, music_library, rad, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -44,7 +45,9 @@ def get_edit(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
     profile = _profile(clip["profile"], settings)
     info = editor.edit_info(clip, profile, settings)
     r = recipe.load(clip_id, settings) if clip["status"] == "redigeras" else None
-    return {**info, "headline_shown": recipe.headline_shown(profile), "recipe": r,
+    # korta klipp har inget rubrikspår och renderas utan rubrik (montage._recipe)
+    shown = recipe.headline_shown(profile) and clip.get("note") != montage.NOTE
+    return {**info, "headline_shown": shown, "recipe": r,
             "advice": rad.advice(clip, r, profile, settings),
             **({"check": recipe.check(r, clip, profile, settings)} if r else {})}
 
@@ -160,6 +163,8 @@ def start_editing(clip_id: int, settings: Settings = Depends(get_settings)) -> d
             except RuntimeError as error:  # ffprobe eller ffmpeg
                 raise HTTPException(500, f"The clip could not be read: {error}") from error
             recipe.save(r, settings)
+        if "mute" in r:  # kort klipp: Avbryt lägger tillbaka receptet som det var nu
+            shutil.copyfile(recipe.path(clip_id, settings), _opened(clip_id, settings))
         try:
             log.update(clip_id, status="redigeras")
         except UploadRunning as error:
@@ -176,8 +181,18 @@ def stop_editing(clip_id: int, settings: Settings = Depends(get_settings)) -> di
         if clip["status"] != "redigeras":
             raise HTTPException(400, NOT_IN_EDITING)
         log.update(clip_id, status="underkand" if clip["problems"] else "renderad")
-        recipe.remove(clip_id, settings)
+        opened = _opened(clip_id, settings)
+        if opened.is_file():  # kort klipp (montage): inget råklipp att bygga receptet ur igen
+            os.replace(opened, recipe.path(clip_id, settings))
+        elif "mute" not in (recipe.load(clip_id, settings) or {}):
+            recipe.remove(clip_id, settings)
     return _public(log.get(clip_id), settings)
+
+
+def _opened(clip_id: int, settings: Settings) -> Path:
+    """Kopian av ett kort klipps recept från när det öppnades."""
+    path = recipe.path(clip_id, settings)
+    return path.with_name(f".{path.stem}.opened.json")
 
 
 class RecipeBody(BaseModel):
@@ -230,13 +245,14 @@ def _finish(clip: dict, r: dict, profile: Profile, settings: Settings, log: Clip
                     "warnings": warnings, "status": "underkand" if problems else "renderad",
                     "cold_open": int((rendered.get("cold_open_s") or 0) > 0)}  # för vinnare.hook_type
     source = r["source"]
-    if source["offset"] is not None:  # VOD-tid
+    if source["offset"] is not None and clip.get("note") != montage.NOTE:  # VOD-tid; korta klipp: poängens spann
         fields.update(start_s=round(source["offset"] + source["in"], 3),
                       end_s=round(source["offset"] + source["out"], 3))
     log.update(clip["id"], **fields)
     with _recipe_lock:  # läs om: en PUT som hann före renderingen skrivs inte över
         saved = recipe.load(clip["id"], settings) or r
         recipe.save({**saved, "rendered_version": r["version"]}, settings)
+        _opened(clip["id"], settings).unlink(missing_ok=True)
     if problems or (profile.formats and not clip["format"]):
         return "granska"
     try:  # samma kontroll som ett ja med PATCH
@@ -599,7 +615,7 @@ class AutoCutsBody(BaseModel):
 def _auto_cuts(r: dict, kind: str) -> list[dict]:
     """Samma regler som web fillerCuts och pauseCuts."""
     captions = next((t for t in r["tracks"] if t.get("type") == "captions"), None)
-    words = captions["words"] if captions else []
+    words = [w for w in (captions["words"] if captions else []) if not recipe.muted(r, w["start"])]  # montaget
     if kind == "fillers":
         return [{"start": w["start"], "end": w["end"], "why": "utfyllnad"}
                 for w in words if is_filler({**w, "word": w["text"]})]

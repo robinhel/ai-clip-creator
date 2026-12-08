@@ -77,6 +77,7 @@ def material_video(vod_id: str, settings: Settings = Depends(get_settings)) -> F
 class NewChat(BaseModel):
     message: str = ""
     model_url: str | None = Field(default=None, max_length=500)  # en förebild: sökningen utgår från den
+    recipe_id: int | None = None  # receptet i receptboken som meddelandet byggdes av; klippen får det
 
 
 class ChatMessage(BaseModel):
@@ -134,7 +135,7 @@ def new_chat(profile_id: str, body: NewChat, request: Request, settings: Setting
             raise HTTPException(400, "The model clip must be an http or https link.")
         # först: chat.send tar den första länken som förebild
         message = f"{body.model_url.strip()} {message.strip() or 'Find moments like this'}"
-    chat_id = _send(request, settings, profile_id, message=_text(message))
+    chat_id = _send(request, settings, profile_id, message=_text(message), recipe_id=body.recipe_id)
     return _whole(chat_id, settings)
 
 

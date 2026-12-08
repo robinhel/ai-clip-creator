@@ -56,7 +56,7 @@ FAST_WINNERS_TABLE = """CREATE TABLE IF NOT EXISTS fast_winners (
 COLUMNS = (
     "id, vod_id, profile, start_s, end_s, title, format, signals, file, caption, status, "
     "problems, warnings, review, platform, url, views, likes, comments, shares, note, "
-    "created, updated, score, reason, subscores, version_of, headline, length_s, viral_format, reject_reason, tags"
+    "created, updated, score, reason, subscores, version_of, headline, length_s, viral_format, reject_reason, tags, recipe_id"
 )
 
 # Robins snabbknappar efter Nej. Other får en kort fritext: "Other: <text>".
@@ -94,7 +94,8 @@ NEW_COLUMNS = {
               "viral_format": "TEXT",
               "reject_reason": "TEXT",  # Robins orsak till Nej (REJECT_REASONS), NULL utan orsak
               "cold_open": "INTEGER",  # 1 när det färdiga klippet börjar med en cold open, 0 utan, NULL okänt
-              "tags": "TEXT"},  # Claudes sökord som JSON-lista, NULL i gamla klipp; läses ut som lista
+              "tags": "TEXT",  # Claudes sökord som JSON-lista, NULL i gamla klipp; läses ut som lista
+              "recipe_id": "INTEGER"},  # receptet (tabellen recipes) som chatten sökte med, annars NULL
     "runs": {"focus": "TEXT", "min_s": "INTEGER", "max_s": "INTEGER", "title": "TEXT",
              "channel_name": "TEXT", "thumbnail_url": "TEXT", "duration_s": "INTEGER", "created": "TEXT",
              "start_s": "REAL", "end_s": "REAL",
@@ -223,6 +224,14 @@ INSTAGRAM_CANCELLED = "The clip was changed or rejected before Instagram was rea
 
 def _has_table(db: sqlite3.Connection, name: str) -> bool:
     return bool(db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (name,)).fetchone())
+
+
+def _recipe_title(db: sqlite3.Connection, recipe_id: int | None) -> str | None:
+    """Receptets titel, eller None utan recept, utan rad eller utan tabellen (receptboken skapar den)."""
+    if recipe_id is None or not _has_table(db, "recipes"):
+        return None
+    row = db.execute("SELECT title FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
+    return row[0] if row else None
 
 
 def add_instagram_mark(db: sqlite3.Connection) -> None:
@@ -404,7 +413,7 @@ class ClipLog:
             problems: list | None = None, warnings: list | None = None,
             review: dict | None = None, score: int | None = None, reason: str = "",
             subscores: dict | None = None, version_of: int | None = None, headline: str | None = None,
-            viral_format: str | None = None, tags: list[str] | None = None) -> int:
+            viral_format: str | None = None, tags: list[str] | None = None, recipe_id: int | None = None) -> int:
         """viral_format: namnet på formatmallen klippet gjordes i, för Statistik per format."""
         if status not in STATUSES:
             raise ValueError(f"Unknown status: {status}")
@@ -412,15 +421,15 @@ class ClipLog:
             cursor = db.execute(
                 """INSERT INTO clips (vod_id, profile, start_s, end_s, title, format, signals,
                    file, caption, status, problems, warnings, review, created, updated, score, reason,
-                   subscores, version_of, headline, viral_format, tags)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   subscores, version_of, headline, viral_format, tags, recipe_id)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (vod_id, profile, start_s, end_s, title, clip_format,
                  json.dumps(signals or []), file, caption, status,
                  json.dumps(problems or [], ensure_ascii=False),
                  json.dumps(warnings or [], ensure_ascii=False),
                  json.dumps(review, ensure_ascii=False) if review else None,
                  _now(), _now(), score, reason, json.dumps(subscores) if subscores else None, version_of,
-                 headline, viral_format, json.dumps(tags or [], ensure_ascii=False)),
+                 headline, viral_format, json.dumps(tags or [], ensure_ascii=False), recipe_id),
             )
             return int(cursor.lastrowid)
 
@@ -454,7 +463,7 @@ class ClipLog:
         allowed = {"status", "platform", "url", "views", "likes", "comments", "shares",
                    "note", "format", "title", "caption", "problems", "warnings", "review", "file",
                    "start_s", "end_s", "score", "reason", "subscores", "headline", "reject_reason", "cold_open",
-                   "tags"}
+                   "tags", "recipe_id"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"Fields that cannot be changed: {sorted(unknown)}")
@@ -546,19 +555,20 @@ class ClipLog:
 
     def _features(self, post_id: int) -> dict:
         """genre (kampanjens), game (körningens), arc, hook_type, length_s, cold_open, hour och weekday i
-        Stockholmstid (0 = måndag), account och platform. Ett värde som saknas blir None."""
+        Stockholmstid (0 = måndag), account, platform och recipe (receptets titel). Ett värde som saknas blir None."""
         from . import metrics, vinnare  # båda importerar cliplog
         from .profile import load_profile
 
         with self._db() as db:
             row = db.execute(
                 "SELECT p.platform, p.account, p.created, p.clip_id, c.profile, c.vod_id, c.title, c.headline, "
-                "c.subscores, c.cold_open FROM posts p JOIN clips c ON c.id = p.clip_id "
+                "c.subscores, c.cold_open, c.recipe_id FROM posts p JOIN clips c ON c.id = p.clip_id "
                 "WHERE p.id = ?", (post_id,)).fetchone()
             if row is None:
                 raise _ClipGone("the clip is deleted")
             game = db.execute("SELECT game FROM runs WHERE vod_id = ? AND profile = ? ORDER BY run_id DESC LIMIT 1",
                               (row["vod_id"], row["profile"])).fetchone()
+            recipe = _recipe_title(db, row["recipe_id"])
         try:  # klipp.db ligger i <rot>/klippdata och kampanjerna i <rot>/profiles (Settings)
             genre = load_profile(row["profile"] or "", self.db_path.parent.parent / "profiles").genre
         except (Exception, SystemExit):  # noqa: BLE001  kampanjen finns inte längre
@@ -582,6 +592,7 @@ class ClipLog:
             "weekday": local.weekday(),
             "account": row["account"],
             "platform": row["platform"],
+            "recipe": recipe,
         }
 
     # ---------- snabba vinnare (campaign.vinnare) ----------

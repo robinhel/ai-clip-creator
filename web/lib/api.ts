@@ -225,6 +225,9 @@ export const api = {
         apiFetch<{ id: number }>(`/campaign/runs/${runId}/retry`, { method: "POST" }),
       finish: (runId: number) =>
         apiFetch<{ started: boolean }>(`/campaign/runs/${runId}/finish`, { method: "POST" }),
+      /** Korta poängklipp med montage i bakgrunden. 202, 409 när en körning pågår. */
+      shortClips: (runId: number) =>
+        apiFetch<{ started: boolean }>(`/campaign/runs/${runId}/short-clips`, { method: "POST" }),
       /** Signalerna i VOD:en och AI:ns val. 404 med text när kandidaterna inte är sparade än. */
       timeline: (runId: number) => apiFetch<Timeline>(`/campaign/runs/${runId}/timeline`),
       moments: (runId: number) => apiFetch<RunMoments>(`/campaign/runs/${runId}/moments`),
@@ -412,10 +415,11 @@ export const api = {
     chats: {
       list: (id: string) => apiFetch<ChatSummary[]>(`/campaign/profiles/${id}/chats`),
       /** 201 med hela chatten. 402 när budgeten är slut, 409 medan en körning eller sökning pågår. */
-      create: (id: string, message: string, modelUrl?: string) =>
+      /** recipeId: receptet ur Receptboken som förebild för sökningen. */
+      create: (id: string, message: string, modelUrl?: string, recipeId?: number) =>
         apiFetch<CampaignChat>(`/campaign/profiles/${id}/chats`, {
           method: "POST",
-          body: JSON.stringify(modelUrl ? { message, model_url: modelUrl } : { message }),
+          body: JSON.stringify({ message, ...(modelUrl && { model_url: modelUrl }), ...(recipeId != null && { recipe_id: recipeId }) }),
         }),
       get: (chatId: number) => apiFetch<CampaignChat>(`/campaign/chats/${chatId}`),
       send: (chatId: number, body: { message: string } | { confirm: true }) =>

@@ -1,7 +1,9 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, Plus, Trash2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { listMedia, mediaUrl } from "@/lib/api";
 import {
   captionTrack,
   clipDuration,
@@ -10,7 +12,10 @@ import {
   setKeyframe,
   valueAt,
   type Ease,
+  swapChoices,
+  swapMedia,
   type Keyframe,
+  type MediaFile,
   type MediaTrack,
   type PresetList,
   type Recipe,
@@ -167,6 +172,45 @@ function MediaFields({ recipe, track, apply, rel }: { recipe: Recipe; track: Med
         <RangeField label="Opacity" value={now.opacity} min={0} max={1} step={0.05} onChange={(opacity) => apply(setValue(recipe, track, rel, { opacity }), key("opacity"))} />
       </div>
       <Keyframes recipe={recipe} track={track} rel={rel} apply={apply} />
+      {track.group === "montage" && <SwapMedia clipId={recipe.clip_id} tracks={recipe.tracks} track={track} onPick={(file) => apply(updateTrack<MediaTrack>(recipe, track.id, (tr) => swapMedia(tr, file)))} />}
+    </div>
+  );
+}
+
+/** Byt bild: filerna i klippets mediamapp. Ett klick byter bilden och behåller tiderna. */
+function SwapMedia({ clipId, tracks, track, onPick }: { clipId: number; tracks: Track[]; track: MediaTrack; onPick: (file: MediaFile) => void }) {
+  const [files, setFiles] = useState<MediaFile[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    listMedia(clipId)
+      .then(setFiles)
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load the files"));
+  }, [clipId]);
+  return (
+    <div className="space-y-2">
+      <h4 className="text-xs font-medium">Replace image</h4>
+      {error && <p role="alert" className="text-xs text-[#fca5a5]">{error}</p>}
+      {files === null && !error && <p className="text-xs text-muted-foreground">Loading…</p>}
+      <div className="grid grid-cols-3 gap-1.5">
+        {files && swapChoices(files, tracks, track).map((file) => (
+          <button
+            key={file.src}
+            type="button"
+            title={file.src.split("/").pop()}
+            aria-label={`Use ${file.src.split("/").pop()}`}
+            aria-pressed={file.src === track.src}
+            onClick={() => onPick(file)}
+            className={cn("overflow-hidden rounded border border-line hover:border-brand focus-visible:ring-2 focus-visible:ring-brand", file.src === track.src && "border-brand")}
+          >
+            {file.kind === "video" ? (
+              <video src={mediaUrl(file.src)} muted preload="metadata" className="aspect-square w-full bg-black object-cover" />
+            ) : (
+              // eslint-disable-next-line @next/next/no-img-element -- filen kommer via proxyn, inte next/image
+              <img src={mediaUrl(file.src)} alt="" className="aspect-square w-full bg-black object-cover" />
+            )}
+          </button>
+        ))}
+      </div>
     </div>
   );
 }

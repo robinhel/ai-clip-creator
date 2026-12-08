@@ -191,6 +191,14 @@ def finish_run(run_id: int) -> str:
     return _send("POST", f"/campaign/runs/{run_id}/finish")
 
 
+@server.tool(annotations=PAID)
+def make_short_clips(run_id: int) -> str:
+    """Costs money (Claude finds the points and the b-roll). Ask Robin first.
+    Make short point clips with a b-roll montage on the music's beat from the project's video (the Make short
+    clips button). They land in To review. Runs in the background; follow it with get_project."""
+    return _send("POST", f"/campaign/runs/{run_id}/short-clips")
+
+
 # ---------- klipp ----------
 
 
@@ -545,6 +553,19 @@ def delete_post(post_id: int) -> str:
     """Deletes for good. Ask Robin first.
     Delete a post that was added by mistake."""
     return _send("DELETE", f"/campaign/posts/{post_id}")
+
+
+# ---------- receptboken ----------
+
+
+@server.tool(annotations=PAID)
+def analyze_reference(urls: list[str], profile: str | None = None, genre: str | None = None) -> str:
+    """Costs money (download, transcription and Claude). Ask Robin first.
+    Analyse 1 to 5 reference clips (TikTok, YouTube or Instagram links) into a recipe: the hook, the parts with
+    times, the pace and, with 2 or more clips, a common concept. profile is a campaign (its streamer and genre are
+    used); otherwise genre (fps, gta, prat or irl). Runs in the background: read the result with GET
+    /campaign/receptbok/{id}. Only one analysis at a time."""
+    return _send("POST", "/campaign/receptbok", {"urls": urls, "profile": profile, "genre": genre})
 
 
 if __name__ == "__main__":

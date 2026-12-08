@@ -416,6 +416,7 @@ Ordningen följer de fyra fokusen: först bättre kampanjer och klipp, sedan mer
 6. Fas 5, ögonblickslistan och sök. Lägena "Visa ögonblicken" och "Sök efter något", tabellen `moments`, förklarad poäng och parallella valanrop.
 7. Fas 6, Editing-fliken och editorn version 1. Enligt `blueprint-editing-fliken.md`.
 8. Fas 7, editorn version 2 och resten. Musik, nyckelbilder, bildrutor i urvalet, ansiktsföljande reframe (`face`) och live-läget.
+9. Fas 8, kvalitetsläget. Receptboken: referensklipp analyseras och blir recept som momentfindern och klippen kan bygga på. Se avsnittet Receptboken nedan.
 
 Målen i `docs/klipp/BYGGPLAN.md` gäller: minst 7 av 10 träffar mot facit och under 5 minuters arbete per postat klipp. Ett tredje mått läggs till: antal postade klipp per vecka och hur många av dem som når kampanjens minimum för betalning. Det är volymen gånger träffsäkerheten som ger pengar.
 
@@ -428,3 +429,28 @@ Målen i `docs/klipp/BYGGPLAN.md` gäller: minst 7 av 10 träffar mot facit och 
 - Läget gäller alla källor från start.
 - Volym: 3 till 4 nya klipp om dagen per kampanj, ett per YouTube-kanal, som också postas på TikTok och Instagram.
 - "Visa ögonblicken" kör Claudes fulla urval.
+
+## Receptboken
+
+Receptboken är första delen av kvalitetsläget (fas 8). Den lär appen av klipp som redan har gått bra.
+
+Du ger appen 1 till 5 referensklipp, som länkar eller filer. Appen kör rea-video på varje klipp. Rea-video mäter klipprytm, text i bild, undertextstil, musik och energi. Talet tas från appens egen transkribering.
+
+Claude gör om resultatet till ett recept: hook, typ av ögonblick, upplägg, spänning, payoff, längd, klipprytm, text i bild och musikens känsla. Flera klipp ger också ett gemensamt koncept.
+
+Recepten sparas i tabellen `recipes`, kopplade till kreatör, kampanj och genre. En knapp söker ögonblick i kreatörens egna VOD:er som passar receptet. Varje klipp sparar vilket recept det byggdes på.
+
+### Regler
+
+- Referensvideorna används bara för analys. Ingen bild, inget ljud och ingen musik från dem hamnar i våra klipp.
+- Nedladdade referensvideor raderas efter analysen. Bara receptet och några små miniatyrbilder sparas.
+- Rea-video körs offline, utan bildmodell (VLM) och utan egen taligenkänning. Modellerna laddas ner en gång till SSD:n.
+
+### Rea-video i appen
+
+Rea-video är låst till en commit och installeras med extran `receptbok`. Licensen står i `THIRD_PARTY_NOTICES.md`.
+
+```bash
+pip install -e ".[receptbok]"
+python -m rea_video decompose klipp.mp4 -o ut --lang en --no-vlm --ocr-lang en --no-asr --no-survey --no-moments
+```

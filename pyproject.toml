@@ -79,6 +79,10 @@ publish = [
     "google-api-python-client>=2",
     "google-auth-oauthlib>=1",
 ]
+receptbok = [
+    # utan [ocr]: appen har redan rapidocr 3, och [ocr] drar in opencv-python som krockar med headless
+    "rea-video @ https://github.com/JuneYaooo/rea-video/archive/c02a5b71758c57a59cab84f9803d0121a201591e.tar.gz#sha256=5d280ecfd55e3c7c992378a0e2c9ad54d9dac85f89671f8383e6cd00d282ef4c",
+]
 cloud = [
     "azure-mgmt-containerinstance>=10",
     "azure-mgmt-resource>=23",
@@ -104,6 +108,9 @@ clipsmith = "clipsmith.cli:app"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # rea-video låst till en commit via arkivets URL
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/clipsmith", "campaign"]
