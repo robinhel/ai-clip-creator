@@ -8,7 +8,7 @@ import { NativeSelect } from "@/components/ui/native-select";
 import { Alert, CARD, dateText, message, num } from "@/components/learning/shared";
 import { api } from "@/lib/api";
 import { genreLabel } from "@/lib/genre";
-import { joined, recipeMessage, spanText, timeline } from "@/lib/receptbok";
+import { clipCount, joined, points, recipeMessage, spanText, timeline } from "@/lib/receptbok";
 import { receptbokApi } from "@/lib/receptbokApi";
 import { arcName } from "@/lib/subscores";
 import type { BookClip, BookPartName, BookRecipe, CampaignProfile } from "@/lib/types";
@@ -33,19 +33,15 @@ export function RecipeCard({ recipe, campaigns }: { recipe: BookRecipe; campaign
       <header>
         <h3 className="text-base font-semibold">{recipe.title || "Untitled recipe"}</h3>
         <p className="text-xs text-muted-foreground">
-          {where} · {dateText(recipe.created_at)} · {recipe.clips.length} {recipe.clips.length === 1 ? "clip" : "clips"}
+          {where} · {dateText(recipe.created_at)} · {clipCount(recipe.clips)}
           {recipe.status === "running" && " · analysing…"}
         </p>
         {recipe.error && <Alert>{recipe.error}</Alert>}
       </header>
       {recipe.concept && (
         <div className="space-y-1 text-sm">
-          <p>
-            <span className="text-muted-foreground">In all clips:</span> {joined(recipe.concept.common)}
-          </p>
-          <p>
-            <span className="text-muted-foreground">Varies:</span> {joined(recipe.concept.varies)}
-          </p>
+          <Points label="In all clips" items={points(recipe.concept.common)} />
+          <Points label="Varies" items={points(recipe.concept.varies)} />
           <p>
             <span className="text-muted-foreground">Why popular:</span> {joined(recipe.concept.why_popular)}
           </p>
@@ -60,6 +56,19 @@ export function RecipeCard({ recipe, campaigns }: { recipe: BookRecipe; campaign
       </ol>
       {recipe.status === "done" && <FindMoments recipe={recipe} campaigns={campaigns} />}
     </article>
+  );
+}
+
+function Points({ label, items }: { label: string; items: string[] }) {
+  return (
+    <div>
+      <p className="text-muted-foreground">{label}:</p>
+      <ul className="list-disc space-y-0.5 pl-5">
+        {items.map((t, i) => (
+          <li key={i}>{t}</li>
+        ))}
+      </ul>
+    </div>
   );
 }
 

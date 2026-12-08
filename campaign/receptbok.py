@@ -48,7 +48,7 @@ INSTAGRAM_LOGIN = (
 LOGIN = re.compile(r"log\s?-?in|cookies", re.IGNORECASE)
 STOPPED = "The app stopped during the analysis."
 REA_MISSING = 'rea-video is not installed. Run: pip install -e ".[receptbok]"'
-REA_FLOOR_S = 600
+REA_FLOOR_S = 1200
 REA_S_PER_VIDEO_S = 30  # sett: 129 s för 7,5 s med modellerna på plats; marginal för låg prioritet
 UNKNOWN_S = 180  # shortcut: en uppladdad fil har ingen längd före rea-video; antar 3 minuter
 MODELS_TIMEOUT_S = 1800  # första gången laddas cirka 225 MB modeller ner (sett: cirka 13 minuter)
@@ -230,7 +230,8 @@ def _run(cmd: list[str], *, env: dict[str, str], timeout: int) -> subprocess.Com
             with contextlib.suppress(ProcessLookupError):
                 os.killpg(proc.pid, signal.SIGKILL)
             proc.communicate()
-            raise RuntimeError(f"rea-video took more than {timeout // 60} minutes.") from error
+            took = f"{timeout // 60} minutes" if timeout >= 60 else f"{timeout} seconds"
+            raise RuntimeError(f"rea-video took more than {took}.") from error
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
@@ -601,7 +602,8 @@ def _ask_clip(job: Job, source: dict, read: Reading) -> dict:
     return _clip_recipe(answer, source, read.facts["length_s"])
 
 
-def _ask_concept(job: Job, clips: list[dict]) -> dict:
+def _ask_concept(job: Job, clips: list[dict], names: list[str]) -> dict:
+    """names är Claudes titel per klipp, i samma ordning som clips."""
     summary = [
         {
             k: c[k]
@@ -619,8 +621,8 @@ def _ask_concept(job: Job, clips: list[dict]) -> dict:
                 "cold_open",
             )
         }
-        | {"title": c["source"]["title"], "views": c["source"]["views"]}
-        for c in clips
+        | {"title": name, "views": c["source"]["views"]}
+        for c, name in zip(clips, names, strict=True)
     ]
     return job.brain.ask(
         purpose="receptbok-koncept",
@@ -628,8 +630,8 @@ def _ask_concept(job: Job, clips: list[dict]) -> dict:
         system=SYSTEM
         + " Compare these recipes: what all of them share (common), what changes between them "
         "(varies) and what most likely makes them popular (why_popular), as one concept the creator can reuse. "
-        "Give 3 to 5 short points in common and in varies. Name the clips by their title, never as "
-        "'recipe 1' or 'clip 2'.",
+        "Give 3 to 5 points in common and in varies, each at most 20 words. Name the clips by their "
+        "title, never as 'recipe 1' or 'clip 2'.",
         content=[{"type": "text", "text": json.dumps(summary, ensure_ascii=False)}],
         schema=CONCEPT_SCHEMA,
         max_tokens=1000,
@@ -760,11 +762,13 @@ def _strings(value: Any) -> list[str]:
     return [text for text in (str(v).strip() for v in items) if text]
 
 
-def _concept(job: Job, good: list[dict]) -> tuple[dict | None, str | None, str | None]:
+def _concept(
+    job: Job, good: list[dict], names: list[str]
+) -> tuple[dict | None, str | None, str | None]:
     """Det gemensamma konceptet: (koncept, titel, fel). Ett fel här behåller klippens recept."""
     job.update(step="Comparing the clips")
     try:
-        answer = _ask_concept(job, good)
+        answer = _ask_concept(job, good, names)
     except BudgetExceeded:
         raise
     except Exception as exc:  # klippens recept står kvar utan koncept
@@ -795,7 +799,7 @@ def _analyse(job: Job, sources: list[dict], clips: list[dict], cost: list[float]
     concept, title, error = None, None, None
     if len(good) >= 2:
         job.brain.last_usd = 0.0
-        concept, title, error = _concept(job, good)
+        concept, title, error = _concept(job, good, titles)
         cost[0] += job.brain.last_usd
     job.update(
         status="done",

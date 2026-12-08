@@ -58,6 +58,16 @@ export const MAX_MESSAGE = 1000;
 /** En lista som text med semikolon. Ett gammalt eller skadat svar kan vara en sträng. */
 export const joined = (v: string[] | string | null | undefined) => (Array.isArray(v) ? v.join("; ") : v ?? "");
 
+/** Punkterna som lista. Ett gammalt eller skadat svar kan vara en sträng: den blir en punkt. */
+export const points = (v: string[] | string | null | undefined) => (Array.isArray(v) ? v : v ? [v] : []);
+
+/** Antalet klipp, och hur många som lyckades när något misslyckades: "2 of 3 clips". */
+export function clipCount(clips: { error?: string | null }[]): string {
+  const ok = clips.filter((c) => !c.error).length;
+  const n = clips.length;
+  return `${ok < n ? `${ok} of ` : ""}${n} ${n === 1 ? "clip" : "clips"}`;
+}
+
 const cut = (s: string, n: number) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 
 /** Meddelandet till kampanjens chatt: konceptet, annars det första klippet som lyckades. Alltid under MAX_MESSAGE. */
