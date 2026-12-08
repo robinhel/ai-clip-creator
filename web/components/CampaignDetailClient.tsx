@@ -255,9 +255,11 @@ export function CampaignDetailClient({ id, section: tab, part: partParam, chat, 
       {tab === "smak" && <CampaignTaste key={profile.name} id={profile.name} genre={profile.genre ?? null} />}
       {tab === "material" && (
         <>
-          <CampaignMaterial profile={profile} material={material} error={materialError} />
-          <h2 className="mt-10 mb-3 text-lg font-semibold">Example clips</h2>
+          <h2 className="mb-3 text-lg font-semibold">Example clips</h2>
           <CampaignExampleClips id={profile.name} link={profile.links.content_rewards} />
+          <div className="mt-10">
+            <CampaignMaterial profile={profile} material={material} error={materialError} />
+          </div>
         </>
       )}
       {tab === "installningar" && (
