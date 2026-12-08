@@ -36,6 +36,7 @@ def client(settings, calls, monkeypatch) -> TestClient:
     monkeypatch.delenv("CLIPSMITH_API_KEY", raising=False)
     monkeypatch.setattr(receptbok_api, "RUNNING", {"id": None})
     monkeypatch.setattr(api, "storage", lambda settings: {"connected": True})
+    monkeypatch.setattr(receptbok, "rea_installed", lambda: True)
     app = FastAPI()
     app.include_router(api.router)
     app.dependency_overrides[api.get_settings] = lambda: settings
@@ -158,3 +159,36 @@ def test_thumbs(client, settings):
     assert response.status_code == 200 and response.headers["content-type"] == "image/jpeg"
     assert client.get("/campaign/receptbok/7/thumbs/1/3").status_code == 404
     assert client.get("/campaign/receptbok/7/thumbs/x/1").status_code == 422
+
+
+def test_the_same_link_twice_is_analysed_once(client, calls):
+    response = client.post("/campaign/receptbok", json={"urls": [LINK, f" {LINK} ", LINK + "?lang=en"]})
+    assert response.status_code == 202, response.text
+    assert calls[0]["sources"] == [{"url": LINK}]
+    assert response.json()["title"] == "Analysing 1 clip"
+
+
+def test_without_rea_video_nothing_starts(client, calls, monkeypatch, settings):
+    monkeypatch.setattr(receptbok, "rea_installed", lambda: False)
+    response = client.post("/campaign/receptbok", json={"urls": [LINK]})
+    assert response.status_code == 400 and "rea-video" in response.json()["detail"]
+    files = [("files", ("a.mp4", b"video-a", "video/mp4"))]
+    assert client.post("/campaign/receptbok/upload", files=files).status_code == 400
+    assert calls == [] and not list(settings.work_dir.glob("receptbok-*"))
+
+
+def test_a_running_row_without_a_job_shows_as_failed(client, settings):
+    row = receptbok.create(settings, None, None, None, 1)  # appen stängdes mitt i
+    listed = client.get("/campaign/receptbok").json()["recipes"][0]
+    assert listed["status"] == "failed" and listed["error"] == receptbok.STOPPED
+    assert listed["step"] is None
+    assert client.get(f"/campaign/receptbok/{row['id']}").json()["status"] == "failed"
+    receptbok_api.RUNNING["id"] = row["id"]  # jobbet lever: raden står som running
+    assert client.get(f"/campaign/receptbok/{row['id']}").json()["status"] == "running"
+
+
+def test_a_new_analysis_removes_old_temporary_folders(client, calls, settings):
+    old = receptbok.new_tmp(settings)
+    (old / "v.mp4").write_bytes(b"video")
+    assert client.post("/campaign/receptbok", json={"urls": [LINK]}).status_code == 202
+    assert not old.exists() and calls[0]["tmp"].exists()

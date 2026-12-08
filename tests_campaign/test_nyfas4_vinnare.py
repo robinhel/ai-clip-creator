@@ -648,8 +648,7 @@ def test_traits_give_shares_at_thirty(settings):
         "hour",
         "weekday",
         "platform",
-        "recipe",
-    }
+    }  # recipe syns inte när inget klipp i kampanjen har ett recept
     length = [t for t in result["traits"] if t["feature"] == "length"]
     assert [t["value"] for t in length] == ["20-34"]
     # ett konto per inlägg: färre än MIN_PER_VALUE inlägg per värde visas inte
