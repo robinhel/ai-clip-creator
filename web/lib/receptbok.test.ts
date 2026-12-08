@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { analysisInput, checkFiles, joined, MAX_FILE_BYTES, MAX_MESSAGE, parseLinks, recipeMessage, timeline } from "./receptbok";
+import { analysisInput, checkFiles, clipCount, joined, points, MAX_FILE_BYTES, MAX_MESSAGE, parseLinks, recipeMessage, timeline } from "./receptbok";
 import type { BookClip, BookRecipe } from "./types";
 
 describe("parseLinks", () => {
@@ -151,5 +151,24 @@ describe("joined", () => {
     expect(joined(["a", "b"])).toBe("a; b");
     expect(joined("a")).toBe("a");
     expect(joined(undefined)).toBe("");
+  });
+});
+
+describe("points", () => {
+  it("ger en lista som den är, en sträng som en punkt och inget som tom lista", () => {
+    expect(points(["a", "b"])).toEqual(["a", "b"]);
+    expect(points("a")).toEqual(["a"]);
+    expect(points("")).toEqual([]);
+    expect(points(undefined)).toEqual([]);
+  });
+});
+
+describe("clipCount", () => {
+  const ok = { error: null } as BookClip;
+  const bad = { error: "boom" } as BookClip;
+  it("räknar klippen och säger hur många som lyckades när något misslyckades", () => {
+    expect(clipCount([ok])).toBe("1 clip");
+    expect(clipCount([ok, ok, ok])).toBe("3 clips");
+    expect(clipCount([ok, bad, ok])).toBe("2 of 3 clips");
   });
 });

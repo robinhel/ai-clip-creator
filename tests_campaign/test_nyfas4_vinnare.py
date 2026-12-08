@@ -656,6 +656,23 @@ def test_traits_give_shares_at_thirty(settings):
     assert all(t["total"] >= vinnare.MIN_PER_VALUE for t in result["traits"])
 
 
+def test_traits_show_the_recipe_when_a_post_has_one(settings):
+    log = _log(settings)
+    ids = _campaign(log, speeds=(400, 400, *[100] * 28))
+    with sqlite3.connect(log.db_path) as db:  # add_post har fyllt i features
+        db.execute(
+            "UPDATE posts SET features = json_set(features, '$.recipe', 'Rich at a young age') "
+            "WHERE id IN (?, ?, ?)",
+            ids[:3],
+        )
+    recipe = {
+        t["value"]: t["total"]
+        for t in vinnare.traits(log, "skiimasktimmy")["traits"]
+        if t["feature"] == "recipe"
+    }
+    assert recipe == {"Rich at a young age": 3, "unknown": 27}
+
+
 def test_traits_judge_only_posts_with_an_early_ratio(settings):
     log = _log(settings)
     _campaign(log)

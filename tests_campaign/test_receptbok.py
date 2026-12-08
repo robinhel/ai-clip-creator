@@ -210,6 +210,7 @@ def test_rea_video_gets_only_listed_environment_low_priority_and_a_timeout(
 
 
 def test_the_timeout_follows_the_clip_length_with_a_floor():
+    assert receptbok.REA_FLOOR_S == 1200
     assert receptbok.rea_timeout(7.5) == receptbok.REA_FLOOR_S
     assert receptbok.rea_timeout(60) == 60 * receptbok.REA_S_PER_VIDEO_S > receptbok.REA_FLOOR_S
     assert receptbok.rea_timeout(0) == receptbok.UNKNOWN_S * receptbok.REA_S_PER_VIDEO_S
@@ -246,6 +247,8 @@ def test_a_timeout_kills_the_whole_process_group(monkeypatch):
         receptbok._run(["nice", "x"], env={}, timeout=600)
     assert procs[0].kwargs["start_new_session"] is True
     assert killed == [(4242, receptbok.signal.SIGKILL)]
+    with pytest.raises(RuntimeError, match="more than 30 seconds"):
+        receptbok._run(["nice", "x"], env={}, timeout=30)
 
 
 def test_the_models_load_once_before_the_first_clip_with_their_own_timeout(settings, fake):
@@ -541,8 +544,10 @@ def test_the_concept_is_forced_to_lists_and_a_text(settings, fake):
     }
     call = brain.calls[-1]
     assert "3 to 5" in call["system"] and "title" in call["system"]
+    assert "at most 20 words" in call["system"]
     summary = json.loads(call["content"][0]["text"])
-    assert summary[0]["title"] == "Title 1"
+    assert summary[0]["title"] == "Calm call before the big win"  # Claudes titel, inte yt-dlp:s
+    assert "title" not in receptbok.get(settings, rid)["clips"][0]  # titeln sparas bara i source
 
 
 def test_claude_gets_the_text_styles_for_the_caption_style(settings, fake):
