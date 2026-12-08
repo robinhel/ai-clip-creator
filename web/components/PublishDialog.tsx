@@ -17,17 +17,18 @@ import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, tiktokUploadText, useTikTok
 import { useYouTubeForm, useYouTubeUpload, YouTubeFields, youtubeUploadText } from "@/components/YouTubeSend";
 import { api } from "@/lib/api";
 import { instagramBusy, instagramUploadText, uploadBlock, usableAccounts } from "@/lib/instagram";
+import { canLater, lockReason, manyText, notDone, ORDER, pickPlatforms, type Result, runEach, SCHEDULE, sendable, toggle, uploadRunning } from "@/lib/publishMany";
 import { PUBLISH_PREFS, readPrefs, type Way, type When } from "@/lib/publishPrefs";
 import { allows, cn } from "@/lib/utils";
 import type {
   CampaignClip,
   CampaignProfileDetail,
   ClipAccounts,
+  InstagramSendBody,
   InstagramStatus,
   Platform,
   ScheduleCreate,
   ScheduledPost,
-  SchedulePlatform,
   TikTokAccount,
   TikTokCreatorInfo,
   TikTokStatus,
@@ -67,7 +68,6 @@ const STUDIO: Record<Platform, [string, string]> = {
   youtube_shorts: ["https://studio.youtube.com", "YouTube Studio"],
   instagram_reels: ["https://www.instagram.com", "Instagram"],
 };
-const SCHEDULE: Partial<Record<Platform, SchedulePlatform>> = { tiktok: "tiktok", youtube_shorts: "youtube" };
 
 /** Kampanjens plattformar där klippet inte har något inlägg. */
 export const freePlatforms = (clip: CampaignClip) =>
@@ -335,6 +335,10 @@ function optionsFor(platform: Platform | undefined, tiktok: TikTokState, channel
   return platform ? [selfOption(platform)] : [];
 }
 
+/** Senare: sätt som inte kan schemaläggas grås ut med plattformens namn. */
+const laterOff = (options: Option[], p: Platform): Option[] =>
+  options.map((o) => (canLater(p, o.way) ? o : { ...o, off: o.off ?? `Can't be scheduled on ${PLATFORM_LABEL[p]}. Choose Now to use it.` }));
+
 function whenReason(when: When, at: string | null): string | null {
   if (when !== "senare") return null;
   if (!at) return "Choose a date and time.";
@@ -356,21 +360,6 @@ function fieldsReason({ youtube, instagram, tiktok }: FieldsCheck): string | nul
   return tiktok.form.reason ?? (tiktok.form.needDisclosure ? NEED_DISCLOSURE : null);
 }
 
-/** Varför knappen inte går att trycka på än, eller null. */
-function blockReason(r: {
-  platform?: Platform;
-  option?: Option;
-  when: When;
-  at: string | null;
-  scheduledOn: string | null;
-  fields: FieldsCheck;
-}): string | null {
-  if (!r.platform) return "The clip is already on all the campaign's platforms.";
-  if (!r.option) return "Choose how the clip is posted.";
-  if (r.scheduledOn) return `The clip is already scheduled on ${r.scheduledOn}. Cancel the schedule above first.`;
-  return whenReason(r.when, r.at) ?? fieldsReason(r.fields);
-}
-
 /** Ikonen och texten på knappen. */
 function actionFor(when: When, way: Way | undefined, platform: Platform | undefined, draftAgain: boolean): { icon: ReactNode; text: string } {
   if (when === "senare") {
@@ -385,11 +374,25 @@ function actionFor(when: When, way: Way | undefined, platform: Platform | undefi
   return { icon: <Send aria-hidden />, text: TIKTOK_AUDITED ? "Publish on TikTok" : "Publish privately on TikTok" };
 }
 
+interface ScheduleForms {
+  youtube: YouTubeForm["body"];
+  /** null när posten inte är ett direkt inlägg på TikTok. */
+  tiktok: TikTokForm["fields"];
+  openId: string;
+  instagram: InstagramSendBody | null;
+}
+
 /** Posten i schemat. Utan fält för TikTok blir den en påminnelse om att posta själv. */
-function scheduleBody(at: string, platform: Platform, youtube: YouTubeForm["body"], tiktok: TikTokForm["fields"], openId: string): ScheduleCreate {
-  if (platform === "youtube_shorts" && youtube) return { platform: "youtube", at, account: youtube.channel_id, fields: youtube };
-  if (tiktok) return { platform: "tiktok", at, account: openId, fields: tiktok };
-  return { platform: "tiktok", at, ...(openId ? { account: openId } : {}), fields: {} };
+function scheduleBody(at: string, platform: Platform, f: ScheduleForms): ScheduleCreate {
+  if (platform === "youtube_shorts" && f.youtube) return { platform: "youtube", at, account: f.youtube.channel_id, fields: f.youtube };
+  if (platform === "instagram_reels" && f.instagram) {
+    // shortcut: ScheduleCreate.fields saknar Instagrams { caption } i types.ts; byt castet när typen får den.
+    const fields = (f.instagram.caption === null ? {} : { caption: f.instagram.caption }) as ScheduleCreate["fields"];
+    return { platform: "instagram", at, ...(f.instagram.ig_user_id ? { account: f.instagram.ig_user_id } : {}), fields };
+  }
+  if (platform !== "tiktok") throw new Error("Fill in the fields first.");
+  if (f.tiktok) return { platform: "tiktok", at, account: f.openId, fields: f.tiktok };
+  return { platform: "tiktok", at, ...(f.openId ? { account: f.openId } : {}), fields: {} };
 }
 
 /** TikTok: det senast valda kontot om det är kopplat, annars det första. Med flera konton: aldrig ett där klippet redan ligger. */
@@ -418,7 +421,8 @@ function useSubmitHelper() {
 const pasteCaption = (clip: CampaignClip, copied: boolean, copiedText: string): ReactNode =>
   copied ? copiedText : <>Paste the caption. <CopyButton text={clip.caption ?? ""} label="Copy caption" /></>;
 
-function ScheduledDone({ post, onClose }: { post: ScheduledPost; onClose: () => void }) {
+/** onClose saknas med flera plattformar: då finns en gemensam Close under resultaten. */
+function ScheduledDone({ post, onClose }: { post: ScheduledPost; onClose?: () => void }) {
   return (
     <div className="space-y-3">
       <Good>{post.reminder ? "The reminder is scheduled. You get a notification on the Mac at that time." : "The clip is scheduled. The app uploads it at that time, if the Mac is on."}</Good>
@@ -428,9 +432,11 @@ function ScheduledDone({ post, onClose }: { post: ScheduledPost; onClose: () => 
           {post.warning}
         </p>
       )}
-      <Button className="h-10 w-full" variant="outline" onClick={onClose}>
-        Close
-      </Button>
+      {onClose && (
+        <Button className="h-10 w-full" variant="outline" onClick={onClose}>
+          Close
+        </Button>
+      )}
     </div>
   );
 }
@@ -594,7 +600,7 @@ function DoneView({ done, platform, clip, tt, yt, ig, helper, onSaved, onClose }
   ig: InstagramUploadState;
   helper: boolean;
   onSaved: (clip: CampaignClip) => void;
-  onClose: () => void;
+  onClose?: () => void;
 }) {
   if (done.kind === "scheduled") return <ScheduledDone post={done.post} onClose={onClose} />;
   if (done.kind === "draft") return <DraftDone clip={clip} done={done} upload={tt.upload} onSaved={onSaved} />;
@@ -604,27 +610,27 @@ function DoneView({ done, platform, clip, tt, yt, ig, helper, onSaved, onClose }
   return <TikTokDirectDone clip={clip} upload={tt.upload} helper={helper} onSaved={onSaved} />;
 }
 
-function PlatformPicker({ clipId, platforms, open, value, onChoose }: {
-  clipId: number;
+function PlatformPicker({ platforms, open, value, onToggle }: {
   platforms: Platform[];
   open: Platform[];
-  value?: Platform;
-  onChoose: (p: Platform) => void;
+  value: Platform[];
+  onToggle: (p: Platform, on: boolean) => void;
 }) {
   return (
-    <div role="radiogroup" aria-label="Platform" className="grid gap-2 sm:grid-cols-3">
+    <div role="group" aria-label="Platforms" className="grid gap-2 sm:grid-cols-3">
       {platforms.map((p) => {
         const off = !open.includes(p);
+        const on = value.includes(p);
         return (
           <label
             key={p}
             className={cn(
               "flex items-center gap-2 rounded-xl border px-3 py-2.5 text-sm transition-colors",
-              value === p ? "border-brand bg-brand/10" : "border-line",
+              on ? "border-brand bg-brand/10" : "border-line",
               off ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-muted-foreground"
             )}
           >
-            <input type="radio" name={`publicera-plattform-${clipId}`} checked={value === p} disabled={off} onChange={() => onChoose(p)} className={radio} />
+            <input type="checkbox" checked={on} disabled={off} onChange={(e) => onToggle(p, e.target.checked)} className={radio} />
             <span className="font-medium">{PLATFORM_LABEL[p]}</span>
             {off && <span className="ml-auto text-xs text-muted-foreground">Posted</span>}
           </label>
@@ -634,8 +640,9 @@ function PlatformPicker({ clipId, platforms, open, value, onChoose }: {
   );
 }
 
-function WayChoice({ clipId, option, checked, warn, onChoose }: {
-  clipId: number;
+function WayChoice({ name, option, checked, warn, onChoose }: {
+  /** Radiogruppens namn, ett per klipp och plattform. */
+  name: string;
   option: Option;
   checked: boolean;
   /** Texten är en varning, som att ett direkt inlägg blir privat. */
@@ -654,7 +661,7 @@ function WayChoice({ clipId, option, checked, warn, onChoose }: {
     >
       <input
         type="radio"
-        name={`publicera-hur-${clipId}`}
+        name={name}
         checked={checked}
         disabled={!!option.off}
         onChange={() => onChoose(option.way)}
@@ -751,7 +758,7 @@ function TikTokDirect({ clip, creator, creatorError, account, openId, info, form
 /** En uppladdning till YouTube: kanal, förslag på text och fälten. */
 function YouTubeDirect({ clip, channels, form, info }: { clip: CampaignClip; channels: YouTubeChannel[]; form: YouTubeForm; info: ClipAccounts | null }) {
   return (
-    <YouTubeFields clip={clip} channels={channels} form={form} accounts={info}>
+    <YouTubeFields channels={channels} form={form} accounts={info}>
       <SuggestText
         clipId={clip.id}
         platform="youtube"
@@ -805,7 +812,7 @@ function copyCaption(clip: CampaignClip): Promise<boolean> {
 }
 
 /** Posta själv: kopiera captionen, ladda ner filen och öppna studion. Svarar om captionen kopierades och om fliken stoppades. */
-async function postYourself(clip: CampaignClip, p: Platform): Promise<Done> {
+async function postYourself(clip: CampaignClip, p: Platform): Promise<Extract<Done, { kind: "self" }>> {
   const copying = copyCaption(clip);
   // Inte "noopener" i window.open: då svarar den alltid null, och felet går inte att visa.
   const tab = window.open(STUDIO[p][0], "_blank");
@@ -817,10 +824,36 @@ async function postYourself(clip: CampaignClip, p: Platform): Promise<Done> {
   return { kind: "self", copied: await copying, blocked: !tab };
 }
 
+/** Posta själv Nu i en del, när flera plattformar är ikryssade: delens egen knapp (beslut 12). */
+function SelfNow({ clip, platform, onSaved }: { clip: CampaignClip; platform: Platform; onSaved: (clip: CampaignClip) => void }) {
+  const [done, setDone] = useState<Extract<Done, { kind: "self" }> | null>(null);
+  if (done) return <SelfDone clip={clip} platform={platform} done={done} onSaved={onSaved} />;
+  return (
+    <Button variant="outline" className="h-auto min-h-9 w-full py-2 whitespace-normal" onClick={() => void postYourself(clip, platform).then(setDone)}>
+      <Monitor aria-hidden />
+      Copy caption, download and open {STUDIO[platform][1]}
+    </Button>
+  );
+}
+
+/** En plattform som inte gick: felet och Try again. Det som lyckades skickas inte igen. */
+function RetryRow({ error, reason, sending, onRetry }: { error: string; reason: string | null; sending: boolean; onRetry: () => void }) {
+  return (
+    <div className="space-y-1.5">
+      <Failed>{error}</Failed>
+      <Button size="sm" variant="outline" disabled={!!reason || sending} onClick={onRetry}>
+        {sending ? <Loader2 className="animate-spin" aria-hidden /> : <RefreshCw aria-hidden />}
+        Try again
+      </Button>
+      {reason && <p className="text-xs text-muted-foreground">{reason}</p>}
+    </div>
+  );
+}
+
 /** Tiden i fältet, som "2026-11-28T18:00" i Stockholmstid, ligger framåt. */
 const isFuture = (local: string) => Date.parse(stockholmIso(local) ?? "") > Date.now();
 
-/** Ett fönster för all postning: plattform, konto, hur och när. Senaste valen sparas och väljs nästa gång, om de går. */
+/** Ett fönster för all postning: plattformar, konto, hur och när. Senaste valen sparas och väljs nästa gång, om de går. */
 function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }: DialogProps) {
   const { pending, youtube, tiktok, campaign } = posting;
   const [prefs] = useState(() => readPrefs(localStorage.getItem(PUBLISH_PREFS), isFuture));
@@ -833,8 +866,14 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
   const posted = (p: Platform) => (clip.posts ?? []).some((post) => post.platform === p);
   const platforms = PLATFORMS.filter((p) => allows(clip, p));
   const open = platforms.filter((p) => !posted(p) || multi(p));
-  const [chosen, setChosen] = useState<Platform | null>(preset.platform ?? prefs.platform ?? null);
-  const platform = chosen && open.includes(chosen) ? chosen : open[0];
+  const pendingOn = (p: Platform) => pending.filter((x) => x.platform === SCHEDULE[p]);
+  const uploads: Record<Platform, { status: string; mode?: string } | null> = { tiktok: tt.upload, youtube_shorts: yt.upload, instagram_reels: ig.upload };
+  // En uppladdning som pågår. Med flera konton kan ett annat konto få klippet.
+  const uploadWaiting = (p: Platform) => !multi(p) && uploadRunning(uploads[p]?.status);
+  const scheduled = (p: Platform) => !multi(p) && pendingOn(p).length > 0;
+  const [chosen, setChosen] = useState<Platform[] | null>(null);
+  const selected = pickPlatforms(open, chosen, preset.platform, prefs.platforms, open.filter((p) => scheduled(p) || uploadWaiting(p)));
+  const many = selected.length > 1;
 
   const ttAcc = useTikTokAccount(tiktok, ttInfo);
   const channels = youtube?.accounts.filter((c) => c.connected && !c.needs_login) ?? [];
@@ -850,19 +889,24 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
     checked: !!tiktok,
     failed: tiktokFailed,
   };
-  const options = optionsFor(platform, ttState, channels.length, posting.instagram ?? null);
-  const [wayChosen, setWay] = useState<Way | null>(preset.later && platform !== "instagram_reels" ? "direkt" : (prefs.way ?? null));
-  // Ett sparat sätt som inte går nu, till exempel utkast utan kopplat konto, ger standardvalet.
-  const option = options.find((o) => o.way === wayChosen && !o.off) ?? options.find((o) => !o.off);
-  const way = option?.way;
-  // Senare: en uppladdning vid tiden, eller en påminnelse om att posta själv på TikTok.
-  const schedulePlatform = platform ? SCHEDULE[platform] : undefined;
-  const canLater = (way === "direkt" && !!schedulePlatform) || (way === "sjalv" && platform === "tiktok");
+  const baseOptions = (p: Platform) => optionsFor(p, ttState, channels.length, posting.instagram ?? null);
+  const [waysChosen, setWays] = useState<Partial<Record<Platform, Way>>>(() =>
+    preset.later && preset.platform ? { [preset.platform]: "direkt" } : (prefs.ways ?? {})
+  );
+  // Ett gemensamt Nu eller Senare, när någon ikryssad plattform kan schemaläggas.
+  const anyLater = selected.some((p) => baseOptions(p).some((o) => !o.off && canLater(p, o.way)));
   const [whenChosen, setWhen] = useState<When>(preset.later ? "senare" : (prefs.when ?? "nu"));
-  const when: When = canLater ? whenChosen : "nu";
+  const when: When = anyLater ? whenChosen : "nu";
+  const optionsOf = (p: Platform) => (when === "senare" ? laterOff(baseOptions(p), p) : baseOptions(p));
+  // Ett sparat sätt som inte går nu, till exempel utkast utan kopplat konto, ger standardvalet.
+  const optionOf = (p: Platform) => {
+    const options = optionsOf(p);
+    return options.find((o) => o.way === waysChosen[p] && !o.off) ?? options.find((o) => !o.off);
+  };
+  const ways: Partial<Record<Platform, Way>> = Object.fromEntries(selected.map((p) => [p, optionOf(p)?.way]));
   const [local, setLocal] = useState(prefs.local ?? "");
 
-  const directTt = platform === "tiktok" && way === "direkt";
+  const directTt = selected.includes("tiktok") && ways.tiktok === "direkt";
   const { creator, creatorError } = useCreatorInfo(directTt ? ttAcc.account?.open_id : undefined);
   const ttForm = useTikTokForm(clip, creator);
 
@@ -875,47 +919,45 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
     ttForm.setAllowStitch(false);
   }
 
-  const pendingHere = pending.filter((p) => p.platform === schedulePlatform);
-  const busyHere = pendingHere.length > 0 && !!platform && !multi(platform) && (way === "direkt" || when === "senare");
   const at = stockholmIso(local);
-  const ytDirect = way === "direkt" && platform === "youtube_shorts";
-  const igDirect = way === "direkt" && platform === "instagram_reels";
+  const ytDirect = selected.includes("youtube_shorts") && ways.youtube_shorts === "direkt";
+  const igDirect = selected.includes("instagram_reels") && ways.instagram_reels === "direkt";
   // En uppladdning som redan är på väg får inte startas en gång till: då kunde klippet postas två gånger.
   const igReason = instagramBusy(ig.upload) ? "The clip is already on its way to Instagram. Wait until it is done." : igForm.reason;
-  const reason = blockReason({
-    platform,
-    option,
-    when,
-    at,
-    scheduledOn: busyHere ? PLATFORM_NAME[schedulePlatform!] : null,
-    fields: {
-      youtube: ytDirect ? ytForm.reason : null,
-      instagram: igDirect ? igReason : null,
-      tiktok: directTt ? { creatorError, creator, form: ttForm } : null,
-    },
+
+  /** Varför delen för plattformen inte är grön än, eller null. */
+  function partReason(p: Platform): string | null {
+    const option = optionOf(p);
+    if (!option) return when === "senare" ? `${PLATFORM_LABEL[p]} can't be scheduled this way. Choose Now or uncheck it.` : "Choose how the clip is posted.";
+    if (scheduled(p) && (option.way === "direkt" || when === "senare")) {
+      return `The clip is already scheduled on ${PLATFORM_NAME[SCHEDULE[p]]}. Cancel the schedule above first.`;
+    }
+    // Ett utkast på TikTok får skickas igen (Send the draft again). Instagram har sin egen spärr i igReason.
+    const draft = p === "tiktok" && uploads.tiktok?.mode !== "direct";
+    if (uploadWaiting(p) && !draft && p !== "instagram_reels" && option.way !== "sjalv") {
+      return `The clip is still being uploaded to ${PLATFORM_NAME[SCHEDULE[p]]}. Wait until the upload is done.`;
+    }
+    return fieldsReason({
+      youtube: p === "youtube_shorts" && ytDirect ? ytForm.reason : null,
+      instagram: p === "instagram_reels" && igDirect ? igReason : null,
+      tiktok: p === "tiktok" && directTt ? { creatorError, creator, form: ttForm } : null,
+    });
+  }
+
+  const toSend = sendable(selected, ways, when);
+  const reason = lockReason({
+    open: open.length,
+    selected: selected.length,
+    sendable: toSend.length,
+    common: whenReason(when, at),
+    parts: toSend.map((p) => ({ platform: p, reason: partReason(p) })),
   });
 
   const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<Done | null>(null);
+  const [results, setResults] = useState<Partial<Record<Platform, Result<Done>>> | null>(null);
 
   // sending stänger av knappen först vid nästa ritning. Två klick i samma ögonblick stoppas här, så att klippet inte skickas två gånger.
   const inFlight = useRef(false);
-
-  async function send(call: () => Promise<Done>) {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    setSending(true);
-    setError(null);
-    try {
-      setDone(await call());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "That did not work. Try again.");
-    } finally {
-      inFlight.current = false;
-      setSending(false);
-    }
-  }
 
   async function sendDraft(): Promise<Done> {
     const copying = copyCaption(clip);
@@ -925,45 +967,110 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
     return { kind: "draft", copied: await copying, message: result.message ?? null };
   }
 
-  async function sendDirect(): Promise<Done> {
-    if (ytDirect && ytForm.body) yt.setUpload(await api.campaign.clips.sendToYouTube(clip.id, ytForm.body));
-    else if (directTt && ttForm.fields) tt.setUpload(await api.campaign.clips.sendToTikTok(clip.id, { open_id: ttAcc.openId, mode: "direct", ...ttForm.fields }));
-    else if (igDirect && igForm.body) ig.setUpload(await api.campaign.clips.sendToInstagram(clip.id, igForm.body));
+  async function sendDirect(p: Platform): Promise<Done> {
+    if (p === "youtube_shorts" && ytForm.body) yt.setUpload(await api.campaign.clips.sendToYouTube(clip.id, ytForm.body));
+    else if (p === "tiktok" && ttForm.fields) tt.setUpload(await api.campaign.clips.sendToTikTok(clip.id, { open_id: ttAcc.openId, mode: "direct", ...ttForm.fields }));
+    else if (p === "instagram_reels" && igForm.body) ig.setUpload(await api.campaign.clips.sendToInstagram(clip.id, igForm.body));
     return { kind: "direct" };
+  }
+
+  function callFor(p: Platform): Promise<Done> {
+    if (when === "senare") {
+      const body = scheduleBody(at!, p, { youtube: ytForm.body, tiktok: directTt ? ttForm.fields : null, openId: ttAcc.openId, instagram: igForm.body });
+      return api.campaign.clips.schedule(clip.id, body).then((post) => ({ kind: "scheduled", post }));
+    }
+    if (ways[p] === "sjalv") return postYourself(clip, p);
+    return ways[p] === "utkast" ? sendDraft() : sendDirect(p);
+  }
+
+  /** Skickar plattformarna, en i taget. Valen sparas först när något har lyckats. */
+  async function run(list: Platform[]) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setSending(true);
+    // Förvalet läses om vid varje ritning. En uppladdning som lyckas gör plattformen upptagen; den får inte falla ur listan.
+    setChosen(selected);
+    const choice = JSON.stringify({ platforms: selected, ways, when, ...(when === "senare" ? { local } : {}) });
+    try {
+      const fresh = await runEach(notDone(results, list), callFor);
+      if (Object.values(fresh).some((r) => r?.ok)) localStorage.setItem(PUBLISH_PREFS, choice);
+      setResults((prev) => ({ ...prev, ...fresh }));
+    } finally {
+      inFlight.current = false;
+      setSending(false);
+    }
   }
 
   function go() {
     if (reason) return;
-    if (!platform || !way) return;
-    // Valen sparas först när sändningen har lyckats.
-    const choice = JSON.stringify({ platform, way, when, ...(when === "senare" ? { local } : {}) });
-    const remember = (result: Done) => {
-      localStorage.setItem(PUBLISH_PREFS, choice);
-      return result;
-    };
-    if (when === "senare") {
-      const body = scheduleBody(at!, platform, ytForm.body, directTt ? ttForm.fields : null, ttAcc.openId);
-      return send(async () => remember({ kind: "scheduled", post: await api.campaign.clips.schedule(clip.id, body) }));
-    }
-    if (way === "sjalv") return void postYourself(clip, platform).then(remember).then(setDone);
-    const call = way === "utkast" ? sendDraft : sendDirect;
-    return send(async () => remember(await call()));
+    void run(toSend);
   }
 
+  // open krymper när servern sparar ett inlägg. Rubrikerna räknas också på resultaten, så att de inte försvinner.
+  const showName = many || Object.keys(results ?? {}).length > 1;
+
+  /** Med flera plattformar stänger en sparad länk inte fönstret: de andras resultat och Try again ska stå kvar. */
   function saved(updated: CampaignClip) {
     onUpdate(updated);
-    onClose(true);
+    if (!showName) onClose(true);
   }
 
-  const action = actionFor(when, way, platform, draftWaiting(tt.upload));
+  const one = toSend.length === 1 ? toSend[0] : undefined;
+  const action = one
+    ? actionFor(when, ways[one], one, draftWaiting(tt.upload))
+    : { icon: when === "senare" ? <CalendarClock aria-hidden /> : <Send aria-hidden />, text: manyText(toSend, when) };
+
+  /** Delen för en ikryssad plattform: sätt, konto och fält. Delen som lyckades låses. */
+  const part = (p: Platform) => {
+    const way = ways[p];
+    return (
+      <fieldset key={p} data-platform={p} disabled={!!results?.[p]?.ok} className={cn("space-y-4", showName && "rounded-xl border border-line p-3")}>
+        {showName && <legend className="px-1 text-sm font-semibold">{PLATFORM_LABEL[p]}</legend>}
+        <ScheduleLines pending={pendingOn(p)} onChange={posting.onChanged} />
+        {p === "tiktok" && tiktokFailed && <TikTokUnknown onRetry={posting.onRetryTikTok} />}
+
+        <div role="radiogroup" aria-label={`How on ${PLATFORM_LABEL[p]}`} className="space-y-2">
+          {optionsOf(p).map((o) => (
+            <WayChoice
+              key={o.way}
+              name={`publicera-hur-${clip.id}-${p}`}
+              option={o}
+              checked={way === o.way}
+              warn={o.way === "direkt" && !TIKTOK_AUDITED && p === "tiktok"}
+              onChoose={(w) => setWays((prev) => ({ ...prev, [p]: w }))}
+            />
+          ))}
+        </div>
+
+        {p === "tiktok" && way !== "sjalv" && (
+          <TikTokAccountPicker accounts={ttAcc.accounts} info={ttInfo} value={ttAcc.openId} onChoose={chooseTikTok} />
+        )}
+        {p === "tiktok" && directTt && (
+          <TikTokDirect
+            clip={clip}
+            creator={creator}
+            creatorError={creatorError}
+            account={ttAcc.account}
+            openId={ttAcc.openId}
+            info={ttInfo}
+            form={ttForm}
+            rules={campaign?.rules ?? []}
+          />
+        )}
+        {p === "youtube_shorts" && ytDirect && <YouTubeDirect clip={clip} channels={channels} form={ytForm} info={ytInfo} />}
+        {p === "instagram_reels" && igDirect && <InstagramFields accounts={igAccounts} form={igForm} />}
+        {many && way === "sjalv" && when === "nu" && <SelfNow clip={clip} platform={p} onSaved={saved} />}
+      </fieldset>
+    );
+  };
 
   return (
-    <Dialog open onOpenChange={(o) => !o && !sending && onClose(!!done)}>
+    <Dialog open onOpenChange={(o) => !o && !sending && onClose(!!results)}>
       <DialogContent className="max-h-[calc(100vh-2rem)] gap-5 overflow-y-auto p-5 sm:max-w-[820px] sm:p-6">
         <div>
           <DialogTitle className="text-lg font-semibold">Publish {clip.title || `clip ${clip.id}`}</DialogTitle>
           <DialogDescription className="mt-1">
-            Choose platform, account and how the clip goes out. The clip becomes Posted when the link to the post is saved.
+            Choose platforms, account and how the clip goes out. The clip becomes Posted when the link to the post is saved.
           </DialogDescription>
         </div>
 
@@ -979,66 +1086,47 @@ function PublishDialog({ clip, preset, posting, tt, yt, ig, onUpdate, onClose }:
           />
 
           <div className="min-w-0 space-y-4">
-            <fieldset disabled={!!done} className="space-y-4">
-              <PlatformPicker clipId={clip.id} platforms={platforms} open={open} value={platform} onChoose={setChosen} />
-              {platform && <ScheduleLines pending={pendingHere} onChange={posting.onChanged} />}
-              {platform === "tiktok" && tiktokFailed && <TikTokUnknown onRetry={posting.onRetryTikTok} />}
-
-              <div role="radiogroup" aria-label="How" className="space-y-2">
-                {options.map((o) => (
-                  <WayChoice
-                    key={o.way}
-                    clipId={clip.id}
-                    option={o}
-                    checked={way === o.way}
-                    warn={o.way === "direkt" && !TIKTOK_AUDITED && platform === "tiktok"}
-                    onChoose={setWay}
-                  />
-                ))}
-              </div>
-
-              {canLater && <WhenPicker clipId={clip.id} value={when} reminder={way === "sjalv"} onChoose={setWhen} />}
+            <fieldset disabled={!!results} className="space-y-4">
+              <PlatformPicker platforms={platforms} open={open} value={selected} onToggle={(p, on) => setChosen(toggle(selected, p, on))} />
+              {anyLater && <WhenPicker clipId={clip.id} value={when} reminder={selected.every((p) => ways[p] === "sjalv")} onChoose={setWhen} />}
               {when === "senare" && <WhenField value={local} onChange={setLocal} />}
-
-              {platform === "tiktok" && way !== "sjalv" && (
-                <TikTokAccountPicker accounts={ttAcc.accounts} info={ttInfo} value={ttAcc.openId} onChoose={chooseTikTok} />
-              )}
-              {directTt && (
-                <TikTokDirect
-                  clip={clip}
-                  creator={creator}
-                  creatorError={creatorError}
-                  account={ttAcc.account}
-                  openId={ttAcc.openId}
-                  info={ttInfo}
-                  form={ttForm}
-                  rules={campaign?.rules ?? []}
-                />
-              )}
-              {ytDirect && <YouTubeDirect clip={clip} channels={channels} form={ytForm} info={ytInfo} />}
-              {igDirect && <InstagramFields accounts={igAccounts} form={igForm} />}
-
-              {campaign && <CampaignRules detail={campaign} />}
             </fieldset>
 
-            {done && platform ? (
-              <DoneView done={done} platform={platform} clip={clip} tt={tt} yt={yt} ig={ig} helper={helper} onSaved={saved} onClose={() => onClose(true)} />
+            {selected.map(part)}
+
+            {campaign && <CampaignRules detail={campaign} />}
+
+            {results ? (
+              <div className="space-y-4">
+                {ORDER.filter((p) => results[p]).map((p) => {
+                  const r = results[p]!;
+                  return (
+                    <div key={p} data-result={p} className="space-y-2">
+                      {showName && <p className="text-sm font-semibold">{PLATFORM_LABEL[p]}</p>}
+                      {r.ok ? (
+                        <DoneView done={r.value} platform={p} clip={clip} tt={tt} yt={yt} ig={ig} helper={helper} onSaved={saved} onClose={showName ? undefined : () => onClose(true)} />
+                      ) : (
+                        <RetryRow error={r.error} reason={whenReason(when, at) ?? partReason(p)} sending={sending} onRetry={() => void run([p])} />
+                      )}
+                    </div>
+                  );
+                })}
+                {showName && (
+                  <Button className="h-10 w-full" variant="outline" disabled={sending} onClick={() => onClose(true)}>
+                    Close
+                  </Button>
+                )}
+              </div>
             ) : (
               <SendArea
                 clip={clip}
                 action={action}
                 sending={sending}
                 reason={reason}
-                linkPlatform={way === "sjalv" && when === "nu" && platform ? platform : null}
+                linkPlatform={!many && one && ways[one] === "sjalv" && when === "nu" ? one : null}
                 onGo={go}
                 onSaved={saved}
               />
-            )}
-
-            {error && (
-              <p role="alert" className={errorBox}>
-                {error}
-              </p>
             )}
           </div>
         </div>

@@ -32,7 +32,7 @@ MIN_CUT_S = 0.02  # kortare intervall tas bort
 TOUCH_S = 0.001  # intervall närmare än så slås ihop
 SAME_WORD_S = 0.05  # ett ord med samma tid i källan behåller sin ändrade text och stil
 WHYS = ("ord", "utfyllnad", "paus", "tystnad", "hand")
-LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face")
+LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face", "square")
 EASES = ("linear", "in", "out", "in-out")
 TRANSITIONS = ("none", "fade", "flash")
 TEXT_IN = ("none", "fade", "pop", "slide-up", "typewriter")
@@ -784,6 +784,15 @@ def _auto_music(profile: Profile, settings: Settings) -> list[dict]:
     ]
 
 
+def _caption_spot(mode: str, split: float, style: str) -> tuple[str, float]:
+    """Undertextens preset och höjd: ord för ord mitt i kvadraten, box på skarven som clipsmith."""
+    if mode == "square":
+        return "ord-for-ord", 0.5
+    if style != "box":
+        return "vit-klassisk", 0.75
+    return "box", round(1 - split, 3) if mode == "stacked" else 0.75
+
+
 def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
     """Receptet ur ett befintligt klipp: samma bitar, ord och texter som dagens finish (beslut B4 för källan)."""
     raw = editor.raw_path(clip, settings)
@@ -819,10 +828,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
     mode = mode if mode in LAYOUTS else "center"
     on_vod = kind == "vod"
     style = ((data or {}).get("caption") or {}).get("style", "box")
-    preset = "box" if style == "box" else "vit-klassisk"
-    y = (
-        round(1 - split, 3) if mode == "stacked" and preset == "box" else 0.75
-    )  # på skarven, som clipsmith
+    preset, y = _caption_spot(mode, split, style)
 
     tracks: list[dict] = [
         {

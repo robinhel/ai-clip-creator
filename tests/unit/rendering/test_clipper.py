@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from clipsmith.rendering.clipper import (
+    SQUARE_TOP,
     ZOOM_TOP,
     _build_ffmpeg_cmd,
     _stacked_filter_complex,
@@ -218,6 +219,14 @@ def test_video_filter_zoom_crops_a_1000_high_picture_onto_black() -> None:
 def test_zoom_leaves_the_bottom_safe_zone_for_the_captions() -> None:
     # The captions stand on the black under the picture, above TikTok's bottom 20 %.
     assert 1920 * 0.07 < ZOOM_TOP and ZOOM_TOP + 1000 + 100 <= 1920 * 0.80
+
+
+def test_video_filter_square_crops_a_centred_square_onto_black() -> None:
+    # square: a centred square of side min(width, height), 1080x1080, from y 420 to 1500 on black.
+    vf = _video_filter(ReframeConfig(mode="square"), None)
+    assert vf.startswith("crop=min(iw\\,ih):min(iw\\,ih),scale=1080:1080:flags=lanczos,")
+    assert f"pad=1080:1920:0:{SQUARE_TOP}:black" in vf
+    assert SQUARE_TOP == 420 and SQUARE_TOP + 1080 == 1500
 
 
 def test_ffmpeg_cmd_libx264_uses_at_most_4_threads(tmp_path: Path) -> None:

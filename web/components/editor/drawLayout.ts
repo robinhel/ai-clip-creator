@@ -13,9 +13,15 @@ function drawCover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, rect: Box
   ctx.drawImage(v, sx, sy, sw, sh, x, y, w, h);
 }
 
+/** square: kvadratens ruta (x, y, w, h) i canvasen. I 1080x1920 från y 420 till 1500, hela bredden. */
+export function squareRect(W: number, H: number): [number, number, number, number] {
+  return [0, (H * 420) / 1920, W, W];
+}
+
 /** Bildrutan i 9:16 som layouten säger. stacked och webcam: kamerarutan överst och spelrutan under (split).
  * center: mitten. zoom: spelrutan över hela bilden. fit: hela bilden med svart ovanför och under.
  * face: full höjd, beskuren runt ansiktets mitt faceX (andel av källans bredd); utan faceX som center.
+ * square: en kvadrat ur källans mitt (squareRect), svart ovanför och under.
  * raw: råklippet är redan 9:16 och visas helt.
  * shortcut: webcam och zoom ritas enklast möjligt; Exact frame visar serverns bild. */
 export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, layout: Layout, raw = false, faceX: number | null = null) {
@@ -35,6 +41,8 @@ export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, l
     const cw = Math.min(v.videoWidth, (v.videoHeight * W) / H);
     const sx = clamp(faceX * v.videoWidth - cw / 2, 0, v.videoWidth - cw);
     ctx.drawImage(v, sx, 0, cw, v.videoHeight, 0, 0, W, H);
+  } else if (layout.mode === "square") {
+    drawCover(ctx, v, FULL, ...squareRect(W, H));
   } else if (layout.mode === "fit") {
     const h = (W / v.videoWidth) * v.videoHeight;
     ctx.drawImage(v, 0, (H - h) / 2, W, h);

@@ -574,7 +574,11 @@ class Schedule:
             youtube = YouTube(self.settings)
             if youtube.uploads_today() >= YOUTUBE_DAILY:
                 raise ScheduleError(f"Today's limit of {YOUTUBE_DAILY} uploads to YouTube is reached.")
-            return "done", youtube.upload(post["clip_id"], path, post["account"], post["fields"], duration_s)
+            from .plattformstext import with_tags  # här: plattformstext importerar editor, som importerar schemat
+
+            # utan taggar i posten: klippets taggar, som en uppladdning med knappen
+            video = with_tags(self.settings, clip, post["fields"])
+            return "done", youtube.upload(post["clip_id"], path, post["account"], video, duration_s)
         if post["platform"] == "instagram":  # samma väg som knappen; Instagram publicerar när videon är klar
             return "done", Instagram(self.settings).upload(clip, path, post["account"], post["fields"].get("caption"))
         if self._reminds(post):

@@ -607,14 +607,22 @@ export interface YouTubeStatus {
 
 export type YouTubePrivacy = "public" | "unlisted" | "private";
 
-/** POST /campaign/clips/{id}/youtube. privacy och made_for_kids har inget förval. */
+/** POST /campaign/clips/{id}/youtube. privacy har inget förval. Servern sätter alltid "not made for kids".
+ * Utan tags använder servern klippets taggar. */
 export interface YouTubeSendBody {
   channel_id?: string;
   title: string;
   description: string;
   privacy: YouTubePrivacy;
-  made_for_kids: boolean;
   notify_subscribers: boolean;
+  tags?: string[];
+}
+
+/** GET /campaign/clips/{id}/youtube/text. Förslag på titel med hashtags, beskrivning och taggar. */
+export interface YouTubeText {
+  title: string;
+  description: string;
+  tags: string[];
 }
 
 /** Senaste uppladdningen till YouTube, med färsk status. */

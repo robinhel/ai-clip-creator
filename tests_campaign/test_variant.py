@@ -201,3 +201,33 @@ def test_the_length_counts_only_the_originals_pieces(settings) -> None:  # F13
     keep = [[0.0, 2.0], [6.0, 8.0]]  # originalet hoppar över 2-6: bara 4 s blir kvar
     assert variant._checked(answer, _profile(settings), [(3.0, 9.5)], 10.0) is not None
     assert variant._checked(answer, _profile(settings), [(3.0, 9.5)], 10.0, keep) is None
+
+
+# ---------- etapp 2: YouTube-varianten följer title_hashtags ----------
+
+
+def _suggest_youtube(settings, monkeypatch, caption_rules: dict | None) -> dict:
+    from campaign import variant
+    from campaign.cliplog import ClipLog
+
+    if caption_rules is not None:
+        set_profile(settings, caption={**_profile(settings).raw["caption"], **caption_rules})
+    _claude(monkeypatch, {"title": "Timmy reads the lobby"})
+    log = ClipLog(settings.data_dir / "klipp.db")
+    log.add_run(1, "v", "skiimasktimmy", "Bodycam")
+    clip = log.get(log.add(vod_id="v", profile="skiimasktimmy", file="x.mp4", title="Old", caption="",
+                              status="godkand"))
+    clip["tags"] = ["lobby"]
+    return variant.suggest(settings, clip, "youtube", "UC2")
+
+
+def test_a_youtube_variant_without_title_hashtags_is_as_before(settings, monkeypatch) -> None:
+    body = _suggest_youtube(settings, monkeypatch, None)
+    assert body["title"] == "Timmy reads the lobby" and body["description"] == body["caption"]
+
+
+def test_a_youtube_variant_with_title_hashtags_follows_the_same_rule(settings, monkeypatch) -> None:
+    body = _suggest_youtube(settings, monkeypatch, {"title_hashtags": 5})
+    assert body["title"] == "Timmy reads the lobby #skiimasktimmy #twitchclips #fps #gaming #lobby #Shorts"
+    assert body["description"] == body["title"] + "\ntwitch.tv/skiimasktimmy"
+    assert body["caption"].startswith("Timmy reads the lobby")  # captionen för andra plattformar är som förut

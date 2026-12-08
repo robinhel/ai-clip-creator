@@ -47,6 +47,7 @@ import type {
   TikTokUpload,
   VodInfo,
   YouTubeSendBody,
+  YouTubeText,
   YouTubeStatus,
   YouTubeUpload,
 } from "./types";
@@ -279,6 +280,7 @@ export const api = {
       transcript: (id: number) => apiFetch<ClipTranscript>(`/campaign/clips/${id}/transcript`),
       tiktok: (id: number) => apiFetch<TikTokUpload | null>(`/campaign/clips/${id}/tiktok`),
       youtube: (id: number) => apiFetch<YouTubeUpload | null>(`/campaign/clips/${id}/youtube`),
+      youtubeText: (id: number) => apiFetch<YouTubeText>(`/campaign/clips/${id}/youtube/text`),
       sendToYouTube: (id: number, body: YouTubeSendBody) =>
         apiFetch<YouTubeUpload>(`/campaign/clips/${id}/youtube`, { method: "POST", body: JSON.stringify(body) }),
       instagram: (id: number) => apiFetch<InstagramUpload | null>(`/campaign/clips/${id}/instagram`),

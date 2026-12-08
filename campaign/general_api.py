@@ -4,6 +4,7 @@ och toppklippen från alla kampanjer. Vägarna registreras på campaign.api.rout
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from typing import Annotated
 
 from fastapi import Depends, File, HTTPException, UploadFile
@@ -41,7 +42,8 @@ class GeneralSettings(BaseModel):
 
 def _read(settings: Settings) -> dict:
     profile = _profile(NO_CAMPAIGN, settings)
-    return {"forbidden_words": profile.forbidden_words,
+    return {"active": profile.active,  # av: General döljs bara i "Working in" (beslut 6)
+            "forbidden_words": profile.forbidden_words,
             "overlay": {"required": profile.overlay_required, "file": profile.overlay_file,
                         # bilden kan finnas fast overlay är av (file null), så webben frågar inte efter en ny
                         "has_image": edit.overlay_target(settings.root, OVERLAY_FILE).is_file()},
@@ -79,6 +81,22 @@ def get_general(settings: Settings = Depends(get_settings)) -> dict:
 @router.put("/general/settings", summary="Save General's settings. The rest of the profile is untouched",
             dependencies=KEY)
 def put_general(body: GeneralSettings, settings: Settings = Depends(get_settings)) -> dict:
+    return _save(settings, lambda text: edit.update_profile(text, _changes(body, settings)))
+
+
+class ActiveBody(BaseModel):
+    active: bool
+
+
+@router.put("/general/active", summary="Show or hide General under Working in. The rest of the profile is untouched",
+            dependencies=KEY)
+def put_general_active(body: ActiveBody, settings: Settings = Depends(get_settings)) -> dict:
+    # egen kommentar: set_active skriver att kampanjen döljs överallt utom under Campaigns, men General döljs bara där
+    return _save(settings, lambda text: edit._set_flag(text, "active", body.active,
+                                                         "false = General is hidden under Working in"))
+
+
+def _save(settings: Settings, change: Callable[[str], str]) -> dict:
     from .profiles_api import _write_lock  # i funktionen, se _changes
 
     path = settings.profiles_dir / f"{NO_CAMPAIGN}.yaml"
@@ -87,7 +105,7 @@ def put_general(body: GeneralSettings, settings: Settings = Depends(get_settings
     try:
         with _write_lock:
             text = path.read_bytes().decode("utf-8")
-            new_text = edit.update_profile(text, _changes(body, settings))
+            new_text = change(text)
             edit.check_profile_text(new_text, NO_CAMPAIGN, settings.root)
             if new_text != text:
                 edit.write_atomic(settings.profiles_dir / f".{NO_CAMPAIGN}.yaml.bak", text.encode("utf-8"))

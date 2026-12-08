@@ -162,13 +162,13 @@ def test_other_hidden_campaigns_are_still_not_found(client, general, started) ->
 def test_general_settings_are_read_and_saved_with_the_comments_kept(client, general) -> None:
     before = client.get("/campaign/general/settings", headers=KEY)
     assert before.status_code == 200
-    assert before.json() == {"forbidden_words": [], "overlay": {"required": False, "file": None, "has_image": False},
+    assert before.json() == {"active": True, "forbidden_words": [], "overlay": {"required": False, "file": None, "has_image": False},
                              "caption": {"template": "{title}", "hashtags": []}}
     body = {"forbidden_words": ["gamble", "casino"], "overlay": {"required": False, "file": None},
             "caption": {"template": "{title} | clips", "hashtags": ["#clips", "gaming"]}}
     saved = client.put("/campaign/general/settings", json=body, headers=KEY)
     assert saved.status_code == 200, saved.text
-    want = {**body, "overlay": {"required": False, "file": None, "has_image": False},
+    want = {**body, "active": True, "overlay": {"required": False, "file": None, "has_image": False},
             "caption": {"template": "{title} | clips", "hashtags": ["#clips", "#gaming"]}}
     assert saved.json() == want
     assert client.get("/campaign/general/settings", headers=KEY).json() == want

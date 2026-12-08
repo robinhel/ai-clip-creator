@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import InitVar, asdict, dataclass
+from dataclasses import InitVar, asdict, dataclass, field
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Protocol, Self, runtime_checkable
 
@@ -93,6 +93,25 @@ def _arc_type(value: object) -> str:
     return value if isinstance(value, str) and value in ARC_TYPES else "none"
 
 
+MAX_TAGS = 8
+MAX_TAG_LEN = 30
+
+
+def _tags(value: object) -> list[str]:
+    """Claude's search terms, cleaned: lowercase, a comma is a space, no leading #, no duplicates, at most
+    MAX_TAGS."""
+    if not isinstance(value, list):
+        return []
+    cleaned = (
+        " ".join(item.replace(",", " ").split()).lower().lstrip("#").strip()
+        for item in value
+        if isinstance(item, str)
+    )
+    # dict.fromkeys drops duplicates and keeps the order
+    tags = [tag for tag in dict.fromkeys(cleaned) if 0 < len(tag) <= MAX_TAG_LEN]
+    return tags[:MAX_TAGS]
+
+
 def _seconds(value: object) -> float | None:
     return None if value is None else float(value)  # type: ignore[arg-type]
 
@@ -117,6 +136,8 @@ class ClipPick:
     start_quote: str = ""  # the clip's first words as Claude quoted them (v2); the times are found from them
     end_quote: str = ""
     headline: str = ""  # the short line shown on screen (v2); empty means the title is used
+    # search terms for YouTube tags and title hashtags
+    tags: list[str] = field(default_factory=list)
     story: int | None = None  # 0-25 each (nya fas 2). None when the answer had none.
     payoff: int | None = None
     arc: int | None = None
@@ -164,6 +185,7 @@ class ClipPick:
             start_quote=str(d.get("start_quote") or ""),
             end_quote=str(d.get("end_quote") or ""),
             headline=str(d.get("headline") or ""),
+            tags=_tags(d.get("tags")),
             hook=grades["hook"],
             engagement=grades["engagement"],
             value=grades["value"],

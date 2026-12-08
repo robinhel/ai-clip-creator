@@ -22,15 +22,27 @@ export const getProfiles = cache(async (): Promise<CampaignProfile[] | null> => 
   }
 });
 
+/** Om General är på (PUT /campaign/general/active). Svarar servern inte räknas General som på. */
+export const getGeneralOn = cache(async (): Promise<boolean> => {
+  type General = { active?: boolean };
+  const read: Promise<General> = DEMO
+    ? demoFetch<General>("/campaign/general/settings")
+    : fetch(`${API_BASE}/campaign/general/settings`, {
+        cache: "no-store",
+        headers: process.env.API_KEY ? { "x-api-key": process.env.API_KEY } : undefined,
+      }).then((res) => (res.ok ? (res.json() as Promise<General>) : {}));
+  return read.then((s) => s.active !== false).catch(() => true);
+});
+
 /**
- * Den valda kampanjen eller General ("_ingen"). Är cookiens kampanj inte igång, eller saknas cookien: den första som
- * är igång, annars General.
+ * Den valda kampanjen eller General ("_ingen"). Är cookiens kampanj inte igång, är General av, eller saknas cookien:
+ * den första som är igång, annars General.
  * asked (?kampanj=<id>) visar en kampanj som finns och inte är arkiverad, även om den är av, utan att ändra cookien.
  */
 export async function getSelectedCampaign(asked?: string): Promise<string> {
-  const [jar, profiles] = await Promise.all([cookies(), getProfiles()]);
+  const [jar, profiles, generalOn] = await Promise.all([cookies(), getProfiles(), getGeneralOn()]);
   const shown = (profiles as CampaignChoice[] | null)?.find((p) => p.name === asked && !p.archived);
   if (shown) return shown.name;
   const cookie = jar.get(CAMPAIGN_COOKIE)?.value;
-  return pickCampaign(profiles ?? [], cookie);
+  return pickCampaign(profiles ?? [], cookie, generalOn);
 }

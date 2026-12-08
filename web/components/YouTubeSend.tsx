@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { AccountList, pickAccount } from "@/components/ClipAccounts";
 import { channelName } from "@/components/YouTubeCard";
 import { api } from "@/lib/api";
+import { serverText, youtubeBody } from "@/lib/youtubeForm";
 import { cn } from "@/lib/utils";
 import type { CampaignClip, ClipAccounts, YouTubeChannel, YouTubePrivacy, YouTubeSendBody, YouTubeUpload } from "@/lib/types";
 
@@ -59,6 +60,29 @@ export function useYouTubeUpload(clipId: number, enabled = true) {
   return { upload, setUpload };
 }
 
+type SetText = React.Dispatch<React.SetStateAction<string>>;
+
+/** Serverns titel med hashtags, beskrivning och taggar. Fel: klippets titel och caption står kvar. */
+function useServerText(clip: CampaignClip, setTitle: SetText, setDescription: SetText) {
+  const [tags, setTags] = useState<string[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    api.campaign.clips
+      .youtubeText(clip.id)
+      .then((t) => {
+        if (cancelled) return;
+        setTitle((cur) => serverText(cur, clip.title ?? "", t.title));
+        setDescription((cur) => serverText(cur, clip.caption ?? "", t.description));
+        setTags(t.tags);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [clip.id, clip.title, clip.caption, setTitle, setDescription]);
+  return tags;
+}
+
 /** Fälten och reglerna för en uppladdning till YouTube. Schemaläggningen använder samma. */
 export function useYouTubeForm(clip: CampaignClip, channels: YouTubeChannel[], accounts: ClipAccounts | null = null) {
   const [picked, setChannelId] = useState(channels[0]?.channel_id ?? "");
@@ -67,8 +91,8 @@ export function useYouTubeForm(clip: CampaignClip, channels: YouTubeChannel[], a
   const [title, setTitle] = useState(clip.title ?? "");
   const [description, setDescription] = useState(clip.caption ?? "");
   const [privacy, setPrivacy] = useState<YouTubePrivacy | "">("");
-  const [forKids, setForKids] = useState(false); // spelklippen är inte gjorda för barn
   const [notify, setNotify] = useState(true);
+  const tags = useServerText(clip, setTitle, setDescription);
 
   // Uppåt, som TikTok: 180,4 s är över gränsen.
   const length = clip.start_s != null && clip.end_s != null ? Math.ceil(clip.end_s - clip.start_s) : null;
@@ -89,17 +113,13 @@ export function useYouTubeForm(clip: CampaignClip, channels: YouTubeChannel[], a
                 : !privacy
                   ? "Choose who can see the clip."
                   : null;
-  const body: YouTubeSendBody | null =
-    reason || !privacy
-      ? null
-      : { channel_id: channelId, title: title.trim(), description, privacy, made_for_kids: forKids, notify_subscribers: notify };
+  const body: YouTubeSendBody | null = reason || !privacy ? null : youtubeBody({ channelId, title, description, privacy, notify });
 
-  return { channelId, setChannelId, title, setTitle, description, setDescription, privacy, setPrivacy, forKids, setForKids, notify, setNotify, reason, body };
+  return { channelId, setChannelId, title, setTitle, description, setDescription, tags, privacy, setPrivacy, notify, setNotify, reason, body };
 }
 
-/** Kanal, titel, beskrivning, vem som får se, gjort för barn och meddela prenumeranter. */
-export function YouTubeFields({ clip, channels, form, accounts = null, children }: {
-  clip: CampaignClip;
+/** Kanal, titel, beskrivning, taggar, vem som får se och meddela prenumeranter. Alltid "not made for kids". */
+export function YouTubeFields({ channels, form, accounts = null, children }: {
   channels: YouTubeChannel[];
   form: ReturnType<typeof useYouTubeForm>;
   /** Kampanjens kanaler med läge, när klippet kan ligga på flera kanaler. */
@@ -107,7 +127,7 @@ export function YouTubeFields({ clip, channels, form, accounts = null, children 
   /** Visas mellan kanalen och titeln, till exempel Föreslå ny text. */
   children?: React.ReactNode;
 }) {
-  const { channelId, setChannelId, title, setTitle, description, setDescription, privacy, setPrivacy, forKids, setForKids, notify, setNotify } = form;
+  const { channelId, setChannelId, title, setTitle, description, setDescription, tags, privacy, setPrivacy, notify, setNotify } = form;
   return (
     <>
       {accounts?.multi ? (
@@ -150,6 +170,7 @@ export function YouTubeFields({ clip, channels, form, accounts = null, children 
           className={cn(field, "resize-y rounded-xl py-2")}
         />
       </label>
+      {tags.length > 0 && <p className="text-[13px] text-muted-foreground">Tags: {tags.join(", ")}</p>}
 
       <div className="grid gap-4 sm:grid-cols-2">
         <label className="block">
@@ -169,28 +190,7 @@ export function YouTubeFields({ clip, channels, form, accounts = null, children 
             ))}
           </select>
         </label>
-        <fieldset>
-          <legend className="text-[13px] text-muted-foreground">Made for kids?</legend>
-          <div className="mt-2.5 flex gap-5 text-sm">
-            {(
-              [
-                [true, "Yes"],
-                [false, "No"],
-              ] as const
-            ).map(([value, label]) => (
-              <label key={label} className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="radio"
-                  name={`barn-${clip.id}`}
-                  checked={forKids === value}
-                  onChange={() => setForKids(value)}
-                  className="size-4 accent-[var(--brand,#7c5cff)]"
-                />
-                {label}
-              </label>
-            ))}
-          </div>
-        </fieldset>
+        <p className="self-end pb-2 text-sm text-muted-foreground">Not made for kids</p>
       </div>
 
       <label className="flex cursor-pointer items-center gap-2 text-sm">

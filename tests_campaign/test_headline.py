@@ -67,6 +67,29 @@ def test_the_clip_log_saves_the_headline(tmp_path) -> None:
     assert log.get(without)["headline"] == "Big play"
 
 
+def test_the_clip_log_saves_the_tags_as_a_list(tmp_path) -> None:
+    log = ClipLog(tmp_path / "klipp.db")
+    tagged = log.add(vod_id="1", profile="p", file="a.mp4", title="WoW Forever", caption="c",
+                     tags=["timmy", "gta rp"])
+    without = log.add(vod_id="1", profile="p", file="b.mp4", title="No way", caption="c")
+    assert log.get(tagged)["tags"] == ["timmy", "gta rp"]
+    assert log.get(without)["tags"] == []
+    assert [c["tags"] for c in log.list()] == [["timmy", "gta rp"], []]
+
+
+def test_old_clips_and_broken_tags_give_an_empty_list(tmp_path) -> None:
+    log = ClipLog(tmp_path / "klipp.db")
+    old = log.add(vod_id="1", profile="p", file="a.mp4", title="Old", caption="c")
+    broken = log.add(vod_id="1", profile="p", file="b.mp4", title="Broken", caption="c")
+    db = sqlite3.connect(tmp_path / "klipp.db")
+    db.execute("UPDATE clips SET tags = NULL WHERE id = ?", (old,))
+    db.execute("UPDATE clips SET tags = '[\"timm' WHERE id = ?", (broken,))
+    db.commit()
+    db.close()
+    assert log.get(old)["tags"] == []
+    assert log.get(broken)["tags"] == []
+
+
 # ---------- körningen ----------
 
 
@@ -356,3 +379,26 @@ def test_a_suggested_hook_must_fit_the_clips_zoom(vclip, settings, monkeypatch) 
     answer = client.post(f"/campaign/clips/{clip_id}/versions/hook")
     assert answer.status_code == 200, answer.text
     assert answer.json() == {"hook": "Bodycam never felt this tense"} and len(fake.messages.calls) == 2
+
+
+def test_finish_vod_saves_the_tags_from_picks(settings, monkeypatch) -> None:
+    monkeypatch.setitem(finish.ENCODER_ARGS, "libx264", ["-c:v", "libx264", "-preset", "ultrafast"])
+    make_overlay(settings.root / "overlays" / "skiimasktimmy.png")
+    make_clip(settings.out_dir / "123" / "clip_01_no_way.mp4", seconds=10)
+    make_clip(settings.out_dir / "123" / "clip_02_jump.mp4", seconds=10)
+    picks = settings.work_dir / "123" / "picks.json"
+    picks.parent.mkdir(parents=True)
+    picks.write_text(json.dumps([
+        {"candidate": {}, "pick": {"start_offset_s": 100, "end_offset_s": 110, "title": "No way",
+                                   "tags": ["timmy", "car chase"]}},
+        {"candidate": {}, "pick": {"start_offset_s": 300, "end_offset_s": 310, "title": "Jump"}},
+    ]))
+    log = ClipLog(settings.data_dir / "klipp.db")
+    first, second = finish_vod("123", _profile(settings), settings, log, game="Bodycam", review=False)
+    assert log.get(first["id"])["tags"] == ["timmy", "car chase"]
+    assert log.get(second["id"])["tags"] == []
+    # ett omgjort klipp behåller sina taggar, även om picks.json inte har några längre
+    picks.write_text(json.dumps([{"candidate": {}, "pick": {"start_offset_s": 100, "end_offset_s": 110,
+                                                            "title": "No way"}}]))
+    _finish_again(settings, log, first["id"])
+    assert log.get(first["id"])["tags"] == ["timmy", "car chase"]

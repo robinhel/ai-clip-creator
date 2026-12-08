@@ -19,8 +19,7 @@ from campaign.youtube import BUSY, YouTube, YouTubeError
 
 from .conftest import set_helper, set_profile
 
-YT_FIELDS = {"title": "Big play", "description": "#ad", "privacy": "public", "made_for_kids": False,
-             "notify_subscribers": True}
+YT_FIELDS = {"title": "Big play", "description": "#ad", "privacy": "public", "notify_subscribers": True}
 
 
 class FakeYouTube(YouTube):
@@ -113,7 +112,9 @@ def test_post_runs_after_its_time_and_only_once(client, settings, clip_id, notes
 
     _run(settings, at, timedelta(seconds=10))
     _run(settings, at, timedelta(seconds=40))
-    assert FakeYouTube.calls == [(clip_id, "UC1", {**YT_FIELDS})]
+    # utan tags i posten: klippets taggar, som knappen (streamern och kampanjens hashtags för ett gammalt klipp)
+    assert FakeYouTube.calls == [(clip_id, "UC1", {**YT_FIELDS, "tags": ["SkiiMaskTimmy", "twitchclips", "fps",
+                                                                          "gaming"]})]
     row = _row(settings, post["id"])
     assert row["status"] == "done" and json.loads(row["result"])["video_id"] == "v1"
     assert len(notes) == 1
@@ -307,8 +308,7 @@ def test_time_in_the_past_is_400(client, clip_id):
     assert answer.status_code == 400 and "passed" in answer.json()["detail"]
 
 
-@pytest.mark.parametrize("fields", [{**YT_FIELDS, "privacy": None}, {k: v for k, v in YT_FIELDS.items()
-                                                                     if k != "made_for_kids"}])
+@pytest.mark.parametrize("fields", [{**YT_FIELDS, "privacy": None}, {**YT_FIELDS, "tags": ["<no>"]}])
 def test_invalid_youtube_fields_are_400(client, clip_id, fields):
     assert _post(client, clip_id, fields=fields).status_code == 400
 
@@ -714,3 +714,26 @@ def test_undoing_the_approval_is_refused_while_the_clip_uploads(client, settings
     answer = client.patch(f"/campaign/clips/{clip_id}", json={"status": "renderad"})
     assert answer.status_code == 409 and "being uploaded" in answer.json()["detail"]
     assert ClipLog(settings.data_dir / "klipp.db").get(clip_id)["status"] == "godkand"
+
+
+# ---------- fixrunda 1 ----------
+
+
+def test_an_old_post_with_made_for_kids_true_goes_and_google_gets_false(client, settings, clip_id, notes):
+    at = _at(timedelta(hours=1))
+    answer = _post(client, clip_id, at=at, fields={**YT_FIELDS, "made_for_kids": True})
+    assert answer.status_code == 201, answer.text
+    _run(settings, at, timedelta(seconds=10))
+    ((_, _, video),) = FakeYouTube.calls
+    assert "made_for_kids" not in video
+    assert YouTube._check(video, 30)["status"]["selfDeclaredMadeForKids"] is False
+
+
+def test_a_campaign_file_that_cannot_be_read_uploads_without_tags(client, settings, clip_id, notes):
+    at = _at(timedelta(hours=1))
+    post = _post(client, clip_id, at=at).json()
+    (settings.profiles_dir / "skiimasktimmy.yaml").write_text("name: broken\n", encoding="utf-8")  # utan streamer
+    _run(settings, at, timedelta(seconds=10))
+    ((_, _, video),) = FakeYouTube.calls
+    assert video.get("tags") is None
+    assert _row(settings, post["id"])["status"] == "done"

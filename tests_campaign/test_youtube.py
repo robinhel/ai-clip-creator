@@ -150,7 +150,8 @@ def _clip(settings, status="godkand", problems=None, size=25, seconds=20.0) -> i
         status=status, clip_format="funny", problems=problems or [], start_s=1.0, end_s=1.0 + seconds)
 
 
-BODY = {"title": "No way", "description": "No way #fps #shorts", "privacy": "public", "made_for_kids": False}
+BODY = {"title": "No way", "description": "No way #fps #shorts", "privacy": "public"}
+PROFILE_TAGS = ["SkiiMaskTimmy", "twitchclips", "fps", "gaming"]  # streamern och kampanjens hashtags utan #
 
 
 def _send(client, clip_id: int, **fields):
@@ -403,7 +404,8 @@ def test_upload_sends_the_short_with_the_choices(client, settings, fake) -> None
     assert init.headers["authorization"] == "Bearer ya29.old"
     assert (init.headers["x-upload-content-length"], init.headers["x-upload-content-type"]) == ("25", "video/mp4")
     assert json.loads(init.content) == {
-        "snippet": {"title": "No way", "description": "No way #fps #shorts", "categoryId": "20"},
+        "snippet": {"title": "No way", "description": "No way #fps #shorts", "categoryId": "20",
+                    "tags": PROFILE_TAGS},  # utan tags i inlägget: klippets taggar (E8: gamla klipp får profilens)
         "status": {"privacyStatus": "public", "selfDeclaredMadeForKids": False, "containsSyntheticMedia": False}}
     (put,) = fake.calls("put")
     assert (str(put.url), put.content, put.headers["content-type"]) == (SESSION, bytes(range(25)), "video/mp4")
@@ -419,11 +421,13 @@ def test_subscribers_are_notified_by_default(client, settings, fake) -> None:
     assert _send(client, _clip(settings), made_for_kids=True, privacy="unlisted").status_code == 202
     (init,) = fake.calls("upload")
     assert parse_qs(urlparse(str(init.url)).query).get("notifySubscribers", ["true"]) == ["true"]
-    assert json.loads(init.content)["status"]["selfDeclaredMadeForKids"] is True
+    assert json.loads(init.content)["status"]["selfDeclaredMadeForKids"] is False  # E6: alltid not made for kids
 
 
 @pytest.mark.parametrize("fields", [
-    {"privacy": None}, {"privacy": "friends"}, {"made_for_kids": None},
+    {"privacy": None}, {"privacy": "friends"}, {"tags": ["ok", "<no>"]}, {"tags": ["x" * 501]},
+    {"tags": ["a b"] * 84},
+    {"tags": [""]}, {"tags": ["  "]}, {"tags": ["a,b"]}, {"tags": ["a\nb"]}, {"tags": ["x" * 101]},
     {"title": ""}, {"title": "   "}, {"title": "x" * 101}, {"title": "No <way>"}, {"title": None},
     {"description": "å" * 2501}])  # 5002 byte
 def test_wrong_choices_are_refused(client, settings, fake, fields) -> None:
@@ -436,6 +440,8 @@ def test_wrong_choices_are_refused(client, settings, fake, fields) -> None:
 def test_limits_that_are_just_fine(client, settings, fake) -> None:
     _connect(settings)
     assert _send(client, _clip(settings), title="x" * 100, description="å" * 2500).status_code == 202
+    assert _send(client, _clip(settings), tags=["x" * 100] * 4).status_code == 202  # 100 tecken per tagg
+    assert _send(client, _clip(settings), tags=["a b"] * 83).status_code == 202  # 83 * (3 + 2) + 82 kommatecken = 497
 
 
 def test_a_clip_longer_than_a_short_is_refused(client, settings, fake) -> None:

@@ -244,7 +244,7 @@ class _Planner:
             return False
         for post in posts:
             try:
-                fields = plattformstext.platform_fields(clip, post["platform"], text)
+                fields = plattformstext.platform_fields(clip, post["platform"], text, self.profile)
                 row = self.schedule.add(
                     clip_id,
                     post["platform"],
