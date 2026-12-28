@@ -1,0 +1,54 @@
+import { describe, expect, it } from "vitest";
+import { bandText, formatText, luckText, scoreText, timesText, trendText } from "./checkText";
+
+describe("scoreText", () => {
+  it("svarar i en mening för varje läge", () => {
+    expect(scoreText({ state: "too_few", n: 5, needed: 12 })).toBe("Too few clips to say. 5 of 12.");
+    expect(scoreText({ state: "no_link", n: 14, needed: 12 })).toBe("Not so far. A higher score has not meant more views.");
+    expect(scoreText({ state: "works", n: 14, needed: 12 })).toBe("Yes. Clips with a higher score got more views.");
+    expect(scoreText({ state: "backwards", n: 14, needed: 12 })).toBe("No, the opposite. Clips with a higher score got fewer views.");
+  });
+});
+
+describe("luckText", () => {
+  it("visar hela procent och aldrig noll", () => {
+    expect(luckText(0.03)).toBe("Risk that this is luck: 3%");
+    expect(luckText(0.345)).toBe("Risk that this is luck: 35%");
+    expect(luckText(0.0005)).toBe("Risk that this is luck: under 1%");
+  });
+});
+
+describe("bandText", () => {
+  it("skriver från och till, eller ett tal när gruppen har samma poäng", () => {
+    expect(bandText({ score_min: 40, score_max: 52 })).toBe("Score 40 to 52");
+    expect(bandText({ score_min: 52, score_max: 52 })).toBe("Score 52");
+  });
+});
+
+describe("timesText", () => {
+  it("har en decimal under tio och hela tal från tio", () => {
+    expect(timesText(672.6)).toBe("673x");
+    expect(timesText(2.14)).toBe("2.1x");
+    expect(timesText(3)).toBe("3x");
+    expect(timesText(1234.4)).toBe("1,234x");
+  });
+});
+
+describe("trendText", () => {
+  it("säger trenden i ord", () => {
+    expect(trendText({ state: "tiring", ratio: 0.45 })).toBe("Slowing down. The last 10 posts get about half of what is normal.");
+    expect(trendText({ state: "tiring", ratio: 0.3 })).toBe("Slowing down. The last 10 posts get about a third of what is normal.");
+    expect(trendText({ state: "tiring", ratio: 0.1 })).toBe("Slowing down. The last 10 posts get less than a fifth of what is normal.");
+    expect(trendText({ state: "steady", ratio: 0.75 })).toBe("Steady. The last 10 posts get about three quarters of what is normal.");
+    expect(trendText({ state: "steady", ratio: 1.04 })).toBe("Steady. The last 10 posts get about what is normal.");
+    expect(trendText({ state: "growing", ratio: 2.1 })).toBe("Growing. The last 10 posts get about 2.1x what is normal.");
+  });
+});
+
+describe("formatText", () => {
+  it("skriver klipplängden i sekunder", () => {
+    expect(formatText({ feature: "length", value: "20-34", times: 2.1 })).toBe("Clips of 20-34 s get 2.1x normal");
+    expect(formatText({ feature: "length", value: "<20", times: 2.1 })).toBe("Clips under 20 s get 2.1x normal");
+    expect(formatText({ feature: "length", value: "50+", times: 0.4 })).toBe("Clips of 50 s or more get 0.4x normal");
+  });
+});
