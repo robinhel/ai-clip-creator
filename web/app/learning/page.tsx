@@ -4,7 +4,7 @@ import { GeneralLearning } from "@/components/GeneralLearning";
 import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
-export const metadata: Metadata = { title: "Learning · Clips" };
+export const metadata: Metadata = { title: "Learning" };
 
 type Props = { searchParams: Promise<{ kampanj?: string | string[] }> };
 

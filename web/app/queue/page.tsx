@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { QueueClient } from "@/components/QueueClient";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
-export const metadata: Metadata = { title: "Clips · Clips" };
+export const metadata: Metadata = { title: "Clips" };
 
 type Query = string | string[] | undefined;
 

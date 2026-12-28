@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { CampaignDetailClient } from "@/components/CampaignDetailClient";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
-export const metadata: Metadata = { title: "Create clips · Clips" };
+export const metadata: Metadata = { title: "Create clips" };
 
 type Props = { searchParams: Promise<{ chatt?: string | string[] }> };
 

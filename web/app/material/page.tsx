@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
-export const metadata: Metadata = { title: "Material · Clips" };
+export const metadata: Metadata = { title: "Material" };
 
 type Props = { searchParams: Promise<{ kampanj?: string | string[] }> };
 

@@ -13,12 +13,13 @@ import { InstagramFields, useInstagramForm, useInstagramUpload } from "@/compone
 import { PLATFORM_NAME, ScheduleLines, stockholmIso, WhenField } from "@/components/ScheduleDialog";
 import { accountName, tiktokAccounts } from "@/components/TikTokCard";
 import { NEED_DISCLOSURE, PRIVATE_UNTIL_AUDITED, TIKTOK_AUDITED, TikTokFields, useCreatorInfo, useTikTokForm } from "@/components/TikTokDirectPost";
-import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, tiktokUploadText, useTikTokUpload } from "@/components/TikTokSend";
+import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, useTikTokUpload } from "@/components/TikTokSend";
 import { useYouTubeForm, useYouTubeUpload, YouTubeFields, youtubeUploadText } from "@/components/YouTubeSend";
 import { api } from "@/lib/api";
 import { instagramBusy, instagramUploadText, uploadBlock, usableAccounts } from "@/lib/instagram";
 import { canLater, lockReason, manyText, notDone, ORDER, pickPlatforms, type Result, runEach, SCHEDULE, sendable, toggle, uploadRunning } from "@/lib/publishMany";
 import { PUBLISH_PREFS, readPrefs, type Way, type When } from "@/lib/publishPrefs";
+import { TIKTOK_WAIT, tiktokUploadText } from "@/lib/tiktok";
 import { allows, cn } from "@/lib/utils";
 import type {
   CampaignClip,
@@ -425,7 +426,10 @@ const pasteCaption = (clip: CampaignClip, copied: boolean, copiedText: string): 
 function ScheduledDone({ post, onClose }: { post: ScheduledPost; onClose?: () => void }) {
   return (
     <div className="space-y-3">
-      <Good>{post.reminder ? "The reminder is scheduled. You get a notification on the Mac at that time." : "The clip is scheduled. The app uploads it at that time, if the Mac is on."}</Good>
+      <Good>
+        {post.reminder ? "The reminder is scheduled. You get a notification on the Mac at that time." : "The clip is scheduled. The app uploads it at that time, if the Mac is on."}
+        {post.platform === "tiktok" && !post.reminder && " After the upload, it can take a few minutes before it shows on the profile."}
+      </Good>
       {post.warning && (
         <p data-schedule-warning className="flex items-start gap-1.5 rounded-lg border border-[#3a3018] px-2.5 py-1.5 text-[13px] text-warn/80">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
@@ -493,7 +497,7 @@ function Failed({ children }: { children: ReactNode }) {
 function Waiting({ children }: { children: ReactNode }) {
   return (
     <p className="flex items-center gap-2 text-sm text-muted-foreground">
-      <Loader2 className="size-4 animate-spin" aria-hidden />
+      <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden />
       {children}
     </p>
   );
@@ -565,20 +569,20 @@ function TikTokDirectDone({ clip, upload, helper, onSaved }: {
   onSaved: (clip: CampaignClip) => void;
 }) {
   if (upload?.mode !== "direct") return null;
-  if (upload.status === "processing") return <Waiting>Publishing. The app asks TikTok every 10 seconds.</Waiting>;
+  if (upload.status === "processing") return <Waiting>{tiktokUploadText(upload)} The app asks TikTok every 10 seconds.</Waiting>;
   if (upload.status === "failed") return <Failed>{tiktokUploadText(upload)}</Failed>;
   if (upload.status !== "published") return null;
   if (upload.post_url) {
     return (
       <div className="space-y-3">
-        <Good>Published on TikTok.</Good>
+        <Good>Published on TikTok. {TIKTOK_WAIT}</Good>
         <PostedLink url={upload.post_url} label="Open on TikTok" saveable={!helper} clip={clip} platform="tiktok" onSaved={onSaved} />
       </div>
     );
   }
   return (
     <div className="space-y-3">
-      <Good>Published as private (Only me). The post has no link yet.</Good>
+      <Good>Published as private (Only me). The post has no link yet. {TIKTOK_WAIT}</Good>
       <Steps
         items={[
           "Open the post in the TikTok app and make it public.",

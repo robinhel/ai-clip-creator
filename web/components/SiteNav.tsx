@@ -266,11 +266,11 @@ export function SiteNav({ profiles, selected }: { profiles: CampaignProfile[] | 
       <aside className="sticky top-0 z-30 border-b border-line bg-background md:flex md:h-screen md:flex-col md:gap-1 md:overflow-y-auto md:border-b-0 md:px-3.5 md:py-5">
         <Link
           href="/"
-          aria-label="Clips, to Overview"
-          className="hidden shrink-0 items-center gap-2 px-2 pb-4 text-lg font-bold tracking-tight md:flex"
+          aria-label="robin-klipp-verktyg, to Overview"
+          className="hidden shrink-0 items-center gap-2 px-2 pb-4 text-sm font-bold tracking-tight whitespace-nowrap md:flex"
         >
           <Clapperboard className="size-5 text-brand" aria-hidden />
-          <span>Clips</span>
+          <span>robin-klipp-verktyg</span>
         </Link>
         <CampaignSwitcher profiles={profiles} selected={selected} />
         <div className="flex items-center gap-1 overflow-x-auto px-2 py-1.5 [scrollbar-width:none] md:block md:overflow-visible md:p-0">
