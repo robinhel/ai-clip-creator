@@ -59,3 +59,7 @@ def test_adjust_is_benjamini_hochberg_in_the_same_order() -> None:
     assert statistik.adjust([0.04, 0.01, 0.03]) == pytest.approx([0.04, 0.03, 0.04])
     assert statistik.adjust([0.9, 0.8]) == pytest.approx([0.9, 0.9])
     assert statistik.adjust([]) == []
+
+
+def test_percent_never_says_zero() -> None:
+    assert [statistik.percent(p) for p in (0.0005, 0.01, 0.034)] == ["under 1%", "1%", "3%"]

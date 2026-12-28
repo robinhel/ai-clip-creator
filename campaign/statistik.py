@@ -107,3 +107,8 @@ def adjust(ps: Sequence[float]) -> list[float]:
         lowest = min(lowest, ps[i] * len(ps) / place)
         out[i] = lowest
     return out
+
+
+def percent(p: float) -> str:
+    """p som text. Under 1 % skrivs aldrig 0 %: slump går inte att utesluta helt."""
+    return "under 1%" if p < 0.01 else f"{p:.0%}"
