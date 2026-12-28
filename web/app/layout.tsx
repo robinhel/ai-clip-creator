@@ -17,7 +17,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Clips",
+  title: { default: "robin-klipp-verktyg", template: "%s · robin-klipp-verktyg" },
   description: "Campaign clips from Twitch streams",
 };
 

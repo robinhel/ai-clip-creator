@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { SettingsClient } from "@/components/SettingsClient";
 
-export const metadata: Metadata = { title: "Settings · Clips" };
+export const metadata: Metadata = { title: "Settings" };
 
 type SearchParams = Promise<{ tiktok?: string | string[]; orsak?: string | string[] }>;
 
