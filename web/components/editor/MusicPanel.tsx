@@ -30,7 +30,7 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
   const [idea, setIdea] = useState<{ track_id: string; why: string } | null>(null);
   const sounds = recipe.tracks.filter((tr): tr is MusicTrack | SfxTrack => tr.type === "music" || tr.type === "sfx");
   // Effektljuden ligger i alla kampanjers bibliotek, men är inga låtar.
-  const music = songs?.filter((s) => s.mood !== "sfx");
+  const music = songs?.filter((s) => !isEffectSound(s.id));
   const title = (id: string) => songs?.find((s) => s.id === id)?.title ?? id;
 
   async function load() {
