@@ -10,13 +10,17 @@ import pytest
 from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 
-from campaign import api
-from campaign.budget import budget_from_settings
+from campaign import api, larande, locate, pipeline, taste
+from campaign.budget import BudgetExceeded, budget_from_settings, run_scope, session_scope
 from campaign.cliplog import ClipLog
+from campaign.config import Settings
 from campaign.kampanjsession import Sessions, SessionMissing, SessionTaken
+from campaign.profile import load_profile
 from clipsmith.api.app import app
 
 from .test_kanalpaket import connect_accounts
+
+START_REFRESH = pipeline.start_taste_refresh  # conftest stänger av den i alla tester
 
 P = "skiimasktimmy"
 NOW = datetime(2026, 12, 28, 20, 0, tzinfo=UTC)
@@ -286,6 +290,7 @@ def test_a_new_session_reads_all_it_needs_to_continue(settings, sessions):
             "budget_usd": 5,
         },
     )
+    sessions.approve_budget(session["id"], 5)
     seen = sessions.get(session["id"])
     assert [(n["kind"], n["text"]) for n in seen["notes"]] == [
         ("rule", "Tag the creator"),
@@ -312,6 +317,89 @@ def test_the_thirty_latest_lessons_come_from_all_sessions(sessions):
     assert len(lessons) == 30
     assert (lessons[0]["text"], lessons[0]["title"]) == ("last", "Xqc")
     assert (lessons[1]["text"], lessons[1]["title"]) == ("L30", "Kazlic")
+
+
+# ---------- Robin godkänner ramen ----------
+
+
+def frame(session: dict) -> tuple:
+    return session["budget_usd"], session["budget_wanted_usd"]
+
+
+def test_a_higher_frame_is_only_a_proposal(sessions):
+    one = start(sessions)["id"]
+    assert frame(sessions.get(one)) == (0, None)
+    assert frame(sessions.update(one, "a", {"budget_usd": 5})) == (0, 5)
+    assert sessions.get(one)["cost"]["budget_usd"] == 0 and sessions.enter(one, "a") == 0
+    assert frame(sessions.list()["sessions"][0]) == (0, 5)
+    assert frame(sessions.approve_budget(one, 5)) == (5, None)
+    assert sessions.enter(one, "a") == 5
+    assert frame(sessions.update(one, "a", {"budget_usd": 8})) == (5, 8)
+    assert frame(sessions.update(one, "a", {"next_step": "x"})) == (5, 8)  # rör inte förslaget
+
+
+@pytest.mark.parametrize("usd", [5, 2, 0])
+def test_the_same_or_a_lower_frame_applies_at_once(sessions, usd):
+    one = start(sessions)["id"]
+    sessions.update(one, "a", {"budget_usd": 5})
+    sessions.approve_budget(one, 5)
+    sessions.update(one, "a", {"budget_usd": 9})
+    assert frame(sessions.update(one, "a", {"budget_usd": usd})) == (usd, None)
+    with pytest.raises(SessionTaken):
+        sessions.approve_budget(one, 9)
+
+
+def test_the_proposal_is_in_whole_cents_as_the_card_shows_it(sessions):
+    one = start(sessions)["id"]
+    assert frame(sessions.update(one, "a", {"budget_usd": 4.996})) == (0, 5)
+
+
+def test_only_the_proposed_sum_of_an_open_session_can_be_approved(sessions):
+    one = start(sessions)["id"]
+    with pytest.raises(SessionTaken, match="no cost frame"):
+        sessions.approve_budget(one, 5)
+    sessions.update(one, "a", {"budget_usd": 5})
+    sessions.update(one, "a", {"budget_usd": 10})  # ändrat efter att kortet lästes
+    for usd in (5, 11, float("nan")):
+        with pytest.raises(SessionTaken, match="10.00"):
+            sessions.approve_budget(one, usd)
+    assert frame(sessions.get(one)) == (0, 10)
+    sessions.update(one, "a", {"closed": True})
+    with pytest.raises(SessionTaken, match="closed"):
+        sessions.approve_budget(one, 10)
+    with pytest.raises(SessionMissing):
+        sessions.approve_budget(99, 10)
+
+
+def test_a_proposal_that_changes_during_the_approval_is_never_approved(settings, sessions):
+    one = start(sessions)["id"]
+    for n in range(10):
+        low, high = 2 * n + 1, 2 * n + 2
+        sessions.update(one, "a", {"budget_usd": low})
+        race(
+            [
+                lambda usd=low: Sessions(settings).approve_budget(one, usd),
+                lambda usd=high: Sessions(settings).update(one, "a", {"budget_usd": usd}),
+            ]
+        )
+        approved_usd, wanted = frame(sessions.get(one))
+        assert wanted == high and approved_usd <= low
+
+
+def test_a_takeover_keeps_the_approved_frame(sessions):
+    one = start(sessions)["id"]
+    sessions.update(one, "a", {"budget_usd": 5})
+    sessions.approve_budget(one, 5)
+    assert frame(start(sessions, owner="b", take_over=True)) == (5, None)
+    assert sessions.enter(one, "b") == 5
+
+
+def test_a_database_from_before_the_proposal_gets_the_column(settings, sessions):
+    start(sessions)
+    with sqlite3.connect(settings.data_dir / "klipp.db") as db:
+        db.execute("ALTER TABLE campaign_sessions DROP COLUMN budget_wanted_usd")
+    out = race([lambda: Sessions(settings).list() for _ in range(6)])
+    assert [frame(x["sessions"][0]) for x in out] == [(0, None)] * 6
 
 
 # ---------- vägarna och märkningen, i den riktiga appen ----------
@@ -356,6 +444,13 @@ def opened(client, owner: str = "a", ref: str = REF, **more) -> int:
     return answer.json()["id"]
 
 
+def approved(client, session: int, usd: float, owner: str = "a") -> None:
+    """Sessionen föreslår ramen och Robin trycker på Approve i webben."""
+    path = f"/campaign/sessions/{session}"
+    assert client.patch(path, json={"budget_usd": usd}, headers=headers(owner)).status_code == 200
+    assert client.post(f"{path}/budget", json={"usd": usd}).status_code == 200
+
+
 def usage(settings) -> list[tuple]:
     budget = budget_from_settings(settings)
     with sqlite3.connect(budget.db_path) as db:
@@ -394,10 +489,37 @@ def test_writes_need_the_api_key(client, monkeypatch):
     assert client.patch(f"/campaign/sessions/{one}", json={}, headers=headers()).status_code == 401
 
 
+def test_only_the_web_can_approve_the_frame(client, monkeypatch):
+    one = opened(client)
+    path = f"/campaign/sessions/{one}"
+    asked = client.patch(path, json={"budget_usd": 5}, headers=headers())
+    assert asked.status_code == 200 and frame(asked.json()) == (0, 5)
+    for marked in (headers(), headers(session=one), headers("")):
+        assert client.post(f"{path}/budget", json={"usd": 5}, headers=marked).status_code == 403
+    alone = {"X-Kampanj-Session": str(one)}  # utan ägare nekar SessionGuard redan före vägen
+    assert client.post(f"{path}/budget", json={"usd": 5}, headers=alone).status_code == 409
+    assert client.post(f"{path}/budget", json={"usd": 6}).status_code == 409
+    assert client.post("/campaign/sessions/99/budget", json={"usd": 5}).status_code == 404
+    monkeypatch.setenv("CLIPSMITH_API_KEY", "test-key")
+    assert client.post(f"{path}/budget", json={"usd": 5}).status_code == 401
+    monkeypatch.delenv("CLIPSMITH_API_KEY")
+    assert frame(client.get(path).json()) == (0, 5)
+    done = client.post(f"{path}/budget", json={"usd": 5})
+    assert done.status_code == 200 and frame(done.json()) == (5, None)
+    assert client.post(f"{path}/budget", json={"usd": 5}).status_code == 409  # inget är föreslaget
+
+
+def test_a_proposed_frame_does_not_open_paid_calls(client, settings):
+    one = opened(client)
+    client.patch(f"/campaign/sessions/{one}", json={"budget_usd": 5}, headers=headers())
+    assert client.post("/campaign/test-paid", headers=headers("a", one)).status_code == 500
+    assert usage(settings) == []
+
+
 def test_the_cost_of_a_background_job_lands_on_the_session(client, settings):
     one, two = opened(client), opened(client, "b", "xqc/clips")
-    client.patch(f"/campaign/sessions/{one}", json={"budget_usd": 1}, headers=headers())
-    client.patch(f"/campaign/sessions/{two}", json={"budget_usd": 1}, headers=headers("b"))
+    approved(client, one, 1)
+    approved(client, two, 1, "b")
     answer = client.post("/campaign/test-paid", headers=headers("a", one))
     assert answer.status_code == 200 and answer.json()["left"] == pytest.approx(1.0)
     assert client.post("/campaign/test-paid").json()["left"] == pytest.approx(
@@ -413,8 +535,8 @@ def test_no_frame_and_a_spent_frame_stop_only_that_session(client, settings):
     one, two = opened(client), opened(client, "b", "xqc/clips")
     assert client.post("/campaign/test-paid", headers=headers("a", one)).status_code == 500
     assert usage(settings) == []
-    client.patch(f"/campaign/sessions/{one}", json={"budget_usd": 0.4}, headers=headers())
-    client.patch(f"/campaign/sessions/{two}", json={"budget_usd": 5}, headers=headers("b"))
+    approved(client, one, 0.4)
+    approved(client, two, 5, "b")
     assert client.post("/campaign/test-paid", headers=headers("a", one)).status_code == 200
     assert client.post("/campaign/test-paid", headers=headers("a", one)).status_code == 500
     assert client.post("/campaign/test-paid", headers=headers("b", two)).status_code == 200
@@ -452,3 +574,38 @@ def test_the_local_guard_runs_before_the_session_guard(client):
     assert client.post("/campaign/test-paid", headers=bad).status_code == 403
     bad = headers("b", one) | {"host": "evil.example"}
     assert client.post("/campaign/test-paid", headers=bad).status_code == 403
+
+
+# ---------- betalda anrop utanför vägarna ----------
+
+
+def test_the_taste_refresh_counts_on_the_session_but_not_on_the_run(settings, monkeypatch):
+    def pay(purpose: str) -> None:
+        budget_from_settings(settings).record_apify(0.4, purpose)
+
+    monkeypatch.setattr(taste, "refresh", lambda profile, brain: pay("taste"))
+    monkeypatch.setattr(larande, "run_round", lambda profile, s: pay("round"))
+    monkeypatch.setattr(larande, "refresh_base", lambda profile, s: pay("base"))
+    with session_scope(7, 5), run_scope(3):
+        thread = START_REFRESH(load_profile(P, settings.profiles_dir), settings)
+    assert thread is not None
+    thread.join(5)
+    with sqlite3.connect(budget_from_settings(settings).db_path) as db:
+        rows = db.execute("SELECT purpose, session_id, run_id FROM usage ORDER BY rowid").fetchall()
+    assert rows == [("taste", 7, None), ("round", 7, None), ("base", 7, None)]
+
+
+def test_opper_for_a_clip_stops_without_a_frame(tmp_path, settings, monkeypatch):
+    mine = Settings(root=settings.root, transcribe_engine="opper", opper_api_key="key")
+    calls: list = []
+    monkeypatch.setattr(locate, "load_settings", lambda: mine)
+    monkeypatch.setattr(locate, "transcribe_vod", lambda *a, **k: calls.append(a))
+    video = tmp_path / "clip.mp4"
+    video.write_bytes(b"")
+    clip = {"id": "x", "path": str(video)}
+    with session_scope(7, 0):
+        with pytest.raises(BudgetExceeded):
+            locate.locate(clip, {})
+        assert locate.try_words(clip) == []  # som andra fel i transkriberingen
+        assert locate.try_locate(clip) is None
+    assert calls == []
