@@ -28,7 +28,7 @@ from clipsmith.models.transcript import Segment, Transcript, Word
 from clipsmith.pipeline import save_picks
 from clipsmith.selection.selector import PickResult, _matches, _token
 
-from . import download, locate, pipeline
+from . import bakgrunder, download, locate, pipeline
 from .brain import Brain
 from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog, card_runs
@@ -597,6 +597,7 @@ def clip_picks(db, run_id: int, vod_id: str, picks: list[PickResult], game: str 
     picks. Ger finish-resultatet per pick, i samma ordning, eller None när inget klipp blev av. Används av
     chattens träffar och av ögonblickslistan (moments_api.py)."""
     cfg = pipeline.clipsmith_config(profile, settings)
+    bakgrunder.require(profile, settings.root)
     folder = settings.work_dir / vod_id
     mp4, offset, part = folder / f"{vod_id}.mp4", 0, None
     transcript = _transcript(settings, vod_id)

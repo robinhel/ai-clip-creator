@@ -27,6 +27,8 @@ from .rules import check_clip, check_source
 from .subtitles import load_words, save_words
 from .timemap import prepare
 
+NO_WORD_FILE = ("The bottom half is black: the clip has no word file, so the background video could not be added. "
+                "Make the clip in the app instead.")
 FORCED_REASON = "Claude valde inte klippet. Det togs med för att nå min_picks."
 
 
@@ -127,6 +129,11 @@ def _pick_background(src: Path, words: dict, settings: Settings) -> None:
     reframe["background"] = bakgrunder.next_file(settings.root)
     save_words(src, words["words"], CaptionConfig(**words["caption"]), ReframeConfig(**reframe), source_path(src),
                hook=words.get("hook"), keep=words.get("keep"))
+
+
+def _black_half(words: dict | None, profile: Profile, settings: Settings) -> list[str]:
+    """clipsmith run-vod skriver ingen ordfil. Då vet finish inte att klippet är split, och bakgrunden saknas."""
+    return [NO_WORD_FILE] if words is None and bakgrunder.wanted(profile, settings.root) else []
 
 
 def finish_vod(
@@ -244,7 +251,7 @@ def finish_vod(
         problems, warnings = check_clip(
             probe(out), manifest, profile, caption, pick.get("format"), review_result
         )
-        warnings += notes
+        problems, warnings = problems + _black_half(words, profile, settings), warnings + notes
         clip_id = _save(
             log, redo, common, file=str(out), caption=caption, status="underkand" if problems else "renderad",
             problems=problems, warnings=warnings, review=review_result,

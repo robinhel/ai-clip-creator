@@ -10,44 +10,46 @@ from __future__ import annotations
 import json
 import os
 import threading
-import uuid
 from collections.abc import Iterable
 from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import quote
 
-from . import audio
+from . import editor_media, profile_edit
 from .media import probe
+from .profile import Profile
 
 TYPES = (".mp4", ".mov", ".webm")
 MAX_BYTES = 500 * 1024 * 1024
-CHUNK = 1024 * 1024
 _lock = threading.Lock()  # två klipp samtidigt får inte samma bakgrund
+
+
+class NoBackground(ValueError):
+    """Det finns ingen bakgrundsvideo att använda. cli.main visar texten utan spår."""
 
 
 def folder(root: Path) -> Path:
     return (Path(root) / "work").resolve().parent / "bakgrunder"
 
 
-def ensure_folder(root: Path) -> Path:
-    """Mappen, skapad om den saknas. Mappen ovanför skapas aldrig: saknas den sitter SSD:n inte i."""
+def _connected(root: Path) -> Path:
+    """Mappen. ValueError när mappen ovanför saknas: då sitter SSD:n inte i."""
     base = folder(root)
     if not base.parent.is_dir():
-        raise ValueError(f"The folder {base.parent} is missing. Connect the SSD.")
+        raise NoBackground(f"The folder {base.parent} is missing. Connect the SSD.")
+    return base
+
+
+def ensure_folder(root: Path) -> Path:
+    """Mappen, skapad om den saknas. Mappen ovanför skapas aldrig."""
+    base = _connected(root)
     base.mkdir(exist_ok=True)
     return base
 
 
 def path(root: Path, name: str) -> Path | None:
     """Filen i biblioteket, bara om den finns och inte leder ut ur mappen."""
-    base = folder(root).resolve()
-    if "\x00" in name:
-        return None
-    target = (base / name).resolve()
-    ok = (
-        target.parent == base and target.suffix.lower() in TYPES and not target.name.startswith(".")
-    )
-    return target if ok and target.is_file() else None
+    return editor_media.inside(folder(root), name, TYPES)
 
 
 def _files(root: Path) -> list[Path]:
@@ -87,11 +89,26 @@ def resolve(root: Path, name: str | None) -> Path:
     wanted = path(root, name) if name else None
     file = _first_readable([*([wanted] if wanted else []), *_files(root)])
     if file is None:
-        raise ValueError(
+        raise NoBackground(
             "There are no background videos. Run python -m campaign backgrounds, "
-            f"or put a video in {folder(root)}."
+            f"or put a video in {_connected(root)}."
         )
     return file
+
+
+def wanted(profile: Profile, root: Path) -> bool:
+    """Kampanjens nya klipp görs i läget split. En config som saknas eller är trasig: nej."""
+    try:
+        config = profile_edit.read_config(profile_edit.config_file(root, profile.clipsmith_config))
+    except ValueError:
+        return False
+    return config.reframe.mode == "split"
+
+
+def require(profile: Profile, root: Path) -> None:
+    """Stoppar en kampanj i läget split utan bakgrunder, före nedladdning, Claude och skärning."""
+    if wanted(profile, root):
+        resolve(root, None)
 
 
 def next_file(root: Path) -> str | None:
@@ -118,25 +135,7 @@ def next_file(root: Path) -> str | None:
 
 def save(root: Path, file: BinaryIO, filename: str) -> dict:
     """Spara en uppladdning under ett säkert, ledigt namn. Svar som i listing."""
-    suffix = Path(filename).suffix.lower()
-    if suffix not in TYPES:
-        raise ValueError(
-            f"The file type {suffix or '(none)'} is not supported. Choose {', '.join(TYPES)}."
-        )
     base = ensure_folder(root)
-    tmp = base / f".uppladdning-{uuid.uuid4().hex}{suffix}"  # punkt först: listas inte
-    try:
-        size = 0
-        with tmp.open("wb") as out:
-            while chunk := file.read(CHUNK):
-                size += len(chunk)
-                if size > MAX_BYTES:
-                    raise ValueError(f"The file is larger than {MAX_BYTES // (1024 * 1024)} MB.")
-                out.write(chunk)
-        duration = _duration(tmp)
-        if duration <= 0:
-            raise ValueError(f"The file {Path(filename).name} is not a video that can be read.")
-        target = audio._link_free(tmp, base, Path(filename).name)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return _info(target, duration)
+    accept = editor_media.Accept(TYPES, MAX_BYTES, lambda tmp: _duration(tmp) > 0)
+    target = editor_media.receive(base, file, filename, accept)
+    return _info(target, _duration(target))

@@ -13,6 +13,7 @@ from pathlib import Path
 from clipsmith.config.models import TranscribeConfig
 from clipsmith.models.transcript import Transcript
 
+from .bakgrunder import NoBackground
 from .brain import Brain
 from .budget import Budget, budget_from_settings
 from .cliplog import METRIC_KEYS, POST_STATUSES, STATUSES, ClipLog, UploadRunning
@@ -783,4 +784,8 @@ def _old_viral(argv: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(_old_viral(sys.argv[1:] if argv is None else argv))
-    return args.func(args, load_settings())
+    try:
+        return args.func(args, load_settings())
+    except NoBackground as error:
+        print(error, file=sys.stderr)
+        return 1

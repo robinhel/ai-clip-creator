@@ -265,8 +265,7 @@ def make_clips(
         emit(stage, pct, message)
 
     cfg = clipsmith_config(profile, settings)
-    if cfg.reframe.mode == "split":  # tomt bibliotek: felet kommer före nedladdningen och Claude
-        bakgrunder.resolve(settings.root, None)
+    bakgrunder.require(profile, settings.root)
     if min_s or max_s:  # körningens längd i en kopia, kampanjens fil ändras inte
         clip = cfg.clip.model_copy(update={"min_seconds": min_s or cfg.clip.min_seconds,
                                            "max_seconds": max_s or cfg.clip.max_seconds})

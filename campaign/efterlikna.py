@@ -24,7 +24,7 @@ from clipsmith.models.transcript import Transcript
 from clipsmith.pipeline import save_picks
 from clipsmith.selection.selector import PickResult
 
-from . import viralpoang
+from . import bakgrunder, viralpoang
 from .budget import BudgetExceeded
 from .cliplog import ClipLog
 from .config import Settings
@@ -209,6 +209,8 @@ def headline(brain, profile: Profile, settings: Settings, transcript: Path, mome
 
 
 def _default_cut(vod_id: str, profile: Profile, settings: Settings) -> Cut:
+    bakgrunder.require(profile, settings.root)
+
     def cut(picks: list[PickResult], clip_dir: Path) -> None:
         from .pipeline import clipsmith_config, cut_picks
 
@@ -291,6 +293,7 @@ def _make(vod_id: str, profile: Profile, settings: Settings, log: ClipLog, brain
           finish: Finish | None) -> list[dict]:
     """Klipp momenten i todo, kör finish och skriv förebilden i anteckningen. Svarar med finish resultat för
     klippen som gjordes, med momentet under "moment"."""
+    cut = cut or _default_cut(vod_id, profile, settings)  # före Claude: utan bakgrunder i split stoppar det här
     picks = []
     for m, start, end in todo:
         head, title = headline(brain, profile, settings, transcript, m, start, end)
@@ -305,7 +308,7 @@ def _make(vod_id: str, profile: Profile, settings: Settings, log: ClipLog, brain
     clip_dir = settings.out_dir / vod_id / subdir
     clip_dir.mkdir(parents=True, exist_ok=True)
     save_picks(picks, clip_dir / "picks.json")  # före klippningen: ett klipp som hann klippas före ett fel har sina val
-    (cut or _default_cut(vod_id, profile, settings))(picks, clip_dir)
+    cut(picks, clip_dir)
     _save_keep(clip_dir, [m["keep"] for m, _, _ in todo])
     results = (finish or _default_finish(vod_id, profile, settings, log, brain, game))(subdir)
     made = []
