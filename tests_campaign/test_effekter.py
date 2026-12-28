@@ -431,7 +431,7 @@ def test_the_zoom_is_done_before_a_near_end(settings):
 
 @pytest.mark.parametrize(
     ("mode", "anchor"),
-    [("stacked", 0.6), ("center", 0.5), ("square", 0.5), ("zoom", 916 / 1920)],
+    [("stacked", 0.4), ("center", 0.5), ("square", 0.5), ("zoom", 916 / 1920)],
 )
 def test_the_fixed_point_stands_still(settings, mode, anchor):
     r, _ = effekter.add(_money(mode=mode), settings)

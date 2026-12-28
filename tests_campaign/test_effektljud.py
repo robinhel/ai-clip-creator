@@ -42,7 +42,8 @@ def _band_db(x: np.ndarray, window_s: float = 0.4) -> float:
     spectrum[(freq < 300) | (freq > 4000)] = 0
     power = (np.fft.irfft(spectrum, len(x), axis=0) ** 2).mean(axis=1)
     n = int(48000 * window_s)
-    return float(10 * np.log10(np.convolve(power, np.ones(n) / n, "valid").max()))
+    total = np.cumsum(power)
+    return float(10 * np.log10((total[n:] - total[:-n]).max() / n))
 
 
 def test_same_bytes_every_time(root, tmp_path):

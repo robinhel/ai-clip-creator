@@ -1,0 +1,330 @@
+"""Riser, smäll och zoom vid klippets starkaste ögonblick, inlagda i receptet som vanliga spår och nyckelbilder.
+
+Ögonblicket väljs med poäng på det som sägs (WEIGHTS), utan anrop till Claude: samma ord och cuts ger samma svar.
+Avstånden räknas i det färdiga klippets tid. Spåren har group "effects", nyckelbilderna känns igen på MARK_X.
+"""
+
+from __future__ import annotations
+
+import copy
+import math
+import re
+from statistics import median
+
+from . import beats, effektljud, music_library, recipe, recipe_render
+from .config import Settings
+from .montage import SURE
+from .recipe_ass import out_time
+
+GROUP = "effects"
+WEIGHTS = {
+    "amount": 3.0,  # thousand, million, 50k
+    "money": 2.0,  # dollars, $, %
+    "both": 0.5,  # fifty thousand dollars
+    "strong": 2.5,  # oh my god, no way
+    "reaction": 2.0,  # what?, insane
+    "turn": 1.0,  # but, then, lost strax före
+    "pause": 0.5,  # tyst strax före
+    "loud": 0.3,  # högst så mycket, för tre gånger klippets median eller mer
+    "late": 1.5,  # växer jämnt mot klippets slut
+}
+FIRST, SECOND = 2.5, 3.5  # det andra ögonblicket ska vara tydligare än det första
+START_S, END_S, APART_S, TWO_FROM_S = 1.5, 0.8, 8.0, 20.0
+PAUSE_S, TURN_S, BEAT_S = 0.4, 2.0, 0.15
+# Vid de här volymerna ligger ljuden minst 10 dB under talet i 300-4000 Hz (test_effektljud).
+VOLUME = {"riser": 0.2, "small": 0.5}
+ZOOM = 1.14
+ZOOM_IN_S, ZOOM_HOLD_S, ZOOM_OUT_S = 0.25, 0.9, 0.7
+# Mitten i sidled, en tusendels pixel fel: märket på våra nyckelbilder, som inte får ha egna fält. Det följer med
+# när webben flyttar tiderna. Webbens egna nyckelbilder kan ärva talet, men de har kurvan linear.
+MARK_X = 0.500001
+
+NUMBERS = set(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen "
+    "eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred".split()
+)
+SCALES = {"thousand", "million", "billion", "trillion", "k", "grand"}
+MONEY = {"dollar", "dollars", "bucks", "euro", "euros", "pounds", "percent"}
+LINKS = {"and", "point", "something"}  # inne i en fras: forty something thousand
+DIGITS = re.compile(r"^\$?\d[\d,.]*(k|m|%)?$")
+BIG_DIGITS = re.compile(r"\d,\d{3}|\d[km]$")
+SURE_WORDS = re.compile(r"^(one )?(hundred|100) ?(percent|%)$")  # "jag är helt säker", inget belopp
+TURNS = set("but then now unfortunately actually suddenly however until lost".split())
+STRONG = re.compile(
+    r"^(oh my (god|gosh|goodness)|omg|holy \S+|no way|wtf|what the \S+|let'?s go+o)\b"
+)
+REACTION = re.compile(
+    r"^(what[?!]|(insane|crazy|unbelievable|ridiculous|impossible|wow|whoa|woah)\b|wait a (second|minute)\b)"
+)
+
+
+# ---------- ögonblicket ----------
+
+
+def _spoken(r: dict) -> list[dict]:
+    """Orden som hörs i det färdiga klippet: text, t (från source.in), at och end (i det färdiga klippet)."""
+    pieces, cold = recipe.kept_pieces(r), bool(r.get("cold_open"))
+    main = pieces[1:] if cold else pieces
+    track = recipe._captions(r)
+    found = []
+    for w in track["words"] if track else []:
+        kept, span = sum(recipe._overlap(w, p) for p in main), w["end"] - w["start"]
+        if kept < max(span / 2, 0.001) or recipe.muted(r, w["start"]):
+            continue
+        at, end = (out_time(w[key], pieces, cold) for key in ("start", "end"))
+        found.append({"text": w["text"], "t": w["start"], "at": at, "end": end})
+    return found
+
+
+def _plain(text: str) -> str:
+    return text.lower().replace("’", "'").strip(" .,!?…\"'-")
+
+
+def _amount(words: list[dict]) -> tuple[int, float]:
+    """Talfrasen som börjar med det första ordet: antal ord och poäng. (0, 0) när det inte är ett belopp."""
+    parts: list[str] = []
+    n = 0
+    for i, w in enumerate(words):
+        if i and w["at"] - words[i - 1]["end"] > 1.0:
+            break
+        new = _plain(w["text"]).split("-")
+        if all(p in NUMBERS | SCALES | MONEY or DIGITS.match(p) for p in new):
+            n = i + 1
+        elif not i or not set(new) <= LINKS:
+            break
+        parts += new
+    # ett ensamt "k" eller "dollars" är inget belopp
+    if not n or parts[0] in MONEY | {"k", "grand"} or SURE_WORDS.match(" ".join(parts)):
+        return 0, 0.0
+    big = any(p in SCALES or BIG_DIGITS.search(p) for p in parts)
+    money = any(p in MONEY or p[0] == "$" or p[-1] == "%" for p in parts if p)
+    score = WEIGHTS["amount"] if big else WEIGHTS["money"] if money else 0.0
+    return n, score + (WEIGHTS["both"] if big and money else 0.0)
+
+
+def _phrases(words: list[dict]) -> list[dict]:
+    """Fraserna som kan vara ett ögonblick, med grundpoäng. En talfras räknas en gång."""
+    found, i = [], 0
+    while i < len(words):
+        n, score = _amount(words[i:])
+        if not score:
+            said = " ".join(w["text"].lower().replace("’", "'") for w in words[i : i + 3])
+            hit = STRONG.match(said) or REACTION.match(said)
+            score = WEIGHTS["strong" if STRONG.match(said) else "reaction"] if hit else 0.0
+            n = len(hit.group().split()) if hit else max(n, 1)
+        if score:
+            text = " ".join(w["text"] for w in words[i : i + n]).strip(" .,")
+            found.append({**words[i], "text": text, "score": score, "first": i})
+        i += n
+    return found
+
+
+def _loudness(r: dict, settings: Settings) -> tuple[list[float], float]:
+    """Ljudets toppar, tio per sekund, och deras median. Tomt när källan inte går att läsa."""
+    path, src = recipe.source_path(r, settings), r["source"]
+    if path is None:
+        return [], 0.0
+    try:
+        found = recipe_render.peaks(
+            path, src["in"], src["out"], max(1, round((src["out"] - src["in"]) * 10))
+        )
+    except (RuntimeError, ValueError):
+        return [], 0.0
+    return found, median(found)
+
+
+def _score(
+    phrase: dict, words: list[dict], total: float, sound: tuple[list[float], float]
+) -> float:
+    before = words[max(0, phrase["first"] - 4) : phrase["first"]]
+    score = phrase["score"] + WEIGHTS["late"] * phrase["at"] / total
+    if any(_plain(w["text"]) in TURNS and phrase["at"] - w["at"] <= TURN_S for w in before):
+        score += WEIGHTS["turn"]
+    if before and phrase["at"] - before[-1]["end"] >= PAUSE_S:
+        score += WEIGHTS["pause"]
+    peaks, middle = sound
+    near = peaks[int(phrase["t"] * 10) : int(phrase["t"] * 10) + 5]
+    if near and middle > 0:
+        score += WEIGHTS["loud"] * min(1.0, max(0.0, (max(near) / middle - 1) / 2))
+    return score
+
+
+def _beats(r: dict, settings: Settings) -> list[float]:
+    """Musikens taktslag i det färdiga klippets tid. Tomt utan musik eller när takten är osäker."""
+    found: list[float] = []
+    for track in recipe_render._sound(r):
+        file = music_library.path(settings.root, track["src"]) if track["type"] == "music" else None
+        if file is None:
+            continue
+        try:
+            grid = beats.find(file)
+        except RuntimeError:
+            continue
+        if grid["confidence"] >= SURE:
+            times = (b - float(track.get("offset") or 0.0) + track["start"] for b in grid["beats"])
+            found += [t for t in times if track["start"] <= t < track["end"]]
+    return found
+
+
+def _source_time(r: dict, at: float) -> float:
+    """Det färdiga klippets tid till tid från source.in, efter en cold_open. Motsatsen till out_time."""
+    pieces = recipe.kept_pieces(r)
+    if r.get("cold_open"):
+        at -= pieces[0][1] - pieces[0][0]
+        pieces = pieces[1:]
+    for start, end in pieces:
+        if at < end - start:
+            return round(start + max(0.0, at), 3)
+        at -= end - start
+    return round(pieces[-1][1], 3)
+
+
+def _begin(r: dict) -> float:
+    """Var klippet börjar i färdig tid: efter en cold_open."""
+    if not r.get("cold_open"):
+        return 0.0
+    start, end = recipe.kept_pieces(r)[0]
+    return end - start
+
+
+def _strongest(r: dict, settings: Settings, low: float, high: float) -> list[tuple[float, dict]]:
+    """Fraserna mellan low och high (färdig tid) med minst FIRST poäng, den starkaste först."""
+    total, words = recipe.length(r), _spoken(r)
+    phrases = [p for p in _phrases(words) if low <= p["at"] <= high]
+    sound = _loudness(r, settings) if phrases else ([], 0.0)
+    scored = [(_score(p, words, total, sound), p) for p in phrases]
+    return sorted((s for s in scored if s[0] >= FIRST), key=lambda s: (-s[0], s[1]["at"]))
+
+
+def _on_beat(r: dict, phrase: dict, grid: list[float]) -> dict:
+    """Frasens ögonblick, flyttat till närmaste taktslag i grid inom BEAT_S."""
+    t, at = phrase["t"], phrase["at"]
+    beat = min(grid, key=lambda b: abs(b - at), default=math.inf)
+    if abs(beat - at) <= BEAT_S and not recipe.muted(r, moved := _source_time(r, beat)):
+        t, at = moved, beat
+    return {"t": t, "text": phrase["text"], "at": at}
+
+
+def _moments(r: dict, settings: Settings) -> list[dict]:
+    """Ögonblicken med t, text och at (färdig tid), i tidsordning."""
+    total = recipe.length(r)
+    low, high = _begin(r) + START_S, total - END_S
+    scored = _strongest(r, settings, low, high)
+    if not scored:
+        return []
+    grid = [b for b in _beats(r, settings) if low <= b <= high]
+    first = _on_beat(r, scored[0][1], grid)
+    if total < TWO_FROM_S:
+        return [first]
+    others = (_on_beat(r, p, grid) for score, p in scored[1:] if score >= SECOND)
+    second = next((m for m in others if abs(m["at"] - first["at"]) >= APART_S), None)
+    return sorted([first, second], key=lambda m: m["at"]) if second else [first]
+
+
+def plan(recipe: dict, settings: Settings) -> list[dict]:
+    """Klippets starkaste ögonblick: t (från source.in) och text (orden som sägs). Högst två, i tidsordning."""
+    return [{"t": m["t"], "text": m["text"]} for m in _moments(recipe, settings)]
+
+
+# ---------- in i receptet ----------
+
+
+def _riser(r: dict, at: float) -> tuple[str, float] | None:
+    """Den längsta risern som ryms före smällen vid at, och dess start från source.in. Smällarna ligger minst 8 s
+    isär, så den förra smällen är alltid slut."""
+    for name, seconds in sorted(effektljud.RISERS.items(), key=lambda x: -x[1]):
+        start = at - seconds
+        if start >= _begin(r) and not recipe.muted(r, t := _source_time(r, start)):
+            return name, t
+    return None
+
+
+def _tracks(r: dict, found: list[dict]) -> list[dict]:
+    hits = list(effektljud.HITS)
+    sounds: list[tuple[str, float]] = []
+    for i, m in enumerate(found):
+        if riser := _riser(r, m["at"]):
+            sounds.append(riser)
+        sounds.append((hits[(r["clip_id"] + i) % len(hits)], m["t"]))
+    taken = {t["id"] for t in r["tracks"]}
+    ids = (name for n in range(1, 1000) if (name := f"fx{n}") not in taken)
+    return [
+        {
+            "id": next(ids),
+            "type": "sfx",
+            "src": f"{effektljud.FOLDER}/{name}",
+            "start": t,
+            "volume": VOLUME[name.split("-")[0]],
+            "group": GROUP,
+        }
+        for name, t in sounds
+    ]
+
+
+def _keyframes(r: dict, found: list[dict]) -> list[dict]:
+    """Zoomen: in till smällen, håll, mjukt tillbaka. y väljs så att bildens fasta punkt står still."""
+    layout, total = r["layout"], recipe.length(r)
+    # stacked: skarven, split från överkanten (clipper._stacked_filter_complex). Annars mitten av bilden:
+    # zoom är 1000 px från clipper.ZOOM_TOP (416), square ligger mitt i.
+    anchor = {"stacked": layout["split"], "zoom": 916 / 1920}.get(layout["mode"], 0.5)
+    keys = []
+    for m in found:
+        at = m["at"]
+        end = min(at + ZOOM_HOLD_S + ZOOM_OUT_S, total)
+        hold = min(at + ZOOM_HOLD_S, end - 0.5)
+        for time, zoom in ((at - ZOOM_IN_S, 1.0), (at, ZOOM), (hold, ZOOM), (end, 1.0)):
+            y = round(anchor + (0.5 - anchor) / zoom, 6)
+            t = m["t"] if time == at else _source_time(r, time)
+            keys.append({"t": t, "ease": "in-out", "zoom": zoom, "x": MARK_X, "y": y})
+    return keys
+
+
+def add(recipe: dict, settings: Settings, sounds: bool = True) -> tuple[dict, list[dict]]:
+    """Receptet med riser, smäll och zoom, och ögonblicken. Gamla effekter byts ut. sounds False: bara zoomen.
+    Har layouten egna nyckelbilder läggs ingen zoom. Ryms inte spåren i receptet läggs inget till."""
+    new = remove(recipe)
+    found = _moments(new, settings)
+    tracks = _tracks(new, found) if sounds else []
+    if not found or not _fits([*new["tracks"], *tracks]):
+        return new, []
+    if tracks:
+        effektljud.ensure(settings.root)
+        new["tracks"] += tracks
+    if not new["layout"].get("keyframes"):
+        new["layout"]["keyframes"] = _keyframes(new, found)
+    return new, [{"t": m["t"], "text": m["text"]} for m in found]
+
+
+def _fits(tracks: list[dict]) -> bool:
+    sfx = sum(1 for t in tracks if t.get("type") == "sfx")
+    return len(tracks) <= recipe.TRACKS_MAX and sfx <= recipe.TRACK_LIMITS["sfx"]
+
+
+def remove(recipe: dict) -> dict:
+    """Receptet utan effekternas spår och nyckelbilder."""
+    new = copy.deepcopy(recipe)
+    new["tracks"] = [t for t in new["tracks"] if t.get("group") != GROUP]
+    keys = new["layout"].get("keyframes") or []
+    own = [k for k in keys if (k.get("x"), k.get("ease")) != (MARK_X, "in-out")]
+    if own:
+        new["layout"]["keyframes"] = own
+    elif keys:
+        del new["layout"]["keyframes"]
+    return new
+
+
+def moments(recipe: dict) -> list[dict]:
+    """Ögonblicken som redan ligger i receptet, ur smällarnas spår."""
+    words = _spoken(recipe)
+    phrases = _phrases(words)
+    found = []
+    for track in recipe["tracks"]:
+        if track.get("group") != GROUP or "/small-" not in str(track.get("src")):
+            continue
+        t = track["start"]
+        near = [p for p in phrases if abs(p["t"] - t) <= BEAT_S + 0.01]
+        # Robin kan ha flyttat smällen: då orden som börjar där
+        after = [w for w in words if w["t"] >= t - BEAT_S][:3]
+        text = near[0]["text"] if near else " ".join(w["text"] for w in after)
+        found.append({"t": t, "text": text})
+    return sorted(found, key=lambda m: m["t"])
