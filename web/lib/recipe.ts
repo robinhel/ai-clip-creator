@@ -290,7 +290,12 @@ const LINE_CHARS = 14;
 // 0,7 - 0,2 är 0,4999… i flyttal; samma marginal som timemap.EPS.
 
 const round6 = (t: number) => Math.round(t * 1e6) / 1e6;
-const frame = (t: number, fps: number) => round6(Math.round(t * fps) / fps);
+/** Närmaste bildruta. En halv bildruta går till jämnt tal, som Pythons round i timemap._frame. */
+const frame = (t: number, fps: number) => {
+  const at = t * fps;
+  const up = Math.round(at);
+  return round6((up - at === 0.5 && up % 2 ? up - 1 : up) / fps);
+};
 const overlap = (a: { start: number; end: number }, s: number, e: number) => Math.max(0, Math.min(a.end, e) - Math.max(a.start, s));
 
 export const clipDuration = (recipe: Recipe) => recipe.source.out - recipe.source.in;
