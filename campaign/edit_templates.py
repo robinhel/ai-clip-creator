@@ -9,6 +9,7 @@ import os
 import threading
 from pathlib import Path
 
+from . import delad
 from . import recipe as recipes
 from .config import Settings
 
@@ -80,7 +81,13 @@ def get(template_id: int, settings: Settings) -> dict | None:
     return next((t for t in load(settings) if t["id"] == template_id), None)
 
 
-def apply(template: dict, recipe: dict) -> dict:
+def _move_captions(recipe: dict, part: dict) -> None:
+    """In i split: undertexten ovanför skarven, om mallen inte har en egen plats."""
+    if recipe["layout"]["mode"] == "split" and "position" not in part.get("captions", {}):
+        delad.captions_above_seam(recipes._captions(recipe) or {"position": {}})
+
+
+def apply(template: dict, recipe: dict, settings: Settings) -> dict:
     """Receptet med mallens del, kontrollerat (recipe.validate) och med nästa version. Sparar inte."""
     out = copy.deepcopy(recipe)
     part = template["part"]
@@ -92,5 +99,8 @@ def apply(template: dict, recipe: dict) -> dict:
     if "layout" in part:
         out["layout"] = {**out["layout"], **copy.deepcopy(part["layout"])}
     out = recipes.validate(out)
+    if delad.settle(out, recipe, settings):
+        delad.move_zoom(out, recipe["layout"])
+        _move_captions(out, part)
     out["version"] = recipe["version"] + 1
     return out

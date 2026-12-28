@@ -17,9 +17,10 @@ from pathlib import Path
 
 from clipsmith.config.loaders import load_config
 from clipsmith.models.transcript import Transcript
+from clipsmith.rendering.clipper import split_rect
 from clipsmith.settings import ReframeConfig
 
-from . import bakgrunder, editor, music_library
+from . import bakgrunder, delad, editor, music_library
 from .caption import headline_text
 from .config import Settings
 from .media import probe
@@ -841,12 +842,45 @@ def _caption_spot(mode: str, split: float, style: str) -> tuple[str, float]:
     """Undertextens preset och höjd: ord för ord mitt i kvadraten, i split så att två rader
     slutar före skarven, box på skarven som clipsmith."""
     if mode == "split":
-        return "gul-aktiv", 0.44
+        return "gul-aktiv", delad.CAPTION_Y
     if mode == "square":
         return "ord-for-ord", 0.5
     if style != "box":
         return "vit-klassisk", 0.75
     return "box", round(1 - split, 3) if mode == "stacked" else 0.75
+
+
+def _first_mode(own: str | None, campaign: str, on_vod: bool) -> str:
+    """Ordfilens läge, annars kampanjens. Ett färdigt 9:16-klipp utan eget läge är inte skuret för split:
+    bakgrunden skulle täcka halva."""
+    mode = own or campaign
+    cut_for_split = on_vod or own == "split"
+    return mode if mode in LAYOUTS and (mode != "split" or cut_for_split) else "center"
+
+
+def _first_layout(
+    data: dict | None, reframe: ReframeConfig, src_info: dict, on_vod: bool, settings: Settings
+) -> dict:
+    """Layouten i ett nytt recept: ordfilens läge, annars configens. Rutorna gäller bara en källa som inte är
+    skuren (on_vod)."""
+    shape = (data or {}).get("reframe") or {}
+    mode = _first_mode(shape.get("mode"), reframe.mode, on_vod)
+    layout = {
+        "mode": mode,
+        "webcam": None,
+        "game": None,
+        "split": float(shape.get("split_ratio") or reframe.split_ratio),
+        "background": None,
+    }
+    if on_vod:
+        game = split_rect(reframe.gameplay_rect) if mode == "split" else reframe.gameplay_rect
+        size = (src_info["width"], src_info["height"])
+        layout |= {"webcam": _share(reframe.webcam_rect, *size), "game": _share(game, *size)}
+    if mode == "split":
+        layout["background"] = (
+            shape.get("background") or reframe.background or bakgrunder.next_file(settings.root)
+        )
+    return layout
 
 
 def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
@@ -877,23 +911,15 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
         ]
     cuts, cold_open = _plan_cuts(raw, words, data, in_s, profile)
 
-    reframe = _reframe(profile, settings)
-    shape = (data or {}).get("reframe") or {}
-    mode = shape.get("mode") or reframe.mode
-    split = float(shape.get("split_ratio") or reframe.split_ratio)
-    mode = mode if mode in LAYOUTS else "center"
-    background = shape.get("background") or reframe.background
-    if mode == "split" and not background:
-        background = bakgrunder.next_file(settings.root)
-    on_vod = kind == "vod"
-    style = ((data or {}).get("caption") or {}).get("style", "box")
-    preset, y = _caption_spot(mode, split, style)
+    caption = (data or {}).get("caption") or {}
+    layout = _first_layout(data, _reframe(profile, settings), src_info, kind == "vod", settings)
+    preset, y = _caption_spot(layout["mode"], layout["split"], caption.get("style", "box"))
 
     tracks: list[dict] = [
         {
             "id": "captions",
             "type": "captions",
-            "enabled": data is not None,
+            "enabled": data is not None and caption.get("enabled", True),
             "preset": preset,
             **copy.deepcopy(PRESETS[preset]),
             "position": {"x": 0.5, "y": y},
@@ -932,17 +958,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
             "fps": src_info["fps"],
         },
         "format": {"width": 1080, "height": 1920, "fps": int(round(info["fps"])) or 30},
-        "layout": {
-            "mode": mode,
-            "webcam": _share(reframe.webcam_rect, src_info["width"], src_info["height"])
-            if on_vod
-            else None,
-            "game": _share(reframe.gameplay_rect, src_info["width"], src_info["height"])
-            if on_vod
-            else None,
-            "split": split,
-            "background": background if mode == "split" else None,
-        },
+        "layout": layout,
         "cuts": normalize_cuts(cuts, info["duration"]),
         "cold_open": cold_open,
         "tracks": tracks,
@@ -1054,6 +1070,7 @@ def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Setti
         except (TypeError, KeyError, AttributeError, IndexError, ValueError):
             pass  # trasigt recept: validate säger vad som är fel
     recipe = validate(new)
+    delad.settle(recipe, saved, settings)
     recipe["cuts"] = normalize_cuts(recipe["cuts"], _duration(recipe))
     recipe["version"] = saved["version"] + 1
     return recipe

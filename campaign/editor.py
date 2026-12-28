@@ -387,14 +387,15 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
     state = _state(clip, raw)
     if state["start_s"] is None:
         raise ValueError("The clip lacks its time in the source video, so it cannot be recut.")
-    reframe = load_config(settings.root / (profile.clipsmith_config or "")).reframe
+    config = load_config(settings.root / (profile.clipsmith_config or ""))
+    reframe = config.reframe
     reframe = reframe.model_copy(update={"video_args": mellanfil_args(settings.encoder)})
     data, _ = _words(raw, profile, settings)
     if reframe.mode == "split":  # klippets egen bakgrund, configens eller nästa i tur; tomt bibliotek ger ValueError
         name = (data or {}).get("reframe", {}).get("background") or reframe.background
         file = bakgrunder.resolve(settings.root, name or bakgrunder.next_file(settings.root))
         reframe = reframe.model_copy(update={"background": file.name})
-        data = data or {"words": [], "caption": {}}  # bildläget läses ur ordfilen
+        data = data or {"words": [], "caption": config.caption.model_dump()}  # bildläget läses ur ordfilen
     meta, source = edit_meta(raw), source_path(raw)
     done = raw.parent / "klara" / raw.name
     tmp_source, tmp_raw, old_done = _tmp(source, "reframe"), _tmp(raw, "trim"), _tmp(done, "old")

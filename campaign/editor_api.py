@@ -466,7 +466,7 @@ def apply_template(template_id: int, body: ApplyBody, settings: Settings = Depen
                                 else "The clip is rendering."})
                 continue
             try:
-                recipe.save(edit_templates.apply(template, r), settings)
+                recipe.save(edit_templates.apply(template, r, settings), settings)
                 applied.append(clip_id)
             except ValueError as error:
                 skipped.append({"clip_id": clip_id, "reason": str(error)})

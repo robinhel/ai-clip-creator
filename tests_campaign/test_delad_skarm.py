@@ -518,6 +518,30 @@ def test_a_template_with_split_moves_the_subtitles_above_the_seam(settings, prof
     assert place(_saved("split", background="a.mp4"))["position"]["y"] == 0.7  # var redan split: Robins plats
 
 
+@pytest.mark.parametrize(("old", "keys", "spots"), [  # samma tal som editorMath.test.ts
+    ({"mode": "square"}, [{"zoom": 2, "x": 0.5, "y": 0.5}, {"zoom": 2, "x": 0.25, "y": 0.5}, {"zoom": 2}],
+     [(0.5, 0.625), (0.3125, 0.625), (0.5, 0.625)]),
+    ({"mode": "center"}, [{"zoom": 2, "y": 0.5}, {"zoom": 2, "y": 0.0}], [(0.5, 0.625), (0.5, 0.0)]),
+    ({"mode": "fit"}, [{"zoom": 2}], [(0.5, 0.625)]),
+    ({"mode": "stacked", "game": [0.2, 0.0, 0.6, 1.0], "webcam": [0.4, 0.5, 0.2, 0.2]},
+     [{"zoom": 2, "y": 0.7}, {"zoom": 2, "y": 0.2}], [(0.5, 0.625), (0.5, 0.775)]),
+])
+def test_a_template_keeps_the_zoom_on_the_same_place(settings, profile, turns, old, keys, spots) -> None:
+    keys = [{"t": float(i), **key} for i, key in enumerate(keys)]
+    out = _change("template", _saved(**old, keyframes=keys), {"mode": "split", "game": None}, profile, settings)
+    assert [(k["x"], k["y"]) for k in out["layout"]["keyframes"]] == [pytest.approx(s) for s in spots]
+    assert [(k["t"], k["zoom"]) for k in out["layout"]["keyframes"]] == [(k["t"], k["zoom"]) for k in keys]
+
+
+def test_a_template_out_of_split_puts_the_zoom_back(settings, profile, turns) -> None:
+    keys = [{"t": 0.0, "zoom": 1.5, "x": 0.4, "y": 0.45, "ease": "in"}]
+    split = _change("template", _saved(keyframes=keys), {"mode": "split"}, profile, settings)
+    key, = _change("template", split, {"mode": "square"}, profile, settings)["layout"]["keyframes"]
+    assert (key["x"], key["y"], key["ease"]) == (pytest.approx(0.4), pytest.approx(0.45), "in")
+    same = _change("template", _saved(keyframes=keys), {"mode": "center"}, profile, settings)
+    assert same["layout"]["keyframes"] == keys  # byten mellan gamla lägen rör inget
+
+
 # ---------- K10: varningen om material ----------
 
 

@@ -165,6 +165,14 @@ SQUARE_TOP = 420
 SPLIT_SEAM = SQUARE_TOP + 540
 
 
+def split_rect(rect: list[int] | None) -> list[int] | None:
+    """split: the box, only when it is 2:1 (2 % and two rounded pixels off at most). A box drawn for
+    another layout would cut away the face, so None gives the default box."""
+    _, _, w, h = rect or (0, 0, 0, 0)
+    two_to_one = abs(w - 2 * h) <= 0.02 * w + 2
+    return rect if h > 0 and two_to_one else None
+
+
 def _video_filter(
     reframe: ReframeConfig, ass_path: Path | None, face_crop: str | None = None
 ) -> str:
@@ -197,8 +205,8 @@ def _video_filter(
         # A 2:1 picture on black. The lower half stays black: campaign.finish puts the background there.
         # Default: three quarters of the width, centred, a little above the middle (where the face is).
         crop = "iw*3/4:iw*3/8:iw/8:(ih-iw*3/8)/4"
-        if reframe.gameplay_rect:
-            x, y, w, h = reframe.gameplay_rect
+        if rect := split_rect(reframe.gameplay_rect):
+            x, y, w, h = rect
             crop = f"{w}:{h}:{x}:{y}"
         size = f"1080:{SPLIT_SEAM - SQUARE_TOP}"
         parts.append(
