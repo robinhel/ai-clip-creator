@@ -17,7 +17,12 @@ async function proxy(req: NextRequest, path: string[]): Promise<NextResponse> {
   if (!isSameOrigin(req.headers.get("origin"), req.headers.get("host"))) {
     return NextResponse.json({ detail: "Forbidden: this origin may not use the dashboard." }, { status: 403 });
   }
-  const url = new URL(`${API_BASE}/${path.join("/")}`);
+  // Next har avkodat delarna en gång. De kodas igen, så att # och ? i ett filnamn inte kapar adressen.
+  // Punktdelar kodas inte av encodeURIComponent och skulle leda till en annan väg: de vägras.
+  if (path.some((part) => part.split(/[/\\]/).some((p) => p === "." || p === ".."))) {
+    return NextResponse.json({ detail: "The address is not valid." }, { status: 400 });
+  }
+  const url = new URL(`${API_BASE}/${path.map(encodeURIComponent).join("/")}`);
   url.search = req.nextUrl.search;
 
   const headers: Record<string, string> = {};
