@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
 
-from . import cleanup, editor, estimate, link, montage, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
+from . import bakgrunder, cleanup, editor, estimate, link, montage, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
@@ -135,6 +135,18 @@ def _whole(seconds: float) -> float | int:
     return int(seconds) if float(seconds).is_integer() else seconds
 
 
+def _layout_problems(mode: str, rects_set: bool, root: Path) -> list[str]:
+    """Det som saknas för kampanjens bildläge: rutorna i stacked, en bakgrundsvideo i split."""
+    if mode == "stacked" and not rects_set:
+        return ["Facecam and game boxes are not set up. Drag them under Facecam."]
+    if mode == "split":
+        try:
+            bakgrunder.resolve(root, None)
+        except ValueError as error:
+            return [str(error)]
+    return []
+
+
 def _describe_profile(name: str, settings: Settings, path: Path | None = None) -> dict:
     """Kampanjen som den visas i appen. `path` läser profilen från en annan fil, till exempel en tmp-fil
     som ska kontrolleras innan den ersätter profilen."""
@@ -159,8 +171,7 @@ def _describe_profile(name: str, settings: Settings, path: Path | None = None) -
             clip_min_s, clip_max_s = cfg.clip.min_seconds, cfg.clip.max_seconds
             mode = cfg.reframe.mode
             rects_set = bool(cfg.reframe.webcam_rect and cfg.reframe.gameplay_rect)
-            if mode == "stacked" and not rects_set:
-                blocking.append("Facecam and game boxes are not set up. Drag them under Facecam.")
+            blocking += _layout_problems(mode, rects_set, settings.root)
     keys = [text for field, text in KEY_PROBLEMS
             if not getattr(settings, field) and (field != "opper_api_key" or settings.engine == "opper")]
     return {

@@ -22,7 +22,7 @@ from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.rendering import face
 
-from . import edit_templates, editor, editor_media, montage, music_library, rad, recipe, recipe_render
+from . import bakgrunder, edit_templates, editor, editor_media, montage, music_library, rad, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -604,6 +604,27 @@ def get_media(clip_id: int, file: str, settings: Settings = Depends(get_settings
     path = editor_media.path(settings, clip_id, file)
     if path is None:
         raise HTTPException(404, "The file does not exist.")
+    return FileResponse(path)
+
+
+@router.get("/backgrounds", summary="The background videos for the split layout")
+def list_backgrounds(settings: Settings = Depends(get_settings)) -> list[dict]:
+    return bakgrunder.listing(settings.root)
+
+
+@router.post("/backgrounds", summary="Add a background video to the library", dependencies=[Depends(verify_api_key)])
+def upload_background(file: UploadFile = File(...), settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return bakgrunder.save(settings.root, file.file, file.filename or "")
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@router.get("/backgrounds/{file}/file", summary="A background video (with Range support)")
+def get_background(file: str, settings: Settings = Depends(get_settings)) -> FileResponse:
+    path = bakgrunder.path(settings.root, file)
+    if path is None:
+        raise HTTPException(404, "The background video does not exist.")
     return FileResponse(path)
 
 
