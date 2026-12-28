@@ -187,25 +187,21 @@ def cmd_local(args, settings: Settings) -> int:
     from clipsmith.api.worker import _emit, _harvest_clips
     from clipsmith.db.models import Run, RunStatus
     from clipsmith.db.session import get_session, init_db
-    from clipsmith.models.chat import ChatLog
 
+    from .api import copy_own_file, own_file_facts, own_file_id
     from .pipeline import clipsmith_config, run_campaign_vod
 
     src = Path(args.file)
     if not src.is_file() or src.suffix.lower() != ".mp4":
         raise SystemExit(f"No .mp4 file found: {src}")
     profile = _profile(settings, args.profile)
-    vod_id = src.stem
+    vod_id = src.stem if args.only_register else own_file_id(src, settings)  # redan körd: mappen har filens namn
     mp4 = settings.work_dir / vod_id / f"{vod_id}.mp4"
     if args.only_register and not mp4.exists():
         raise SystemExit(f"{src.name} has not been run: {mp4} is missing. Run without --only-register.")
     if not mp4.exists():
         print(f"Copying {src.name} to {mp4.parent}")
-        mp4.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, mp4)
-    chat = mp4.parent / "chat.json"
-    if not chat.exists():  # en egen fil har ingen chatt; annars frågar clipsmith Twitch efter den
-        chat.write_text(ChatLog(video_id=vod_id, messages=[]).to_json(), encoding="utf-8")
+    copy_own_file(src, vod_id, settings)
 
     init_db(settings.work_dir / "clipsmith.db")  # samma databas som servern
     db = get_session()
@@ -216,9 +212,7 @@ def cmd_local(args, settings: Settings) -> int:
         run_id = run.id
     finally:
         db.close()
-    _log(settings).add_run(run_id, vod_id, profile.name, args.game, title=vod_id.replace("_", " ").strip(),
-                           channel_name=profile.streamer, thumbnail_url=None,
-                           duration_s=round(probe(mp4)["duration"]))
+    _log(settings).add_run(run_id, vod_id, profile.name, args.game, **own_file_facts(src, profile))
     if args.only_register:
         db = get_session()
         try:

@@ -168,7 +168,8 @@ def test_an_unknown_campaign_is_refused(client, settings, tmp_path, profile) -> 
 
 
 def test_a_campaign_that_is_not_ready_is_refused(client, settings, tmp_path) -> None:
-    object.__setattr__(settings, "opper_api_key", "")
+    object.__setattr__(settings, "opper_api_key", "")  # Opper är valt men nyckeln saknas
+    object.__setattr__(settings, "transcribe_engine", "opper")
     assert _start(client, _file(tmp_path / "filer")).status_code == 400 and _nothing_copied(settings)
 
 
