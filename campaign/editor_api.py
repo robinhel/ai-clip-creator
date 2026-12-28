@@ -4,6 +4,7 @@ Editorn (Editing-fliken) har sitt recept här också: campaign.recipe, Klar, mal
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shutil
 import tempfile
@@ -37,6 +38,7 @@ from .rules import check_clip
 from .timemap import PAD_S, is_filler
 
 router = APIRouter(prefix="/campaign", tags=["campaign"])
+logger = logging.getLogger(__name__)
 
 
 @router.get("/clips/{clip_id}/edit", summary="Can the clip be edited, and how is it trimmed")
@@ -520,7 +522,10 @@ def _campaign(clip_id: int | None, profile: str | None, settings: Settings) -> s
 def list_music(clip_id: int | None = None, profile: str | None = None,
                settings: Settings = Depends(get_settings)) -> dict:
     songs = music_library.load(settings.root, _campaign(clip_id, profile, settings))
-    songs += effektljud.listing(settings.root)  # riser och smäll, i alla kampanjer
+    try:
+        songs += effektljud.listing(settings.root)  # riser och smäll, i alla kampanjer
+    except OSError as error:  # full disk eller låst mapp: kampanjens egna låtar ska ändå synas
+        logger.warning("The effect sounds are not in the music list: %s", error)
     return {"tracks": [_song(s) for s in songs], "moods": list(music_library.MOODS)}
 
 

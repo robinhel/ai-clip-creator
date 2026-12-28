@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -13,10 +15,16 @@ from .config import Settings
 from .editor_api import _editing
 from .profile import Profile
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/campaign", tags=["campaign"])
 
 NO_MOMENT = "No strong moment was found in the clip, so nothing was added."
 FULL = "The clip has too many tracks, so nothing was added. Remove some sound effects first."
+REMOVED = " The old effects were removed."
+NO_FILES = (
+    "The sound files for the effects could not be saved or read. "
+    "Check that the disk is not full and that the app can write to the folder musik."
+)
 NO_MUSIC = "The campaign does not allow music or sound effects, so only the zoom was added."
 OWN_KEYS = "The layout has your own keyframes, so the zoom was skipped."
 NOTHING = (
@@ -56,7 +64,7 @@ def edit_effects(
     except TypeError as error:  # till exempel tracks: 5, före recipe.validate
         raise HTTPException(400, "The recipe is broken. Load the clip again.") from error
     r["version"] = body.recipe.get("version", saved["version"])  # inget är sparat
-    r = effekter.remove(r)
+    sent, r = r, effekter.remove(r)
     if body.remove:
         return {"recipe": r, "moments": [], "note": None}
     try:
@@ -64,4 +72,9 @@ def edit_effects(
         note = _note(r, found, profile, settings)
     except (ValueError, RuntimeError) as error:
         raise HTTPException(400, f"The effects could not be added: {error}") from error
+    except OSError as error:
+        logger.warning("The effects could not be added to clip %s: %s", clip_id, error)
+        raise HTTPException(400, NO_FILES) from error
+    if note and new == r != sent:
+        note += REMOVED
     return {"recipe": new, "moments": found, "note": note}

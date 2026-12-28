@@ -121,6 +121,10 @@ def ensure(root: Path) -> None:
 
 
 def listing(root: Path) -> list[dict]:
-    """Ljuden i samma form som music_library.load."""
+    """Ljuden i samma form som music_library.load, utan att mäta filerna: längderna är kända."""
     ensure(root)
-    return music_library.load(root, FOLDER)
+    infos, lengths = music_library._infos(root), {**RISERS, **HITS}
+    return [
+        music_library._song(FOLDER, name, lengths[name], infos.get(f"{FOLDER}/{name}", {}))
+        for name in sorted(lengths)
+    ]
