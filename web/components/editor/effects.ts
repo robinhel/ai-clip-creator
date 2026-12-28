@@ -38,8 +38,9 @@ export const withTemplateLayout = (recipe: Recipe, layout: Layout): Recipe => ({
 
 export const hasEffects = (recipe: Recipe) => effectTracks(recipe).length > 0 || zoomKeys(recipe).length > 0;
 
-/** Zoomen är Robins egen, men ljuden är effekternas: Remove the effects tar bara ljuden. */
-export const hasOwnZoom = (recipe: Recipe) => effectTracks(recipe).length > 0 && !!recipe.layout?.keyframes?.length && !zoomKeys(recipe).length;
+/** Zoomen in är Robins egen, men ljuden är effekternas: Remove the effects tar bara ljuden. */
+export const hasOwnZoom = (recipe: Recipe) =>
+  effectTracks(recipe).length > 0 && !zoomKeys(recipe).length && !!recipe.layout?.keyframes?.some((k) => (k.zoom ?? 1) > 1);
 
 /** Zoomarna var för sig. En zoom börjar på nyckelbilden med zoom 1 som följs av inzoomningen. */
 function zoomGroups(recipe: Recipe) {
