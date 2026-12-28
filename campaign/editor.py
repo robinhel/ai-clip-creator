@@ -308,9 +308,9 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
             if data:  # orden har originalets tider: undertexten för in_s–out_s, samma plan som körningen
                 ass = raw.with_name(f".{raw.stem}.edit.ass")  # punkt först, som _tmp
                 plan = prepare(src, {**data, "words": new_words}, new_in, new_out, profile, ass)
+            shape = (data or {}).get("reframe", {})
             rendered = finish_clip(src, tmp_done, profile, settings.root, settings.encoder, title=look.hook,
-                                   subtitles=ass, plan=plan, frame=data["reframe"]["mode"] if data else "",
-                                   background=data["reframe"].get("background") if data else None, **own,
+                                   subtitles=ass, plan=plan, frame=shape.get("mode", ""), background=shape.get("background"), **own,
                                    **look.sound(settings))
 
         # Precis före bytet: klippet kan ha postats under tiden. Sedan tas ett gammalt ja bort, så att

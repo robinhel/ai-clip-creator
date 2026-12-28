@@ -218,9 +218,9 @@ def finish_vod(
                 _pick_background(src, words, settings)
                 in_s, out_s = (meta["in_s"], meta["out_s"]) if meta else (0.0, probe(src)["duration"])
                 plan = prepare(src, words, in_s, out_s, profile, ass)  # tystnad och ehm bort; samma som redigeraren
+            shape = (words or {}).get("reframe", {})
             manifest = finish_clip(src, out, profile, settings.root, settings.encoder, title=hook, subtitles=ass,
-                                   plan=plan, frame=words["reframe"]["mode"] if words else "",
-                                   background=words["reframe"].get("background") if words else None)
+                                   plan=plan, frame=shape.get("mode", ""), background=shape.get("background"))
         finally:
             if ass:
                 ass.unlink(missing_ok=True)
