@@ -2,7 +2,7 @@
 
 import { useEffect, type RefObject } from "react";
 import type { Box, Layout } from "@/lib/recipe";
-import { clamp, coverRect } from "./editorMath";
+import { clamp, coverRect, splitBox } from "./editorMath";
 
 const FULL: Box = [0, 0, 1, 1];
 
@@ -22,6 +22,7 @@ export function squareRect(W: number, H: number): [number, number, number, numbe
  * center: mitten. zoom: spelrutan över hela bilden. fit: hela bilden med svart ovanför och under.
  * face: full höjd, beskuren runt ansiktets mitt faceX (andel av källans bredd); utan faceX som center.
  * square: en kvadrat ur källans mitt (squareRect), svart ovanför och under.
+ * split: spelrutan (2:1) på y 420 till 960, svart ovanför. Bakgrundsvideon ligger som ett eget lager i Stage.
  * raw: råklippet är redan 9:16 och visas helt.
  * shortcut: webcam och zoom ritas enklast möjligt; Exact frame visar serverns bild. */
 export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, layout: Layout, raw = false, faceX: number | null = null) {
@@ -43,6 +44,8 @@ export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, l
     ctx.drawImage(v, sx, 0, cw, v.videoHeight, 0, 0, W, H);
   } else if (layout.mode === "square") {
     drawCover(ctx, v, FULL, ...squareRect(W, H));
+  } else if (layout.mode === "split") {
+    drawCover(ctx, v, layout.game ?? splitBox(v.videoWidth, v.videoHeight), 0, (H * 420) / 1920, W, (H * 540) / 1920);
   } else if (layout.mode === "fit") {
     const h = (W / v.videoWidth) * v.videoHeight;
     ctx.drawImage(v, 0, (H - h) / 2, W, h);

@@ -308,7 +308,7 @@ describe("delad skärm", () => {
 
   it("förvald ruta är 75 % av bredden, 2:1 och en fjärdedel ner i utrymmet", () => {
     const box = splitBox(1920, 1080);
-    expect(box.map((v, i) => v * (i % 2 ? 1080 : 1920))).toEqual([240, 90, 1440, 720]);
+    expect(box.map((v, i) => Math.round(v * (i % 2 ? 1080 : 1920) * 1e6) / 1e6)).toEqual([240, 90, 1440, 720]);
   });
 
   it("byte till split flyttar en undertext som korsar eller ligger under skarven", () => {

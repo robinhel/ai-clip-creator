@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { cn } from "@/lib/utils";
-import { getFaceTrack, mediaUrl } from "@/lib/api";
+import { api, getFaceTrack, listBackgrounds, mediaUrl } from "@/lib/api";
 import {
   captionTrack,
   clipDuration,
@@ -13,6 +13,7 @@ import {
   SAFE_ZONES,
   valueAt,
   wordColor,
+  type BackgroundFile,
   type CaptionTrack,
   type ImageTrack,
   type MediaTrack,
@@ -20,7 +21,7 @@ import {
   type TextTrack,
 } from "@/lib/recipe";
 import { drawLayout, useCanvasLoop } from "./drawLayout";
-import { faceXAt, keyframesOf, mediaAt, placeAt, placeOf, relToOutput, snapCenter, textAnim, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, zoomView } from "./editorMath";
+import { chosenBackground, faceXAt, keyframesOf, loopDrift, loopTime, mediaAt, placeAt, placeOf, relToOutput, snapCenter, textAnim, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, zoomView } from "./editorMath";
 import { overlayUrl, type Apply, type Selection, type Zone } from "./types";
 
 // Rubriken som finish ritar den: 64 px i 1920, vit, under övre säkra zonen (ungefär).
@@ -112,6 +113,10 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
       clearTimeout(timer);
     };
   }, [face, id, recipe.source.in, recipe.source.out]);
+
+  const split = layout.mode === "split";
+  // square och split: rubriken står i det svarta fältet ovanför bilden.
+  const blackTop = split || layout.mode === "square";
 
   const draw = useCallback(
     (ctx: CanvasRenderingContext2D) => {
@@ -226,19 +231,21 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         />
       ))}
 
+      {split && <BackgroundLayer name={layout.background} t={t} playing={!!video.current && !video.current.paused} />}
+
       {hook && (
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 px-[6%] py-[1.2%] text-center leading-tight font-extrabold text-white",
-            layout.mode !== "stacked" && layout.mode !== "zoom" && layout.mode !== "square" && "bg-black"
+            layout.mode !== "stacked" && layout.mode !== "zoom" && !blackTop && "bg-black"
           )}
           style={{
             top: H * 0.1,
             fontSize: H * HOOK_SIZE,
             fontFamily: "Montserrat",
             ...(layout.mode === "stacked" ? outline(H * 0.003) : {}),
-            // square: centred on the black above the picture (0 to SQUARE_TOP 420 of 1920), as finish.py _hook_top
-            ...(layout.mode === "square" ? { top: 0, height: (H * 420) / 1920, display: "flex", alignItems: "center", justifyContent: "center" } : {}),
+            // square, split: centred on the black above the picture (0 to SQUARE_TOP 420 of 1920), as finish.py _hook_top
+            ...(blackTop ? { top: 0, height: (H * 420) / 1920, display: "flex", alignItems: "center", justifyContent: "center" } : {}),
           }}
         >
           {hook}
@@ -350,6 +357,46 @@ function ScaleHandle({ onPointerDown }: { onPointerDown: (e: React.PointerEvent)
       aria-hidden
       onPointerDown={onPointerDown}
       className="absolute -right-2 -bottom-2 size-3 cursor-nwse-resize rounded-sm border border-white bg-brand"
+    />
+  );
+}
+
+/** split: den tysta bakgrundsvideon i undre halvan. Följer det färdiga klippets tid t, så att den inte hoppar vid klippningar. */
+function BackgroundLayer({ name, t, playing }: { name: string | null | undefined; t: number; playing: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [files, setFiles] = useState<BackgroundFile[]>([]);
+  // Hämtas igen när valet ändras, så att en ny uppladdad fil finns med.
+  useEffect(() => {
+    let live = true;
+    listBackgrounds()
+      .then((list) => live && setFiles(list))
+      .catch(() => {}); // BackgroundPicker visar felet
+    return () => {
+      live = false;
+    };
+  }, [name]);
+  const file = chosenBackground(files, name);
+  const duration = file?.duration_s ?? 0;
+  const at = loopTime(t, duration);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (loopDrift(v.currentTime, at, duration) > MEDIA_DRIFT_S) v.currentTime = at;
+    if (playing && v.paused) v.play().catch(() => {});
+    if (!playing && !v.paused) v.pause();
+  }, [at, playing, duration, file?.file]);
+  if (!file) return null;
+  return (
+    <video
+      key={file.file}
+      ref={ref}
+      src={api.campaign.proxied(file.url)}
+      muted
+      loop
+      playsInline
+      preload="auto"
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 w-full object-cover"
     />
   );
 }

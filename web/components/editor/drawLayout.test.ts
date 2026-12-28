@@ -29,7 +29,7 @@ describe("drawLayout split", () => {
     const layout: Layout = { mode: "split", webcam: null, game, split: 0.4 };
     drawLayout(ctx as unknown as CanvasRenderingContext2D, v as unknown as HTMLVideoElement, layout);
     expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 1080, 1920);
-    return ctx.drawImage.mock.calls[0].slice(1);
+    return ctx.drawImage.mock.calls[0].slice(1).map((v: number) => Math.round(v * 1e6) / 1e6);
   };
   it("ritar den förvalda rutan i y 420-960", () => {
     expect(draw(null)).toEqual([240, 90, 1440, 720, 0, 420, 1080, 540]);

@@ -1,5 +1,5 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
-import { ease, setKeyframe, valueAt, type Box, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
+import { captionTrack, ease, setKeyframe, valueAt, type BackgroundFile, type Box, type CaptionTrack, type Layout, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
 
 type Span = { start: number; end: number };
 type Piece = readonly [number, number];
@@ -289,3 +289,63 @@ export function placeAt(recipe: Recipe, id: string, next: { x?: number; y?: numb
   const keyed = withKeyframes(recipe, id, setKeyframe(list, kf));
   return caption && next.scale !== undefined ? place(keyed, id, { scale: next.scale }) : keyed;
 }
+
+// --- Läget split: klippet i 420-960 av 1920, bakgrundsvideon i 960-1920 ---
+
+const SEAM_Y = 0.5;
+const SPLIT_CAPTION_Y = 0.44;
+
+/** Den förvalda rutan i split: 75 % av bredden i mitten, 2:1, en fjärdedel ner i utrymmet. Som ffmpeg-raden i clipper.py. */
+export function splitBox(srcW: number, srcH: number): Box {
+  const h = (srcW * 3) / 8 / srcH;
+  return [1 / 8, (1 - h) / 4, 3 / 4, h];
+}
+
+/** Spelrutans form (bredd/höjd i pixlar) i läget. */
+export const gameAspect = (mode: Layout["mode"], split: number) =>
+  mode === "split" ? 1080 / 540 : mode === "zoom" ? 1080 / 1920 : panelAspect("game", split);
+
+/** Undertextens förvalda höjd utanför split, som _caption_spot i campaign/recipe.py. */
+function captionHome(layout: Layout, preset: string): number {
+  if (layout.mode === "square") return 0.5;
+  return layout.mode === "stacked" && preset === "box" ? round3(1 - layout.split) : 0.75;
+}
+
+/** Receptet med en ny layout. In i split: undertexten flyttas upp om den når skarven. Ut: tillbaka, om den står kvar där. */
+export function withLayout(recipe: Recipe, layout: Layout): Recipe {
+  const next = { ...recipe, layout };
+  const cap = captionTrack(recipe);
+  const into = layout.mode === "split";
+  if (!cap || into === (recipe.layout.mode === "split")) return next;
+  const half = (cap.max_lines * cap.style.size) / 2;
+  const move = (y: number, scale = 1) => {
+    if (into) return y + half * scale > SEAM_Y ? SPLIT_CAPTION_Y : y;
+    return y === SPLIT_CAPTION_Y ? captionHome(layout, cap.preset) : y;
+  };
+  return updateTrack<CaptionTrack>(next, cap.id, (tr) => ({
+    ...tr,
+    position: { ...tr.position, y: move(tr.position.y) },
+    ...(tr.keyframes && { keyframes: tr.keyframes.map((k) => (k.y === undefined ? k : { ...k, y: move(k.y, k.scale) })) }),
+  }));
+}
+
+/** Byt läge. split delar game med de andra lägena men har en annan form, så rutan anpassas på vägen in och ut. */
+export function withMode(recipe: Recipe, mode: Layout["mode"]): Recipe {
+  const { layout, source } = recipe;
+  const refit = layout.game && (mode === "split") !== (layout.mode === "split");
+  const game = refit ? fitBox(layout.game!, gameAspect(mode, layout.split), source.width, source.height) : layout.game;
+  return withLayout(recipe, { ...layout, mode, game });
+}
+
+/** Bakgrundens tid vid klippets färdiga tid t: den börjar om när den tar slut. */
+export const loopTime = (t: number, duration: number) => (duration > 0 ? t % duration : 0);
+
+/** Hur långt isär två tider i en loop är. Över varvet räknas den korta vägen, så att videon inte hoppar där. */
+export function loopDrift(a: number, b: number, duration: number): number {
+  const d = Math.abs(a - b);
+  return Math.min(d, Math.abs(duration - d));
+}
+
+/** Den valda bakgrunden, eller den första när ingen är vald eller filen är borta. Som servern. */
+export const chosenBackground = (files: BackgroundFile[], name: string | null | undefined): BackgroundFile | undefined =>
+  files.find((f) => f.file === name) ?? files[0];

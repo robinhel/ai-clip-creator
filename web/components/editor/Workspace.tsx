@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Camera, CheckCircle2, Loader2, Pause, Play, Redo2, Undo2, X, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Camera, CheckCircle2, Loader2, Pause, Play, Redo2, Undo2, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, editFrameUrl, editSourceUrl, finishRecipe, getEdit, saveRecipe } from "@/lib/api";
 import {
@@ -278,6 +278,8 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
 
   const shown = preview ? withPreset(recipe, preview) : recipe;
   const reds = check.rules.filter((r) => r.level === "red").length;
+  const warnings = check.rules.filter((r) => r.level === "yellow").length;
+  const RulesIcon = !check.ok ? XCircle : warnings ? AlertTriangle : CheckCircle2;
   const status = rendering
     ? "Rendering the clip. This can take a minute..."
     : saving
@@ -325,9 +327,9 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
         <Button variant="ghost" size="icon" aria-label="Redo" title="Redo (Cmd+Shift+Z)" disabled={!history.future.length} onClick={() => dispatch({ type: "redo" })}>
           <Redo2 aria-hidden />
         </Button>
-        <span className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-sm", check.ok ? "text-good" : "text-bad")} role="status">
-          {check.ok ? <CheckCircle2 className="size-4" aria-hidden /> : <XCircle className="size-4" aria-hidden />}
-          {check.ok ? "All rules green" : `${reds} rule${reds === 1 ? "" : "s"} red`}
+        <span className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-sm", !check.ok ? "text-bad" : warnings ? "text-warn" : "text-good")} role="status">
+          <RulesIcon className="size-4" aria-hidden />
+          {!check.ok ? `${reds} rule${reds === 1 ? "" : "s"} red` : warnings ? `${warnings} warning${warnings === 1 ? "" : "s"}` : "All rules green"}
         </span>
         <Button onClick={() => void done()} disabled={!check.ok || rendering || !!finished} title={check.ok ? undefined : "Fix the red rules first"}>
           {rendering && <Loader2 className="animate-spin" aria-hidden />}

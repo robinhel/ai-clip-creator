@@ -33,6 +33,7 @@ import type {
   Platform,
   Preferences,
   TranscriptionSetting,
+  ClipLayoutMode,
   Rect,
   ReframeInfo,
   Run,
@@ -64,7 +65,7 @@ import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUploa
 // Videolänk var som helst (valfri-lank).
 import type { LinkInfo } from "./types";
 // Editorn (fas 3).
-import type { EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
+import type { BackgroundFile, EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
 // Ögonblickslistan (fas 1).
 import type { Moment, RunMoments } from "./types";
 // Sökningen och genren (fas 2).
@@ -200,6 +201,9 @@ export const api = {
       reframe: (id: string) => apiFetch<ReframeInfo>(`/campaign/profiles/${id}/reframe`),
       saveReframe: (id: string, body: { webcam_rects: Rect[]; gameplay_rect: Rect; split_ratio: number }) =>
         apiFetch<ReframeInfo>(`/campaign/profiles/${id}/reframe`, { method: "PUT", body: JSON.stringify(body) }),
+      /** Bildläget för nya klipp. Rutorna står kvar i filen. */
+      saveClipLayout: (id: string, mode: ClipLayoutMode) =>
+        apiFetch<ReframeInfo>(`/campaign/profiles/${id}/clip-layout`, { method: "PUT", body: JSON.stringify({ mode }) }),
       frameUrl: (id: string, vodId?: string) =>
         DEMO ? picture(0, "Sample frame") : `${PROXY}/campaign/profiles/${id}/frame${vodId ? `?vod_id=${vodId}` : ""}`,
     },
@@ -588,6 +592,16 @@ export const uploadMedia = (clipId: number, file: File) => {
 
 /** Mediafilen i receptet (editor_media/<clip_id>/<fil>) som en adress via proxyn. */
 export const mediaUrl = (src: string) => `${PROXY}/campaign/edit/media/${src.replace(/^\/*editor_media\//, "")}`;
+
+/** Biblioteket med bakgrundsvideor för läget split, gemensamt för alla klipp. */
+export const listBackgrounds = () => apiFetch<BackgroundFile[]>("/campaign/backgrounds");
+
+/** Ladda upp en bakgrundsvideo (mp4, mov, webm, högst 500 MB). */
+export const uploadBackground = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return apiFetch<BackgroundFile>("/campaign/backgrounds", { method: "POST", body: form });
+};
 
 /** Ansiktets mitt över källans tid start-end: t i källans tid, x andel av källans bredd. Tom lista utan ansikte. */
 export const getFaceTrack = async (clipId: number, start: number, end: number) =>
