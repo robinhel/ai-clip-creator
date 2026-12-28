@@ -279,10 +279,11 @@ def _spans(r: dict) -> list[tuple[float, float, float]]:
 
 
 def _ramp(
-    r: dict, begin: float, end: float, low: float, high: float
+    r: dict, first: tuple[float, float], last: tuple[float, float]
 ) -> Iterator[tuple[float, float]]:
-    """Tid från source.in och zoom, från low vid begin till high vid end (färdig tid). En klippning på vägen får
+    """Tid från source.in och zoom, från first till last (färdig tid och zoom). En klippning på vägen får
     samma zoom på båda sidor, så att bilden inte hoppar över skarven."""
+    (begin, low), (end, high) = first, last
     for start, stop, at in _spans(r):
         a, b = max(begin, at), min(end, at + stop - start)
         if b - a < 1e-6:  # biten ligger utanför
@@ -308,8 +309,8 @@ def _keyframes(r: dict, found: list[dict]) -> list[dict]:
         begin = max(at - ZOOM_IN_S, piece)
         end = min(at + ZOOM_HOLD_S + ZOOM_OUT_S, total)
         hold = min(at + ZOOM_HOLD_S, end - 0.5)
-        points |= _ramp(r, begin, begin + ZOOM_IN_S, 1.0, ZOOM)
-        points |= _ramp(r, hold, end, ZOOM, 1.0)
+        points |= _ramp(r, (begin, 1.0), (begin + ZOOM_IN_S, ZOOM))
+        points |= _ramp(r, (hold, ZOOM), (end, 1.0))
     return [
         {
             "t": t,
