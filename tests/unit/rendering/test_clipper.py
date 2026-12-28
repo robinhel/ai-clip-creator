@@ -229,6 +229,18 @@ def test_video_filter_square_crops_a_centred_square_onto_black() -> None:
     assert SQUARE_TOP == 420 and SQUARE_TOP + 1080 == 1500
 
 
+def test_video_filter_split_puts_a_2_to_1_picture_on_black_above_the_seam() -> None:
+    # split: 1080x540 from y 420 to 960. The lower half stays black, the background video comes later.
+    end = (
+        "scale=1080:540:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:540,"
+        "pad=1080:1920:0:420:black"
+    )
+    default = _video_filter(ReframeConfig(mode="split"), None)
+    assert default == f"crop=iw*3/4:iw*3/8:iw/8:(ih-iw*3/8)/4,{end}"
+    own = _video_filter(ReframeConfig(mode="split", gameplay_rect=[10, 20, 800, 400]), None)
+    assert own == f"crop=800:400:10:20,{end}"
+
+
 def test_ffmpeg_cmd_libx264_uses_at_most_4_threads(tmp_path: Path) -> None:
     # Högst 4 kärnor, så att datorn går att använda medan klippen görs.
     mp4 = tmp_path / "v.mp4"
