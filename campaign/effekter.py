@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import math
 import re
+import zlib
 from statistics import median
 
 from . import beats, effektljud, music_library, recipe, recipe_render
@@ -240,12 +241,13 @@ def _riser(r: dict, at: float) -> tuple[str, float] | None:
 
 
 def _tracks(r: dict, found: list[dict]) -> list[dict]:
-    hits = list(effektljud.HITS)
+    # Orden väljer smällen, inte clip_id: automatiken körs innan klippet har fått sitt id. crc32 är lika varje gång.
+    hits, first = list(effektljud.HITS), zlib.crc32(found[0]["text"].encode()) if found else 0
     sounds: list[tuple[str, float]] = []
     for i, m in enumerate(found):
         if riser := _riser(r, m["at"]):
             sounds.append(riser)
-        sounds.append((hits[(r["clip_id"] + i) % len(hits)], m["t"]))
+        sounds.append((hits[(first + i) % len(hits)], m["t"]))
     taken = {t["id"] for t in r["tracks"]}
     ids = (name for n in range(1, 1000) if (name := f"fx{n}") not in taken)
     return [

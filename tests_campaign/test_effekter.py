@@ -482,12 +482,20 @@ def test_without_sounds_only_the_zoom(settings):
     assert r["tracks"] == _money()["tracks"]
 
 
-def test_the_hit_varies_between_clips_but_not_within_one(settings):
-    def hit(clip_id: int) -> str:
-        return _fx(effekter.add({**_money(), "clip_id": clip_id}, settings)[0], "small")[0]["src"]
+def test_the_hit_varies_between_clips(settings):
+    def hit(amount: str) -> str:
+        r = _recipe(_say(f"{amount} thousand dollars", 12.0), 30.0)
+        return _fx(effekter.add(r, settings)[0], "small")[0]["src"]
 
-    assert len({hit(i) for i in range(1, 4)}) == 3
-    assert hit(7) == hit(7)
+    amounts = ("ten", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty")
+    assert len({hit(a) for a in amounts}) == 3
+
+
+def test_the_clip_id_does_not_change_the_tracks(settings):
+    """Automatiken körs innan klippet har fått sitt id. Editorn ska ge samma spår."""
+    for name in CLIPS:
+        one, two = (effekter.add({**_clip(name), "clip_id": i}, settings)[0] for i in (1, 2))
+        assert one["tracks"] == two["tracks"] and one["layout"] == two["layout"]
 
 
 def test_too_many_tracks_adds_nothing(settings):
