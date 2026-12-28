@@ -839,11 +839,14 @@ def raw_words(data: dict | None, in_s: float, profile: Profile) -> list[dict]:
 
 def _extras(r: dict, profile: Profile, settings: Settings) -> dict:
     """Kampanjens effekter och musik. Musiken sist: klippet från körningen har ingen, och smällen skulle annars
-    flyttas till ett taktslag här men inte där."""
+    flyttas till ett taktslag här men inte där. Går effekterna fel öppnas klippet utan dem, som i effektfinish."""
     if profile.effects == "auto":
         from . import effekter  # här: effekter importerar recipe
 
-        r, _ = effekter.add(r, settings, sounds=profile.music != "forbidden")
+        try:
+            r, _ = effekter.add(r, settings, sounds=profile.music != "forbidden")
+        except (ValueError, RuntimeError, OSError):
+            pass  # add ändrar inte r
     r["tracks"] += _auto_music(profile, settings)
     return r
 
