@@ -379,6 +379,10 @@ describe("delad skärm", () => {
     const out = withLayout(raw("split", 0.44), to("stacked"));
     expect([out.layout.mode, y(out)]).toEqual(["split", 0.44]);
     expect(withLayout(raw("center", 0.75), to("square")).layout.mode).toBe("square");
+    // Bakgrunden i en mall för ett annat läge är en rest och byter inte klippets val.
+    const chosen = raw("split", 0.44);
+    chosen.layout.background = "b.mp4";
+    expect(withLayout(chosen, { ...to("square"), background: "c.mp4" }).layout.background).toBe("b.mp4");
   });
 
   describe("zoomens nyckelbilder vid byte av läge", () => {
