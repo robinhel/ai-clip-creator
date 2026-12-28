@@ -8,6 +8,7 @@ import { MAX_KEYFRAMES, removeKeyframe, setKeyframe, valueAt, type Box, type Eas
 import { cn } from "@/lib/utils";
 import { useCanvasLoop } from "./drawLayout";
 import { clamp, fitBox, fmtTime, panelAspect, toPixels, zoomView } from "./editorMath";
+import { ownZoom } from "./effects";
 import { RangeField, SelectField } from "./fields";
 import type { Apply } from "./types";
 
@@ -200,7 +201,7 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
 function ZoomKeyframes({ recipe, apply, rel }: { recipe: Recipe; apply: Apply; rel: number }) {
   const list = recipe.layout.keyframes ?? [];
   const now = zoomView(valueAt(list, NO_ZOOM, rel));
-  const set = (keyframes: LayoutKeyframe[], merge?: string) => apply({ ...recipe, layout: { ...recipe.layout, keyframes } }, merge);
+  const set = (keyframes: LayoutKeyframe[], merge?: string) => apply({ ...recipe, layout: { ...recipe.layout, keyframes: ownZoom(keyframes) } }, merge);
   const old = list.find((k) => Math.abs(k.t - rel) < 1e-3);
   const change = (patch: Partial<LayoutKeyframe>, merge: string) =>
     set(setKeyframe(list, { ...(old ?? { t: round3(rel), ease: "linear", ...now }), ...patch }), `${merge}-${round3(rel)}`);

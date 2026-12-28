@@ -1,5 +1,5 @@
 // Rena funktioner för fliken Effects. Relativa importer, så att vitest kan köra dem utan alias.
-import { captionTrack, isCut, type Recipe, type SfxTrack } from "../../lib/recipe";
+import { captionTrack, isCut, type Layout, type LayoutKeyframe, type Recipe, type SfxTrack } from "../../lib/recipe";
 
 const NEAR_S = 1; // längre från närmaste ord än så: smällen hör inte till några ord
 const GAP_S = 0.5;
@@ -7,8 +7,27 @@ const WORDS_MAX = 4;
 
 const effectTracks = (recipe: Recipe) => recipe.tracks.filter((tr): tr is SfxTrack => tr.type === "sfx" && tr.group === "effects");
 
-/** Effekternas egna nyckelbilder. Samma märke som MARK_X i campaign/effekter.py. */
-const zoomKeys = (recipe: Recipe) => (recipe.layout?.keyframes ?? []).filter((k) => k.x === 0.500001 && k.ease === "in-out");
+/** Riser och smäll ligger i appens egen mapp (FOLDER i campaign/effektljud.py). */
+export const isEffectSound = (id: string) => id.startsWith("_effekter/");
+
+const MARK_X = 0.500001; // märket på effekternas nyckelbilder, samma som i campaign/effekter.py
+
+/** Effekternas egna nyckelbilder. */
+const zoomKeys = (recipe: Recipe) => (recipe.layout?.keyframes ?? []).filter((k) => k.x === MARK_X && k.ease === "in-out");
+
+/** Nyckelbilderna när Robin har ändrat någon av dem: hela zoomen blir hans egen. Annars kan Remove the effects ta bort
+ * en del av den, och klippet blir kvar inzoomat. */
+export const ownZoom = (keyframes: LayoutKeyframe[]) => keyframes.map((k) => (k.x === MARK_X ? { ...k, x: 0.5 } : k));
+
+/** Layouten som en mall sparar: utan nyckelbilder, som hör till klippets tider. */
+export function templateLayout(layout: Layout): Layout {
+  const out = { ...layout };
+  delete out.keyframes;
+  return out;
+}
+
+/** Mallens layout på klippet. Klippets nyckelbilder ligger kvar. */
+export const withTemplateLayout = (recipe: Recipe, layout: Layout): Recipe => ({ ...recipe, layout: { ...recipe.layout, ...layout } });
 
 export const hasEffects = (recipe: Recipe) => effectTracks(recipe).length > 0 || zoomKeys(recipe).length > 0;
 

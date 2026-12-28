@@ -7,11 +7,12 @@ import { deleteTemplate, listTemplates, saveTemplate } from "@/lib/api";
 import { captionTrack, type EditTemplate, type Recipe } from "@/lib/recipe";
 import { CheckField, TextField } from "./fields";
 import { withCaptions } from "./CaptionsPanel";
+import { templateLayout, withTemplateLayout } from "./effects";
 import type { Apply } from "./types";
 
 /** Mallen på klippet, som ett steg i historiken. */
 function withTemplate(recipe: Recipe, part: EditTemplate["part"]): Recipe {
-  const next = part.layout ? { ...recipe, layout: part.layout } : recipe;
+  const next = part.layout ? withTemplateLayout(recipe, part.layout) : recipe;
   return part.captions ? withCaptions(next, (t) => ({ ...t, ...part.captions })) : next;
 }
 
@@ -48,7 +49,7 @@ export function TemplatesPanel({ recipe, apply }: { recipe: Recipe; apply: Apply
       const { preset, words_per_page, max_lines, animation, position, style } = cap;
       part.captions = { preset, words_per_page, max_lines, animation, position, style };
     }
-    if (parts.layout) part.layout = recipe.layout;
+    if (parts.layout) part.layout = templateLayout(recipe.layout);
     void run(async () => {
       const saved = await saveTemplate(name.trim(), part);
       setList((prev) => [...(prev ?? []).filter((t) => t.id !== saved.id), saved]);

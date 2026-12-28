@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { addMusic, listMusic, musicFileUrl, suggestMusic, updateMusic } from "@/lib/api";
 import { clipDuration, type MusicTrack, type MusicTrackInfo, type Recipe, type SfxTrack } from "@/lib/recipe";
 import { updateTrack } from "./editorMath";
+import { isEffectSound } from "./effects";
 import { LIMITS, songProblem, withSound, type SongForm } from "./panelMath";
 import { CheckField, Field, NumberField, SelectField, TextField } from "./fields";
 import type { Apply } from "./types";
@@ -133,9 +134,11 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
             <audio controls preload="none" src={musicFileUrl(song.id)} className="h-8 w-full" />
             {song.license ? (
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => add(song, "music")}>
-                  <Music aria-hidden /> Add as music
-                </Button>
+                {!isEffectSound(song.id) && (
+                  <Button variant="outline" size="sm" onClick={() => add(song, "music")}>
+                    <Music aria-hidden /> Add as music
+                  </Button>
+                )}
                 <Button variant="outline" size="sm" onClick={() => add(song, "sfx")}>
                   <Zap aria-hidden /> Add as sound effect
                 </Button>
