@@ -1,5 +1,6 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
 import { ease, setKeyframe, valueAt, type Box, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
+import { moveEffects } from "./effects";
 
 type Span = { start: number; end: number };
 type Piece = readonly [number, number];
@@ -56,15 +57,16 @@ export function splitTrack(track: TextTrack, t: number, end: number, newId: stri
 export function moveIn(recipe: Recipe, nextIn: number): Recipe {
   const d = nextIn - recipe.source.in;
   if (!d) return recipe;
+  const moved = moveEffects(recipe, d);
   const shift = <T extends Span>(s: T): T => ({ ...s, start: s.start - d, end: s.end - d });
   return {
-    ...recipe,
+    ...moved,
     source: { ...recipe.source, in: nextIn },
     cuts: recipe.cuts.map(shift).filter((c) => c.end > 0),
     cold_open: recipe.cold_open ? [recipe.cold_open[0] - d, recipe.cold_open[1] - d] : null,
     // Montaget (mute, bitarna i group montage och musiken) ligger kvar efter poängen.
     ...(recipe.mute && { mute: recipe.mute.filter(([, b]) => b - d > 0).map(([a, b]) => [Math.max(0, a - d), b - d] as [number, number]) }),
-    tracks: recipe.tracks.map((tr) => {
+    tracks: moved.tracks.map((tr) => {
       if (tr.type === "captions") return { ...tr, words: tr.words.map((w: RecipeWord) => shift(w)) };
       if (tr.type === "music" || (tr.type === "media" && tr.group === "montage"))
         return { ...tr, start: tr.start - d, end: tr.end == null ? tr.end : tr.end - d };

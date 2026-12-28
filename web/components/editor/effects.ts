@@ -8,9 +8,37 @@ const WORDS_MAX = 4;
 const effectTracks = (recipe: Recipe) => recipe.tracks.filter((tr): tr is SfxTrack => tr.type === "sfx" && tr.group === "effects");
 
 /** Effekternas egna nyckelbilder. Samma märke som MARK_X i campaign/effekter.py. */
-const zoomKeys = (recipe: Recipe) => (recipe.layout.keyframes ?? []).filter((k) => k.x === 0.500001 && k.ease === "in-out");
+const zoomKeys = (recipe: Recipe) => (recipe.layout?.keyframes ?? []).filter((k) => k.x === 0.500001 && k.ease === "in-out");
 
 export const hasEffects = (recipe: Recipe) => effectTracks(recipe).length > 0 || zoomKeys(recipe).length > 0;
+
+/** Zoomarna var för sig. En zoom börjar på nyckelbilden med zoom 1 som följs av inzoomningen. */
+function zoomGroups(recipe: Recipe) {
+  const groups: ReturnType<typeof zoomKeys>[] = [];
+  zoomKeys(recipe).forEach((k, i, all) => {
+    const starts = k.zoom === 1 && (all[i + 1]?.zoom ?? 1) > 1;
+    if (starts || !groups.length) groups.push([]);
+    groups[groups.length - 1].push(k);
+  });
+  return groups;
+}
+
+function moveZooms(recipe: Recipe, d: number): Recipe["layout"] {
+  const groups = zoomGroups(recipe);
+  if (!groups.length) return recipe.layout;
+  const ours = new Set(groups.flat());
+  const moved = groups.filter(([first]) => first.t >= d).flatMap((group) => group.map((k) => ({ ...k, t: k.t - d })));
+  const own = (recipe.layout.keyframes ?? []).filter((k) => !ours.has(k));
+  return { ...recipe.layout, keyframes: [...own, ...moved].sort((a, b) => a.t - b.t) };
+}
+
+/** Effekterna när in-punkten flyttas d sekunder, så att de ligger kvar i källan. Servern nekar tider under 0: ett ljud
+ * som hamnar före början tas bort, och en zoom tas bort hel. Egna ljud och nyckelbilder rörs inte. */
+export function moveEffects(recipe: Recipe, d: number): Recipe {
+  const sounds = new Map<string, SfxTrack>(effectTracks(recipe).map((tr) => [tr.id, { ...tr, start: tr.start - d }]));
+  const tracks = recipe.tracks.map((tr) => sounds.get(tr.id) ?? tr).filter((tr) => !sounds.has(tr.id) || sounds.get(tr.id)!.start >= 0);
+  return { ...recipe, layout: moveZooms(recipe, d), tracks };
+}
 
 /** Orden från det som börjar närmast t: högst fyra, till meningens slut eller en paus. */
 function wordsAt(recipe: Recipe, t: number): string {
