@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { hasCampaign } from "@/lib/campaignName";
 import type { CampaignLearning, CampaignTaste as TasteData, FormatChoice, ProfileChanges } from "@/lib/types";
 import { message } from "./shared";
 
@@ -105,6 +107,28 @@ export function useChanges(id: string, tasteUpdated: string | null) {
   }, [id, tasteUpdated]);
 
   return { changes, error, reload: () => setAttempt((n) => n + 1) };
+}
+
+/** Find like this: söker efter samma sorts ögonblick som klippet på url och öppnar chatten med sökningen.
+ * busy är länken som söks just nu. */
+export function useFindLike(profileId: string) {
+  const router = useRouter();
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function findLike(url: string) {
+    setBusy(url);
+    setError(null);
+    try {
+      const chat = await api.campaign.chats.create(profileId, "", url);
+      router.push(hasCampaign(profileId) ? `/campaigns/${profileId}?tab=skapa&chatt=${chat.id}` : `/create?chatt=${chat.id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "The search could not start.");
+      setBusy(null);
+    }
+  }
+
+  return { busy, error, findLike };
 }
 
 /** Formaten att välja bland. Tom lista tills de är hämtade, och felet när de inte gick att hämta. */

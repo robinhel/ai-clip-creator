@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { FormatTable } from "@/components/FormatTable";
 import { OtherWinners } from "@/components/OtherWinners";
+import { Accounts } from "@/components/learning/Accounts";
 import { Examples } from "@/components/learning/Examples";
 import { HowItIsGoing } from "@/components/learning/HowItIsGoing";
 import { useChanges, useLearning, useTaste } from "@/components/learning/hooks";
@@ -13,6 +14,7 @@ import { LearningLoop } from "@/components/learning/LearningLoop";
 import { OwnWinners } from "@/components/learning/OwnWinners";
 import { Recreate } from "@/components/learning/Recreate";
 import { Alert, type Busy, JobStatus, Loading, message, whenText } from "@/components/learning/shared";
+import { ScoreCheck } from "@/components/learning/ScoreCheck";
 import { TopClips } from "@/components/learning/TopClips";
 import { ViralClips } from "@/components/learning/ViralClips";
 import { WhatChanged } from "@/components/learning/WhatChanged";
@@ -109,6 +111,7 @@ export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre 
       {learning && (
         <>
           <HowItIsGoing learning={learning} />
+          {learning.score_check && <ScoreCheck check={learning.score_check} />}
           <TopClips views={learning.views} />
           {learning.own_winners && <OwnWinners winners={learning.own_winners} />}
           {learning.winner_traits && <WinnerTraits traits={learning.winner_traits} />}
@@ -139,6 +142,7 @@ export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre 
         error={efterliknaError(error)}
         onStart={(body) => act("efterlikna", () => api.campaign.profile.efterlikna(id, body))}
       />
+      <Accounts key={id} profileId={id} />
       <OtherWinners profileId={id} />
     </div>
   );

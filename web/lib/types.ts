@@ -963,6 +963,21 @@ export interface CampaignLearning {
   own_winners?: FastWinner[];
   /** Ny fas 4: vad vinnarna har gemensamt. Saknas hos äldre servrar. */
   winner_traits?: WinnerTraits;
+  /** Om viralpoängen stämmer med visningarna, för alla kampanjer ihop. rho, p och bands (lägst poäng först) finns
+   * bara när n har nått needed. p är risken för slump, 0 till 1. Saknas hos äldre servrar. */
+  score_check?: {
+    state: "too_few" | "no_link" | "works" | "backwards";
+    n: number;
+    needed: number;
+    /** Klipp med poäng vars inlägg är för nytt eller saknar visningar. */
+    waiting: number;
+    /** Klipp med moget inlägg men utan poäng. */
+    unscored: number;
+    rho: number | null;
+    p: number | null;
+    bands: { score_min: number; score_max: number; count: number; median_views: number; reached: number }[];
+    clips: { clip_id: number; title: string; score: number; views: number }[];
+  };
 }
 
 /** GET /campaign/profiles/{id}/winners: andra kampanjers toppklipp, flest visningar först. */

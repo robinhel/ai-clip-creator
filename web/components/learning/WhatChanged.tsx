@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import type { ProfileChange, ProfileChanges } from "@/lib/types";
 import { changesProgressText } from "@/lib/winners";
 import { valueText } from "./numbers";
-import { Alert, CARD, message, whenText } from "./shared";
+import { Alert, CARD, message, ProgressBar, whenText } from "./shared";
 
 /** När ändringen gjordes, och om den är ångrad eller ändrad av dig. */
 function changeState(c: ProfileChange): string {
@@ -59,8 +59,8 @@ export function WhatChanged({ id, changes, error, reload }: {
       {changes && (
         <>
           <p className="mb-2 text-xs text-muted-foreground">
-            The app changes a setting when {changes.progress.needed} measured clips show the same pattern. You can undo
-            each change.
+            The app changes a setting when {changes.progress.needed} measured clips show the same pattern, and the
+            pattern does not look like luck. You can undo each change.
           </p>
           {changes.changes.length === 0 ? (
             <Collecting {...changes.progress} />
@@ -79,13 +79,10 @@ export function WhatChanged({ id, changes, error, reload }: {
 
 /** Inga ändringar ännu: hur många klipp som är mätta, som text och stapel. */
 function Collecting({ measured, needed }: { measured: number; needed: number }) {
-  const pct = needed > 0 ? Math.min(100, (measured / needed) * 100) : 0;
   return (
     <div className="text-sm">
       <p>{changesProgressText(measured, needed)}</p>
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-line" aria-hidden>
-        <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
-      </div>
+      <ProgressBar value={measured} needed={needed} />
     </div>
   );
 }

@@ -2,6 +2,7 @@
 // demoFetch answers like the server, from memory only. It never calls fetch, so a demo can never reach an API.
 import type { CampaignClip, CampaignProfile, CampaignProject, CampaignRunInfo, CampaignStatus, CampaignSummary, ClipPost, TranscriptionSetting } from "../types";
 import type { GeneralSettings, GeneralSettingsBody } from "../generalApi";
+import type { AccountList } from "../kontonApi";
 import {
   DEMO_NOW,
   KEY_GROUPS,
@@ -98,13 +99,28 @@ function viewsByWeek(clips: CampaignClip[]) {
   });
 }
 
-/** What the app learned for a campaign (GET /learning): only the views. The rest is empty in the demo. */
+/** What the app learned for a campaign (GET /learning): only the views and too few clips to check the score. The rest is empty in the demo. */
 function learning(profile: string) {
   const clips = state().clips.filter((c) => c.profile === profile);
   const views = clips
     .flatMap((c) => (c.posts ?? []).map((p) => ({ clip_id: c.id, title: c.title, platform: p.platform, url: p.url, views: p.views, likes: p.likes, created: p.created })))
     .sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
-  return { examples: [], yes_rate_weeks: [], reject_reasons: [], views, recreated: { made: 0, yes: 0, rejected: 0 } };
+  return { examples: [], yes_rate_weeks: [], reject_reasons: [], views, recreated: { made: 0, yes: 0, rejected: 0 }, score_check: { state: "too_few", n: 5, needed: 12, waiting: 2, unscored: 0, rho: null, p: null, bands: [], clips: [] } };
+}
+
+/** Accounts to learn from (GET /accounts): one made-up account. Checking an account is turned off, like everything that reads TikTok. */
+function accounts(): AccountList {
+  const day = (n: number) => new Date(Date.parse(DEMO_NOW) - n * 86_400_000).toISOString();
+  const url = "https://www.tiktok.com/@nova.sample.clips";
+  return {
+    accounts: [{
+      handle: "nova.sample.clips", url, checked_at: day(1), error: null, posts: 60, mature: 52, median: 900, enough: true,
+      trend: { state: "steady", ratio: 1.05 },
+      outliers: [{ url: `${url}/video/1`, title: "Nova wins with one second left", views: 41_400, times: 46, length_s: 24, posted_at: day(20) }],
+      formats: [{ feature: "length", value: "20-34", n: 18, times: 2.1, p: 0.02 }],
+    }],
+    suggestions: [],
+  };
 }
 
 /** The app's own changes to a campaign (GET /changes), newest first. */
@@ -246,6 +262,10 @@ const GET: [RegExp, Handler][] = [
       .map((r) => ({ vod_id: r.vod_id, title: r.title, kind: r.project_id != null ? "local" : "twitch", created: r.created, duration_s: r.duration_s, has_video: false, has_transcript: r.status === "done", clips: Object.values(r.clip_counts).reduce((a, b) => a + (b ?? 0), 0), run_id: r.run_id }))],
   [/^\/campaign\/profiles\/([^/]+)\/chats$/, () => []],
   [/^\/campaign\/profiles\/([^/]+)\/learning$/, ([name]) => learning(findProfile(name).name)],
+  [/^\/campaign\/profiles\/([^/]+)\/accounts$/, ([name]) => {
+    findProfile(name);
+    return accounts();
+  }],
   [/^\/campaign\/profiles\/([^/]+)\/changes$/, ([name]) => {
     findProfile(name); // 400 for a campaign that does not exist, as on the server
     return changes();

@@ -51,4 +51,9 @@ describe("formatText", () => {
     expect(formatText({ feature: "length", value: "<20", times: 2.1 })).toBe("Clips under 20 s get 2.1x normal");
     expect(formatText({ feature: "length", value: "50+", times: 0.4 })).toBe("Clips of 50 s or more get 0.4x normal");
   });
+  it("skriver titelns typ i ord", () => {
+    expect(formatText({ feature: "title", value: "question", times: 1.8 })).toBe("Titles that ask a question get 1.8x normal");
+    expect(formatText({ feature: "title", value: "number", times: 1.8 })).toBe("Titles with a number get 1.8x normal");
+    expect(formatText({ feature: "title", value: "statement", times: 1.8 })).toBe("Titles without a question or a number get 1.8x normal");
+  });
 });

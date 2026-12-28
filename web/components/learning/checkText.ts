@@ -1,0 +1,58 @@
+import type { Account, AccountFormat } from "@/lib/kontonApi";
+import type { CampaignLearning } from "@/lib/types";
+
+type ScoreCheck = NonNullable<CampaignLearning["score_check"]>;
+
+/** Svaret på "Does the viral score work?" i en mening. */
+export function scoreText({ state, n, needed }: Pick<ScoreCheck, "state" | "n" | "needed">): string {
+  if (state === "too_few") return `Too few clips to say. ${n} of ${needed}.`;
+  if (state === "works") return "Yes. Clips with a higher score got more views.";
+  if (state === "backwards") return "No, the opposite. Clips with a higher score got fewer views.";
+  return "Not so far. A higher score has not meant more views.";
+}
+
+/** Risken för slump (0 till 1) i hela procent. */
+export const luckText = (p: number) => `Risk that this is luck: ${p < 0.01 ? "under 1" : Math.round(p * 100)}%`;
+
+/** Poängen i en grupp, från och till. */
+export function bandText({ score_min, score_max }: Pick<ScoreCheck["bands"][number], "score_min" | "score_max">): string {
+  const [from, to] = [Math.round(score_min), Math.round(score_max)];
+  return from === to ? `Score ${from}` : `Score ${from} to ${to}`;
+}
+
+/** Hur många gånger: "2.1x", och hela tal från tio, "673x". */
+export const timesText = (times: number) =>
+  `${times.toLocaleString("en-US", { maximumFractionDigits: times < 10 ? 1 : 0 })}x`;
+
+const TREND = { tiring: "Slowing down", steady: "Steady", growing: "Growing" };
+
+/** Andelen av det normala i ord. Från 1,13 som gånger. */
+function shareText(ratio: number): string {
+  if (ratio < 0.2) return "less than a fifth of what is normal";
+  if (ratio < 0.29) return "about a quarter of what is normal";
+  if (ratio < 0.42) return "about a third of what is normal";
+  if (ratio < 0.63) return "about half of what is normal";
+  if (ratio < 0.88) return "about three quarters of what is normal";
+  if (ratio < 1.13) return "about what is normal";
+  return `about ${timesText(ratio)} what is normal`;
+}
+
+/** De 10 senaste inläggen mot kontots normala. */
+export const trendText = ({ state, ratio }: NonNullable<Account["trend"]>) =>
+  `${TREND[state]}. The last 10 posts get ${shareText(ratio)}.`;
+
+/** Titeltyperna från servern (hook_type i campaign/vinnare.py). */
+const TITLES: Record<string, string> = {
+  question: "Titles that ask a question",
+  number: "Titles with a number",
+  statement: "Titles without a question or a number",
+};
+
+function formatName({ feature, value }: Pick<AccountFormat, "feature" | "value">): string {
+  if (feature === "title") return TITLES[value] ?? `Titles of the type ${value}`;
+  if (value.startsWith("<")) return `Clips under ${value.slice(1)} s`;
+  return value.endsWith("+") ? `Clips of ${value.slice(0, -1)} s or more` : `Clips of ${value} s`;
+}
+
+/** Ett format mot kontots normala: "Clips of 20-34 s get 2.1x normal". */
+export const formatText = (f: Pick<AccountFormat, "feature" | "value" | "times">) => `${formatName(f)} get ${timesText(f.times)} normal`;
