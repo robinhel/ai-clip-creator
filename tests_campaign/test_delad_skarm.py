@@ -495,7 +495,16 @@ def test_a_finished_9_16_clip_cannot_change_to_or_from_split(settings, profile, 
     saved = _saved(old, kind="raw", background="z.mp4" if old == "split" else None)
     out = _change(how, saved, {"mode": new}, profile, settings)
     assert out["layout"]["mode"] == kept and turns == ["a.mp4", "b.mp4"]
+    rest = _change(how, saved, {"mode": new, "background": "rest.mp4"}, profile, settings)["layout"]
+    assert rest["background"] == (saved["layout"]["background"] if kept == old else "rest.mp4")
     assert out["tracks"][0]["position"]["y"] == 0.7
+
+
+@both_ways
+def test_a_finished_split_clip_can_change_its_background(settings, profile, turns, how) -> None:
+    saved = _saved("split", kind="raw", background="z.mp4")
+    out = _change(how, saved, {"mode": "split", "background": "y.mp4"}, profile, settings)
+    assert out["layout"]["background"] == "y.mp4"
 
 
 @both_ways
