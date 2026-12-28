@@ -162,14 +162,17 @@ def _sent(app) -> str | None:  # noqa: F811
     return _headers(app)[-1][1]
 
 
-def test_the_session_follows_every_call_after_open_until_closed(app):  # noqa: F811
+def test_the_session_follows_every_call_after_open_also_when_closed(app):  # noqa: F811
     assert _sent(app) is None
     app.answer = _answer()
     assert "agare-1" not in _open().content[0].text
     assert _sent(app) == "4"
     app.answer = _answer(closed_at="2026-12-28T20:00:00+00:00")
     _call("update_campaign_session", {"session_id": 4, "closed": True})
-    assert _sent(app) is None
+    assert _sent(app) == "4"  # appen svarar 409, så inget betalt anrop går utan ram
+    app.answer = _answer(5)
+    _open("c/d")
+    assert _sent(app) == "5"
     assert {owner for owner, _ in _headers(app)} == {"agare-1"}
 
 
@@ -210,6 +213,7 @@ def test_against_the_real_routes(settings, monkeypatch):
     web = FastAPI()
     web.include_router(kampanjsession_api.router)
     web.add_middleware(kampanjsession_api.SessionGuard)
+    web.post("/campaign/profiles/{profile_id}/taste/analyse")(lambda profile_id: {"started": True})
     web.dependency_overrides[api.get_settings] = lambda: settings
     monkeypatch.setattr(mcp_server, "http_client", lambda: TestClient(web, base_url=mcp_server.BASE_URL))
     monkeypatch.setattr(mcp_server, "api_key", lambda: None)
@@ -230,6 +234,11 @@ def test_against_the_real_routes(settings, monkeypatch):
     assert _call("update_campaign_session", {"session_id": first, "next_step": "x"}).is_error
     monkeypatch.setenv("CLAUDE_CODE_HOST_SESSION_ID", "agare-1")
     assert not _call("update_campaign_session", {"session_id": first, "closed": True}).is_error
+    refused = _call("analyse_taste", {"profile_id": "kazlic"})
+    assert refused.is_error and "closed" in refused.content[0].text
+    again = json.loads(_open().content[0].text)  # samma kampanj igen: en ny session med tomt minne
+    assert again["id"] != first and (again["notes"], again["budget_usd"]) == ([], 0)
+    assert not _call("analyse_taste", {"profile_id": "kazlic"}).is_error
     assert not _open("c/d").is_error
 
 

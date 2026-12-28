@@ -15,8 +15,11 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from campaign import api
-from campaign.budget import BudgetExceeded
+from campaign.budget import BudgetExceeded, budget_from_settings, session_scope
+from campaign.cli import main
 from campaign.cliplog import ClipLog
+from campaign.kampanjsession import Sessions
+from campaign.kampanjsession_api import SessionGuard
 from clipsmith.api.deps import get_db
 from clipsmith.db.models import Base
 
@@ -195,6 +198,24 @@ def test_a_full_budget_stops_before_the_copy(client, settings, tmp_path, monkeyp
     monkeypatch.setattr(api, "budget_from_settings", lambda settings: SimpleNamespace(check=full))
     answer = _start(client, _file(tmp_path / "filer"))
     assert answer.status_code == 400 and "cap" in answer.json()["detail"] and _nothing_copied(settings)
+    assert "raise it in .env" in answer.json()["detail"]
+
+
+@pytest.mark.parametrize("spent", [False, True])
+def test_a_campaign_session_without_a_frame_points_to_robins_approve(app, client, settings, tmp_path, spent) -> None:
+    app.add_middleware(SessionGuard)
+    sessions = Sessions(settings)
+    session_id = sessions.open("a/b", "A", "A", "agare")["id"]
+    if spent:
+        sessions.update(session_id, "agare", {"budget_usd": 1})
+        sessions.approve_budget(session_id, 1)
+        with session_scope(session_id, 1):
+            budget_from_settings(settings).record_apify(1, "test")
+    client.headers.update({"X-Kampanj-Owner": "agare", "X-Kampanj-Session": str(session_id)})
+    answer = _start(client, _file(tmp_path / "filer"))
+    detail = answer.json()["detail"]
+    assert answer.status_code == 400 and "cost frame" in detail and _nothing_copied(settings)
+    assert "Robin approves" in detail and "start page" in detail and ".env" not in detail
 
 
 def test_the_route_needs_the_api_key(client, settings, tmp_path, monkeypatch) -> None:
@@ -232,3 +253,12 @@ def test_two_calls_at_once_never_spoil_each_others_copy(client, settings, tmp_pa
     thread.join(5)
     assert (first[0].status_code, second.status_code) == (201, 429)
     assert (settings.work_dir / "Trailer_1" / "Trailer_1.mp4").read_bytes() == b"video"
+
+
+def test_only_register_finds_the_folder_of_a_file_with_spaces(client, settings, tmp_path, monkeypatch) -> None:
+    src = _file(tmp_path / "filer", "My Clip.mp4")
+    assert _start(client, src).json()["vod_id"] == "My_Clip"
+    monkeypatch.setenv("KLIPP_ROOT", str(settings.root))
+    monkeypatch.chdir(settings.root)
+    assert main(["local", str(src), "--profile", "blizzard_nordics", "--only-register"]) == 0
+    assert {run["vod_id"] for run in ClipLog(settings.data_dir / "klipp.db").runs()} == {"My_Clip"}
