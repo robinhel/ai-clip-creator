@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
 
+from . import konton_api
 from .api import _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -33,6 +34,7 @@ from .profile import Profile
 from .vinnare import traits as winner_traits  # överst: test_viral_api byter ut viral, som samling behöver
 
 router = APIRouter()
+router.include_router(konton_api.router)
 log = logging.getLogger(__name__)
 JOBS: dict[str, dict] = {}  # kampanjens namn -> {"running": bool, "error": str | None}
 _jobs_lock = threading.Lock()
