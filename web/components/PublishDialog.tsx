@@ -13,12 +13,13 @@ import { InstagramFields, useInstagramForm, useInstagramUpload } from "@/compone
 import { PLATFORM_NAME, ScheduleLines, stockholmIso, WhenField } from "@/components/ScheduleDialog";
 import { accountName, tiktokAccounts } from "@/components/TikTokCard";
 import { NEED_DISCLOSURE, PRIVATE_UNTIL_AUDITED, TIKTOK_AUDITED, TikTokFields, useCreatorInfo, useTikTokForm } from "@/components/TikTokDirectPost";
-import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, tiktokUploadText, useTikTokUpload } from "@/components/TikTokSend";
+import { draftWaiting, PICKED_TIKTOK, TIKTOK_STUDIO, useTikTokUpload } from "@/components/TikTokSend";
 import { useYouTubeForm, useYouTubeUpload, YouTubeFields, youtubeUploadText } from "@/components/YouTubeSend";
 import { api } from "@/lib/api";
 import { instagramBusy, instagramUploadText, uploadBlock, usableAccounts } from "@/lib/instagram";
 import { canLater, lockReason, manyText, notDone, ORDER, pickPlatforms, type Result, runEach, SCHEDULE, sendable, toggle, uploadRunning } from "@/lib/publishMany";
 import { PUBLISH_PREFS, readPrefs, type Way, type When } from "@/lib/publishPrefs";
+import { TIKTOK_WAIT, tiktokUploadText } from "@/lib/tiktok";
 import { allows, cn } from "@/lib/utils";
 import type {
   CampaignClip,
@@ -565,20 +566,20 @@ function TikTokDirectDone({ clip, upload, helper, onSaved }: {
   onSaved: (clip: CampaignClip) => void;
 }) {
   if (upload?.mode !== "direct") return null;
-  if (upload.status === "processing") return <Waiting>Publishing. The app asks TikTok every 10 seconds.</Waiting>;
+  if (upload.status === "processing") return <Waiting>{tiktokUploadText(upload)} The app asks TikTok every 10 seconds.</Waiting>;
   if (upload.status === "failed") return <Failed>{tiktokUploadText(upload)}</Failed>;
   if (upload.status !== "published") return null;
   if (upload.post_url) {
     return (
       <div className="space-y-3">
-        <Good>Published on TikTok.</Good>
+        <Good>Published on TikTok. {TIKTOK_WAIT}</Good>
         <PostedLink url={upload.post_url} label="Open on TikTok" saveable={!helper} clip={clip} platform="tiktok" onSaved={onSaved} />
       </div>
     );
   }
   return (
     <div className="space-y-3">
-      <Good>Published as private (Only me). The post has no link yet.</Good>
+      <Good>Published as private (Only me). The post has no link yet. {TIKTOK_WAIT}</Good>
       <Steps
         items={[
           "Open the post in the TikTok app and make it public.",
