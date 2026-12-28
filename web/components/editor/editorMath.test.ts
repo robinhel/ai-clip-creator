@@ -132,6 +132,46 @@ describe("moveIn med montage", () => {
   });
 });
 
+describe("moveIn med effekter", () => {
+  const key = (t: number, zoom: number) => ({ t, zoom, x: 0.500001, y: 0.5, ease: "in-out" });
+  const zoom = (at: number) => [key(at - 0.25, 1), key(at, 1.125), key(at + 1, 1.125), key(at + 1.5, 1)];
+  const sfx = (id: string, start: number, group?: string) => ({ id, type: "sfx", src: "_effekter/small-1.wav", start, volume: 0.5, ...(group && { group }) });
+  const make = (tracks: unknown[], layout: object = { mode: "fit" }) =>
+    ({ source: { in: 10, out: 40 }, cuts: [], cold_open: null, layout, tracks }) as unknown as Recipe;
+  const own = { t: 1, zoom: 1.5, x: 0.5, y: 0.5, ease: "in-out" };
+  const inherited = { t: 2, zoom: 1.5, x: 0.500001, y: 0.5, ease: "linear" };
+
+  it.each([12, 8])("ljuden och zoomen ligger kvar i källan när starten blir %d", (nextIn) => {
+    const d = nextIn - 10;
+    const next = moveIn(make([sfx("fx1", 4, "effects"), sfx("fx2", 6, "effects")], { mode: "fit", keyframes: zoom(6) }), nextIn);
+    expect(next.tracks).toEqual([sfx("fx1", 4 - d, "effects"), sfx("fx2", 6 - d, "effects")]);
+    expect(next.layout).toEqual({ mode: "fit", keyframes: zoom(6 - d) });
+  });
+
+  it("tar bort ljud före början och hela zoomen när dess första nyckelbild hamnar före början", () => {
+    const tracks = [sfx("fx1", 4, "effects"), sfx("fx2", 6, "effects"), sfx("fx3", 20, "effects")];
+    // Smällen vid 6 ligger precis på den nya starten, men zoomen börjar 0,25 s tidigare.
+    const next = moveIn(make(tracks, { mode: "fit", keyframes: [...zoom(6), ...zoom(20)] }), 16);
+    expect(next.tracks).toEqual([sfx("fx2", 0, "effects"), sfx("fx3", 14, "effects")]);
+    expect(next.layout.keyframes).toEqual(zoom(14));
+  });
+
+  it("lämnar egna nyckelbilder och egna ljudeffekter, även när zoomen bredvid flyttas eller tas bort", () => {
+    const recipe = make([sfx("s1", 1), sfx("s2", 2, "mina")], { mode: "fit", keyframes: [own, inherited, ...zoom(6)] });
+    const next = moveIn(recipe, 12);
+    expect(next.tracks).toEqual(recipe.tracks);
+    expect(next.layout.keyframes).toEqual([own, inherited, ...zoom(4)]);
+    expect(moveIn(recipe, 17).layout.keyframes).toEqual([own, inherited]);
+  });
+
+  it("ändrar varken layouten eller spåren utan effekter", () => {
+    for (const layout of [{ mode: "fit" }, { mode: "fit", keyframes: [own] }]) {
+      const recipe = make([sfx("s1", 1)], layout);
+      expect(moveIn(recipe, 12)).toEqual({ ...recipe, source: { in: 12, out: 40 } });
+    }
+  });
+});
+
 describe("snapCenter och toPixels", () => {
   it("fäster vid mitten och räknar om till pixlar", () => {
     expect(snapCenter(0.51)).toEqual({ value: 0.5, snapped: true });
