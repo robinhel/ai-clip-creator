@@ -130,6 +130,9 @@ def test_save_does_not_make_the_ssd_folder_when_the_ssd_is_missing(tmp_path: Pat
     (app / "work").symlink_to(tmp_path / "ssd" / "work")
     with pytest.raises(ValueError, match="SSD"):
         bakgrunder.save(app, io.BytesIO(b"x"), "film.mp4")
+    for name in (None, "a.mp4"):
+        with pytest.raises(bakgrunder.NoBackground, match="Connect the SSD"):
+            bakgrunder.resolve(app, name)
     assert not (tmp_path / "ssd").exists()
 
 

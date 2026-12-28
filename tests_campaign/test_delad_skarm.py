@@ -186,7 +186,9 @@ def _recipe(settings, **layout) -> dict:
 
 @needs_ffmpeg
 @needs_subtitles
-def test_the_exact_frame_shows_the_same_background_as_the_finished_clip(settings, profile, library, tmp_path) -> None:
+def test_the_exact_frame_shows_the_same_background_as_the_finished_clip(
+    settings, profile, library, tmp_path, monkeypatch
+) -> None:
     r = recipe.validate(_recipe(settings))
     done = tmp_path / "done.mp4"
     manifest = recipe_render.render(r, {"id": 1, "title": ""}, profile, settings, done)
@@ -201,6 +203,28 @@ def test_the_exact_frame_shows_the_same_background_as_the_finished_clip(settings
         assert _luma(png, "1080:960:0:0") == pytest.approx(_luma(same, "1080:960:0:0"), abs=0.3), n
         lower = "64:64:500:1400"  # bildrutan bredvid i bakgrunden skiljer 3
         assert _luma(png, lower) == pytest.approx(_luma(same, lower), abs=1.4), n
+    real = finish._background_chain
+    for wrong in (-1, 1):  # provar provet: en bildruta fel åt något håll syns
+        monkeypatch.setattr(finish, "_background_chain", lambda at, fps, by=wrong: real(at + by / fps, fps))
+        for n in (30, 119, 150):
+            png, same = tmp_path / f"{n}-fel.png", tmp_path / f"{n}-klar.png"
+            recipe_render.frame(r, {"id": 1, "title": ""}, profile, settings, n / FPS, png)
+            assert _luma(png, lower) != pytest.approx(_luma(same, lower), abs=1.4), (n, wrong)
+
+
+@needs_ffmpeg
+@needs_subtitles
+def test_zoom_stays_inside_the_picture_of_the_clip(settings, profile, library, tmp_path) -> None:
+    r = _recipe(settings, keyframes=[{"t": 0, "zoom": 2}])
+    _lavfi(settings.work_dir / "123" / "123.mp4",  # vit ruta mitt i källans förvalda ruta, resten grått
+           f"color=0x606060:s=1920x1080:r={FPS},drawbox=x=780:y=360:w=360:h=180:color=white:t=fill", 440, 6)
+    r["tracks"][0]["words"] = []
+    png = tmp_path / "zoom.png"
+    recipe_render.frame(recipe.validate(r), {"id": 1, "title": ""}, profile, settings, 1.5, png)
+    assert max(_luma(png, "1080:416:0:0")) < 18  # rubrikens svarta fält är orört
+    assert min(_luma(png, "480:240:300:570")) > 225  # mitten av klippets bild, dubbelt så stor
+    assert max(_luma(png, "100:500:0:440")) < 130
+    assert _numbers(png) == [45]  # bakgrunden zoomas inte
 
 
 # ---------- K2: undertexten över skarven ----------
@@ -359,6 +383,141 @@ def test_a_campaign_without_subtitles_still_knows_the_mode(settings, campaign, l
     assert data is not None and data["reframe"]["mode"] == "split" and data["words"] == []
 
 
+# ---------- fixrunda 1: klippets eget läge, rutan, undertexten och varningen utan ordfil ----------
+
+
+def _logged(settings, campaign, raw: Path) -> dict:
+    log = ClipLog(settings.data_dir / "klipp.db")
+    return log.get(log.add(vod_id="123", profile=campaign.name, file=str(raw), title="T", caption="c", start_s=0.0,
+                           end_s=6.0, status="renderad"))
+
+
+@needs_ffmpeg
+def test_a_finished_9_16_clip_is_split_only_when_its_own_word_file_says_so(settings, campaign, library) -> None:
+    raw = _lavfi(settings.out_dir / "123" / "clip_01_own.mp4", f"color=white:s=1080x1920:r={FPS}", 440, 6)
+    clip = _logged(settings, campaign, raw)
+    layout = recipe.default_recipe(clip, campaign, settings)["layout"]
+    assert (layout["mode"], layout["background"]) == ("center", None)
+    subtitles.save_words(raw, WORDS, CaptionConfig(enabled=True), ReframeConfig(mode="split"), raw)
+    assert recipe.default_recipe(clip, campaign, settings)["layout"]["mode"] == "split"
+
+
+@needs_ffmpeg
+def test_the_recipe_takes_only_a_2_to_1_box_from_the_config(settings, campaign, library) -> None:
+    raw = _split_raw(settings)
+    clip = _logged(settings, campaign, raw)
+    path = settings.root / "config.timmy.yaml"
+    text = path.read_text(encoding="utf-8")
+    for rect, game in (("[0, 0, 1080, 1152]", None), ("[0, 0, 960, 480]", [0.0, 0.0, 0.5, 0.4444])):
+        changed, n = re.subn(r"(?m)^  gameplay_rect:.*$", f"  gameplay_rect: {rect}", text)
+        assert n == 1
+        path.write_text(changed, encoding="utf-8")
+        assert recipe.default_recipe(clip, campaign, settings)["layout"]["game"] == game
+
+
+@needs_ffmpeg
+@needs_subtitles
+@pytest.mark.parametrize("enabled", [False, True])
+def test_the_subtitles_follow_the_campaigns_choice(settings, campaign, library, enabled) -> None:
+    path = settings.root / "config.timmy.yaml"
+    text, n = re.subn(r"(?m)^(caption:\n(?:  .*\n)*?  enabled:) \w+", rf"\1 {str(enabled).lower()}",
+                      path.read_text(encoding="utf-8"))
+    assert n == 1
+    path.write_text(text, encoding="utf-8")
+    raw = _split_raw(settings)  # utan ordfil, som när kampanjen inte har undertext
+    clip = _logged(settings, campaign, raw)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    editor.reframe_clip(clip, campaign, settings, log)
+    r = recipe.default_recipe(log.get(clip["id"]), campaign, settings)
+    assert r["layout"]["mode"] == "split" and r["tracks"][0]["enabled"] is enabled
+
+
+@needs_ffmpeg
+def test_a_split_clip_without_a_word_file_gets_a_problem(settings, campaign, library) -> None:
+    raw = _split_raw(settings)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    result, = finish_vod("123", campaign, settings, log, review=False)
+    assert any("bottom half is black" in p for p in result["problems"])
+    assert log.get(result["id"])["status"] == "underkand"
+    subtitles.save_words(raw, WORDS, CaptionConfig(enabled=True), ReframeConfig(mode="split"), raw)
+    result, = finish_vod("123", campaign, settings, log, review=False)
+    assert not any("bottom half" in p for p in result["problems"])
+
+
+# ---------- fixrunda 1: byte av läge i ett sparat recept ----------
+
+
+def _saved(mode: str = "square", kind: str = "vod", **layout) -> dict:
+    r = _bare(mode, y=0.7) | {"version": 1, "clip_id": 1, "format": {"width": 1080, "height": 1920, "fps": 30}}
+    r["source"] = {"kind": kind, "in": 0.0, "out": 5.0, "min": 0.0, "max": 5.0, "fps": 30, "width": 1920,
+                   "height": 1080}
+    r["layout"].update({"game": None, **layout})
+    return r
+
+
+@pytest.fixture
+def turns(monkeypatch) -> list[str]:
+    """Bakgrunderna i tur och ordning, utan filer."""
+    left = ["a.mp4", "b.mp4"]
+    monkeypatch.setattr(bakgrunder, "next_file", lambda root: left.pop(0) if left else None)
+    return left
+
+
+def _change(how: str, saved: dict, layout: dict, profile, settings, captions: dict | None = None) -> dict:
+    """Samma ändring av layouten som PUT (webben, MCP) eller som en mall."""
+    if how == "template":
+        part = {"layout": layout, **({"captions": captions} if captions else {})}
+        return edit_templates.apply({"part": part}, saved, settings)
+    new = {**saved, "layout": {**saved["layout"], **layout}}
+    return recipe.update(saved, new, {"id": 1, "title": "t"}, profile, settings)
+
+
+both_ways = pytest.mark.parametrize("how", ["put", "template"])
+
+
+@both_ways
+def test_a_change_to_split_takes_the_next_background_once(settings, profile, turns, how) -> None:
+    first = _change(how, _saved(), {"mode": "split"}, profile, settings)
+    assert first["layout"]["background"] == "a.mp4"
+    again = _change(how, first, {"mode": "split", "background": None}, profile, settings)
+    assert again["layout"]["background"] == "a.mp4" and turns == ["b.mp4"]  # valet ändras aldrig
+    own = _change(how, _saved(), {"mode": "split", "background": "z.mp4"}, profile, settings)
+    assert own["layout"]["background"] == "z.mp4" and turns == ["b.mp4"]
+    assert not _change(how, _saved(), {"mode": "center"}, profile, settings)["layout"].get("background")
+    turns.clear()  # tomt bibliotek: receptet går att spara, renderingen säger felet
+    assert _change(how, _saved(), {"mode": "split"}, profile, settings)["layout"]["background"] is None
+
+
+@both_ways
+@pytest.mark.parametrize(("old", "new", "kept"), [
+    ("center", "split", "center"), ("split", "square", "split"), ("center", "fit", "fit")])
+def test_a_finished_9_16_clip_cannot_change_to_or_from_split(settings, profile, turns, how, old, new, kept) -> None:
+    saved = _saved(old, kind="raw", background="z.mp4" if old == "split" else None)
+    out = _change(how, saved, {"mode": new}, profile, settings)
+    assert out["layout"]["mode"] == kept and turns == ["a.mp4", "b.mp4"]
+    assert out["tracks"][0]["position"]["y"] == 0.7
+
+
+@both_ways
+def test_a_box_of_another_shape_is_not_used_in_split(settings, profile, turns, how) -> None:
+    tall = _saved("stacked", game=[0.2, 0.0, 0.5, 0.9])
+    assert _change(how, tall, {"mode": "split"}, profile, settings)["layout"]["game"] is None
+    wide = [0.1, 0.1, 0.5, 0.4444]
+    assert _change(how, tall, {"mode": "split", "game": wide}, profile, settings)["layout"]["game"] == wide
+
+
+def test_a_template_with_split_moves_the_subtitles_above_the_seam(settings, profile, turns) -> None:
+    def place(saved: dict, captions: dict | None = None) -> dict:
+        return _change("template", saved, {"mode": "split"}, profile, settings, captions)["tracks"][0]
+
+    assert place(_saved())["position"] == {"x": 0.5, "y": 0.44}
+    keyed = _saved()
+    keyed["tracks"][0]["keyframes"] = [{"t": 0, "y": 0.7}, {"t": 1, "scale": 1}]
+    assert [k.get("y") for k in place(keyed)["keyframes"]] == [0.44, None]
+    assert place(_saved(), {"position": {"x": 0.5, "y": 0.3}})["position"]["y"] == 0.3  # mallens egen plats
+    assert place(_saved("split", background="a.mp4"))["position"]["y"] == 0.7  # var redan split: Robins plats
+
+
 # ---------- K10: varningen om material ----------
 
 
@@ -399,6 +558,33 @@ def test_an_empty_library_gives_a_readable_error_everywhere(settings, campaign, 
         recipe_render.render(r, clip, profile, settings, tmp_path / "x.mp4")
     with pytest.raises(RuntimeError, match=EMPTY):  # Exact frame: vägen visar RuntimeError
         recipe_render.frame(r, clip, profile, settings, 1.0, tmp_path / "x.png")
+
+
+def test_an_empty_library_stops_before_download_claude_and_cutting(settings, campaign, monkeypatch) -> None:
+    from campaign import chat, efterlikna
+
+    def never(*a, **k):
+        raise AssertionError("kom för långt")
+
+    monkeypatch.setattr(chat.download, "download_part", never)
+    monkeypatch.setattr(chat, "_transcript", never)
+    monkeypatch.setattr(efterlikna, "headline", never)
+    with pytest.raises(bakgrunder.NoBackground, match=EMPTY):
+        chat.clip_picks(None, 1, "123", [], None, campaign, settings)
+    with pytest.raises(bakgrunder.NoBackground, match=EMPTY):
+        efterlikna._make("123", campaign, settings, None, None, None, [({}, 0.0, 1.0)], Path("x"), None, None)
+
+
+def test_the_command_line_shows_the_missing_background_as_one_line(settings, monkeypatch, capsys) -> None:
+    from campaign import cli
+
+    def empty(*a, **k):
+        raise bakgrunder.NoBackground(f"{EMPTY}.")
+
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(cli, "finish_vod", empty)
+    assert cli.main(["finish", "123", "--profile", "skiimasktimmy", "--no-review"]) == 1
+    assert capsys.readouterr().err == f"{EMPTY}.\n"
 
 
 @needs_ffmpeg

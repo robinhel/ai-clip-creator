@@ -11,6 +11,7 @@ from clipsmith.rendering.clipper import (
     _stacked_filter_complex,
     _title_slug,
     _video_filter,
+    split_rect,
 )
 from clipsmith.settings import ReframeConfig
 
@@ -239,6 +240,16 @@ def test_video_filter_split_puts_a_2_to_1_picture_on_black_above_the_seam() -> N
     assert default == f"crop=iw*3/4:iw*3/8:iw/8:(ih-iw*3/8)/4,{end}"
     own = _video_filter(ReframeConfig(mode="split", gameplay_rect=[10, 20, 800, 400]), None)
     assert own == f"crop=800:400:10:20,{end}"
+    for other in ([0, 0, 1080, 1152], [0, 0, 1920, 1080], [0, 0, 0, 0]):  # drawn for another layout
+        vf = _video_filter(ReframeConfig(mode="split", gameplay_rect=other), None)
+        assert vf == default
+
+
+def test_split_rect_takes_a_2_to_1_box_with_a_small_tolerance() -> None:
+    for good in ([0, 0, 1440, 720], [5, 5, 1441, 720], [0, 0, 301, 150]):
+        assert split_rect(good) == good
+    for bad in (None, [0, 0, 1440, 810], [0, 0, 720, 720], [0, 0, 0, 0]):
+        assert split_rect(bad) is None
 
 
 def test_ffmpeg_cmd_libx264_uses_at_most_4_threads(tmp_path: Path) -> None:
