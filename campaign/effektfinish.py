@@ -47,7 +47,7 @@ def _recipe(
             {
                 "id": "captions",
                 "type": "captions",
-                "words": recipe.raw_words(words, in_s, profile),
+                "words": recipe.raw_words(words, in_s, info["duration"], profile),
             }
         ],
     }

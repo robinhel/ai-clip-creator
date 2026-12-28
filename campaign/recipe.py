@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import math
 import os
 import re
@@ -27,6 +28,8 @@ from .profile import Profile
 from .rubrik import SWEAR, headline_problems
 from .subtitles import WORD_CHARS, load_words, mask_words, pick_words
 from .timemap import _frame, first_sound, is_filler, plan, silences
+
+logger = logging.getLogger(__name__)
 
 MIN_CUT_S = 0.02  # kortare intervall tas bort
 TOUCH_S = 0.001  # intervall närmare än så slås ihop
@@ -823,11 +826,17 @@ def _caption_spot(mode: str, split: float, style: str) -> tuple[str, float]:
     return "box", round(1 - split, 3) if mode == "stacked" else 0.75
 
 
-def raw_words(data: dict | None, in_s: float, profile: Profile) -> list[dict]:
-    """Ordfilens ord som receptets, med tider från råklippets början (in_s i originalet)."""
+def raw_words(data: dict | None, in_s: float, duration: float, profile: Profile) -> list[dict]:
+    """Ordfilens ord som receptets, med tider från råklippets början (in_s i originalet). Ett trimmat klipps ordfil
+    har ord utanför klippet: de släpps, och ett ord över kanten kortas till klippet."""
     words = [
-        {"text": w["word"], "start": round(w["start"] - in_s, 3), "end": round(w["end"] - in_s, 3)}
+        {
+            "text": w["word"],
+            "start": round(max(0.0, w["start"] - in_s), 3),
+            "end": round(min(duration, w["end"] - in_s), 3),
+        }
         for w in (data or {}).get("words", [])
+        if w["end"] > in_s and w["start"] - in_s < duration
     ]
     if profile.mask_swears:  # som timemap.prepare: undertexten maskeras
         words = [
@@ -845,8 +854,8 @@ def _extras(r: dict, profile: Profile, settings: Settings) -> dict:
 
         try:
             r, _ = effekter.add(r, settings, sounds=profile.music != "forbidden")
-        except (ValueError, RuntimeError, OSError):
-            pass  # add ändrar inte r
+        except (ValueError, RuntimeError, OSError) as error:  # add ändrar inte r
+            logger.warning("Clip %s opens without riser, hit and zoom: %s", r["clip_id"], error)
     r["tracks"] += _auto_music(profile, settings)
     return r
 
@@ -868,7 +877,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
         src, begin, kind, offset = editor.source_path(raw), in_s, "raw", start
     src_info = info if src == raw else probe(src)
 
-    words = raw_words(data, in_s, profile)
+    words = raw_words(data, in_s, info["duration"], profile)
     cuts, cold_open = _plan_cuts(raw, words, data, in_s, profile)
 
     reframe = _reframe(profile, settings)
