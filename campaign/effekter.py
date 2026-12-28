@@ -10,6 +10,7 @@ import copy
 import math
 import re
 import zlib
+from collections.abc import Iterator
 from statistics import median
 
 from . import beats, effektljud, music_library, recipe, recipe_render
@@ -263,22 +264,58 @@ def _tracks(r: dict, found: list[dict]) -> list[dict]:
     ]
 
 
+def _spans(r: dict) -> list[tuple[float, float, float]]:
+    """Bitarna efter en cold_open: start och slut från source.in, och var biten börjar i färdig tid."""
+    pieces, at = recipe.kept_pieces(r), _begin(r)
+    found = []
+    for start, end in pieces[1:] if r.get("cold_open") else pieces:
+        found.append((start, end, at))
+        at += end - start
+    return found
+
+
+def _ramp(
+    r: dict, begin: float, end: float, low: float, high: float
+) -> Iterator[tuple[float, float]]:
+    """Tid från source.in och zoom, från low vid begin till high vid end (färdig tid). En klippning på vägen får
+    samma zoom på båda sidor, så att bilden inte hoppar över skarven."""
+    for start, stop, at in _spans(r):
+        a, b = max(begin, at), min(end, at + stop - start)
+        if b - a < 1e-6:  # biten ligger utanför
+            continue
+        for time in (a, b):
+            yield (
+                round(start + time - at, 3),
+                round(low + (high - low) * (time - begin) / (end - begin), 6),
+            )
+
+
 def _keyframes(r: dict, found: list[dict]) -> list[dict]:
-    """Zoomen: in till smällen, håll, mjukt tillbaka. y väljs så att bildens fasta punkt står still."""
+    """Zoomen: in till smällen, håll, mjukt tillbaka. y väljs så att bildens fasta punkt står still.
+    Ligger en klippning strax före smällen börjar zoomen efter den, och är framme högst ZOOM_IN_S efter smällen."""
     layout, total = r["layout"], recipe.length(r)
     # stacked: skarven, split från överkanten (clipper._stacked_filter_complex). Annars mitten av bilden:
     # zoom är 1000 px från clipper.ZOOM_TOP (416), square ligger mitt i.
     anchor = {"stacked": layout["split"], "zoom": 916 / 1920}.get(layout["mode"], 0.5)
-    keys = []
+    points: dict[float, float] = {}
     for m in found:
         at = m["at"]
+        piece = max(p for _, _, p in _spans(r) if p <= at + 0.001)
+        begin = max(at - ZOOM_IN_S, piece)
         end = min(at + ZOOM_HOLD_S + ZOOM_OUT_S, total)
         hold = min(at + ZOOM_HOLD_S, end - 0.5)
-        for time, zoom in ((at - ZOOM_IN_S, 1.0), (at, ZOOM), (hold, ZOOM), (end, 1.0)):
-            y = round(anchor + (0.5 - anchor) / zoom, 6)
-            t = m["t"] if time == at else _source_time(r, time)
-            keys.append({"t": t, "ease": "in-out", "zoom": zoom, "x": MARK_X, "y": y})
-    return keys
+        points |= _ramp(r, begin, begin + ZOOM_IN_S, 1.0, ZOOM)
+        points |= _ramp(r, hold, end, ZOOM, 1.0)
+    return [
+        {
+            "t": t,
+            "ease": "in-out",
+            "zoom": zoom,
+            "x": MARK_X,
+            "y": round(anchor + (0.5 - anchor) / zoom, 6),
+        }
+        for t, zoom in sorted(points.items())
+    ]
 
 
 def add(recipe: dict, settings: Settings, sounds: bool = True) -> tuple[dict, list[dict]]:

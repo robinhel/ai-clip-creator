@@ -488,7 +488,8 @@ def test_the_zoom_never_jumps(settings, more):
     zooms = [_zoom(r, a + i / 30)["zoom"] for a, b in pieces for i in range(round((b - a) * 30))]
     assert max(abs(b - a) for a, b in zip(zooms, zooms[1:])) <= 0.035
     assert max(zooms) == pytest.approx(1.14, abs=0.001)
-    assert zooms[0] == 1 and zooms[-1] == pytest.approx(1, abs=0.002)
+    # sista bildrutan ligger 1/30 s före slutet, så där kan en liten rest vara kvar
+    assert zooms[0] == keys[-1]["zoom"] == 1 and zooms[-1] == pytest.approx(1, abs=0.01)
 
 
 @pytest.mark.parametrize(
