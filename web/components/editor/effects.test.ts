@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clipEffects } from "../../lib/api";
 import { historyReducer, newHistory, type Recipe } from "../../lib/recipe";
-import { effectMoments, effectStep, hasEffects } from "./effects";
+import { effectMoments, effectStep, hasEffects, isEffectSound, ownZoom, withTemplateLayout, templateLayout } from "./effects";
 
 const word = (text: string, start: number, end = start + 0.3) => ({ text, start, end });
 const sfx = (id: string, file: string, start: number, group: string | undefined = "effects") => ({ id, type: "sfx", src: `_effekter/${file}`, start, volume: 0.5, group });
@@ -46,6 +46,37 @@ describe("effectMoments", () => {
   it("ger en tom lista utan effekter", () => {
     expect(effectMoments(recipe())).toEqual([]);
     expect([hasEffects(recipe()), hasEffects(withFx)]).toEqual([false, true]);
+  });
+});
+
+describe("ownZoom", () => {
+  it("gör hela zoomen till Robins egen när en nyckelbild ändras", () => {
+    const key = (t: number, zoom: number, x = 0.500001) => ({ t, zoom, x, y: 0.5, ease: "in-out" as const });
+    const list = ownZoom([key(1, 1), key(1.25, 1.3), key(2, 1.14), key(3, 1), key(5, 2, 0.3)]);
+    expect(list.map((k) => k.x)).toEqual([0.5, 0.5, 0.5, 0.5, 0.3]);
+    expect(list.map((k) => k.zoom)).toEqual([1, 1.3, 1.14, 1, 2]);
+    expect(hasEffects(recipe([], { layout: { mode: "fit", keyframes: list } }))).toBe(false);
+  });
+});
+
+describe("layouten i en mall", () => {
+  const keyframes = [{ t: 1, zoom: 1.14, x: 0.500001, y: 0.5, ease: "in-out" as const }];
+  const box: [number, number, number, number] = [0, 0, 1, 1];
+  const layout = { mode: "stacked" as const, webcam: box, game: null, split: 0.4 };
+
+  it("sparas utan nyckelbilder, som servern nekar", () => {
+    expect(templateLayout({ ...layout, keyframes })).toEqual(layout);
+  });
+
+  it("behåller klippets nyckelbilder när mallen används", () => {
+    const zoomed = recipe([], { layout: { mode: "fit", webcam: null, game: null, split: 0.3, keyframes } });
+    expect(withTemplateLayout(zoomed, layout).layout).toEqual({ ...layout, keyframes });
+  });
+});
+
+describe("isEffectSound", () => {
+  it("känner igen riser och smäll, som inte är musik", () => {
+    expect([isEffectSound("_effekter/riser-1.wav"), isEffectSound("timmy/ton.wav")]).toEqual([true, false]);
   });
 });
 

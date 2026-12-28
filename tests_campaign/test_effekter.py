@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from types import SimpleNamespace
 
 import pytest
 
@@ -266,6 +267,37 @@ def test_a_game_clip(settings):
 
 
 @pytest.mark.parametrize(
+    ("said", "text"),
+    [
+        ("Oh, my God!", "Oh, my God!"),
+        ("Oh. My. God.", "Oh. My. God"),
+        ("“Oh my… gosh”", "“Oh my… gosh”"),
+        ("No way,", "No way"),
+        ("Let's gooo!", "Let's gooo!"),
+        ("Holy, moly", "Holy, moly"),
+    ],
+)
+def test_punctuation_does_not_hide_a_reaction(settings, said, text):
+    found = effekter.plan(_recipe(_say(said, 12.0), 30.0), settings)
+    assert [m["text"] for m in found] == [text]
+
+
+@pytest.mark.parametrize(
+    "said", ["let's go", "Let's go!", "Let's, go, over", "Oh no. Way too much"]
+)
+def test_everyday_talk_is_no_reaction(settings, said):
+    assert effekter.plan(_recipe(_say(said, 12.0), 30.0), settings) == []
+
+
+@pytest.mark.parametrize(
+    ("said", "found"), [("What? The guy", 1), ("What! he", 1), ("What, he", 0)]
+)
+def test_what_needs_its_question_mark(settings, said, found):
+    r = _recipe([*_say("but then", 11.2), *_say(said, 12.0)], 30.0)
+    assert [m["text"] for m in effekter.plan(r, settings)] == [said.split()[0]] * found
+
+
+@pytest.mark.parametrize(
     "text",
     [
         "so today we are going to build a small house next to the lake and plant some trees",
@@ -430,6 +462,36 @@ def test_the_zoom_is_done_before_a_near_end(settings):
 
 
 @pytest.mark.parametrize(
+    "more",
+    [
+        {},
+        {"cuts": [(3.0, 11.9)]},  # strax före ordet
+        {"cuts": [(3.0, 12.0)]},  # ordet först i biten
+        {"cuts": [(3.0, 12.1)]},  # klippningen tar ordets början
+        {"cuts": [(3.0, 11.9), (12.2, 12.7)]},  # biten kortare än insvängningen
+        {"cuts": [(12.5, 16.0)]},  # i hållet
+        {"cuts": [(12.9, 16.0)]},  # där utsvängningen börjar
+        {"cuts": [(13.2, 16.0)]},  # i utsvängningen
+        {"cuts": [(13.1, 14.0), (14.2, 17.0)]},
+        {"cuts": [(13.6, 20.0)]},  # där zoomen är klar
+        {"cuts": [(3.0, 11.9), (13.2, 29.9)]},  # klippet slutar i utsvängningen
+        {"cuts": [(3.0, 11.9), (13.2, 16.0)], "cold_open": [20.0, 22.0]},
+    ],
+)
+def test_the_zoom_never_jumps(settings, more):
+    words = [*_say("we were just talking about lunch"), *_say("omg", 12.0, 0.25)]
+    r, found = effekter.add(_recipe(words, 30.0, **more), settings)
+    keys, pieces = r["layout"]["keyframes"], recipe.kept_pieces(r)
+    pieces = pieces[1:] if more.get("cold_open") else pieces
+    times = [k["t"] for k in keys]
+    assert found and times == sorted(set(times))
+    zooms = [_zoom(r, a + i / 30)["zoom"] for a, b in pieces for i in range(round((b - a) * 30))]
+    assert max(abs(b - a) for a, b in zip(zooms, zooms[1:])) <= 0.035
+    assert max(zooms) == pytest.approx(1.14, abs=0.001)
+    assert zooms[0] == 1 and zooms[-1] == pytest.approx(1, abs=0.002)
+
+
+@pytest.mark.parametrize(
     ("mode", "anchor"),
     [("stacked", 0.4), ("center", 0.5), ("square", 0.5), ("zoom", 916 / 1920)],
 )
@@ -459,7 +521,7 @@ def test_a_second_press_replaces(settings):
     once, found = effekter.add(r, settings)
     twice, again = effekter.add(once, settings)
     assert r == before
-    assert twice == once and again == found == effekter.moments(once)
+    assert twice == once and again == found
     assert effekter.remove(once) == r
     recipe.validate(once)
 
@@ -515,4 +577,19 @@ def test_the_ids_are_free(settings):
 def test_all_real_clips_stay_valid(settings):
     for name in CLIPS:
         out, found = effekter.add(_clip(name), settings)
-        assert effekter.moments(recipe.validate(out)) == found
+        recipe.validate(out)
+        hits = [t["start"] for t in out["tracks"] if "/small-" in str(t.get("src"))]
+        assert hits == [m["t"] for m in found]
+
+
+# ---------- editorns förvalda recept ----------
+
+
+@pytest.mark.parametrize("error", [ValueError, RuntimeError, OSError])
+def test_the_clip_opens_when_the_effects_fail(settings, monkeypatch, error):
+    def broken(*_, **__):
+        raise error("full disk")
+
+    monkeypatch.setattr(effekter, "add", broken)
+    profile = SimpleNamespace(effects="auto", music="off")
+    assert recipe._extras(_money(), profile, settings) == _money()
