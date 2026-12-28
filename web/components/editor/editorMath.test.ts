@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Recipe, TextTrack } from "@/lib/recipe";
+import type { BackgroundFile, Box, CaptionTrack, Layout, Recipe, TextTrack } from "@/lib/recipe";
 import {
   isCut,
   locate,
@@ -13,6 +13,11 @@ import {
   relToOutput,
   textAnim,
   zoomView,
+  chosenBackground,
+  loopDrift,
+  loopTime,
+  splitBox,
+  withMode,
   fitBox,
   panelAspect,
   outputAt,
@@ -278,5 +283,82 @@ describe("placeAt", () => {
     expect(added.tracks[0].keyframes).toEqual([{ t: 1, x: 0.2 }, { t: 3, x: 0.2, y: 0.9, scale: 2 }]);
     const plain = placeAt(recipe, "t2", { x: 0.1 }, 3) as unknown as { tracks: { transform?: unknown }[] };
     expect(plain.tracks[1].transform).toMatchObject({ x: 0.1 });
+  });
+});
+
+describe("delad skärm", () => {
+  const caption = (y: number, patch: object = {}) => ({
+    id: "captions",
+    type: "captions",
+    preset: "box",
+    max_lines: 2,
+    position: { x: 0.5, y },
+    style: { size: 0.05 },
+    words: [],
+    ...patch,
+  });
+  const clip = (mode: Layout["mode"], y: number, game: Box | null = null, patch: object = {}) =>
+    ({
+      source: { width: 1920, height: 1080 },
+      layout: { mode, webcam: null, game, split: 0.4 },
+      tracks: [caption(y, patch)],
+    }) as unknown as Recipe;
+  const y = (r: Recipe) => (r.tracks[0] as CaptionTrack).position.y;
+  const shape = ([, , w, h]: Box) => (w * 1920) / (h * 1080);
+
+  it("förvald ruta är 75 % av bredden, 2:1 och en fjärdedel ner i utrymmet", () => {
+    const box = splitBox(1920, 1080);
+    expect(box.map((v, i) => v * (i % 2 ? 1080 : 1920))).toEqual([240, 90, 1440, 720]);
+  });
+
+  it("byte till split flyttar en undertext som korsar eller ligger under skarven", () => {
+    expect(y(withMode(clip("stacked", 0.6), "split"))).toBe(0.44);
+    expect(y(withMode(clip("square", 0.5), "split"))).toBe(0.44);
+    expect(y(withMode(clip("square", 0.46), "split"))).toBe(0.44);
+    expect(y(withMode(clip("square", 0.3), "split"))).toBe(0.3);
+  });
+
+  it("nyckelbilder under skarven flyttas också, andra står kvar", () => {
+    const next = withMode(clip("square", 0.5, null, { keyframes: [{ t: 0, y: 0.7 }, { t: 1, y: 0.2 }, { t: 2, scale: 1 }] }), "split");
+    expect((next.tracks[0] as CaptionTrack).keyframes).toEqual([{ t: 0, y: 0.44 }, { t: 1, y: 0.2 }, { t: 2, scale: 1 }]);
+  });
+
+  it("byte från split ger lägets förval bara när undertexten står på 0.44", () => {
+    expect(y(withMode(clip("split", 0.44), "square"))).toBe(0.5);
+    expect(y(withMode(clip("split", 0.44), "stacked"))).toBe(0.6);
+    expect(y(withMode(clip("split", 0.44, null, { preset: "gul-aktiv" }), "stacked"))).toBe(0.75);
+    expect(y(withMode(clip("split", 0.44), "fit"))).toBe(0.75);
+    expect(y(withMode(clip("split", 0.3), "square"))).toBe(0.3);
+  });
+
+  it("rutan får målets form in i och ut ur split, och null förblir null", () => {
+    const start = clip("stacked", 0.6, [0.2, 0, 0.5, 0.95]);
+    const split = withMode(start, "split");
+    expect(shape(split.layout.game!)).toBeCloseTo(2, 6);
+    expect(shape(withMode(split, "stacked").layout.game!)).toBeCloseTo(panelAspect("game", 0.4), 6);
+    expect(shape(withMode(split, "zoom").layout.game!)).toBeCloseTo(9 / 16, 6);
+    expect(start.layout.game).toEqual([0.2, 0, 0.5, 0.95]);
+    expect(withMode(clip("stacked", 0.6), "split").layout.game).toBeNull();
+  });
+
+  it("byte mellan två gamla lägen ändrar bara läget", () => {
+    const start = clip("stacked", 0.6, [0.2, 0, 0.5, 0.95]);
+    expect(withMode(start, "zoom")).toEqual({ ...start, layout: { ...start.layout, mode: "zoom" } });
+  });
+
+  it("bakgrunden går på klippets tid, börjar om och hoppar inte vid varvet", () => {
+    expect(loopTime(3, 10)).toBe(3);
+    expect(loopTime(23, 10)).toBe(3);
+    expect(loopTime(3, 0)).toBe(0);
+    expect(loopDrift(9.95, 0.05, 10)).toBeCloseTo(0.1, 6);
+    expect(loopDrift(2, 7, 10)).toBe(5);
+  });
+
+  it("vald bakgrund, annars den första i biblioteket", () => {
+    const files = [{ file: "a.mp4" }, { file: "b.mp4" }] as BackgroundFile[];
+    expect(chosenBackground(files, "b.mp4")?.file).toBe("b.mp4");
+    expect(chosenBackground(files, null)?.file).toBe("a.mp4");
+    expect(chosenBackground(files, "borta.mp4")?.file).toBe("a.mp4");
+    expect(chosenBackground([], null)).toBeUndefined();
   });
 });
