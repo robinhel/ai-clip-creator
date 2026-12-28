@@ -187,7 +187,7 @@ def test_a_list_with_twelve_rules_may_miss_some(client, settings) -> None:
 
 def test_eight_long_candidates_stay_under_25_000_characters(client, settings) -> None:
     for number in range(8):
-        data = _data(f"a/c{number}")
+        data = _data(f"a/c{number}", clip_views=[1234567] * 10)
         data["campaign"].update(title="T" * 900, brand="B" * 900, about="Long text " * 300)
         data["campaign"]["rules"].update(checklist=[{"kind": "custom", "text": "Rule text " * 80}] * 12,
                                          flags=["Rules changed later " * 9] * 9)

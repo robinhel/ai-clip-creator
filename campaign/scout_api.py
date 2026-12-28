@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from clipsmith.api.deps import verify_api_key
 
-from . import creator, organizer, preferences
+from . import creator, organizer, preferences, scout_brief
 from .api import get_settings
 from .config import Settings
 from .scout import Scout
@@ -32,6 +32,21 @@ def scout_refresh(tasks: BackgroundTasks, settings: Settings = Depends(get_setti
         raise HTTPException(429, "Wait a moment. The last check was just now.")
     tasks.add_task(scout.run_once)
     return {"started": True}
+
+
+@router.get("/scout/candidates", summary="Short list of campaigns to start with now, best first")
+def scout_candidates(
+    limit: int = Query(default=8, ge=1, le=20), settings: Settings = Depends(get_settings)
+) -> dict:
+    return scout_brief.candidates(settings, limit)
+
+
+@router.get("/scout/{ref:path}/brief", summary="Everything saved about one campaign")
+def scout_campaign_brief(ref: str, settings: Settings = Depends(get_settings)) -> dict:
+    found = scout_brief.brief(settings, ref)
+    if found is None:
+        raise HTTPException(404, "The campaign is not in the scout.")
+    return found
 
 
 class CountryBody(BaseModel):
