@@ -43,29 +43,36 @@ Reglerna i skillen är kollade 2026-12-28. Kampanjens egen sida går före.
 
 ## C. Stopp 1: ett enda meddelande
 
-Skriv kort, i den här ordningen:
+Föreslå först kostnadsramen: kör `update_campaign_session` med `budget_usd`, till exempel 5. Det är bara ett förslag. Svaret har summan i `budget_wanted_usd`, och `budget_usd` ändras först när Robin trycker Approve i appen.
+
+Skriv sedan kort, i den här ordningen:
 
 1. Kampanjen, länken och skälet på två rader.
 2. Två reserver med en rad var.
 3. Regler som påverkar Robin. Ta med att klippen märks som betald reklam.
 4. Kontot. Föreslå helst ett ledigt konto som passar. Annars ett nytt, med förslag på namn och bio. Högst ett nytt konto i taget.
 5. Materialet som ska laddas ner: källan och ungefärlig storlek.
-6. Kostnadsramen. Föreslå 5 USD.
-7. Vad ett ja betyder: du får skapa kampanjen i appen, ladda ner materialet och använda ramen. Inget postas.
-8. Robins steg: svara ja, gå med i kampanjen på Content Rewards, skapa kontot vid behov och koppla det under Settings i appen.
+6. Kostnadsramen som du har föreslagit, och vad pengarna går till.
+7. Vad ett ja betyder: du får skapa kampanjen i appen och ladda ner materialet. Approve i appen betyder: du får använda ramen. Inget postas.
+8. Robins steg, numrerade:
+   1. Svara ja eller nej här.
+   2. Öppna `http://localhost:3000` och tryck Approve på kortet med ramen.
+   3. Gå med i kampanjen på Content Rewards.
+   4. Skapa kontot om det behövs, och koppla det under Settings i appen.
 
 Spara `step` join och `waiting`. Vänta på svaret.
 
-- Vid ja: spara `budget_usd` med exakt den summa Robin sa ja till. Då räknas ramen som hans ja till betalda verktyg. Appen stoppar när den är slut.
-- Utan ja till en ram: kör inga betalda verktyg.
+- Vid ja: fortsätt med D.
+- Kör `get_campaign_session` före varje betalt verktyg. Är `budget_usd` större än 0 är ramen godkänd, och den räknas som Robins ja. Appen stoppar när den är slut. Ett ja i chatten räcker inte för ramen.
+- Är `budget_usd` 0: kör inga betalda verktyg. Säg tydligt att du väntar på Approve på startsidan, och skriv det i `waiting`. Gör under tiden det som inte kostar något: profilen, exempelklippen och planen för klippen.
 - Vid nej: stäng med `closed` true och en note om skälet. Öppna reserven och fråga igen.
-- Räcker ramen inte: fråga Robin om en ny summa. Höj den aldrig själv.
+- Räcker ramen inte: föreslå en högre summa på samma sätt, och be Robin trycka Approve igen. Tills dess gäller den gamla ramen. En lägre summa gäller direkt.
 
 Om kontona: Robin har ett enda Content Rewards-konto, och alla sessioner delar det. Konton som hör ihop kan bedömas tillsammans. Skapa aldrig ett nytt konto för att komma runt en spärr.
 
 ## D. Kampanjen i appen och research
 
-Gör det här efter ja:et, medan Robin gör sina steg.
+Gör det här efter ja:et, medan Robin gör sina steg. Det som kostar väntar tills ramen är godkänd.
 
 1. Kör `campaign_draft` med kampanjens länk. Läs `notes`.
 2. Kör `create_campaign` med fälten i utkastet. Utan Twitch: `channel` tom, och i `fields` `source` local och ett `name` med små bokstäver, siffror och _. Sätt `overlay_required` och `facecam_required` till false om ingen regel kräver dem.
@@ -204,7 +211,7 @@ Säger appen 409 om att sessionen är tagen eller stängd mitt i arbetet: sluta 
 - Gå runt en plattforms spärrar, eller slumpa tider för att dölja automatik.
 - Dölja att arbetet är automatiserat. Frågar en plattform eller kampanj om AI eller automatik används är svaret sant.
 - Skicka samma klipp till flera kampanjer eller flera konton på en plattform.
-- Höja kostnadsramen själv.
+- Godkänna din egen kostnadsram eller en höjning. Det gäller också via terminalen, curl eller webbläsaren. Bara Robin trycker Approve.
 - Använda material som kampanjen inte tillåter.
 - Köra `clipsmith cloud`.
 

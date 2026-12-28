@@ -101,17 +101,44 @@ def test_an_approved_budget_counts_as_yes_for_paid_tools_but_never_for_publishin
     paid = [tool for tool in tools.values() if tool.description.startswith("Costs money")]
     assert PAID | {"start_run", "analyze_reference"} <= {tool.name for tool in paid}
     for tool in paid:
-        assert "budget Robin approved for your open campaign session counts as his yes" in " ".join(
+        assert "(budget_usd above 0) counts as his yes" in " ".join(
             tool.description.split()
         ), tool.name
     for name in PUBLISHING:
         assert "counts as his yes" not in " ".join(tools[name].description.split()), name
 
 
-def test_budget_and_take_over_need_robins_yes():
+def _dummy(schema: dict):
+    """Ett giltigt värde för ett fält i ett verktyg."""
+    schema = schema.get("anyOf", [schema])[0]
+    if "enum" in schema:
+        return schema["enum"][0]
+    if schema["type"] == "array":
+        return [_dummy(schema["items"])]
+    return {"integer": 3, "number": 1.5, "boolean": True, "string": "x", "object": {}}[schema["type"]]
+
+
+def test_no_tool_can_approve_a_budget(app, tmp_path):  # noqa: F811
+    """Alla verktyg körs med alla fält ifyllda. Inget når vägen som Robins Approve använder."""
+    app.answer = httpx.Response(200, json={"id": 3, "sessions": []})
+    png = tmp_path / "x.png"
+    png.write_bytes(b"x")
+    special = {"link": "2926877904", "png_path": str(png)}
+    for name, tool in _tools().items():
+        sent = len(app.requests)
+        fields = tool.input_schema.get("properties", {})
+        result = _call(name, {key: special.get(key, _dummy(schema)) for key, schema in fields.items()})
+        assert not result.is_error and len(app.requests) > sent, (name, result.content)
+    paths = {(r.method, r.url.path) for r in app.requests}
+    assert ("PATCH", "/campaign/sessions/3") in paths
+    assert not [path for _, path in paths if path.startswith("/campaign/sessions") and path.endswith("/budget")]
+
+
+def test_a_budget_is_only_a_proposal_and_take_over_needs_robins_yes():
     tools = _tools()
-    assert "Robin" in tools["update_campaign_session"].description
-    assert "budget_usd" in tools["update_campaign_session"].description
+    described = " ".join(tools["update_campaign_session"].description.split())
+    assert "A higher sum is only a proposal" in described and "budget_wanted_usd" in described
+    assert "until Robin approves it" in described and "A lower sum applies at once" in described
     assert "take_over" in tools["open_campaign_session"].description
     assert "Robin" in tools["open_campaign_session"].description
     assert "get_book_recipe" in tools["analyze_reference"].description
@@ -190,17 +217,17 @@ def test_against_the_real_routes(settings, monkeypatch):
     first = json.loads(_open().content[0].text)["id"]
     saved = _call("update_campaign_session", {
         "session_id": first, "step": "join", "next_step": "Skapa kampanjen", "waiting": "Robin: gå med",
-        "budget_usd": 5, "tiktok": "@klipp", "note_kind": "choice", "note": "Bäst betalt"})  # fmt: skip
+        "tiktok": "@klipp", "note_kind": "choice", "note": "Bäst betalt"})  # fmt: skip
     assert not saved.is_error, saved.content
     session = json.loads(_call("get_campaign_session", {"session_id": first}).content[0].text)
-    assert (session["step"], session["cost"]["budget_usd"], session["tiktok"]) == ("join", 5, "klipp")
+    assert (session["step"], session["tiktok"]) == ("join", "klipp")
     assert [n["text"] for n in session["notes"]] == ["Bäst betalt"]
     assert json.loads(_call("update_campaign_session", {"session_id": first, "waiting": ""}).content[0].text)[
         "waiting"] is None  # fmt: skip
 
     monkeypatch.setenv("CLAUDE_CODE_HOST_SESSION_ID", "agare-2")
     assert _open().is_error
-    assert _call("update_campaign_session", {"session_id": first, "budget_usd": 50}).is_error
+    assert _call("update_campaign_session", {"session_id": first, "next_step": "x"}).is_error
     monkeypatch.setenv("CLAUDE_CODE_HOST_SESSION_ID", "agare-1")
     assert not _call("update_campaign_session", {"session_id": first, "closed": True}).is_error
     assert not _open("c/d").is_error

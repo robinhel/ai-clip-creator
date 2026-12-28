@@ -40,9 +40,10 @@ server = MCPServer(
     instructions=(
         "Controls Robin's clip app (campaign-ready clips from streams and own files). The app must run on :8000. "
         "Tools whose description starts with 'Publishes externally' or 'Costs money' may only be used when "
-        "Robin has said yes. In a campaign session (open_campaign_session) the budget Robin approved counts as his "
-        "yes for 'Costs money': the app stops the paid calls when it is used up. Publishing always needs his own "
-        "yes. A clip may only be posted when the rule check is green and Robin has approved it. "
+        "Robin has said yes. In a campaign session (open_campaign_session) a budget he has approved in the app "
+        "(budget_usd above 0 in the session) counts as his yes for 'Costs money': the app stops the paid calls when "
+        "it is used up. You can only propose a budget, never approve it. Publishing always needs his own yes. "
+        "A clip may only be posted when the rule check is green and Robin has approved it. "
         "Errors come back with the app's own text; show it to Robin."
     ),
 )
@@ -199,7 +200,7 @@ def start_run(link: str, profile: str, game: str | None = None, start_s: float |
               end_s: float | None = None, focus: str | None = None, min_s: int | None = None,
               max_s: int | None = None) -> str:
     """Costs money (Twitch download, transcription and Claude). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Start a project for a campaign from a Twitch link (twitch.tv/videos/<id>), a VOD ID, or a link to a video on
     another site such as YouTube (the campaign needs source.links: true in its YAML).
     profile is the campaign's id from list_campaigns. start_s/end_s limit the part of the stream, focus is a short
@@ -213,7 +214,7 @@ def start_run(link: str, profile: str, game: str | None = None, start_s: float |
 def start_local_run(path: str, profile: str, game: str | None = None, focus: str | None = None,
                     min_s: int | None = None, max_s: int | None = None) -> str:
     """Costs money (transcription and Claude). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Start a project for a campaign from an mp4 file on the Mac (path, the whole path). focus is a short instruction
     on what to look for, min_s/max_s the clips' length. Only one project at a time (429: wait)."""
     return _send("POST", "/campaign/runs/local", {"path": path, "profile": profile,
@@ -223,7 +224,7 @@ def start_local_run(path: str, profile: str, game: str | None = None, focus: str
 @server.tool(annotations=PAID)
 def retry_run(run_id: int) -> str:
     """Costs money (Twitch download, transcription and Claude). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Run a failed project again with the same choices (the Run again button). Finished steps are skipped."""
     return _send("POST", f"/campaign/runs/{run_id}/retry")
 
@@ -231,7 +232,7 @@ def retry_run(run_id: int) -> str:
 @server.tool(annotations=PAID)
 def finish_run(run_id: int) -> str:
     """Costs money (image review with Claude). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Make the project's clips campaign-ready again: overlay, text, caption and rule check. Use after the
     campaign's profile has changed."""
     return _send("POST", f"/campaign/runs/{run_id}/finish")
@@ -240,7 +241,7 @@ def finish_run(run_id: int) -> str:
 @server.tool(annotations=PAID)
 def make_short_clips(run_id: int) -> str:
     """Costs money (Claude finds the points and the b-roll). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Make short point clips with a b-roll montage on the music's beat from the project's video (the Make short
     clips button). They land in To review. Runs in the background; follow it with get_project."""
     return _send("POST", f"/campaign/runs/{run_id}/short-clips")
@@ -522,7 +523,9 @@ def update_campaign_session(session_id: int, profile: str | None = None, tiktok:
     """Save where the campaign session is. Only the fields you give change; "" empties a text or an account.
     profile is the campaign's id in the app; tiktok, youtube and instagram the accounts it uses (409 when another
     session has them). next_step and waiting (what waits on Robin) must be enough for a new session to continue.
-    note with note_kind adds a note. budget_usd is the cap for paid calls: only the exact sum Robin has said yes to.
+    note with note_kind adds a note. budget_usd is the cap for paid calls. A higher sum is only a proposal: the answer
+    has it in budget_wanted_usd, and budget_usd stays the same until Robin approves it on the app's start page. A
+    lower sum applies at once. No tool can approve it, and you may not do it another way.
     closed=true ends the session and frees the campaign and the accounts."""
     noted = {"kind": note_kind, "text": note} if note_kind or note else None
     return _session(_send("PATCH", f"{SESSIONS}/{session_id}", {
@@ -560,7 +563,7 @@ def collect_viral(profile_id: str) -> str:
 @server.tool(annotations=PAID)
 def analyse_taste(profile_id: str) -> str:
     """Costs money (Claude). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Ask Claude how the top viral clips were made and save it as the campaign's taste. Run collect_viral first.
     Runs in the background; follow it with campaign_taste (running, error)."""
     return _send("POST", f"/campaign/profiles/{_seg(profile_id)}/taste/analyse")
@@ -615,7 +618,7 @@ def make_version(clip_id: int, platform: Literal["tiktok", "youtube"], account: 
 @server.tool(annotations=PAID)
 def suggest_variant(clip_id: int, platform: Literal["tiktok", "youtube"], account: str) -> str:
     """Costs money (Claude). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Suggest a new headline and caption for the clip on another account (open_id or channel_id), different from the texts the
     clip already has on the platform. Nothing is posted."""
     return _send("POST", f"/campaign/clips/{clip_id}/variant", {"platform": platform, "account": account})
@@ -624,7 +627,7 @@ def suggest_variant(clip_id: int, platform: Literal["tiktok", "youtube"], accoun
 @server.tool(annotations=PAID)
 def chat_send(profile_id: str, message: str = "", chat_id: int | None = None, confirm: bool = False) -> str:
     """Costs money (Claude). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Write in the campaign's chat: what Robin wants clips of ("when they show new breeds", "more like these", "shorter").
     Claude searches the campaign's transcripts and answers with hits. Without chat_id a new chat starts. If the chat answers
     with confirm (an expensive search), send confirm=True with the same chat_id when Robin has said yes. The response is the whole
@@ -637,7 +640,7 @@ def chat_send(profile_id: str, message: str = "", chat_id: int | None = None, co
 @server.tool(annotations=PAID)
 def chat_make_clips(chat_id: int, hit_ids: list[int]) -> str:
     """Costs money (image review with Claude, and download from Twitch when the video is missing). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Make clips from chosen hits in the chat. The clips become normal clips to review (status renderad). Answers with
     the project's id; follow it with get_project."""
     return _send("POST", f"/campaign/chats/{chat_id}/clips", {"hit_ids": hit_ids})
@@ -737,7 +740,7 @@ def delete_post(post_id: int) -> str:
 @server.tool(annotations=PAID)
 def analyze_reference(urls: list[str], profile: str | None = None, genre: str | None = None) -> str:
     """Costs money (download, transcription and Claude). Ask Robin first.
-    The budget Robin approved for your open campaign session counts as his yes.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
     Analyse 1 to 5 reference clips (TikTok, YouTube or Instagram links) into a recipe: the hook, the parts with
     times, the pace and, with 2 or more clips, a common concept. profile is a campaign (its streamer and genre are
     used); otherwise genre (fps, gta, prat or irl). Runs in the background: read the result with
