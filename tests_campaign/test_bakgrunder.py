@@ -7,9 +7,11 @@ import os
 import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from campaign import bakgrunder
+from campaign import bakgrunder, bakgrundsfilm, cli
+from campaign.media import probe
 
 from .conftest import needs_ffmpeg
 
@@ -129,3 +131,104 @@ def test_save_does_not_make_the_ssd_folder_when_the_ssd_is_missing(tmp_path: Pat
     with pytest.raises(ValueError, match="SSD"):
         bakgrunder.save(app, io.BytesIO(b"x"), "film.mp4")
     assert not (tmp_path / "ssd").exists()
+
+
+# ---------- filmerna som görs med kod ----------
+
+
+def test_balls_multiply_to_the_cap_and_stay_smooth_inside_the_box() -> None:
+    dt = 1 / bakgrundsfilm.FPS
+    for seed in (1, 2, 3):
+        balls = bakgrundsfilm.Balls(np.random.default_rng(seed))
+        counts = []
+        for _ in range(int(17 * bakgrundsfilm.FPS)):
+            before = balls.pos.copy()
+            balls.step(dt)
+            counts.append(len(balls.pos))
+            moved = np.linalg.norm(balls.pos[: len(before)] - before, axis=1)
+            assert moved.max() < balls.SPEED * dt * 2.5  # inget hopp
+            radius = balls.radii()[:, None]
+            assert (balls.pos - radius >= balls.LOW - 0.01).all()
+            assert (balls.pos + radius <= balls.HIGH + 0.01).all()
+        assert counts[0] == 1 and counts == sorted(counts)
+        assert counts[5 * bakgrundsfilm.FPS] >= 4  # tillväxten syns tidigt
+        assert counts[10 * bakgrundsfilm.FPS] < balls.CAP  # och varar
+        assert balls.CAP * 0.6 < counts[-1] <= balls.CAP
+
+
+def test_no_ball_gets_stuck() -> None:
+    balls = bakgrundsfilm.Balls(np.random.default_rng(4))
+    for _ in range(16 * bakgrundsfilm.FPS):
+        balls.step(1 / bakgrundsfilm.FPS)
+    speed = np.linalg.norm(balls.vel, axis=1)
+    assert speed.min() > balls.SPEED * 0.3 and speed.max() < balls.SPEED * 2
+
+
+def test_the_ball_breaks_ring_after_ring_and_never_jumps_through_one() -> None:
+    for seed in (1, 2, 3):
+        rings = bakgrundsfilm.Rings(np.random.default_rng(seed))
+        broken, longest, wait = 0, 0, 0
+        for _ in range(60 * bakgrundsfilm.FPS):
+            before, first = rings.pos.copy(), rings.rings[0]
+            rings.step(1 / bakgrundsfilm.FPS)
+            assert np.linalg.norm(rings.pos - before) < 50
+            wait += 1
+            if rings.rings[0] is not first:
+                broken, wait = broken + 1, 0
+            longest = max(longest, wait)
+            assert np.linalg.norm(rings.pos) + rings.BALL <= rings.rings[0].radius + 0.01
+        assert broken >= 10
+        assert longest < 12 * bakgrundsfilm.FPS
+
+
+def test_pendulum_film_starts_over_without_a_jump() -> None:
+    ends = [bakgrundsfilm.pendulum_offsets(t, 60.0) for t in (0.0, 60.0)]
+    assert np.allclose(*ends)
+    assert not np.allclose(ends[0], bakgrundsfilm.pendulum_offsets(20.5, 60.0))
+
+
+@pytest.mark.parametrize("kind", ["balls", "rings", "pendulums"])
+def test_the_same_seed_gives_the_same_pictures(kind: str) -> None:
+    draw = getattr(bakgrundsfilm, kind)
+    films = [list(draw(bakgrundsfilm.PALETTES[0], 7, seconds=1.0, width=216)) for _ in range(2)]
+    assert len(films[0]) == bakgrundsfilm.FPS and films[0][0].shape == (192, 216, 3)
+    assert all(np.array_equal(a, b) for a, b in zip(*films, strict=True))
+    assert not np.array_equal(films[0][0], films[0][-1])
+
+
+def test_make_missing_makes_six_silent_films_and_leaves_what_is_there(tmp_path: Path) -> None:
+    base = tmp_path / "bakgrunder"
+    base.mkdir()
+    (base / "rings-1.mp4").write_bytes(b"Robins egen fil")
+    made = bakgrundsfilm.make_missing(tmp_path, seconds=0.5, width=216)
+    assert len(made) == 5 and len(bakgrundsfilm.FILMS) == 6
+    assert (base / "rings-1.mp4").read_bytes() == b"Robins egen fil"
+    assert sorted(os.listdir(base)) == sorted(bakgrundsfilm.FILMS)
+    info = probe(made[0])
+    assert (info["width"], info["height"], info["fps"], info["has_audio"]) == (
+        216,
+        192,
+        30.0,
+        False,
+    )
+    assert info["duration"] == pytest.approx(0.5, abs=0.02)
+    assert bakgrundsfilm.make_missing(tmp_path, seconds=0.5, width=216) == []
+
+
+def test_a_failed_film_leaves_no_file(tmp_path: Path) -> None:
+    def broken():
+        yield np.zeros((192, 216, 3), np.uint8)
+        raise RuntimeError("trasig ritning")
+
+    with pytest.raises(RuntimeError, match="trasig ritning"):
+        bakgrundsfilm.write_film(tmp_path / "film.mp4", broken(), 216)
+    assert os.listdir(tmp_path) == []
+
+
+def test_the_command_makes_the_films(tmp_path: Path, settings, monkeypatch, capsys) -> None:
+    seen = []
+    monkeypatch.setattr(cli, "load_settings", lambda: settings)
+    monkeypatch.setattr(bakgrundsfilm, "make_missing", lambda root: seen.append(root) or [])
+    assert cli.main(["backgrounds"]) == 0
+    assert seen == [settings.root]
+    assert str(bakgrunder.folder(settings.root)) in capsys.readouterr().out
