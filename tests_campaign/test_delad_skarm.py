@@ -193,12 +193,14 @@ def test_the_exact_frame_shows_the_same_background_as_the_finished_clip(settings
     assert manifest["background"] == "b.mp4"
     numbers = _numbers(done)
     assert numbers == [n % LOOP for n in range(180)]
-    top = _luma(done, "1080:960:0:0")
     for n in (0, 1, 29, 30, 45, 59, 60, 61, 119, 120, 150, 179):  # skarvarna, varvets slut, sista bildrutan
-        png = tmp_path / f"{n}.png"
+        png, same = tmp_path / f"{n}.png", tmp_path / f"{n}-klar.png"
         recipe_render.frame(r, {"id": 1, "title": ""}, profile, settings, n / FPS, png)
-        assert _numbers(png) == [numbers[n]], n
-        assert _luma(png, "1080:960:0:0")[0] == pytest.approx(top[n], abs=1), n
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(done), "-vf", f"select=eq(n\\,{n})", "-frames:v", "1",
+                        str(same)], check=True)
+        assert _luma(png, "1080:960:0:0") == pytest.approx(_luma(same, "1080:960:0:0"), abs=0.3), n
+        lower = "64:64:500:1400"  # bildrutan bredvid i bakgrunden skiljer 3
+        assert _luma(png, lower) == pytest.approx(_luma(same, lower), abs=1.4), n
 
 
 # ---------- K2: undertexten över skarven ----------
@@ -314,7 +316,7 @@ def test_clips_in_a_row_get_different_backgrounds_and_keep_them(settings, campai
     for module in (editor, versions):
         real = module.finish_clip
         monkeypatch.setattr(module, "finish_clip", lambda *a, real=real, **k: used.append(k["background"]) or real(*a, **k))
-    editor.edit_clip(clip, campaign, settings, log, in_s=1.0, words=[WORDS[0]])
+    editor.edit_clip(clip, campaign, settings, log, words=[WORDS[0]])
     assert used == ["b.mp4"] and _background(raws[1]) == "b.mp4"
     ready = versions._ready(settings, log, log.get(clip["id"]))
     versions._render(settings, log, ready, ready["in_s"], ready["out_s"], trim=False, new_start=False)

@@ -15,7 +15,7 @@ from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
-from . import editor
+from . import bakgrunder, editor
 from .caption import headline_text
 from .cliplog import POST_STATUSES, ClipLog
 from .config import Settings
@@ -441,6 +441,11 @@ def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: fl
     eller originalets rubrik och caption utan hook. keep: bitarna som blir kvar (timemap), i källans tid."""
     root, profile, raw, data = ready["root"], ready["profile"], ready["raw"], ready["data"]
     own = _overlay(settings, profile, overlay)
+    if data["reframe"]["mode"] == "split":
+        try:
+            bakgrunder.resolve(settings.root, None)
+        except ValueError as error:
+            raise VersionError(str(error)) from error
     font_file = fonts().get(font or "")
     hook = _hook(hook, partial(hook_fits, profile, settings.root, overlay=own, frame=data["reframe"]["mode"],
                                font_file=font_file))
@@ -464,7 +469,8 @@ def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: fl
         manifest = finish_clip(src, tmp_out, profile, settings.root, settings.encoder,
                                title=shown, subtitles=ass, plan=plan,
                                overlay=own, font_file=font_file, sticker=placed, look=filters,
-                               speed=speed, frame=data["reframe"]["mode"])
+                               speed=speed, frame=data["reframe"]["mode"],
+                               background=data["reframe"].get("background"))
         os.replace(tmp_out, out)
     finally:
         for path in (tmp_src, tmp_out, ass):

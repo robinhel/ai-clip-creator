@@ -30,7 +30,7 @@ from clipsmith.selection import selector
 from clipsmith.selection.selector import PickResult, select_clips
 from clipsmith.twitch.client import TwitchClient
 
-from . import berattelse, explain, repliker
+from . import bakgrunder, berattelse, explain, repliker
 from .brain import Brain
 from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog
@@ -147,8 +147,9 @@ def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_di
               encoder: str = "libx264") -> list[Path]:
     """Skär klippen. Undertexten bränns in i finish, så att Robin kan rätta orden i redigeraren (ordfilen per
     klipp). Utan omformatering (mode none) skär clipsmith utan undertext med -c copy, och då glider orden:
-    där bränner clipsmith in undertexten som förut. Råklippet är en mellanfil: nästan förlustfritt med encoder."""
-    words_file = cfg.caption.enabled and cfg.reframe.mode != "none"
+    där bränner clipsmith in undertexten som förut. split får alltid en ordfil, utan ord när kampanjen inte har
+    undertext: finish läser bildläget där och lägger bakgrunden. Råklippet är en mellanfil: nästan förlustfritt med encoder."""
+    words_file = cfg.reframe.mode == "split" or (cfg.caption.enabled and cfg.reframe.mode != "none")
     update = {"reframe": cfg.reframe.model_copy(update={"video_args": mellanfil_args(encoder)})}
     if words_file:
         update["caption"] = cfg.caption.model_copy(update={"enabled": False})
@@ -156,7 +157,8 @@ def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_di
     paths = cut_all_clips(mp4, transcript, picks, run_dir, cut_cfg)  # väljer webbkamera per klipp
     if words_file:
         for path, result in zip(paths, picks, strict=True):
-            words = pick_words(transcript, result.pick.start_offset_s, result.pick.end_offset_s)
+            words = pick_words(transcript, result.pick.start_offset_s, result.pick.end_offset_s) \
+                if cfg.caption.enabled else []
             save_words(path, words, cfg.caption, cfg.reframe, path, hook=hook_span(result.pick))
     return paths
 
@@ -263,6 +265,8 @@ def make_clips(
         emit(stage, pct, message)
 
     cfg = clipsmith_config(profile, settings)
+    if cfg.reframe.mode == "split":  # tomt bibliotek: felet kommer före nedladdningen och Claude
+        bakgrunder.resolve(settings.root, None)
     if min_s or max_s:  # körningens längd i en kopia, kampanjens fil ändras inte
         clip = cfg.clip.model_copy(update={"min_seconds": min_s or cfg.clip.min_seconds,
                                            "max_seconds": max_s or cfg.clip.max_seconds})

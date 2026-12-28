@@ -68,11 +68,19 @@ def _layout(split_ratio: float | None) -> str:
     )
 
 
+BACKGROUND_LAYOUT = (
+    "Layout: the top half of each frame is the clip: a headline on black, and the streamer's video below it. "
+    "The bottom half is an unrelated background video that has nothing to do with the streamer. "
+    "Judge the facecam only from the top half, and ignore everything in the bottom half. "
+    "Captions low in the streamer's video are fine.\n"
+)
+
+
 def review_clip(
     clip: Path, profile: Profile, brain: Brain, model: str, frames_dir: Path, count: int = 4,
-    split_ratio: float | None = None,
+    split_ratio: float | None = None, background: bool = False,
 ) -> dict:
-    """Returnerar Claudes svar enligt REVIEW_SCHEMA."""
+    """Returnerar Claudes svar enligt REVIEW_SCHEMA. background: klippet är i läget split."""
     frames = grab_frames(clip, frames_dir, count=count)
     content: list[dict] = [
         {
@@ -92,7 +100,7 @@ def review_clip(
                 f"These are {len(frames)} frames from one clip, in order.\n"
                 f"Streamer: {profile.streamer}.\n"
                 f"Required on-screen text: {profile.text!r}.\n"
-                + _layout(split_ratio)
+                + (BACKGROUND_LAYOUT if background else _layout(split_ratio))
                 + "Check: (1) the streamer is visible on the webcam in most frames, "
                 "(2) the required text is readable in every frame, "
                 "(3) a channel overlay or branding graphic is visible, "

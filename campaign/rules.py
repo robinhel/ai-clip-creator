@@ -63,6 +63,17 @@ def _sound_rules(manifest: dict, profile: Profile) -> list[str]:
     return [f"The original sound cannot be heard. The campaign has a rule about sound: {said}"]
 
 
+def material_warning(profile: Profile) -> str | None:
+    """Varningen för läget split när kampanjen har en regel om tillåtet material (source.allowed). Robin avgör."""
+    allowed = (profile.raw.get("source") or {}).get("allowed")
+    if not isinstance(allowed, str) or not allowed.strip():
+        return None
+    said = allowed.strip()
+    said = said if said.endswith((".", "!", "?")) else f"{said}."
+    return (f"The campaign only allows this material: {said} The background video is not from there. "
+            "Check with the campaign before you post.")
+
+
 def check_clip(
     info: dict,
     manifest: dict,
@@ -90,6 +101,8 @@ def check_clip(
         problems.append("The overlay is missing. Put the image in overlays/ and run finish again.")
     problems += check_caption(caption, profile)
     warnings += _sound_rules(manifest, profile)
+    if manifest.get("background") and (material := material_warning(profile)):
+        warnings.append(material)
 
     if profile.formats:
         if clip_format is None:

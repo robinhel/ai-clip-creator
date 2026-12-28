@@ -14,9 +14,10 @@ from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 
-from clipsmith.rendering.clipper import SQUARE_TOP, ZOOM_TOP
+from clipsmith.rendering.clipper import SPLIT_SEAM, SQUARE_TOP, ZOOM_TOP
 from PIL import Image, ImageDraw, ImageFont, features
 
+from . import bakgrunder
 from .audio import replace_audio
 from .media import find_font, need, probe, run
 from .profile import Profile
@@ -26,9 +27,9 @@ WIDTH, HEIGHT = 1080, 1920
 HOOK_FONT_SIZE = 64
 HOOK_LINE_PX = 960  # bredaste raden, så att texten inte når bildens kanter (1080 px)
 HOOK_MAX_LINES = 3
-HOOK_GAP = 24  # zoom och square: luft mellan hookens sista rad och bilden
+HOOK_GAP = 24  # zoom, square och split: luft mellan hookens sista rad och bilden
 # Bildlägen där bilden står på svart: bildens överkant. Hooken står på det svarta ovanför.
-PICTURE_TOP = {"zoom": ZOOM_TOP, "square": SQUARE_TOP}
+PICTURE_TOP = {"zoom": ZOOM_TOP, "square": SQUARE_TOP, "split": SQUARE_TOP}
 HOOK_LINE = 1.25  # hookens radavstånd som del av storleken
 HOOK_LINE_H = int(HOOK_FONT_SIZE * HOOK_LINE)  # en rad hook, med luft
 HOOK_PAD = 24  # det svarta fältets luft ovanför första raden; under sista raden är luften raden ut
@@ -140,7 +141,7 @@ def _hook_start(profile: Profile, text_on_top: bool) -> int:
 
 
 def _max_lines(start: int, frame: str) -> int:
-    """I zoom och square bara så många rader som ryms mellan start och bilden, minst en."""
+    """I zoom, square och split bara så många rader som ryms mellan start och bilden, minst en."""
     if frame not in PICTURE_TOP:
         return HOOK_MAX_LINES
     room = PICTURE_TOP[frame] - HOOK_GAP - HOOK_FONT_SIZE - start
@@ -214,13 +215,13 @@ def _hook_lines(
 
 
 def _hook_top(profile: Profile, text_on_top: bool, lines: int = 1, frame: str = "") -> int:
-    """Hookens första rad. I bildläget zoom står den på det svarta precis ovanför bilden, i square mitt i det
-    svarta ovanför bilden, men aldrig i den övre säkra zonen."""
+    """Hookens första rad. I bildläget zoom står den på det svarta precis ovanför bilden, i square och split mitt i
+    det svarta ovanför bilden, men aldrig i den övre säkra zonen."""
     top = _hook_start(profile, text_on_top)
     block = HOOK_FONT_SIZE + (lines - 1) * HOOK_LINE_H
     if frame == "zoom":
         top = max(top, ZOOM_TOP - HOOK_GAP - block)
-    elif frame == "square":
+    elif frame in ("square", "split"):
         # _max_lines keeps the block small, so centred it always ends HOOK_GAP or more above the picture
         top = max(top, (SQUARE_TOP - block) // 2)
     return top
@@ -300,7 +301,7 @@ def _hook(
     hook_dir: Path | None = None,
 ) -> list[str]:
     """Titeln vit och centrerad under övre säkra zonen hela klippet, på upp till tre rader (_hook_top). Utom i
-    zoom och square, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
+    zoom, square och split, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
     kamera överst, så där får texten en svart kant i stället för fält.
     font: stilens font om None."""
     lines = _hook_lines(profile, title, text_on_top, frame, font is not None)
@@ -389,11 +390,26 @@ def text_part(profile: Profile, font: str | None, last: str) -> str:
             f"borderw=4:bordercolor=black@0.85:x=(w-text_w)/2:y={y}[withtext]")
 
 
+def _background_chain(at: float, fps: float) -> str:
+    """Bakgrundsvideon i läget split: fyller nederhalvan, från tiden at i den upprepade videon. Tiderna flyttas
+    0,3 bildruta bakåt: klippets och bakgrundens tider avrundas olika, och lika tider gav ibland bildrutan före."""
+    # shortcut: allt före at avkodas, eftersom -ss och -stream_loop ihop ger fel tider; byt om Exact frame blir
+    # för långsam med stora bakgrundsfiler.
+    size = f"{WIDTH}:{HEIGHT - SPLIT_SEAM}"
+    return (f"trim=start={max(0.0, at - 1):.6f},settb=AVTB,setpts=PTS-{at + 0.3 / fps:.6f}/TB,"
+            f"scale={size}:force_original_aspect_ratio=increase,crop={size},setsar=1")
+
+
+def _under(index: int, background: str) -> str:
+    """Bakgrundsvideon från ingång index på nederhalvan, mellan klippets filter och undertexten."""
+    return f"[klipp];[{index}:v]{background}[bakgrund];[klipp][bakgrund]overlay=0:{SPLIT_SEAM}:shortest=1"
+
+
 def build_filter(
     profile: Profile, has_overlay: bool, has_audio: bool, font: str | None, title: str = "",
     subtitles: Path | None = None, pieces: list[tuple[float, float]] | None = None, cold_open: bool = False,
     sticker: dict | None = None, look: str = "", speed: float = 1.0, frame: str = "", hook_font: str | None = None,
-    hook_dir: Path | None = None, fades: list[list[tuple[str, str, float]]] | None = None,
+    hook_dir: Path | None = None, fades: list[list[tuple[str, str, float]]] | None = None, background: str = "",
 ) -> str:
     """Filtergrafen. Ingång 0 är klippet, sedan hooken (cold_open), overlay-bilden och klistermärket om de finns.
     Med bitar (tidskartan) sätts de ihop först. Undertexten bränns in sedan, så att overlayen ligger ovanpå den.
@@ -403,13 +419,15 @@ def build_filter(
     som bestämmer var hooken står. hook_font: en egen font till hooken; None ger stilens (profile.hook_style).
     font är kampanjens vita text. hook_dir: mappen där hookens rader med emoji sparas som PNG (_hook). En
     rubrik utan emoji behöver ingen mapp och skriver inga filer; en rubrik med emoji utan mapp ger ValueError.
-    fades: övergångarna i skarvarna per bit (_pieces)."""
+    fades: övergångarna i skarvarna per bit (_pieces). background: filtren på bakgrundsvideon, den sista ingången
+    (_background_chain). Den läggs efter bitarna, så att den går utan hopp genom skarvarna, och under all text."""
     # fontsdir: libass hittar typsnitten i fonts/ (receptets undertext); systemets typsnitt finns kvar.
     burn = f",subtitles=filename='{_esc(str(subtitles))}':fontsdir='{_esc(str(FONTS))}'" if subtitles else ""
     parts = _pieces(pieces, has_audio, cold_open, fades) if pieces else []
     ov = 2 if pieces and cold_open else 1
     video, audio = ("cv", "ca") if pieces else ("0:v", "0:a")
-    parts.append(f"[{video}]setsar=1{look}{burn}[base]")
+    under = _under(ov + int(has_overlay) + int(bool(sticker)), background) if background else ""
+    parts.append(f"[{video}]setsar=1{look}{under}{burn}[base]")
     last = "base"
     if has_overlay:
         parts += overlay_parts(profile, ov, last)
@@ -449,16 +467,18 @@ def finish_clip(
     src: Path, out: Path, profile: Profile, root: Path, encoder: str = "libx264", title: str = "",
     subtitles: Path | None = None, plan: dict | None = None, overlay: Path | None = None,
     font_file: str | None = None, sticker: dict | None = None, look: str = "", speed: float = 1.0,
-    frame: str = "", audio: dict | None = None,
+    frame: str = "", audio: dict | None = None, background: str | None = None, background_at: float = 0.0,
 ) -> dict:
     """Rendera den kampanjklara versionen. plan är tidskartan (campaign.timemap). En ny version kan ge en egen
     overlay, en fontfil till texten på skärmen och hooken, och ett klistermärke (med path). Utan fontfil får
-    hooken stilens font. Returnerar ett manifest om vad som gjordes."""
+    hooken stilens font. background: bakgrundsvideons filnamn i läget split (None: den första i biblioteket),
+    och background_at var i den klippet börjar. Returnerar ett manifest om vad som gjordes."""
     title = hook_clean(title)
     info = probe(src)
     overlay = _overlay_used(profile, root, overlay)
     has_overlay = overlay is not None
     font = font_file or find_font(profile.text_font_file)
+    behind = bakgrunder.resolve(root, background) if frame == "split" else None
     out.parent.mkdir(parents=True, exist_ok=True)
 
     cmd = [need("ffmpeg"), "-y", "-v", "error", "-i", str(src)]
@@ -470,12 +490,15 @@ def finish_clip(
         cmd += ["-i", str(overlay)]
     if sticker:
         cmd += ["-i", str(sticker["path"])]
+    if behind:
+        cmd += ["-stream_loop", "-1", "-an", "-i", str(behind)]
     with tempfile.TemporaryDirectory(prefix="hook-") as hook_dir:  # PNG-raderna med emoji, bara under renderingen
         cmd += [
             "-filter_complex",
             build_filter(profile, has_overlay, info["has_audio"], font, title, subtitles,
                          plan["pieces"] if plan else None, cold_open, sticker, look, speed, frame, font_file,
-                         hook_dir=Path(hook_dir), fades=plan.get("fades") if plan else None),
+                         hook_dir=Path(hook_dir), fades=plan.get("fades") if plan else None,
+                         background=_background_chain(background_at, info["fps"]) if behind else ""),
             "-map",
             "[vout]",
         ]
@@ -493,6 +516,7 @@ def finish_clip(
         "head_cut_s": plan["head_cut_s"] if plan else 0.0,
         "fillers_cut": plan["fillers_cut"] if plan else 0,
         "cold_open_s": plan["cold_open_s"] if plan else 0.0,
+        "background": behind.name if behind else None,
         "text_applied": bool(profile.text),
         "text": profile.text,
         "hook_text": title if profile.hook_text and title else None,

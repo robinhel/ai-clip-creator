@@ -9,7 +9,9 @@ from pathlib import Path
 
 from clipsmith.llm.base import subscores
 from clipsmith.selection.selector import SIGNALS_REASON
+from clipsmith.settings import CaptionConfig, ReframeConfig
 
+from . import bakgrunder
 from .brain import Brain
 from .budget import BudgetExceeded
 from .caption import PLACEHOLDER, build_caption, headline_text
@@ -22,7 +24,7 @@ from .profile import Profile
 from .review import review_clip, stacked_split
 from .rubrik import headline_problems
 from .rules import check_clip, check_source
-from .subtitles import load_words
+from .subtitles import load_words, save_words
 from .timemap import prepare
 
 FORCED_REASON = "Claude valde inte klippet. Det togs med för att nå min_picks."
@@ -117,6 +119,16 @@ def _raw_clips(vod_id: str, settings: Settings, subdir: str | None) -> tuple[Pat
     return clip_dir, files, load_picks(own if own.exists() else settings.work_dir / vod_id / "picks.json")
 
 
+def _pick_background(src: Path, words: dict, settings: Settings) -> None:
+    """split: nästa bakgrund i tur, sparad i ordfilen, så att klippet behåller den när det görs om."""
+    reframe = words["reframe"]
+    if reframe["mode"] != "split" or reframe.get("background"):
+        return
+    reframe["background"] = bakgrunder.next_file(settings.root)
+    save_words(src, words["words"], CaptionConfig(**words["caption"]), ReframeConfig(**reframe), source_path(src),
+               hook=words.get("hook"), keep=words.get("keep"))
+
+
 def finish_vod(
     vod_id: str,
     profile: Profile,
@@ -203,10 +215,12 @@ def finish_vod(
             if words:
                 ass = src.with_name(f".{src.stem}.ass")
                 meta = edit_meta(src)
+                _pick_background(src, words, settings)
                 in_s, out_s = (meta["in_s"], meta["out_s"]) if meta else (0.0, probe(src)["duration"])
                 plan = prepare(src, words, in_s, out_s, profile, ass)  # tystnad och ehm bort; samma som redigeraren
             manifest = finish_clip(src, out, profile, settings.root, settings.encoder, title=hook, subtitles=ass,
-                                   plan=plan, frame=words["reframe"]["mode"] if words else "")
+                                   plan=plan, frame=words["reframe"]["mode"] if words else "",
+                                   background=words["reframe"].get("background") if words else None)
         finally:
             if ass:
                 ass.unlink(missing_ok=True)
@@ -220,6 +234,7 @@ def finish_vod(
                     out, profile, brain, settings.review_model,
                     settings.work_dir / vod_id / "rutor",
                     split_ratio=stacked_split(profile, settings.root),
+                    background=bool(manifest.get("background")),
                 )
             except BudgetExceeded as error:
                 notes.append(f"The image review was skipped: {error}")

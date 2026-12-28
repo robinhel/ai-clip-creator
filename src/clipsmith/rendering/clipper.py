@@ -161,6 +161,8 @@ def _face_crop(
 ZOOM_TOP = 416
 # square: the 1080x1080 picture's top edge, centred in 1920 (420 + 1080 + 420).
 SQUARE_TOP = 420
+# split: the picture is 1080x540 from SQUARE_TOP and ends here. The background video stands below.
+SPLIT_SEAM = SQUARE_TOP + 540
 
 
 def _video_filter(
@@ -189,6 +191,18 @@ def _video_filter(
         # A centred square of the source, on black. The title stands above it, the captions in its middle.
         parts.append(
             "crop=min(iw\\,ih):min(iw\\,ih),scale=1080:1080:flags=lanczos,"
+            f"pad=1080:1920:0:{SQUARE_TOP}:black"
+        )
+    elif reframe.mode == "split":
+        # A 2:1 picture on black. The lower half stays black: campaign.finish puts the background there.
+        # Default: three quarters of the width, centred, a little above the middle (where the face is).
+        crop = "iw*3/4:iw*3/8:iw/8:(ih-iw*3/8)/4"
+        if reframe.gameplay_rect:
+            x, y, w, h = reframe.gameplay_rect
+            crop = f"{w}:{h}:{x}:{y}"
+        size = f"1080:{SPLIT_SEAM - SQUARE_TOP}"
+        parts.append(
+            f"crop={crop},scale={size}:force_original_aspect_ratio=increase:flags=lanczos,crop={size},"
             f"pad=1080:1920:0:{SQUARE_TOP}:black"
         )
     elif reframe.mode == "webcam" and reframe.webcam_rect:

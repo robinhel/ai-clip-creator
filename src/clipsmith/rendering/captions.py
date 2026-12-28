@@ -13,6 +13,8 @@ _BOX_WORDS_PER_LINE = 3
 _SAFE_BOTTOM = (
     0.20  # same as the campaign profile's default safe_zone.bottom (TikTok buttons and caption)
 )
+# split: the captions end here, 24 px above clipper.SPLIT_SEAM (the box reaches 12 px below the text)
+_SPLIT_BOTTOM = 960 - 24
 _BOX_ON = "{\\3a&H00&}"
 _BOX_OFF = "{\\3a&HFF&}"
 _MAX_LINE_CHARS = 28
@@ -198,9 +200,12 @@ def _alignment(position: str) -> int:
 
 def _placement(config: CaptionConfig, reframe: ReframeConfig | None) -> tuple[int, int]:
     """(alignment, MarginV). box: on the seam when stacked, else above the bottom safe zone.
-    outline: the old placement, MarginV 80. square: the middle of the square for both."""
+    outline: the old placement, MarginV 80. square: the middle of the square for both.
+    split: the last line ends just above the seam for both."""
     if reframe is not None and reframe.mode == "square":
         return 5, 80  # middle-centre: y 960, the middle of the square, for both styles
+    if reframe is not None and reframe.mode == "split":
+        return 2, 1920 - _SPLIT_BOTTOM  # bottom-aligned: a second line grows upwards
     if config.style == "outline":
         return _alignment(config.position), 80
     return _box_placement(config, reframe)

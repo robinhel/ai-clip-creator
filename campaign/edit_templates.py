@@ -13,7 +13,7 @@ from . import recipe as recipes
 from .config import Settings
 
 CAPTION_KEYS = ("preset", "words_per_page", "max_lines", "animation", "position", "style")
-LAYOUT_KEYS = ("mode", "webcam", "game", "split")
+LAYOUT_KEYS = ("mode", "webcam", "game", "split", "background")
 NAME_MAX, TEMPLATES_MAX = 60, 200
 _lock = threading.Lock()  # läs och skriv utan att två anrop blandas
 

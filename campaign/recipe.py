@@ -19,12 +19,13 @@ from clipsmith.config.loaders import load_config
 from clipsmith.models.transcript import Transcript
 from clipsmith.settings import ReframeConfig
 
-from . import editor, music_library
+from . import bakgrunder, editor, music_library
 from .caption import headline_text
 from .config import Settings
 from .media import probe
 from .profile import Profile
 from .rubrik import SWEAR, headline_problems
+from .rules import material_warning
 from .subtitles import WORD_CHARS, load_words, mask_words, pick_words
 from .timemap import _frame, first_sound, is_filler, plan, silences
 
@@ -32,7 +33,9 @@ MIN_CUT_S = 0.02  # kortare intervall tas bort
 TOUCH_S = 0.001  # intervall närmare än så slås ihop
 SAME_WORD_S = 0.05  # ett ord med samma tid i källan behåller sin ändrade text och stil
 WHYS = ("ord", "utfyllnad", "paus", "tystnad", "hand")
-LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face", "square")
+LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face", "square", "split")
+SEAM = 0.5  # split: klippet slutar och bakgrundsvideon börjar, andel av höjden
+FILE_NAME = re.compile(r"(?!\.)[^/\\\x00-\x1f]{1,200}")  # bakgrundsvideons filnamn, utan sökväg
 EASES = ("linear", "in", "out", "in-out")
 TRANSITIONS = ("none", "fade", "flash")
 TEXT_IN = ("none", "fade", "pop", "slide-up", "typewriter")
@@ -542,6 +545,9 @@ def validate(recipe: dict) -> dict:
     _rect(layout.get("webcam"), "layout.webcam")
     _rect(layout.get("game"), "layout.game")
     _num(layout.get("split"), "layout.split", 0.01, 0.99)
+    background = layout.get("background")
+    if background is not None and not (isinstance(background, str) and FILE_NAME.fullmatch(background)):
+        raise ValueError("layout.background must be a file name without a folder, or null.")
     _keyframes(layout, "The layout", LAYOUT_KEYS)
     duration = _duration(recipe)
     cuts = recipe.get("cuts")
@@ -614,6 +620,28 @@ def _text_outside(t: dict) -> bool:
     return any(_outside(s["x"], s["y"]) for s in spots)
 
 
+def _crosses_seam(captions: dict) -> bool:
+    """Undertextens block (rader * storlek), med sina nyckelbilder, ligger på båda sidor om skarven."""
+    base = {"y": captions["position"]["y"], "scale": 1}
+    spots = [{**base, **k} for k in captions.get("keyframes") or []] or [base]
+    half = captions["max_lines"] * captions["style"]["size"] / 2
+    top = min(s["y"] - half * s["scale"] for s in spots)
+    bottom = max(s["y"] + half * s["scale"] for s in spots)
+    return top < SEAM - 1e-6 and bottom > SEAM + 1e-6
+
+
+def _split_rules(recipe: dict, profile: Profile) -> tuple[list[dict], list[dict]]:
+    """Reglerna i läget split: rött för undertext över skarven, gult för kampanjens regel om material."""
+    if recipe["layout"]["mode"] != "split":
+        return [], []
+    captions, material = _captions(recipe), material_warning(profile)
+    shown = captions and captions.get("enabled", True) and captions["words"]
+    text = "The subtitles cross the line between the clip and the background video."
+    red = [_rule("seam", text, captions["id"])] if shown and _crosses_seam(captions) else []
+    yellow = [{**_rule("background_material", material, None), "level": "yellow"}] if material else []
+    return red, yellow
+
+
 def _sound_rules(recipe: dict, profile: Profile, settings: Settings) -> list[dict]:
     """Reglerna music, music_license och media för de nya spåren."""
     red: list[dict] = []
@@ -646,7 +674,7 @@ def headline(recipe: dict, clip: dict) -> str | None:
 
 
 def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
-    """Regelpanelen: rött per fel, grönt för varje regel utan fel."""
+    """Regelpanelen: rött per fel, gult för det Robin själv avgör, grönt för varje regel utan fel."""
     red: list[dict] = []
     seconds = length(recipe)
     if not profile.min_seconds <= seconds <= profile.max_seconds:
@@ -707,13 +735,15 @@ def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dic
                 )
             )
     red += _sound_rules(recipe, profile, settings)
+    seam, yellow = _split_rules(recipe, profile)
+    red += seam
     bad = {r["id"] for r in red}
     green = [
         {"id": key, "level": "green", "text": text, "target": None}
         for key, text in GREEN.items()
         if key not in bad
     ]
-    return {"ok": not red, "rules": red + green}
+    return {"ok": not red, "rules": red + yellow + green}
 
 
 # ---------- förvalt recept ----------
@@ -808,7 +838,10 @@ def _auto_music(profile: Profile, settings: Settings) -> list[dict]:
 
 
 def _caption_spot(mode: str, split: float, style: str) -> tuple[str, float]:
-    """Undertextens preset och höjd: ord för ord mitt i kvadraten, box på skarven som clipsmith."""
+    """Undertextens preset och höjd: ord för ord mitt i kvadraten, i split så att två rader
+    slutar före skarven, box på skarven som clipsmith."""
+    if mode == "split":
+        return "gul-aktiv", 0.44
     if mode == "square":
         return "ord-for-ord", 0.5
     if style != "box":
@@ -849,6 +882,9 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
     mode = shape.get("mode") or reframe.mode
     split = float(shape.get("split_ratio") or reframe.split_ratio)
     mode = mode if mode in LAYOUTS else "center"
+    background = shape.get("background") or reframe.background
+    if mode == "split" and not background:
+        background = bakgrunder.next_file(settings.root)
     on_vod = kind == "vod"
     style = ((data or {}).get("caption") or {}).get("style", "box")
     preset, y = _caption_spot(mode, split, style)
@@ -905,6 +941,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
             if on_vod
             else None,
             "split": split,
+            "background": background if mode == "split" else None,
         },
         "cuts": normalize_cuts(cuts, info["duration"]),
         "cold_open": cold_open,

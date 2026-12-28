@@ -48,6 +48,8 @@ def save_words(raw: Path, words: list[dict], caption: CaptionConfig, reframe: Re
     data = {"words": words, "caption": caption.model_dump(),
             "reframe": {"mode": reframe.mode, "split_ratio": reframe.split_ratio},
             "raw_size": stat.st_size, "raw_mtime_ns": stat.st_mtime_ns}
+    if reframe.background:  # split: klippet behåller sin bakgrundsvideo
+        data["reframe"]["background"] = reframe.background
     if hook:
         data["hook"] = hook
     if keep:
