@@ -23,7 +23,7 @@ import type { CampaignClip } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CaptionsPanel, withPreset } from "./CaptionsPanel";
 import { fmtTime, splitTrack } from "./editorMath";
-import { EffectsNotice, EffectsPanel } from "./EffectsPanel";
+import { EffectsNotice, EffectsPanel, useEffects } from "./EffectsPanel";
 import { SelectField } from "./fields";
 import { AdvicePanel, Inspector, RulesPanel } from "./Inspector";
 import { LayoutPanel } from "./LayoutPanel";
@@ -149,6 +149,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     chain.current = next.then(() => undefined);
     return next;
   }, [saveNow]);
+  const effects = useEffects({ recipe, apply, clipId: id, flush, current: () => present.current });
   const dirty = json !== savedJson;
   const frame = shot?.json === json ? shot.url : null;
 
@@ -348,7 +349,8 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
         )}
       </div>
 
-      <EffectsNotice recipe={recipe} apply={apply} clipId={id} flush={flush} current={() => present.current} />
+      {/* I fliken Effects visar panelen texten. */}
+      <EffectsNotice recipe={recipe} {...effects} said={tab === "effects" ? null : effects.said} />
 
       {finished && (
         <div role="alert" className="space-y-2 border-b border-line bg-[#2a2212] px-3 py-2 text-sm">
@@ -390,7 +392,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
             {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} />}
             {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} />}
             {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} onLicense={recheck} />}
-            {tab === "effects" && <EffectsPanel recipe={recipe} apply={apply} clipId={id} seekRel={player.seekRel} flush={flush} current={() => present.current} />}
+            {tab === "effects" && <EffectsPanel recipe={recipe} {...effects} seekRel={player.seekRel} />}
             {tab === "media" && <MediaPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
           </div>
         </aside>

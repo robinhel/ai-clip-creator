@@ -16,7 +16,7 @@ interface Said {
   at: string;
 }
 
-interface Props {
+interface Options {
   recipe: Recipe;
   apply: Apply;
   clipId: number;
@@ -28,8 +28,9 @@ interface Props {
 
 const reason = (err: unknown) => (err instanceof Error ? err.message : "Could not change the effects");
 
-/** Lägger in eller tar bort effekterna, som ett steg i historiken. */
-function useEffects({ recipe, apply, clipId, flush, current }: Props) {
+/** Lägger in eller tar bort effekterna, som ett steg i historiken. Körs en gång, i Workspace: raden och panelen delar
+ * spärren, så att två anrop aldrig går samtidigt. */
+export function useEffects({ recipe, apply, clipId, flush, current }: Options) {
   const [busy, setBusy] = useState<"add" | "remove" | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   const say = (text: string, error: boolean, at: Recipe) => setSaid({ text, error, at: content(at) });
@@ -59,6 +60,8 @@ function useEffects({ recipe, apply, clipId, flush, current }: Props) {
   return { busy, run, said: said?.at === content(recipe) ? said : null };
 }
 
+type Props = ReturnType<typeof useEffects> & { recipe: Recipe };
+
 function Message({ said }: { said: Said | null }) {
   return (
     <>
@@ -75,9 +78,8 @@ function Message({ said }: { said: Said | null }) {
 }
 
 /** Raden överst i editorn, i alla flikar, när Robins klippningar har flyttat effekterna. */
-export function EffectsNotice(props: Props) {
-  const { busy, run, said } = useEffects(props);
-  const moved = useMemo(() => effectsMoved(props.recipe), [props.recipe]);
+export function EffectsNotice({ recipe, busy, run, said }: Props) {
+  const moved = useMemo(() => effectsMoved(recipe), [recipe]);
   if (!moved && !said) return null;
   return (
     <div className="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2 text-sm">
@@ -87,7 +89,7 @@ export function EffectsNotice(props: Props) {
             Your cuts moved the effects out of place.
           </p>
           <Button size="sm" onClick={() => void run(false)} disabled={!!busy}>
-            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Zap aria-hidden />}
+            {busy === "add" ? <Loader2 className="animate-spin" aria-hidden /> : <Zap aria-hidden />}
             Update effects
           </Button>
         </>
@@ -98,9 +100,7 @@ export function EffectsNotice(props: Props) {
 }
 
 /** Riser, smäll och zoom vid klippets starkaste ögonblick. */
-export function EffectsPanel({ seekRel, ...props }: Props & { seekRel: (t: number) => void }) {
-  const { recipe } = props;
-  const { busy, run, said } = useEffects(props);
+export function EffectsPanel({ recipe, busy, run, said, seekRel }: Props & { seekRel: (t: number) => void }) {
   const moments = effectMoments(recipe);
   const added = hasEffects(recipe);
 
