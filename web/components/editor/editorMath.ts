@@ -305,18 +305,26 @@ export function splitBox(srcW: number, srcH: number): Box {
 export const gameAspect = (mode: Layout["mode"], split: number) =>
   mode === "split" ? 1080 / 540 : mode === "zoom" ? 1080 / 1920 : panelAspect("game", split);
 
+/** Spelrutan när ingen är vald: splitBox i split, annars mitten av källan i lägets form. */
+export const defaultGame = (mode: Layout["mode"], split: number, srcW: number, srcH: number): Box =>
+  mode === "split" ? splitBox(srcW, srcH) : fitBox([0.2, 0, 0.6, 1], gameAspect(mode, split), srcW, srcH);
+
 /** Undertextens förvalda höjd utanför split, som _caption_spot i campaign/recipe.py. */
 function captionHome(layout: Layout, preset: string): number {
   if (layout.mode === "square") return 0.5;
   return layout.mode === "stacked" && preset === "box" ? round3(1 - layout.split) : 0.75;
 }
 
-/** Receptet med en ny layout. In i split: undertexten flyttas upp om den når skarven. Ut: tillbaka, om den står kvar där. */
+/** Receptet med en ny layout. In i split: undertexten flyttas upp om den når skarven. Ut: tillbaka, om den står kvar där.
+ * Ett färdigt 9:16-klipp (raw) är redan skuret, så det går inte in i eller ut ur split. En vald bakgrund tas aldrig bort. */
 export function withLayout(recipe: Recipe, layout: Layout): Recipe {
-  const next = { ...recipe, layout };
-  const cap = captionTrack(recipe);
+  const old = recipe.layout;
   const into = layout.mode === "split";
-  if (!cap || into === (recipe.layout.mode === "split")) return next;
+  const crosses = into !== (old.mode === "split");
+  const stays = crosses && recipe.source.kind === "raw";
+  const next = { ...recipe, layout: { ...layout, mode: stays ? old.mode : layout.mode, background: layout.background ?? old.background } };
+  const cap = captionTrack(recipe);
+  if (!cap || !crosses || stays) return next;
   const half = (cap.max_lines * cap.style.size) / 2;
   const move = (y: number, scale = 1) => {
     if (into) return y + half * scale > SEAM_Y ? SPLIT_CAPTION_Y : y;
@@ -329,11 +337,12 @@ export function withLayout(recipe: Recipe, layout: Layout): Recipe {
   }));
 }
 
-/** Byt läge. split delar game med de andra lägena men har en annan form, så rutan anpassas på vägen in och ut. */
+/** Byt läge. split delar game med de andra lägena men har en annan form: in och ut ger den förvalda rutan i det nya läget.
+ * null i split är den förvalda. Ut ur split skrivs rutan ut, för servern drar ut bilden när stacked saknar ruta. */
 export function withMode(recipe: Recipe, mode: Layout["mode"]): Recipe {
   const { layout, source } = recipe;
-  const refit = layout.game && (mode === "split") !== (layout.mode === "split");
-  const game = refit ? fitBox(layout.game!, gameAspect(mode, layout.split), source.width, source.height) : layout.game;
+  const leaves = layout.mode === "split" && mode !== "split";
+  const game = mode === "split" ? null : leaves ? defaultGame(mode, layout.split, source.width, source.height) : layout.game;
   return withLayout(recipe, { ...layout, mode, game });
 }
 

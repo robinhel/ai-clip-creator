@@ -8,7 +8,7 @@ import { MAX_KEYFRAMES, removeKeyframe, setKeyframe, valueAt, type Box, type Eas
 import { cn } from "@/lib/utils";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { useCanvasLoop } from "./drawLayout";
-import { clamp, fitBox, fmtTime, gameAspect, panelAspect, splitBox, toPixels, withMode, zoomView } from "./editorMath";
+import { clamp, defaultGame, fitBox, fmtTime, gameAspect, panelAspect, toPixels, withMode, zoomView } from "./editorMath";
 import { RangeField, SelectField } from "./fields";
 import type { Apply } from "./types";
 
@@ -35,7 +35,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
 type Kind = "webcam" | "game";
 type Drag = { kind: Kind; op: "move" | "resize"; px: number; py: number; start: Box; key: string };
 
-const DEFAULTS: Record<Kind, Box> = { webcam: [0.72, 0.68, 0.24, 0.3], game: [0.2, 0, 0.6, 1] };
+const DEFAULT_WEBCAM: Box = [0.72, 0.68, 0.24, 0.3];
 
 interface Props {
   recipe: Recipe;
@@ -57,7 +57,10 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
   const split = layout.mode === "split";
   const boxes = layout.mode === "stacked" || layout.mode === "webcam" ? (["webcam", "game"] as const) : layout.mode === "zoom" || split ? (["game"] as const) : [];
   const aspect = (kind: Kind) => (kind === "game" ? gameAspect(layout.mode, layout.split) : panelAspect(kind, layout.split));
-  const boxOf = (kind: Kind): Box => (kind === "webcam" ? layout.webcam : layout.game) ?? (split ? splitBox(source.width, source.height) : null) ?? fitBox(DEFAULTS[kind], aspect(kind), source.width, source.height);
+  const boxOf = (kind: Kind): Box =>
+    kind === "game"
+      ? (layout.game ?? defaultGame(layout.mode, layout.split, source.width, source.height))
+      : (layout.webcam ?? fitBox(DEFAULT_WEBCAM, aspect(kind), source.width, source.height));
   const withBox = (kind: Kind, box: Box): Recipe => ({ ...recipe, layout: { ...layout, [kind]: box } });
   const raw = source.kind === "raw";
 
