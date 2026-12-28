@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { MomentsList } from "@/components/MomentsList";
 
-export const metadata: Metadata = { title: "Moments · Clips" };
+export const metadata: Metadata = { title: "Moments" };
 
 export default async function MomentsPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;

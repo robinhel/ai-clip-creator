@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { ProjectClient } from "@/components/ProjectClient";
 
-export const metadata: Metadata = { title: "Project · Clips" };
+export const metadata: Metadata = { title: "Project" };
 
 type Props = { params: Promise<{ id: string }> };
 

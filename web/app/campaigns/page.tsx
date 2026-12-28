@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { CampaignsClient, type CampaignsTab } from "@/components/CampaignsClient";
 
-export const metadata: Metadata = { title: "Campaigns · Clips" };
+export const metadata: Metadata = { title: "Campaigns" };
 
 type Props = { searchParams: Promise<{ flik?: string | string[] }> };
 

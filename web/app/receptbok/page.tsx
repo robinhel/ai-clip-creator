@@ -3,7 +3,7 @@ import { RecipeBook } from "@/components/receptbok/RecipeBook";
 import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
-export const metadata: Metadata = { title: "Recipe book · Clips" };
+export const metadata: Metadata = { title: "Recipe book" };
 
 /** Receptboken. Den valda kampanjen är förvalet; i General ingen kampanj. */
 export default async function RecipeBookPage() {
