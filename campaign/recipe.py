@@ -770,11 +770,18 @@ def _plan_cuts(
         if profile.cut_silence and not keep
         else 0.0,
     )
+    return plan_cuts(result, info["duration"], timed)
+
+
+def plan_cuts(
+    result: dict | None, duration: float, timed: list[dict]
+) -> tuple[list[dict], list[float] | None]:
+    """Tidskartans plan (timemap.plan) som receptets cuts och cold_open. timed: orden, för varför något togs bort."""
     if result is None:
         return [], None
     pieces = result["pieces"][1:] if result["cold_open"] else result["pieces"]
     cuts, at = [], 0.0
-    for a, b in [*pieces, (info["duration"], info["duration"])]:
+    for a, b in [*pieces, (duration, duration)]:
         if a > at:
             cuts.append({"start": at, "end": a, "why": _cut_why(at, a, timed)})
         at = max(at, b)
@@ -816,6 +823,31 @@ def _caption_spot(mode: str, split: float, style: str) -> tuple[str, float]:
     return "box", round(1 - split, 3) if mode == "stacked" else 0.75
 
 
+def raw_words(data: dict | None, in_s: float, profile: Profile) -> list[dict]:
+    """Ordfilens ord som receptets, med tider från råklippets början (in_s i originalet)."""
+    words = [
+        {"text": w["word"], "start": round(w["start"] - in_s, 3), "end": round(w["end"] - in_s, 3)}
+        for w in (data or {}).get("words", [])
+    ]
+    if profile.mask_swears:  # som timemap.prepare: undertexten maskeras
+        words = [
+            {**w, "text": m["word"]}
+            for w, m in zip(words, mask_words([{"word": w["text"]} for w in words]))
+        ]
+    return words
+
+
+def _extras(r: dict, profile: Profile, settings: Settings) -> dict:
+    """Kampanjens effekter och musik. Musiken sist: klippet från körningen har ingen, och smällen skulle annars
+    flyttas till ett taktslag här men inte där."""
+    if profile.effects == "auto":
+        from . import effekter  # här: effekter importerar recipe
+
+        r, _ = effekter.add(r, settings, sounds=profile.music != "forbidden")
+    r["tracks"] += _auto_music(profile, settings)
+    return r
+
+
 def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
     """Receptet ur ett befintligt klipp: samma bitar, ord och texter som dagens finish (beslut B4 för källan)."""
     raw = editor.raw_path(clip, settings)
@@ -833,15 +865,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
         src, begin, kind, offset = editor.source_path(raw), in_s, "raw", start
     src_info = info if src == raw else probe(src)
 
-    words = [
-        {"text": w["word"], "start": round(w["start"] - in_s, 3), "end": round(w["end"] - in_s, 3)}
-        for w in (data or {}).get("words", [])
-    ]
-    if profile.mask_swears:  # som timemap.prepare: undertexten maskeras
-        words = [
-            {**w, "text": m["word"]}
-            for w, m in zip(words, mask_words([{"word": w["text"]} for w in words]))
-        ]
+    words = raw_words(data, in_s, profile)
     cuts, cold_open = _plan_cuts(raw, words, data, in_s, profile)
 
     reframe = _reframe(profile, settings)
@@ -878,8 +902,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
                 "src": profile.overlay_file,
             }
         )
-    tracks += _auto_music(profile, settings)
-    return {
+    made = {
         "version": 1,
         "rendered_version": None,
         "clip_id": clip["id"],
@@ -910,6 +933,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
         "cold_open": cold_open,
         "tracks": tracks,
     }
+    return _extras(made, profile, settings)
 
 
 # ---------- PUT ----------

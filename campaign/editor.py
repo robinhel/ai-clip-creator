@@ -26,6 +26,7 @@ from . import drafts
 from .caption import build_caption, headline_text
 from .cliplog import ClipLog
 from .config import Settings
+from .effektfinish import finish as finish_with_effects
 from .finish import finish_clip, hook_clean, mellanfil_args
 from .media import need, probe, run
 from .profile import Profile
@@ -304,13 +305,14 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
             if trimmed:
                 _trim(source_path(raw), tmp_raw, new_in, new_out, settings.encoder)
             src = tmp_raw if trimmed else raw
-            plan = None
+            plan = said = None
             if data:  # orden har originalets tider: undertexten för in_s–out_s, samma plan som körningen
                 ass = raw.with_name(f".{raw.stem}.edit.ass")  # punkt först, som _tmp
-                plan = prepare(src, {**data, "words": new_words}, new_in, new_out, profile, ass)
-            rendered = finish_clip(src, tmp_done, profile, settings.root, settings.encoder, title=look.hook,
-                                   subtitles=ass, plan=plan, frame=data["reframe"]["mode"] if data else "", **own,
-                                   **look.sound(settings))
+                said = {**data, "words": new_words}
+                plan = prepare(src, said, new_in, new_out, profile, ass)
+            rendered = finish_with_effects(finish_clip, src, tmp_done, profile, settings, said, new_in, title=look.hook,
+                                           subtitles=ass, plan=plan, frame=data["reframe"]["mode"] if data else "",
+                                           **own, **look.sound(settings))
 
         # Precis före bytet: klippet kan ha postats under tiden. Sedan tas ett gammalt ja bort, så att
         # inget godkännande gäller den nya filen om något går fel efteråt.
@@ -346,6 +348,7 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
         tmp_original.unlink(missing_ok=True)
     manifest = _manifest(rendered, clip, profile, settings)
     problems, warnings = check_clip(probe(done), manifest, profile, caption, clip["format"], clip["review"])
+    warnings += (rendered or {}).get("notes", [])
     done.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
 
     fields: dict = {"title": new_title, "headline": new_headline, "caption": caption, "problems": problems,

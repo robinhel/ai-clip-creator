@@ -207,8 +207,8 @@ def test_without_effects_finish_clip_gets_the_same_call(settings, changes, words
 
 @pytest.mark.parametrize("effects", ["off", "auto"])
 def test_the_run_and_the_old_editor_use_the_campaign_choice(
-    setup, settings, monkeypatch, effects
-) -> None:  # noqa: F811
+    setup, settings, monkeypatch, effects  # noqa: F811
+) -> None:
     """finish_vod och edit_clip: med off samma anrop som förut, med auto en zoomad kopia av råklippet."""
     _, log, clip_id = setup
     set_profile(settings, effects=effects)

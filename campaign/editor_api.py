@@ -22,7 +22,7 @@ from clipsmith.api.deps import verify_api_key
 from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.rendering import face
 
-from . import edit_templates, editor, editor_media, montage, music_library, rad, recipe, recipe_render
+from . import edit_templates, editor, editor_media, effektljud, montage, music_library, rad, recipe, recipe_render
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -520,6 +520,7 @@ def _campaign(clip_id: int | None, profile: str | None, settings: Settings) -> s
 def list_music(clip_id: int | None = None, profile: str | None = None,
                settings: Settings = Depends(get_settings)) -> dict:
     songs = music_library.load(settings.root, _campaign(clip_id, profile, settings))
+    songs += effektljud.listing(settings.root)  # riser och smäll, i alla kampanjer
     return {"tracks": [_song(s) for s in songs], "moods": list(music_library.MOODS)}
 
 

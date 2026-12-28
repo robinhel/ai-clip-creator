@@ -16,6 +16,7 @@ from .caption import PLACEHOLDER, build_caption, headline_text
 from .cliplog import ClipLog
 from .config import Settings
 from .editor import edit_meta, source_path
+from .effektfinish import finish as finish_with_effects
 from .finish import finish_clip, hook_clean
 from .media import probe
 from .profile import Profile
@@ -199,14 +200,14 @@ def finish_vod(
         words = load_words(src, source_path(src))
         ass: Path | None = None
         try:
-            plan = None
+            plan, in_s = None, 0.0
             if words:
                 ass = src.with_name(f".{src.stem}.ass")
                 meta = edit_meta(src)
                 in_s, out_s = (meta["in_s"], meta["out_s"]) if meta else (0.0, probe(src)["duration"])
                 plan = prepare(src, words, in_s, out_s, profile, ass)  # tystnad och ehm bort; samma som redigeraren
-            manifest = finish_clip(src, out, profile, settings.root, settings.encoder, title=hook, subtitles=ass,
-                                   plan=plan, frame=words["reframe"]["mode"] if words else "")
+            manifest = finish_with_effects(finish_clip, src, out, profile, settings, words, in_s, title=hook,
+                                           subtitles=ass, plan=plan, frame=words["reframe"]["mode"] if words else "")
         finally:
             if ass:
                 ass.unlink(missing_ok=True)
@@ -229,7 +230,7 @@ def finish_vod(
         problems, warnings = check_clip(
             probe(out), manifest, profile, caption, pick.get("format"), review_result
         )
-        warnings += notes
+        warnings += notes + manifest.get("notes", [])
         clip_id = _save(
             log, redo, common, file=str(out), caption=caption, status="underkand" if problems else "renderad",
             problems=problems, warnings=warnings, review=review_result,
