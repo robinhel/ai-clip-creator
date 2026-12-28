@@ -1,9 +1,16 @@
 // Rena funktioner för fliken Effects. Relativa importer, så att vitest kan köra dem utan alias.
-import { captionTrack, isCut, type Layout, type LayoutKeyframe, type Recipe, type SfxTrack } from "../../lib/recipe";
+import { captionTrack, isCut, keptPieces, valueAt, type Layout, type LayoutKeyframe, type Recipe, type RecipeWord, type SfxTrack } from "../../lib/recipe";
+import { relToOutput } from "./editorMath";
 
 const NEAR_S = 1; // längre från närmaste ord än så: smällen hör inte till några ord
 const GAP_S = 0.5;
 const WORDS_MAX = 4;
+const EDGE_S = 0.05; // bitarna börjar på hela bildrutor, så ett ljud kan ligga lite utanför sin bit
+const OFF_S = 0.1; // så mycket får risern sluta efter att smällen har börjat
+const JUMP = 0.01; // så mycket får zoomen skilja mellan två bitar
+
+/** Risernas längd i sekunder, samma som RISERS i campaign/effektljud.py. */
+const RISERS: Record<string, number> = { "riser-short.wav": 0.8, "riser-medium.wav": 1.2, "riser-long.wav": 1.8 };
 
 const effectTracks = (recipe: Recipe) => recipe.tracks.filter((tr): tr is SfxTrack => tr.type === "sfx" && tr.group === "effects");
 
@@ -30,6 +37,9 @@ export function templateLayout(layout: Layout): Layout {
 export const withTemplateLayout = (recipe: Recipe, layout: Layout): Recipe => ({ ...recipe, layout: { ...recipe.layout, ...layout } });
 
 export const hasEffects = (recipe: Recipe) => effectTracks(recipe).length > 0 || zoomKeys(recipe).length > 0;
+
+/** Zoomen är Robins egen, men ljuden är effekternas: Remove the effects tar bara ljuden. */
+export const hasOwnZoom = (recipe: Recipe) => effectTracks(recipe).length > 0 && !!recipe.layout?.keyframes?.length && !zoomKeys(recipe).length;
 
 /** Zoomarna var för sig. En zoom börjar på nyckelbilden med zoom 1 som följs av inzoomningen. */
 function zoomGroups(recipe: Recipe) {
@@ -59,35 +69,100 @@ export function moveEffects(recipe: Recipe, d: number): Recipe {
   return { ...recipe, layout: moveZooms(recipe, d), tracks };
 }
 
-/** Orden från det som börjar närmast t: högst fyra, till meningens slut eller en paus. */
+const fileOf = (tr: SfxTrack) => tr.src.split("/").at(-1) ?? "";
+const hitsOf = (recipe: Recipe) => effectTracks(recipe).filter((tr) => fileOf(tr).startsWith("small-"));
+const keptWords = (recipe: Recipe) => (captionTrack(recipe)?.words ?? []).filter((w) => !isCut(w, recipe.cuts));
+
+type Pieces = [number, number][];
+
+/** Bitarna efter en cold open. */
+const mainPieces = (recipe: Recipe): Pieces => keptPieces(recipe).slice(recipe.cold_open ? 1 : 0);
+
+/** Minst halva ordet hörs, räknat på bitarna som servern gör. */
+const halfHeard = (w: RecipeWord, main: Pieces) =>
+  main.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(w.end, b) - Math.max(w.start, a)), 0) >= (w.end - w.start) / 2 - 0.002;
+
+/** Ljudet ligger i en bortklippt del. Smällen ligger där ordet börjar, och den tiden får vara bortklippt när resten av
+ * ordet hörs. */
+function lostSound(recipe: Recipe, main: Pieces, { start }: SfxTrack): boolean {
+  if (main.some(([a, b]) => start >= a - EDGE_S && start <= b + EDGE_S)) return false;
+  return !(captionTrack(recipe)?.words ?? []).some((w) => Math.abs(w.start - start) < 0.002 && halfHeard(w, main));
+}
+
+/** Risern slutar efter att en smäll har börjat, på grund av en klippning mellan dem. Utan klippning har Robin dragit
+ * ljudet. */
+function lateRiser(recipe: Recipe, riser: SfxTrack): boolean {
+  const pieces = keptPieces(recipe);
+  const out = (t: number) => relToOutput(pieces, t, !!recipe.cold_open);
+  const latest = (RISERS[fileOf(riser)] ?? 0) - OFF_S;
+  return hitsOf(recipe)
+    .filter((hit) => hit.start > riser.start)
+    .some((hit) => {
+      const gap = out(hit.start) - out(riser.start);
+      return gap < latest && hit.start - riser.start - gap > EDGE_S;
+    });
+}
+
+/** Effekternas zoom är olika på två sidor av en skarv. */
+function zoomJumps(recipe: Recipe, main: Pieces): boolean {
+  const keys = zoomKeys(recipe);
+  const zoom = (t: number) => valueAt(keys, { zoom: 1 }, t).zoom;
+  return main.slice(1).some(([start], i) => Math.abs(zoom(start) - zoom(main[i][1])) > JUMP);
+}
+
+/** Klippningar som Robin har gjort efteråt har flyttat effekterna. Ett nyss uppdaterat recept ger aldrig true.
+ * shortcut: ett ord som läggs tillbaka mellan risern och smällen ser ut som ett ljud Robin har dragit, så det ger false;
+ * det kräver ett eget fält i receptet. */
+export function effectsMoved(recipe: Recipe): boolean {
+  if (!hasEffects(recipe)) return false;
+  const main = mainPieces(recipe);
+  return zoomJumps(recipe, main) || effectTracks(recipe).some((tr) => lostSound(recipe, main, tr) || lateRiser(recipe, tr));
+}
+
+/** Frasen är slut efter ordet: meningen tar slut, eller ett komma som inte hör till ett utrop ("Oh, my God!"). */
+const endsPhrase = (word: RecipeWord, first: boolean) => /[.!?]$/.test(word.text) || (/[,;:]$/.test(word.text) && (!first || /\d/.test(word.text)));
+
+/** Orden från och med det som börjar närmast t. */
+function wordsFrom(recipe: Recipe, t: number): RecipeWord[] {
+  const words = keptWords(recipe);
+  let first = 0;
+  for (const [i, w] of words.entries()) if (Math.abs(w.start - t) < Math.abs(words[first].start - t)) first = i;
+  return words.slice(first);
+}
+
+/** Orden från det som börjar närmast t: högst fyra, till frasens slut eller en paus. */
 function wordsAt(recipe: Recipe, t: number): string {
-  const words = (captionTrack(recipe)?.words ?? []).filter((w) => !isCut(w, recipe.cuts));
-  let first = -1;
-  for (const [i, w] of words.entries()) if (first < 0 || Math.abs(w.start - t) < Math.abs(words[first].start - t)) first = i;
-  if (first < 0 || Math.abs(words[first].start - t) > NEAR_S) return "";
-  const out = [words[first]];
-  for (const w of words.slice(first + 1, first + WORDS_MAX)) {
+  const [first, ...rest] = wordsFrom(recipe, t);
+  if (!first || Math.abs(first.start - t) > NEAR_S) return "";
+  const out = [first];
+  for (const w of rest.slice(0, WORDS_MAX - 1)) {
     const last = out[out.length - 1];
-    if (/[.!?]$/.test(last.text) || w.start - last.end > GAP_S) break;
+    if (endsPhrase(last, out.length === 1) || w.start - last.end > GAP_S) break;
     out.push(w);
   }
-  return out.map((w) => w.text).join(" ");
+  return out.map((w) => w.text).join(" ").replace(/[,;:]$/, "");
+}
+
+/** Ögonblicket för en zoom: där den är framme. Börjar den i en skarv är den framme efter ordet, och då gäller det
+ * första ordet i biten (_keyframes i campaign/effekter.py). */
+function zoomMoment(recipe: Recipe, begin: number, peak: number): number {
+  if (!keptPieces(recipe).some(([a]) => Math.abs(a - begin) < 0.002)) return peak;
+  const word = keptWords(recipe).find((w) => w.end > begin);
+  return word && word.start < peak ? Math.max(word.start, begin) : peak;
 }
 
 /** Ögonblicken som ligger i receptet, i tidsordning: ett per smäll (small-*.wav). Utan ljud (kampanjen förbjuder
  * musik) ett per zoom, där bilden är inzoomad. t från source.in. */
 export function effectMoments(recipe: Recipe): { id: string; t: number; text: string }[] {
-  const hits = effectTracks(recipe)
-    .filter((tr) => tr.src.split("/").at(-1)?.startsWith("small-"))
-    .map((tr) => ({ id: tr.id, t: tr.start }));
-  const zooms = zoomKeys(recipe)
-    .filter((k, i, all) => (k.zoom ?? 1) > 1 && (all[i - 1]?.zoom ?? 1) === 1)
-    .map((k) => ({ id: `zoom-${k.t}`, t: k.t }));
+  const hits = hitsOf(recipe).map((tr) => ({ id: tr.id, t: tr.start }));
+  const zooms = zoomKeys(recipe).flatMap((k, i, all) =>
+    (k.zoom ?? 1) > 1 && (all[i - 1]?.zoom ?? 1) === 1 ? [{ id: `zoom-${k.t}`, t: zoomMoment(recipe, all[i - 1]?.t ?? k.t, k.t) }] : []
+  );
   return (hits.length ? hits : zooms).sort((a, b) => a.t - b.t).map((m) => ({ ...m, text: wordsAt(recipe, m.t) }));
 }
 
 /** Innehållet utan versionen: en autosparning under anropet ändrar bara versionen. */
-const content = (recipe: Recipe) => JSON.stringify({ ...recipe, version: 0, rendered_version: null });
+export const content = (recipe: Recipe) => JSON.stringify({ ...recipe, version: 0, rendered_version: null });
 
 /** Serverns svar som nästa steg i historiken. "changed": receptet ändrades under anropet och svaret ska kastas.
  * "same": svaret är samma recept, så det blir inget steg. */

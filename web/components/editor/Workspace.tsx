@@ -23,7 +23,7 @@ import type { CampaignClip } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CaptionsPanel, withPreset } from "./CaptionsPanel";
 import { fmtTime, splitTrack } from "./editorMath";
-import { EffectsPanel } from "./EffectsPanel";
+import { EffectsNotice, EffectsPanel } from "./EffectsPanel";
 import { SelectField } from "./fields";
 import { AdvicePanel, Inspector, RulesPanel } from "./Inspector";
 import { LayoutPanel } from "./LayoutPanel";
@@ -347,6 +347,8 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
           </span>
         )}
       </div>
+
+      <EffectsNotice recipe={recipe} apply={apply} clipId={id} flush={flush} current={() => present.current} />
 
       {finished && (
         <div role="alert" className="space-y-2 border-b border-line bg-[#2a2212] px-3 py-2 text-sm">

@@ -1,54 +1,108 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Loader2, Trash2, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { clipEffects } from "@/lib/api";
 import type { Recipe } from "@/lib/recipe";
 import { fmtTime } from "./editorMath";
-import { effectMoments, effectStep, hasEffects } from "./effects";
+import { content, effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom } from "./effects";
 import type { Apply } from "./types";
+
+interface Said {
+  text: string;
+  error: boolean;
+  /** Receptet som texten gäller. */
+  at: string;
+}
 
 interface Props {
   recipe: Recipe;
   apply: Apply;
   clipId: number;
-  seekRel: (t: number) => void;
   /** Sparar det som väntar, så att ingen autosparning pågår under anropet. */
   flush: () => Promise<unknown>;
   /** Receptet just nu, också efter ett await. */
   current: () => Recipe;
 }
 
-/** Riser, smäll och zoom vid klippets starkaste ögonblick. Allt läggs som ett steg i historiken. */
-export function EffectsPanel({ recipe, apply, clipId, seekRel, flush, current }: Props) {
+const reason = (err: unknown) => (err instanceof Error ? err.message : "Could not change the effects");
+
+/** Lägger in eller tar bort effekterna, som ett steg i historiken. */
+function useEffects({ recipe, apply, clipId, flush, current }: Props) {
   const [busy, setBusy] = useState<"add" | "remove" | null>(null);
-  const [note, setNote] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const moments = effectMoments(recipe);
-  const added = hasEffects(recipe);
+  const [said, setSaid] = useState<Said | null>(null);
+  const say = (text: string, error: boolean, at: Recipe) => setSaid({ text, error, at: content(at) });
 
   async function run(remove: boolean) {
     setBusy(remove ? "remove" : "add");
-    setNote(null);
-    setError(null);
+    setSaid(null);
     try {
       await flush();
       const sent = current();
       const res = await clipEffects(clipId, sent, remove);
       const step = effectStep(sent, current(), res.recipe);
       if (step === "changed") {
-        setError("You changed the clip while this was running, so nothing was added or removed. Press the button again.");
+        say("You changed the clip while this was running, so nothing was added or removed. Press the button again.", true, current());
         return;
       }
-      if (step !== "same") apply(step);
-      setNote(res.note ?? (step === "same" ? "Nothing changed in the clip." : null));
+      if (step === "same") return say(res.note ?? "Nothing changed in the clip.", false, sent);
+      apply(step);
+      if (res.note) say(res.note, false, step);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not change the effects");
+      say(reason(err), true, current());
     } finally {
       setBusy(null);
     }
   }
+  // Texten försvinner vid Undo och vid nästa ändring.
+  return { busy, run, said: said?.at === content(recipe) ? said : null };
+}
+
+function Message({ said }: { said: Said | null }) {
+  return (
+    <>
+      {said?.error && (
+        <p role="alert" className="text-sm text-[#fca5a5]">
+          {said.text}
+        </p>
+      )}
+      <p role="status" className="text-sm text-warn empty:hidden">
+        {said && !said.error && said.text}
+      </p>
+    </>
+  );
+}
+
+/** Raden överst i editorn, i alla flikar, när Robins klippningar har flyttat effekterna. */
+export function EffectsNotice(props: Props) {
+  const { busy, run, said } = useEffects(props);
+  const moved = useMemo(() => effectsMoved(props.recipe), [props.recipe]);
+  if (!moved && !said) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-3 border-b border-line px-3 py-2 text-sm">
+      {moved && (
+        <>
+          <p role="status" className="text-warn">
+            Your cuts moved the effects out of place.
+          </p>
+          <Button size="sm" onClick={() => void run(false)} disabled={!!busy}>
+            {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Zap aria-hidden />}
+            Update effects
+          </Button>
+        </>
+      )}
+      <Message said={said} />
+    </div>
+  );
+}
+
+/** Riser, smäll och zoom vid klippets starkaste ögonblick. */
+export function EffectsPanel({ seekRel, ...props }: Props & { seekRel: (t: number) => void }) {
+  const { recipe } = props;
+  const { busy, run, said } = useEffects(props);
+  const moments = effectMoments(recipe);
+  const added = hasEffects(recipe);
 
   return (
     <div className="space-y-4">
@@ -61,14 +115,7 @@ export function EffectsPanel({ recipe, apply, clipId, seekRel, flush, current }:
           A short rising sound builds tension. A hit releases it, and the picture zooms in smoothly. At most two per clip.
         </p>
       </section>
-      {error && (
-        <p role="alert" className="text-sm text-[#fca5a5]">
-          {error}
-        </p>
-      )}
-      <p role="status" className="text-sm text-warn empty:hidden">
-        {note}
-      </p>
+      <Message said={said} />
       {moments.length > 0 && (
         <section className="space-y-2">
           <h3 className="text-sm font-medium">Moments</h3>
@@ -86,6 +133,9 @@ export function EffectsPanel({ recipe, apply, clipId, seekRel, flush, current }:
         </section>
       )}
       <p className="text-xs text-muted-foreground">You can move the sounds in the timeline and change them under Music.</p>
+      {hasOwnZoom(recipe) && (
+        <p className="text-xs text-muted-foreground">The zoom is your own. Remove the effects only takes away the sounds. Change the zoom under Layout.</p>
+      )}
       {added && (
         <Button variant="outline" size="sm" onClick={() => void run(true)} disabled={!!busy}>
           {busy === "remove" ? <Loader2 className="animate-spin" aria-hidden /> : <Trash2 aria-hidden />}
