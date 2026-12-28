@@ -2,8 +2,10 @@
 
 En runda: hämta nya Apify-klipp, läs kampanjens Content Rewards-klipp och Apify-klippen, jämför toppen (övre
 tredjedelen efter visningar per dygn) med låg (nedre tredjedelen) och ändra alla mönster som håller i samma
-runda. Varje ändring går via profiles_api.save_change, som kontrollerar, sparar och loggar. En Mac-notis per
-runda med ändringar. Ångra låser inget: nästa runda får ändra igen.
+runda. Ett mönster håller när det är tydligt nog och slumpen sällan ger ett lika starkt (campaign/statistik.py).
+Virala klipp räknas när de var minst en vecka gamla vid mätningen. Varje ändring går via
+profiles_api.save_change, som kontrollerar, sparar och loggar. En Mac-notis per runda med ändringar. Ångra låser
+inget: nästa runda får ändra igen.
 
 Cold open per klipp: bara Content Rewards-klipp där taste.cold_open är true eller false räknas (taste skriver
 fältet när klippet hittas i VOD:ens transkript).
@@ -14,16 +16,19 @@ from __future__ import annotations
 import json
 import logging
 import math
+import random
 import re
 import threading
 from collections import Counter
 from collections.abc import Callable
+from functools import partial
 from statistics import median
 
 from . import profile_edit as edit
 from .config import Settings
 from .profile import HOOK_STYLES, Profile, load_profile
 from .rubrik import SWEAR
+from .statistik import ALPHA, MATURE_DAYS, ROUNDS, adjust, p_value, percent
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +49,13 @@ Proposal = tuple[str, object, str]  # nyckel, nytt värde, varför
 # ---------- klippen ----------
 
 
+def _mature(clip: dict) -> bool:
+    """Klippet var minst MATURE_DAYS dygn när det mättes; nya klipp har för hög fart. Båda källorna räknar farten
+    som visningar delat med åldern, så åldern är visningar delat med farten. Okänd ålder räknas inte."""
+    speed = clip.get("views_per_day")
+    return bool(speed) and round((clip.get("views") or 0) / speed, 6) >= MATURE_DAYS
+
+
 def _tags(values: object) -> list[str] | None:
     return [str(t).lower().lstrip("#") for t in values] if isinstance(values, list) else None
 
@@ -58,7 +70,7 @@ def _cr_clips(profile: Profile, settings: Settings) -> list[dict]:
         return []
     out = []
     for clip in clips:
-        if clip.get("source") != "content_rewards":
+        if clip.get("source") != "content_rewards" or not _mature(clip):
             continue
         taste = clip.get("taste") or {}
         cold = taste.get("cold_open")
@@ -96,6 +108,7 @@ def _general(settings: Settings) -> list[dict]:
             "hashtags": _tags(p.get("hashtags")),
         }
         for p in posts
+        if _mature(p)
     ]
 
 
@@ -132,12 +145,7 @@ def _own(profile: Profile, settings: Settings) -> list[dict]:
 
 
 def _clips(profile: Profile, settings: Settings) -> list[dict]:
-    viral = [
-        c
-        for c in _cr_clips(profile, settings) + _general(settings)
-        if isinstance(c["views_per_day"], int | float)
-    ]
-    return viral + _own(profile, settings)
+    return _cr_clips(profile, settings) + _general(settings) + _own(profile, settings)
 
 
 def _rank(clip: dict) -> float:
@@ -168,21 +176,34 @@ def base(profile: Profile, settings: Settings) -> dict | None:
 # ---------- mönstren ----------
 
 
-def _split(clips: list[dict], field: str) -> tuple[list[dict], list[dict]] | None:
-    """Topp och låg bland klippen med måttet, eller None under MIN_CLIPS. Varje källa delas för sig och slås
-    sedan ihop, så att TikTok-hits inte jämförs mot kampanjens egna klipp eller inlägg."""
-    have = [c for c in clips if c[field] is not None]
-    if len(have) < MIN_CLIPS:
-        return None
-    top: list[dict] = []
-    low: list[dict] = []
-    for source in SOURCES:
-        part = sorted((c for c in have if c["source"] == source), key=lambda c: -_rank(c))
+def _thirds(groups: list[list]) -> tuple[list, list]:
+    """Den första och den sista tredjedelen av varje grupp, hopslagna till topp och låg."""
+    top: list = []
+    low: list = []
+    for part in groups:
         third = len(part) // 3
         if third:  # part[-0:] vore hela listan
             top += part[:third]
             low += part[-third:]
     return top, low
+
+
+def _groups(clips: list[dict], field: str) -> list[list[dict]] | None:
+    """Klippen med måttet per källa, snabbast först, eller None under MIN_CLIPS. Varje källa delas för sig, så att
+    TikTok-hits inte jämförs mot kampanjens egna klipp eller inlägg."""
+    have = [c for c in clips if c[field] is not None]
+    if len(have) < MIN_CLIPS:
+        return None
+    return [
+        sorted((c for c in have if c["source"] == source), key=lambda c: -_rank(c))
+        for source in SOURCES
+    ]
+
+
+def _split(clips: list[dict], field: str) -> tuple[list[dict], list[dict]] | None:
+    """Topp och låg bland klippen med måttet, eller None under MIN_CLIPS."""
+    groups = _groups(clips, field)
+    return _thirds(groups) if groups else None
 
 
 def _names(top: list[dict]) -> tuple[str, str]:
@@ -244,10 +265,47 @@ def _choice(clips: list[dict], rule: tuple) -> list[Proposal]:
     return [(key, value if diff > 0 else other, why)]
 
 
-def _counts(clips: list[dict]) -> Counter:
-    return Counter(
-        t for c in clips for t in dict.fromkeys(c["hashtags"])
-    )  # dict: samma ordning varje gång
+def _median_diff(top: list[float], low: list[float]) -> float:
+    return median(top) - median(low)
+
+
+def _share_diff(value: object, top: list, low: list) -> float:
+    return top.count(value) / len(top) - low.count(value) / len(low)
+
+
+# måttets skillnad mellan topp och låg, samma som reglerna _length och _choice ser
+DIFFS: dict[str, Callable[[list, list], float]] = {
+    "length_s": _median_diff,
+    **{field: partial(_share_diff, value) for field, _, value, _, _ in CHOICES},
+}
+
+
+def _shuffled(groups: list[list], rng: random.Random) -> tuple[list, list]:
+    """Topp och låg när måtten blandas inom varje källa, alltså när farten inte spelar någon roll."""
+    for values in groups:
+        rng.shuffle(values)
+    return _thirds(groups)
+
+
+def _luck(clips: list[dict]) -> dict[str, float]:
+    """Risken för slump per mått i DIFFS med nog många klipp, justerad för att måtten provas samtidigt. Alla räknas,
+    också de med liten skillnad: annars väljer man ut de starkaste först, och risken ser för låg ut."""
+    found = {}
+    for field, diff in DIFFS.items():
+        groups = _groups(clips, field)
+        if groups:
+            values = [[c[field] for c in part] for part in groups]
+            seen = diff(*_thirds(values))
+            found[field] = p_value(seen, lambda rng, v=values, d=diff: d(*_shuffled(v, rng)))
+    return dict(zip(found, adjust(list(found.values())), strict=True))
+
+
+def _risk(p: float) -> str:
+    return f" Risk that this is luck: {percent(p)}."
+
+
+def _count(tags: list[list[str]]) -> Counter:
+    return Counter(t for clip_tags in tags for t in clip_tags)
 
 
 def _room(profile: Profile) -> int:
@@ -287,24 +345,60 @@ def _usable(tag: str) -> bool:
     return bool(WORD.match(tag)) and not SWEAR.search(tag) and tag not in COMMON_TAGS
 
 
+def _new_tags(tags: list[str], known: set[str]) -> list[str]:
+    """Klippets taggar som kan läggas till, var och en en gång. dict: samma ordning varje gång."""
+    return [t for t in dict.fromkeys(tags) if _usable(t) and t not in known]
+
+
+def _rising(top: list[list[str]], low: list[list[str]]) -> dict[str, float]:
+    """Taggarna som är vanliga i toppen och ovanligare i låg, vanligast först, med skillnaden i andel."""
+    in_low = _count(low)
+    shares = {t: (n / len(top), in_low[t] / len(low)) for t, n in _count(top).most_common()}
+    return {t: high - slow for t, (high, slow) in shares.items() if _rises(high, slow)}
+
+
+def _tag_luck(groups: list[list], diffs: dict[str, float]) -> dict[str, float]:
+    """Risken för slump per tagg i diffs. Många taggar provas, så varje skillnad jämförs med den största bland alla
+    taggar i varje blandning."""
+    rng = random.Random(42)
+    largest = []
+    for _ in range(ROUNDS):
+        top, low = _shuffled(groups, rng)
+        count = _count(top)
+        count.subtract(_count(low))
+        largest.append(max(count.values(), default=0) / len(top))
+    return {tag: p_value(diff, lambda _, d=iter(largest): next(d)) for tag, diff in diffs.items()}
+
+
 def _hashtags(clips: list[dict], profile: Profile) -> list[Proposal]:
-    split = _split(clips, "hashtags")
-    if not split:
+    groups = _groups(clips, "hashtags")
+    if not groups:
         return []
-    top, low = split
-    in_top, in_low = _counts(top), _counts(low)
-    wanted = [t for t, n in in_top.most_common() if _rises(n / len(top), in_low[t] / len(low))]
-    new = [t for t in wanted if _usable(t) and t not in _known(profile)][: _room(profile)]
+    known = _known(profile)
+    tags = [[_new_tags(c["hashtags"], known) for c in part] for part in groups]
+    top, low = _thirds(tags)
+    in_top, diffs = _count(top), _rising(top, low)
+    luck = _tag_luck(tags, diffs) if diffs else {}
+    new = [t for t, p in luck.items() if p <= ALPHA][: _room(profile)]
     if not new:
         return []
-    shares = ", ".join(f"#{t} {_pct(in_top[t] / len(top))}" for t in new)
-    why = f"Common in top clips and rarer in low clips: {shares}."
+    listed = ", ".join(f"#{t} {_pct(in_top[t] / len(top))}" for t in new)
+    why = f"Common in top clips and rarer in low clips: {listed}."
+    why += _risk(max(luck[t] for t in new))
     return [("caption.hashtags", [*profile.hashtags, *(f"#{t}" for t in new)], why)]
 
 
 def _proposals(profile: Profile, settings: Settings, clips: list[dict]) -> list[Proposal]:
-    choices = [p for rule in CHOICES for p in _choice(clips, rule)]
-    return [*_length(clips, profile, settings), *choices, *_hashtags(clips, profile)]
+    luck = _luck(clips)
+    rules = {"length_s": lambda: _length(clips, profile, settings)}
+    rules |= {rule[0]: partial(_choice, clips, rule) for rule in CHOICES}
+    found = [
+        (key, value, why + _risk(p))
+        for field, p in luck.items()
+        if p <= ALPHA
+        for key, value, why in rules[field]()
+    ]
+    return [*found, *_hashtags(clips, profile)]
 
 
 # ---------- rundan ----------

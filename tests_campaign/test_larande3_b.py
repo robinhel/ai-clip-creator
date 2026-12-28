@@ -303,6 +303,7 @@ def test_larande3_random_clips_change_a_setting_in_at_most_about_10_percent(
     """Längd, cold open, hook-stil och taggar som inte hänger ihop med farten. Utan spärren ändrade rundan minst
     en inställning nästan varje gång."""
     monkeypatch.setattr(larande, "p_value", partial(statistik.p_value, rounds=200), raising=False)
+    monkeypatch.setattr(larande, "ROUNDS", 200, raising=False)
     profile, rng = _profile(settings), random.Random(7)
     rounds = 150
     wrong, tagged = 0, 0
@@ -333,7 +334,9 @@ def test_larande3_the_why_text_says_how_likely_luck_is(settings, setup) -> None:
         "clip.max_seconds",
         "caption.hashtags",
     }
-    assert all(c["why"].endswith(" Risk that this is luck: under 1%.") for c in changes)
+    luck = {c["key"]: c["why"].split(". ")[-1] for c in changes}
+    assert luck["caption.hashtags"] == "Risk that this is luck: under 1%."
+    assert luck["clip.max_seconds"] == "Risk that this is luck: 1%."
 
 
 def test_larande3_clips_under_7_days_do_not_count(settings, setup) -> None:
