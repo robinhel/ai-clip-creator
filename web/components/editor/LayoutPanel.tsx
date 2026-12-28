@@ -10,7 +10,7 @@ import { BackgroundPicker } from "./BackgroundPicker";
 import { useCanvasLoop } from "./drawLayout";
 import { clamp, defaultGame, fitBox, fmtTime, gameAspect, panelAspect, toPixels, withMode, zoomView } from "./editorMath";
 import { RangeField, SelectField } from "./fields";
-import type { Apply } from "./types";
+import type { Apply, Backgrounds } from "./types";
 
 const MODES: { value: Layout["mode"]; label: string }[] = [
   { value: "stacked", label: "Camera on top" },
@@ -43,10 +43,11 @@ interface Props {
   video: RefObject<HTMLVideoElement | null>;
   /** Spelhuvudet i receptets tid, där nya zoom-nyckelbilder hamnar. */
   rel: number;
+  backgrounds: Backgrounds;
 }
 
 /** Läget och rutorna på en bild ur källan. Rutorna har panelens form, så att bilden inte dras ut. */
-export function LayoutPanel({ recipe, apply, video, rel }: Props) {
+export function LayoutPanel({ recipe, apply, video, rel, backgrounds }: Props) {
   const { layout, source } = recipe;
   const area = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -134,7 +135,7 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
     return (
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">This clip is already 9:16, so the layout cannot be changed for it.</p>
-        {split && <BackgroundPicker recipe={recipe} apply={apply} />}
+        {split && <BackgroundPicker recipe={recipe} apply={apply} backgrounds={backgrounds} />}
       </div>
     );
   }
@@ -186,7 +187,7 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
         })}
       </div>
       <p className="text-xs text-muted-foreground">The frame shows the video where the playhead is. Drag a box, or its corner to resize.</p>
-      {split && <BackgroundPicker recipe={recipe} apply={apply} />}
+      {split && <BackgroundPicker recipe={recipe} apply={apply} backgrounds={backgrounds} />}
       {layout.mode === "face" && (
         <p className="text-xs text-muted-foreground">The crop follows the face it finds. With no face it stays in the center.</p>
       )}

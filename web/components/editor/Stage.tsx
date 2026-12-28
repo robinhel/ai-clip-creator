@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { cn } from "@/lib/utils";
-import { api, getFaceTrack, listBackgrounds, mediaUrl } from "@/lib/api";
+import { api, getFaceTrack, mediaUrl } from "@/lib/api";
 import {
   captionTrack,
   clipDuration,
@@ -64,10 +64,12 @@ interface Props {
   headlineShown: boolean;
   /** Klippets titel, som servern ritar när rubriken är tom. */
   title: string;
+  /** Biblioteket med bakgrundsvideor, för läget split. */
+  backgrounds: BackgroundFile[];
 }
 
 /** Klippet i 9:16: videon beskuren som layouten säger, och lagren ovanpå. */
-export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, zone, headlineShown, title }: Props) {
+export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, zone, headlineShown, title, backgrounds }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 360, h: 640 });
@@ -231,7 +233,7 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         />
       ))}
 
-      {split && <BackgroundLayer name={layout.background} t={t} playing={!!video.current && !video.current.paused} />}
+      {split && <BackgroundLayer file={chosenBackground(backgrounds, layout.background)} t={t} playing={!!video.current && !video.current.paused} />}
 
       {hook && (
         <div
@@ -362,20 +364,8 @@ function ScaleHandle({ onPointerDown }: { onPointerDown: (e: React.PointerEvent)
 }
 
 /** split: den tysta bakgrundsvideon i undre halvan. Följer det färdiga klippets tid t, så att den inte hoppar vid klippningar. */
-function BackgroundLayer({ name, t, playing }: { name: string | null | undefined; t: number; playing: boolean }) {
+function BackgroundLayer({ file, t, playing }: { file: BackgroundFile | undefined; t: number; playing: boolean }) {
   const ref = useRef<HTMLVideoElement>(null);
-  const [files, setFiles] = useState<BackgroundFile[]>([]);
-  // Hämtas igen när valet ändras, så att en ny uppladdad fil finns med.
-  useEffect(() => {
-    let live = true;
-    listBackgrounds()
-      .then((list) => live && setFiles(list))
-      .catch(() => {}); // BackgroundPicker visar felet
-    return () => {
-      live = false;
-    };
-  }, [name]);
-  const file = chosenBackground(files, name);
   const duration = file?.duration_s ?? 0;
   const at = loopTime(t, duration);
   useEffect(() => {

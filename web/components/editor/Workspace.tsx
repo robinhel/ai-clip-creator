@@ -34,6 +34,7 @@ import { TextPanel } from "./TextPanel";
 import { Timeline } from "./Timeline";
 import { TranscriptPanel } from "./TranscriptPanel";
 import type { Selection, Tab, Zone } from "./types";
+import { useBackgrounds } from "./useBackgrounds";
 import { usePlayer } from "./usePlayer";
 
 const SAVE_DELAY_MS = 600;
@@ -85,6 +86,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
   // Kampanjtexten och overlayen när editorn öppnades, så att en borttagen går att lägga tillbaka.
   const [originals] = useState(() => initial.recipe.tracks.filter((tr) => (tr.type === "text" || tr.type === "image") && (tr.role === "campaign_text" || tr.role === "campaign_overlay")));
   const player = usePlayer(recipe);
+  const backgrounds = useBackgrounds(recipe.layout.mode === "split");
 
   const apply = useCallback((next: Recipe, merge?: string) => dispatch({ type: "apply", recipe: next, merge }), []);
 
@@ -386,7 +388,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
             {tab === "captions" && <CaptionsPanel id={id} recipe={recipe} presets={presets} selection={selection} apply={apply} onPreview={setPreview} />}
             {tab === "text" && <TextPanel id={id} recipe={recipe} rel={player.rel} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
             {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} />}
-            {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} />}
+            {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} backgrounds={backgrounds} />}
             {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} onLicense={recheck} />}
             {tab === "media" && <MediaPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
           </div>
@@ -394,7 +396,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
 
         <section className="flex min-h-0 flex-col items-center gap-2" aria-label="Preview">
           <div className="flex min-h-0 w-full flex-1 justify-center gap-3">
-            <Stage id={id} recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} headlineShown={headlineShown} title={title} />
+            <Stage id={id} recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} headlineShown={headlineShown} title={title} backgrounds={backgrounds.files ?? []} />
             {frame && (
               <div className="relative aspect-[9/16] h-full max-h-full">
                 {/* eslint-disable-next-line @next/next/no-img-element -- serverns exakta bildruta, en PNG som ändras med tiden. */}

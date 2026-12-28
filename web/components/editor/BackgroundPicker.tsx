@@ -1,25 +1,20 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { ImagePlus, Loader2 } from "lucide-react";
-import { api, listBackgrounds, uploadBackground } from "@/lib/api";
-import type { BackgroundFile, Recipe } from "@/lib/recipe";
+import { api, uploadBackground } from "@/lib/api";
+import type { Recipe } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
 import { chosenBackground } from "./editorMath";
-import type { Apply } from "./types";
+import type { Apply, Backgrounds } from "./types";
 
 /** Läget split: vilken video ur biblioteket som går i undre halvan. Biblioteket är gemensamt för alla klipp. */
-export function BackgroundPicker({ recipe, apply }: { recipe: Recipe; apply: Apply }) {
-  const [files, setFiles] = useState<BackgroundFile[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function BackgroundPicker({ recipe, apply, backgrounds }: { recipe: Recipe; apply: Apply; backgrounds: Backgrounds }) {
+  const { files, add } = backgrounds;
+  const [failed, setError] = useState<string | null>(null);
+  const error = failed ?? backgrounds.error;
   const [busy, setBusy] = useState(false);
   const chosen = chosenBackground(files ?? [], recipe.layout.background);
-
-  useEffect(() => {
-    listBackgrounds()
-      .then(setFiles)
-      .catch((err: unknown) => setError(err instanceof Error ? err.message : "Could not load the background videos"));
-  }, []);
 
   async function upload(e: React.ChangeEvent<HTMLInputElement>) {
     const input = e.currentTarget;
@@ -28,8 +23,7 @@ export function BackgroundPicker({ recipe, apply }: { recipe: Recipe; apply: App
     setBusy(true);
     setError(null);
     try {
-      const saved = await uploadBackground(file);
-      setFiles((prev) => [...(prev ?? []).filter((f) => f.file !== saved.file), saved]);
+      add(await uploadBackground(file));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not upload the file");
     } finally {
@@ -62,7 +56,7 @@ export function BackgroundPicker({ recipe, apply }: { recipe: Recipe; apply: App
             )}
           >
             <video src={api.campaign.proxied(file.url)} muted playsInline preload="metadata" className="aspect-square w-full bg-black object-cover" />
-            <span className="block truncate px-1 py-0.5 text-xs text-muted-foreground">{file.title}</span>
+            <span className="block px-1 break-words py-0.5 text-xs text-muted-foreground">{file.title}</span>
           </button>
         ))}
       </div>
