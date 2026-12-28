@@ -28,6 +28,8 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
   const [busy, setBusy] = useState(false);
   const [idea, setIdea] = useState<{ track_id: string; why: string } | null>(null);
   const sounds = recipe.tracks.filter((tr): tr is MusicTrack | SfxTrack => tr.type === "music" || tr.type === "sfx");
+  // Effektljuden ligger i alla kampanjers bibliotek, men är inga låtar.
+  const music = songs?.filter((s) => s.mood !== "sfx");
   const title = (id: string) => songs?.find((s) => s.id === id)?.title ?? id;
 
   async function load() {
@@ -100,7 +102,7 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-medium">Library</h3>
-          <Button variant="outline" size="sm" onClick={() => void suggest()} disabled={busy || !songs?.some((s) => s.license)}>
+          <Button variant="outline" size="sm" onClick={() => void suggest()} disabled={busy || !music?.some((s) => s.license)}>
             {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
             Suggest a song (costs a little)
           </Button>
@@ -116,7 +118,7 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
           </p>
         )}
         {songs === null && !error && <p className="text-xs text-muted-foreground">Loading…</p>}
-        {songs?.length === 0 && (
+        {music?.length === 0 && (
           <p className="text-xs text-muted-foreground">The campaign has no music yet. Add free music with a license with Add song below.</p>
         )}
         {songs?.map((song) => (

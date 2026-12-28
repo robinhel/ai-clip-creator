@@ -575,6 +575,13 @@ export const musicFileUrl = (id: string) => `${PROXY}/campaign/music/${musicPath
 export const suggestMusic = (clipId: number) =>
   apiFetch<{ track_id: string; why: string }>(`/campaign/clips/${clipId}/edit/music-suggest`, { method: "POST" });
 
+/** Riser, smäll och zoom i receptet, eller bort med dem. Sparar inget: svaret läggs i historiken. note: text till Robin. */
+export const clipEffects = (clipId: number, recipe: Recipe, remove = false) =>
+  apiFetch<{ recipe: Recipe; moments: { t: number; text: string }[]; note: string | null }>(`/campaign/clips/${clipId}/edit/effects`, {
+    method: "POST",
+    body: JSON.stringify({ recipe, remove }),
+  });
+
 /** Klippets uppladdade bilder och videor. Servern svarar {"files": [...]}. */
 export const listMedia = async (clipId: number) =>
   (await apiFetch<{ files: MediaFile[] }>(`/campaign/clips/${clipId}/edit/media`)).files;

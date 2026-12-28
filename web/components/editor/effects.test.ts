@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { clipEffects } from "@/lib/api";
-import { historyReducer, newHistory, type Recipe } from "@/lib/recipe";
+import { clipEffects } from "../../lib/api";
+import { historyReducer, newHistory, type Recipe } from "../../lib/recipe";
 import { effectMoments, effectStep, hasEffects } from "./effects";
 
 const word = (text: string, start: number, end = start + 0.3) => ({ text, start, end });
@@ -29,6 +29,18 @@ describe("effectMoments", () => {
   it("visar inte strukna ord, och ger tom text långt från ord", () => {
     const r = recipe([sfx("fx1", "small-1.wav", 10), sfx("fx2", "small-1.wav", 25)], { cuts: [{ start: 9.9, end: 10.35, why: "ord" }] });
     expect(effectMoments(r).map((m) => m.text)).toEqual(["thousand dollars.", ""]);
+  });
+
+  it("utan ljud: ett ögonblick per zoom, och Robins egna nyckelbilder räknas inte", () => {
+    const key = (t: number, zoom: number, x = 0.500001) => ({ t, zoom, x, y: 0.5, ease: "in-out" });
+    const zoomed = (keyframes: object[]) => recipe([], { layout: { mode: "fit", keyframes } });
+    const r = zoomed([key(0.75, 1), key(1, 1.14), key(1.9, 1.14), key(2.6, 1), key(9.75, 1), key(10, 1.14), key(10.9, 1.14), key(11.6, 1)]);
+    expect(effectMoments(r).map((m) => [m.t, m.text])).toEqual([
+      [1, "he lost"],
+      [10, "three thousand dollars."],
+    ]);
+    expect(hasEffects(r)).toBe(true);
+    expect(hasEffects(zoomed([key(1, 1.3, 0.5)]))).toBe(false);
   });
 
   it("ger en tom lista utan effekter", () => {

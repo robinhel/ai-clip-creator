@@ -23,6 +23,7 @@ import type { CampaignClip } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CaptionsPanel, withPreset } from "./CaptionsPanel";
 import { fmtTime, splitTrack } from "./editorMath";
+import { EffectsPanel } from "./EffectsPanel";
 import { SelectField } from "./fields";
 import { AdvicePanel, Inspector, RulesPanel } from "./Inspector";
 import { LayoutPanel } from "./LayoutPanel";
@@ -45,6 +46,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "templates", label: "Templates" },
   { id: "layout", label: "Layout" },
   { id: "music", label: "Music" },
+  { id: "effects", label: "Effects" },
   { id: "media", label: "Media" },
 ];
 
@@ -386,6 +388,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
             {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} />}
             {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} />}
             {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} onLicense={recheck} />}
+            {tab === "effects" && <EffectsPanel recipe={recipe} apply={apply} clipId={id} seekRel={player.seekRel} flush={flush} current={() => present.current} />}
             {tab === "media" && <MediaPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
           </div>
         </aside>

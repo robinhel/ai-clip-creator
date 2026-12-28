@@ -135,6 +135,8 @@ export interface SfxTrack {
   src: string;
   start: number;
   volume: number;
+  /** "effects": lades in av fliken Effects eller kampanjens val. */
+  group?: string;
 }
 /** B-roll eller bild ovanpå videon mellan start och slut. scale 1 är hela bildens bredd. Video är tyst. end null: till klippets slut. */
 export interface MediaTrack {
@@ -333,7 +335,7 @@ export function recipeLength(recipe: Recipe): number {
 }
 
 /** Ett ord är borttaget när mer än halva ordet ligger i cuts. */
-function isCut(word: RecipeWord, cuts: Cut[]): boolean {
+export function isCut(word: RecipeWord, cuts: Cut[]): boolean {
   return cuts.reduce((sum, c) => sum + overlap(word, c.start, c.end), 0) > (word.end - word.start) / 2;
 }
 
