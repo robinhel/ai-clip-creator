@@ -120,15 +120,17 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
   // square och split: rubriken står i det svarta fältet ovanför bilden.
   const blackTop = split || layout.mode === "square";
 
+  // split: bara klippets bild zoomas (i drawLayout), som på servern. Annars hela bilden.
+  const { zoom, x: zoomX, y: zoomY } = zoomView(valueAt(layout.keyframes, NO_ZOOM, rel));
+
   const draw = useCallback(
     (ctx: CanvasRenderingContext2D) => {
       const v = video.current;
-      if (v) drawLayout(ctx, v, layout, raw, face ? faceXAt(points, v.currentTime) : null);
+      if (v) drawLayout(ctx, v, layout, raw, face ? faceXAt(points, v.currentTime) : null, { zoom, x: zoomX, y: zoomY });
     },
-    [video, layout, raw, face, points]
+    [video, layout, raw, face, points, zoom, zoomX, zoomY]
   );
   useCanvasLoop(canvas, draw);
-  const zoom = zoomView(valueAt(layout.keyframes, NO_ZOOM, rel));
 
   const cap = captionTrack(recipe);
   const words = useMemo(() => outputWords(recipe), [recipe]);
@@ -217,7 +219,7 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         height={960}
         className="absolute inset-0 h-full w-full"
         aria-label="Preview of the clip"
-        style={zoom.zoom > 1 ? { transform: `scale(${zoom.zoom}) translate(${(0.5 - zoom.x) * 100}%, ${(0.5 - zoom.y) * 100}%)` } : undefined}
+        style={split ? undefined : { transform: `scale(${zoom}) translate(${(0.5 - zoomX) * 100}%, ${(0.5 - zoomY) * 100}%)` }}
       />
 
       {/* B-roll och bilder: på videon, under texten. */}

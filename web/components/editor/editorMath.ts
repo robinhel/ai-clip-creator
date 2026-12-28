@@ -1,5 +1,5 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
-import { captionTrack, ease, setKeyframe, valueAt, type BackgroundFile, type Box, type CaptionTrack, type Layout, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
+import { captionTrack, ease, setKeyframe, valueAt, type BackgroundFile, type Box, type CaptionTrack, type Layout, type MediaTrack, type Cut, type Keyframe, type LayoutKeyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
 
 type Span = { start: number; end: number };
 type Piece = readonly [number, number];
@@ -315,22 +315,53 @@ function captionHome(layout: Layout, preset: string): number {
   return layout.mode === "stacked" && preset === "box" ? round3(1 - layout.split) : 0.75;
 }
 
+/** Bilden på höjden y (andel av 9:16) i läget: källrutan i pixlar [x, y, w, h], och var bilden börjar och hur hög den är.
+ * I split räknas zoomens y i klippets bild, inte i hela 9:16. Lägena som i drawLayout; face räknas som mitten. */
+function pictureAt({ mode, split, webcam, game }: Layout, y: number, { width: srcW, height: srcH }: Recipe["source"]): { rect: [number, number, number, number]; top: number; height: number } {
+  const cover = (box: Box | null, top: number, height: number, aspect = 1080 / (1920 * height)) => ({ rect: coverRect(box ?? [0, 0, 1, 1], srcW, srcH, aspect), top, height });
+  if (mode === "split") return cover(game ?? splitBox(srcW, srcH), 0, 1, gameAspect(mode, split));
+  if (mode === "square") return cover(null, 420 / 1920, 1080 / 1920);
+  if (mode === "zoom") return cover(game, 0, 1);
+  if (mode === "stacked" || mode === "webcam") return y < split ? cover(webcam, 0, split) : cover(game, split, 1 - split);
+  const height = mode === "fit" ? (1080 * srcH) / srcW / 1920 : 1;
+  return cover(null, (1 - height) / 2, height);
+}
+
+/** Zoomens nyckelbilder räknade om från receptets läge till läget next, så att de pekar på samma plats i källan. Utanför bilden: kanten. */
+function moveZoom({ layout, source }: Recipe, next: Layout): LayoutKeyframe[] | undefined {
+  return next.keyframes?.map((k) => {
+    const [x, y] = [k.x ?? 0.5, k.y ?? 0.5];
+    const from = pictureAt(layout, y, source);
+    const to = pictureAt(next, 1, source); // y 1: spelrutan i stacked och webcam
+    const px = from.rect[0] + x * from.rect[2];
+    const py = from.rect[1] + ((y - from.top) / from.height) * from.rect[3];
+    return { ...k, x: clamp((px - to.rect[0]) / to.rect[2], 0, 1), y: clamp(to.top + ((py - to.rect[1]) / to.rect[3]) * to.height, 0, 1) };
+  });
+}
+
 /** Receptet med en ny layout. In i split: undertexten flyttas upp om den når skarven. Ut: tillbaka, om den står kvar där.
  * Ett färdigt 9:16-klipp (raw) är redan skuret, så det går inte in i eller ut ur split. En vald bakgrund tas aldrig bort. */
 export function withLayout(recipe: Recipe, layout: Layout): Recipe {
   const old = recipe.layout;
-  const into = layout.mode === "split";
-  const crosses = into !== (old.mode === "split");
+  const crosses = (layout.mode === "split") !== (old.mode === "split");
   const stays = crosses && recipe.source.kind === "raw";
-  const next = { ...recipe, layout: { ...layout, mode: stays ? old.mode : layout.mode, background: layout.background ?? old.background } };
+  const next = { ...layout, mode: stays ? old.mode : layout.mode, background: layout.background ?? old.background };
+  if (!crosses || stays) return { ...recipe, layout: next };
+  return moveCaptions({ ...recipe, layout: { ...next, keyframes: moveZoom(recipe, layout) } });
+}
+
+/** Undertexten till sin plats i det nya läget, efter ett byte in i eller ut ur split. */
+function moveCaptions(recipe: Recipe): Recipe {
+  const { layout } = recipe;
+  const into = layout.mode === "split";
   const cap = captionTrack(recipe);
-  if (!cap || !crosses || stays) return next;
+  if (!cap) return recipe;
   const half = (cap.max_lines * cap.style.size) / 2;
   const move = (y: number, scale = 1) => {
     if (into) return y + half * scale > SEAM_Y ? SPLIT_CAPTION_Y : y;
     return y === SPLIT_CAPTION_Y ? captionHome(layout, cap.preset) : y;
   };
-  return updateTrack<CaptionTrack>(next, cap.id, (tr) => ({
+  return updateTrack<CaptionTrack>(recipe, cap.id, (tr) => ({
     ...tr,
     position: { ...tr.position, y: move(tr.position.y) },
     ...(tr.keyframes && { keyframes: tr.keyframes.map((k) => (k.y === undefined ? k : { ...k, y: move(k.y, k.scale) })) }),
