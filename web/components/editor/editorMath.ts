@@ -345,8 +345,9 @@ export function withLayout(recipe: Recipe, layout: Layout): Recipe {
   const old = recipe.layout;
   const crosses = (layout.mode === "split") !== (old.mode === "split");
   const stays = crosses && recipe.source.kind === "raw";
-  const next = { ...layout, mode: stays ? old.mode : layout.mode, background: layout.background ?? old.background };
-  if (!crosses || stays) return { ...recipe, layout: next };
+  if (stays) return { ...recipe, layout: { ...layout, mode: old.mode, background: old.background } };
+  const next = { ...layout, background: layout.background ?? old.background };
+  if (!crosses) return { ...recipe, layout: next };
   return moveCaptions({ ...recipe, layout: { ...next, keyframes: moveZoom(recipe, layout) } });
 }
 
