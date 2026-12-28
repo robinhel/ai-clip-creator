@@ -381,6 +381,42 @@ describe("delad skärm", () => {
     expect(withLayout(raw("center", 0.75), to("square")).layout.mode).toBe("square");
   });
 
+  describe("zoomens nyckelbilder vid byte av läge", () => {
+    const keyed = (mode: Layout["mode"], keyframes: Layout["keyframes"], game: Box | null = null) => {
+      const r = clip(mode, 0.3, game);
+      return { ...r, layout: { ...r.layout, keyframes } };
+    };
+    const at = (r: Recipe) => r.layout.keyframes!.map((k) => [k.x, k.y].map((v) => Math.round(v! * 1e4) / 1e4));
+
+    it("pekar på samma plats i källan: källans mitt är y 0.625 i den förvalda rutan i split", () => {
+      const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.5 }];
+      for (const mode of ["center", "face", "square", "fit"] as const) expect(at(withMode(keyed(mode, key), "split"))).toEqual([[0.5, 0.625]]);
+      // square: x 0.25 är källans px 420 + 270 = 690, och rutan börjar på 240 och är 1440 bred.
+      expect(at(withMode(keyed("square", [{ t: 0, zoom: 2, x: 0.25, y: 0.5 }]), "split"))).toEqual([[0.3125, 0.625]]);
+    });
+
+    it("stacked och webcam: under kameran räknas spelrutan, ovanför kamerarutan", () => {
+      const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.7 }, { t: 1, zoom: 2, x: 0.5, y: 0.2 }];
+      const start = keyed("stacked", key, [0.2, 0, 0.6, 1]);
+      start.layout.webcam = [0.4, 0.5, 0.2, 0.2];
+      // Spelrutans mitt är källans (0.5, 0.5), kamerarutans mitt är (0.5, 0.6): (648 - 90) / 720.
+      expect(at(withMode(start, "split"))).toEqual([[0.5, 0.625], [0.5, 0.775]]);
+    });
+
+    it("fram och tillbaka ger samma plats, och det som saknar x och y räknas från mitten", () => {
+      const start = keyed("square", [{ t: 0, zoom: 1.5, x: 0.4, y: 0.45, ease: "in" }, { t: 2, zoom: 2 }]);
+      const back = withMode(withMode(start, "split"), "square");
+      expect(at(back)).toEqual([[0.4, 0.45], [0.5, 0.5]]);
+      expect(back.layout.keyframes![0]).toMatchObject({ t: 0, zoom: 1.5, ease: "in" });
+    });
+
+    it("en plats utanför det nya lägets bild hamnar på kanten, och byten mellan gamla lägen rör inget", () => {
+      const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.05 }];
+      expect(at(withMode(keyed("fit", key), "split"))).toEqual([[0.5, 0]]);
+      expect(withMode(keyed("fit", key), "square").layout.keyframes).toBe(key);
+    });
+  });
+
   it("byte mellan två gamla lägen ändrar bara läget", () => {
     const start = clip("stacked", 0.6, [0.2, 0, 0.5, 0.95]);
     expect(withMode(start, "zoom")).toEqual({ ...start, layout: { ...start.layout, mode: "zoom" } });
