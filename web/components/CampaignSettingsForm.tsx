@@ -372,7 +372,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
               ))}
             </select>
           </Field>
-          <Field label="Riser, hit and zoom" hint="Auto adds them at the strongest moment of new clips.">
+          <Field label="Riser, hit and zoom" hint="Auto adds them at the strongest moment of new clips. Older clips get them the first time you open them in the editor.">
             <select value={v.effects} onChange={(e) => set("effects", e.target.value as EffectsMode)} className={field}>
               <option value="off">Off</option>
               <option value="auto">Auto</option>
