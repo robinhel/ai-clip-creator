@@ -11,6 +11,7 @@ from campaign import effekter, effektljud, music_library, recipe
 from campaign.profile import load_profile
 
 from .conftest import needs_ffmpeg, set_profile
+from .test_fas5_recipe import tone
 from .test_profiles_api import client, twitch  # noqa: F401  (fixturerna)
 from .test_recipe_api import _open, setup  # noqa: F401  (fixturen)
 
@@ -118,6 +119,40 @@ def test_no_moment_gives_a_note(editing) -> None:
     answer = _press(web, clip_id, sent)
     assert answer["recipe"] == sent and answer["moments"] == []
     assert "No strong moment" in answer["note"]
+
+
+@needs_ffmpeg
+def test_no_moment_on_a_new_press_says_that_the_old_effects_are_gone(editing) -> None:
+    web, clip_id, r = editing
+    sent = _press(web, clip_id, r)["recipe"]
+    next(t for t in sent["tracks"] if t["type"] == "captions")["words"] = []
+    answer = _press(web, clip_id, sent)
+    assert not _own(answer["recipe"]) and "keyframes" not in answer["recipe"]["layout"]
+    assert "No strong moment" in answer["note"] and "old effects were removed" in answer["note"]
+    again = _press(web, clip_id, answer["recipe"])
+    assert "No strong moment" in again["note"] and "removed" not in again["note"]
+
+
+@needs_ffmpeg
+def test_sounds_that_cannot_be_written_do_not_hide_the_songs(
+    editing, settings, monkeypatch, tmp_path
+) -> None:
+    web, clip_id, r = editing
+    song = tone(tmp_path / "ton.wav")
+    target = settings.root / "musik" / P / "ton.wav"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(song.read_bytes())
+
+    def full(*args):
+        raise OSError(28, "No space left on device", "/hemlig/sokvag")
+
+    monkeypatch.setattr(effektljud, "ensure", full)
+    songs = web.get("/campaign/music", params={"clip_id": clip_id})
+    assert songs.status_code == 200, songs.text
+    assert [s["id"] for s in songs.json()["tracks"]] == [f"{P}/ton.wav"]
+    answer = web.post(f"/campaign/clips/{clip_id}/edit/effects", json={"recipe": r})
+    assert answer.status_code == 400
+    assert "sound files" in answer.json()["detail"] and "/hemlig" not in answer.json()["detail"]
 
 
 @needs_ffmpeg

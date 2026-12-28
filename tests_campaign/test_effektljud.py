@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+import re
 import wave
 from pathlib import Path
 
 import numpy as np
 import pytest
 
-from campaign import effektljud, music_library
+from campaign import audio, effektljud, music_library
 from campaign.effekter import VOLUME
 
 from .conftest import needs_ffmpeg
@@ -86,6 +87,20 @@ def test_listing_and_never_picked_as_music(root):
     assert len(songs) == 6 and all(s["license"] and s["mood"] == "sfx" for s in songs)
     assert all(music_library.get(root, s["id"]) == s for s in songs)
     assert all(music_library.pick(root, "tjr", mood) is None for mood in music_library.MOODS)
+
+
+def test_listing_starts_no_program(root, monkeypatch):
+    """Editorn hämtar listan ofta. Längderna är kända."""
+    monkeypatch.setattr(audio, "sound_info", lambda path: pytest.fail("ffprobe"))
+    lengths = {s["file"]: s["duration_s"] for s in effektljud.listing(root)}
+    assert lengths == {**effektljud.RISERS, **effektljud.HITS}
+
+
+def test_the_editor_knows_the_same_lengths():
+    """Editorn räknar ut var risern slutar (effectsMoved i effects.ts)."""
+    code = Path(__file__).parents[1] / "web" / "components" / "editor" / "effects.ts"
+    found = re.findall(r'"(riser-\w+\.wav)": ([\d.]+)', code.read_text(encoding="utf-8"))
+    assert {name: float(seconds) for name, seconds in found} == effektljud.RISERS
 
 
 def test_riser_grows_and_ends_in_the_last_sample(root):

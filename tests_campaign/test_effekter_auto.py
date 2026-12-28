@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import subprocess
 from pathlib import Path
 
@@ -148,6 +150,68 @@ def test_the_editor_opens_with_the_same_effects(settings, monkeypatch, quiet, ho
         assert "tystnad" in [c["why"] for c in opened["cuts"]]
 
 
+def _clip(raw: Path, start_s: float | None = None) -> dict:
+    return {"id": 9, "vod_id": "123", "start_s": start_s, "end_s": None, "file": str(raw), "title": "Hej",
+            "headline": None, "status": "renderad", "profile": "x"}  # fmt: skip
+
+
+@pytest.mark.parametrize("in_s", [0.0, 0.7])
+def test_the_vod_as_source_gives_the_same_effects_as_the_run(settings, in_s) -> None:
+    """K12 när hela VOD:en finns: receptet räknas från VOD:en, körningen från råklippet. in_s: klippet är trimmat i
+    den gamla redigeringen, så ordfilen har ord före och efter klippet. Utan rendering."""
+    from campaign import effektfinish
+
+    raw = _raw(settings)
+    vod = settings.work_dir / "123" / "123.mp4"
+    vod.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", str(in_s), "-i", str(raw), "-t", "8", "-threads", "4",
+                    "-c:v", "libx264", "-preset", "ultrafast", str(raw.with_name("kort.mp4"))], check=True)  # fmt: skip
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=gray:s=270x480:r=30", "-f", "lavfi",
+                    "-i", "sine=frequency=440:sample_rate=48000", "-t", "30", "-threads", "4", "-c:v", "libx264",
+                    "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(vod)], check=True)  # fmt: skip
+    words = [*WORDS, {"start": 9.5, "end": 9.9, "word": "after"}]
+    if in_s:
+        original = raw.parent / "original" / raw.name
+        original.parent.mkdir()
+        raw.rename(original)
+        raw.with_name("kort.mp4").rename(raw)
+        stat = raw.stat()
+        meta = {"raw_size": stat.st_size, "raw_mtime_ns": stat.st_mtime_ns, "in_s": in_s, "start_s": 12.0}
+        original.with_suffix(".json").write_text(json.dumps(meta), encoding="utf-8")
+        assert editor.edit_meta(raw) == meta
+    subtitles.save_words(
+        raw, words, CaptionConfig(), ReframeConfig(mode="center"), editor.source_path(raw)
+    )
+    profile = _profile()
+    data = subtitles.load_words(raw, editor.source_path(raw))
+    assert data is not None
+    duration = probe(raw)["duration"]
+    plan = prepare(raw, data, in_s, in_s + duration, profile, settings.root / "x.ass")
+    run, found = effekter.add(
+        effektfinish._recipe(raw, data, in_s, plan, profile, settings), settings
+    )
+    opened = recipe.default_recipe(_clip(raw, 12.0), profile, settings)
+    assert opened["source"]["kind"] == "vod" and opened["source"]["in"] == 12.0 + in_s
+    assert found == [{"t": round(HIT - in_s, 3), "text": "wow"}]
+    own = [[t for t in r["tracks"] if t.get("group") == effekter.GROUP] for r in (run, opened)]
+    assert len(own[0]) == 2 and own[0] == own[1]
+    assert run["layout"]["keyframes"] == opened["layout"]["keyframes"]
+    assert recipe._captions(run)["words"] == recipe._captions(opened)["words"]
+    assert recipe.validate(opened)["tracks"] == opened["tracks"]
+
+
+def test_the_editor_logs_why_the_effects_are_missing(settings, monkeypatch, caplog) -> None:
+    def broken(*args, **kw):
+        raise OSError("disken är full")
+
+    monkeypatch.setattr(effekter, "add", broken)
+    raw = _raw(settings)
+    with caplog.at_level(logging.WARNING):
+        opened = recipe.default_recipe(_clip(raw), _profile(), settings)
+    assert not [t for t in opened["tracks"] if t.get("group") == effekter.GROUP]
+    assert "disken är full" in caplog.text
+
+
 def test_default_recipe_without_auto_has_no_effects(settings) -> None:
     raw = _raw(settings)
     clip = {"id": 9, "vod_id": "123", "start_s": None, "end_s": None, "file": str(raw), "title": "Hej",
@@ -224,7 +288,10 @@ def test_the_run_and_the_old_editor_use_the_campaign_choice(
     raw = settings.out_dir / "123" / RAW
     log.update(clip_id, status="underkand")
     workflow.finish_vod("123", profile, settings, log, review=False)
+    warnings = list(log.get(clip_id)["warnings"])
     editor.edit_clip(log.get(clip_id), profile, settings, log, in_s=0.4, out_s=9.0)
+    warnings += log.get(clip_id)["warnings"]
+    assert "without riser, hit and zoom" not in " ".join(warnings)
     assert len(calls) == 2
     for args, kw in calls:
         assert args[2:] == (profile, settings.root, settings.encoder)
@@ -233,7 +300,6 @@ def test_the_run_and_the_old_editor_use_the_campaign_choice(
         assert calls[0][0][0] == raw and calls[1][0][0] == editor._tmp(raw, "trim")
     else:
         assert all(".effekter-" in str(args[0]) for args, _ in calls)
-    assert log.get(clip_id)["warnings"] == [] or effects not in str(log.get(clip_id)["warnings"])
     assert not [p for p in raw.parent.rglob(".*")]
 
 
