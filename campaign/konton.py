@@ -19,6 +19,7 @@ import threading
 from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from statistics import median
 from textwrap import shorten
@@ -44,6 +45,7 @@ MAX_SUGGESTIONS = 6
 
 _NAME = re.compile(r"@?([A-Za-z0-9_.]{1,23}[A-Za-z0-9_])")  # 2-24 tecken, inte punkt sist
 _LINK = re.compile(r"(?:https?://)?(?:www\.|m\.)?tiktok\.com/(@[^/?#]+)(?:[/?#].*)?", re.IGNORECASE)
+_link = lru_cache(maxsize=512)(statistik.spearman_p)  # varje visning av sidan räknar om alla konton
 _FETCH = threading.Lock()  # en hämtning i taget: ett dubbelklick väntar och får det nyss sparade svaret
 _WRITE = threading.Lock()  # läs-ändra-skriv av filen; hålls aldrig under en hämtning
 
@@ -151,7 +153,7 @@ def check(data_dir: Path, profile: str, text: str, now: datetime | None = None) 
             saved = _find(accounts, name)
             if saved:
                 saved.update(account)
-            else:
+            elif old is None:  # annars togs kontot bort under hämtningen
                 accounts.append(account)
             viral._write(_path(data_dir, profile), accounts)
 
@@ -195,10 +197,10 @@ def _compared(feature: str, values: list[str | None], posts: list[dict], middle:
     found = []
     common = {v: n for v, n in Counter(v for v, _ in rows).items() if n >= MIN_FORMAT}
     for value, n in common.items():
-        result = statistik.spearman_p([int(v == value) for v, _ in rows], [views for _, views in rows])
+        result = _link(tuple(v == value for v, _ in rows), tuple(views for _, views in rows))
         if result:  # None: alla inlägg har värdet, inget att jämföra med
             times = _median_of(value, rows) / middle
-            found.append({"feature": feature, "value": value, "n": n, "times": times, "p": result[1]})
+            found.append({"feature": feature, "value": value, "n": n, "times": times, "rho": result[0], "p": result[1]})
     return found
 
 
@@ -209,9 +211,9 @@ def _formats(posts: list[dict], middle: float) -> list[dict]:
     found = _compared("length", lengths, posts, middle) + _compared("title", titles, posts, middle)
     adjusted = statistik.adjust([f["p"] for f in found])
     good = [
-        {**f, "times": round(f["times"], 2), "p": round(p, 3)}
+        {"feature": f["feature"], "value": f["value"], "n": f["n"], "times": round(f["times"], 2), "p": round(p, 3)}
         for f, p in zip(found, adjusted, strict=True)
-        if f["times"] > 1 and p < statistik.ALPHA
+        if f["times"] > 1 and f["rho"] > 0 and p < statistik.ALPHA
     ]
     return sorted(good, key=lambda f: -f["times"])
 
@@ -274,15 +276,20 @@ def _clip_handle(clip: dict) -> str | None:
         return None
 
 
+def _about(clip: dict, streamer: str) -> bool:
+    """Kontots namn innehåller streamerns namn, eller så står det som hela ord i titeln: "SkiiMask Timmy" räknas,
+    men "best jr" är inte "tjr"."""
+    if any(streamer in _slug(name) for name in (_clip_handle(clip), clip.get("creator"))):
+        return True
+    words = r"\W*".join(map(re.escape, streamer))
+    return bool(re.search(rf"(?<!\w){words}(?!\w)", clip.get("title") or "", re.IGNORECASE))
+
+
 def suggestions(data_dir: Path, profile: Profile, added: set[str]) -> list[str]:
     """Konton att lägga till: de som gjort kampanjens virala klipp, sedan de i den allmänna listan där namnet eller
     titeln innehåller streamerns namn. Läser bara sparade listor."""
     streamer = _slug(profile.streamer)
-    general = [
-        c
-        for c in _read(lambda: viral.load_general(data_dir))
-        if streamer and any(streamer in _slug(t) for t in (_clip_handle(c), c.get("creator"), c.get("title")))
-    ]
+    general = [c for c in _read(lambda: viral.load_general(data_dir)) if streamer and _about(c, streamer)]
     clips = _read(lambda: viral.load(profile)) + general
     names = dict.fromkeys(name for c in clips if (name := _clip_handle(c)) and name not in added)
     return list(names)[:MAX_SUGGESTIONS]
