@@ -20,12 +20,12 @@ def _size(recipe: dict) -> tuple[int, int]:
 
 def settle(recipe: dict, saved: dict, settings: Settings) -> bool:
     """Läget split i ett ändrat recept, från webben, MCP eller en mall. Ett färdigt 9:16-klipp (raw) är redan
-    skuret, så det byter inte till eller från split. En ruta med en annan form än 2:1 hör till ett annat läge.
+    skuret, så det byter inte till eller från split, och behåller då sin bakgrund. En ruta med en annan form än 2:1 hör till ett annat läge.
     Utan vald bakgrund: klippets gamla, annars nästa i tur. Sant när klippet har bytt till eller från split."""
     layout, old = recipe["layout"], saved["layout"]
     crosses = (layout["mode"] == "split") != (old["mode"] == "split")
     if crosses and recipe["source"]["kind"] == "raw":
-        layout["mode"], crosses = old["mode"], False
+        layout["mode"], layout["background"], crosses = old["mode"], old.get("background"), False
     if layout["mode"] != "split":
         return crosses
     if layout.get("game"):
