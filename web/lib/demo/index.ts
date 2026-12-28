@@ -250,7 +250,7 @@ const GET: [RegExp, Handler][] = [
     findProfile(name); // 400 for a campaign that does not exist, as on the server
     return changes();
   }],
-  [/^\/campaign\/profiles\/([^/]+)\/reframe$/, () => ({ mode: "split", split_ratio: 0.36, webcam_rect: [1440, 0, 480, 270], webcam_rects: [[1440, 0, 480, 270]], gameplay_rect: [240, 0, 1440, 1080], source_width: 1920, source_height: 1080, webcam_aspect: 16 / 9, gameplay_aspect: 4 / 3 })],
+  [/^\/campaign\/profiles\/([^/]+)\/reframe$/, () => ({ mode: "stacked", split_ratio: 0.36, webcam_rect: [1440, 0, 480, 270], webcam_rects: [[1440, 0, 480, 270]], gameplay_rect: [240, 0, 1440, 1080], source_width: 1920, source_height: 1080, webcam_aspect: 16 / 9, gameplay_aspect: 4 / 3 })],
   [/^\/campaign\/runs$/, () => runs()],
   [/^\/campaign\/runs\/(\d+)$/, ([id]) => runDetail(findRun(Number(id)))],
   [/^\/campaign\/runs\/(\d+)\/timeline$/, ([id]) => makeTimeline(findRun(Number(id)), state().clips)],
