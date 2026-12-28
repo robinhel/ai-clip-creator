@@ -705,6 +705,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run_id", type=int, help="The project's id, as on its page /runs/<id>")
     p.set_defaults(func=cmd_short_clips)
 
+    p = sub.add_parser("backgrounds", help="Make the background videos for split screen that are missing")
+    p.set_defaults(func=cmd_backgrounds)
+
     _add_viral(sub)
 
     p = sub.add_parser("efterlikna", help="Gör egna versioner av de virala momenten ur streamerns VOD")
@@ -746,6 +749,18 @@ def cmd_short_clips(args: argparse.Namespace, settings: Settings) -> int:
         print(error, file=sys.stderr)
         return 1
     print("The short clips are being made. Follow them on the project's page.")
+    return 0
+
+
+def cmd_backgrounds(args: argparse.Namespace, settings: Settings) -> int:
+    from . import bakgrunder, bakgrundsfilm  # här: cv2 behövs bara för det här kommandot
+
+    try:
+        made = bakgrundsfilm.make_missing(settings.root)
+    except (ValueError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"{len(made)} new background videos in {bakgrunder.folder(settings.root)}")
     return 0
 
 
