@@ -443,6 +443,14 @@ def _own_file_missing(vod_id: str, settings: Settings, source_url: str | None = 
             "to free up space. Run again does not work. Run the file again with python -m campaign local.")
 
 
+def _budget_advice(error: BudgetExceeded) -> str:
+    """Vad som hjälper när budgeten stoppar en start. En kampanjsessions ram höjs i appen, taken i .env."""
+    # shortcut: känner igen ramen på budget.py:s feltext, ge den en egen felklass om fler ställen behöver det
+    if "campaign session" in str(error):
+        return "The session proposes a cost frame, and Robin approves it on the card on the app's start page."
+    return "Wait until the cap resets, or raise it in .env."
+
+
 def _start_checks(body: CampaignRunCreate, settings: Settings,
                   source_url: str | None = None) -> tuple[Profile, dict, int, int, dict]:
     """Det som ska stämma innan något hämtas eller kopieras: kampanjen, klippens längd, SSD:n och budgeten.
@@ -467,8 +475,7 @@ def _start_checks(body: CampaignRunCreate, settings: Settings,
     try:
         budget_from_settings(settings).check()  # dags- och månadstaket, innan 15 GB hämtas
     except BudgetExceeded as error:
-        raise HTTPException(400, f"{error} The project does not start. Wait until the cap resets, "
-                                 "or raise it in .env.") from error
+        raise HTTPException(400, f"{error} The project does not start. {_budget_advice(error)}") from error
     return profile, ready, min_s, max_s, disk
 
 

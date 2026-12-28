@@ -195,7 +195,7 @@ def cmd_local(args, settings: Settings) -> int:
     if not src.is_file() or src.suffix.lower() != ".mp4":
         raise SystemExit(f"No .mp4 file found: {src}")
     profile = _profile(settings, args.profile)
-    vod_id = src.stem if args.only_register else own_file_id(src, settings)  # redan körd: mappen har filens namn
+    vod_id = own_file_id(src, settings)
     mp4 = settings.work_dir / vod_id / f"{vod_id}.mp4"
     if args.only_register and not mp4.exists():
         raise SystemExit(f"{src.name} has not been run: {mp4} is missing. Run without --only-register.")

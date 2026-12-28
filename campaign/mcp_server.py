@@ -473,15 +473,13 @@ def campaign_draft(url: str) -> str:
 
 def _session(answer: str) -> str:
     """En session ur appens svar, utan ägarens id. Är den vår och öppen räknas kostnaden på den från och med nu,
-    också efter en omstart av servern. Har någon annan tagit över den ligger den kvar, så att appen nekar
-    betalda anrop i stället för att de går utan ram."""
+    också efter en omstart av servern. Är den stängd, eller har någon annan tagit över den, ligger numret kvar, så
+    att appen nekar betalda anrop i stället för att de går utan ram."""
     global _session_id
     session = json.loads(answer)
     mine = session.pop("owner", None) == _owner()
     if mine and not session.get("closed_at"):
         _session_id = session["id"]
-    elif mine and session["id"] == _session_id:
-        _session_id = None
     return json.dumps(session, ensure_ascii=False)
 
 
@@ -526,7 +524,8 @@ def update_campaign_session(session_id: int, profile: str | None = None, tiktok:
     note with note_kind adds a note. budget_usd is the cap for paid calls. A higher sum is only a proposal: the answer
     has it in budget_wanted_usd, and budget_usd stays the same until Robin approves it on the app's start page. A
     lower sum applies at once. No tool can approve it, and you may not do it another way.
-    closed=true ends the session and frees the campaign and the accounts."""
+    closed=true ends the session and frees the campaign and the accounts. Save notes before or in the same call: after
+    it the app answers 409 to everything that writes, until you open a campaign again."""
     noted = {"kind": note_kind, "text": note} if note_kind or note else None
     return _session(_send("PATCH", f"{SESSIONS}/{session_id}", {
         "profile": profile, "tiktok": tiktok, "youtube": youtube, "instagram": instagram, "step": step,
