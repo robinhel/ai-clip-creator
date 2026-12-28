@@ -4,7 +4,9 @@ web/.env.local
 google_oauth_client.json
 ~/.clipsmith_drive_token.json
 .pytest-tmp/
-.claude/
+# Bara skills i repot följer med, inte worktrees och lokala inställningar
+.claude/*
+!.claude/skills/
 .venv/
 venv/
 __pycache__/

@@ -191,6 +191,13 @@ uppgiften kräver det, så att `git pull upstream` fortsätter fungera.
 - Ett klipp får inte postas utan att regelkontrollen är grön och Robin har sagt ja.
 - Använd bara material från streamerns egna Twitch-streams, enligt kampanjprofilen.
 
+### Kampanjsession
+
+- Robin skriver `/kampanj` för en ny kampanj, eller `/kampanj namn` för att fortsätta. Uppdraget är skillen `.claude/skills/kampanj/SKILL.md`.
+- Minnet och låset per kampanj, profil och konto finns i `klipp.db` (`campaign/kampanjsession.py`), inte i filer eller i chatten.
+- Robin godkänner en kostnadsram per kampanj. Den räknas som hans ja till betalda verktyg, och appen stoppar dem när ramen är slut.
+- Att posta kräver alltid Robins ja.
+
 ### Så vill Robin ha svar
 
 - Enkel och rak svenska. Förklara facktermer kort.
