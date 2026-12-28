@@ -280,7 +280,11 @@ def save_recipe(clip_id: int, recipe: dict, base_version: int) -> str:
       linear|in|out|in-out.
     - layout.mode: stacked, center, webcam, fit, zoom, face, square or split. split shows the clip in the upper
       half and a silent background video in the lower half: layout.background is the video's file name from the
-      app's background library (null = the first one), and layout.game is the box [x, y, w, h] of the source to show.
+      app's background library (null = the first one), and layout.game is the box [x, y, w, h] of the source to show
+      (2:1 in pixels; null = the default box). In split, set the captions' position.y to 0.44 so that they end
+      above the background video, put media at y 0.36 (the middle of the clip's picture), and note that the zoom
+      keyframes on layout move only the clip's picture: x and y are shares of that picture. A finished 9:16 clip
+      (source.kind raw) cannot change to or from split.
     The headline, campaign text and campaign overlay keep their place; the campaign text must not change."""
     return _send("PUT", f"/campaign/clips/{clip_id}/edit", {"recipe": recipe, "base_version": base_version})
 

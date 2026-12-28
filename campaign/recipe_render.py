@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from clipsmith.rendering import face
-from clipsmith.rendering.clipper import _build_ffmpeg_cmd
+from clipsmith.rendering.clipper import SPLIT_SEAM, SQUARE_TOP, _build_ffmpeg_cmd
 from clipsmith.settings import ReframeConfig
 
 from . import editor_media
@@ -152,6 +152,15 @@ def _zoom(layout: dict, size: tuple[int, int], fps: float, shift: float) -> str:
     return f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={size[0]}x{size[1]}:fps={fps:g}"
 
 
+def _layout_zoom(layout: dict, size: tuple[int, int], fps: float, shift: float) -> str:
+    """Zoomen över hela bilden. I split bara över klippets bild, så att rubrikens svarta fält är orört."""
+    if layout["mode"] != "split":
+        return _zoom(layout, size, fps, shift)
+    width, height = size[0], SPLIT_SEAM - SQUARE_TOP
+    inside = _zoom(layout, (width, height), fps, shift)
+    return f"crop={width}:{height}:0:{SQUARE_TOP},{inside},pad={width}:{size[1]}:0:{SQUARE_TOP}:black"
+
+
 def _media_input(track: dict, path: Path, skip: float, span: float, fps: float) -> list[str]:
     """Mediaspårets ingång: en video spelas tyst från sin början (skip in om filen börjar senare), en bild
     upprepas."""
@@ -216,7 +225,7 @@ def _effects(recipe: dict, settings: Settings, base: Path, shift: float) -> None
         return
     info = probe(base)
     size = (info["width"], info["height"])
-    parts = [f"[0:v]{_zoom(recipe['layout'], size, info['fps'], shift) if zoom else 'null'}[v0]"]
+    parts = [f"[0:v]{_layout_zoom(recipe['layout'], size, info['fps'], shift) if zoom else 'null'}[v0]"]
     inputs: list[str] = []
     last, n = "v0", 0
     for track in media:
