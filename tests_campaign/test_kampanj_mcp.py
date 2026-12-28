@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+from pathlib import Path
 
 import httpx
 import pytest
@@ -56,6 +58,7 @@ def _fresh_process(monkeypatch):
     ],
 )  # fmt: skip
 def test_each_tool_calls_its_route(app, tool, arguments, method, path, body):  # noqa: F811
+    app.answer = httpx.Response(200, json={"id": 3, "sessions": []})
     result = _call(tool, arguments)
     assert not result.is_error, result.content
     (request,) = app.requests
@@ -118,28 +121,89 @@ def _headers(app) -> list[tuple[str | None, str | None]]:  # noqa: F811
     return [(r.headers.get("x-kampanj-owner"), r.headers.get("x-kampanj-session")) for r in app.requests]
 
 
+def _answer(session_id: int = 4, owner: str = "agare-1", closed_at: str | None = None) -> httpx.Response:
+    return httpx.Response(200, json={"id": session_id, "owner": owner, "closed_at": closed_at})
+
+
+def _open(ref: str = "a/b"):
+    return _call("open_campaign_session", {"ref": ref, "title": "A", "name": "A"})
+
+
+def _sent(app) -> str | None:  # noqa: F811
+    """Sessionen som nästa anrop räknas på."""
+    _call("summary", {})
+    return _headers(app)[-1][1]
+
+
 def test_the_session_follows_every_call_after_open_until_closed(app):  # noqa: F811
-    _call("summary", {})
-    app.answer = httpx.Response(201, json={"id": 4})
-    opened = _call("open_campaign_session", {"ref": "a/b", "title": "A", "name": "A"})
-    assert "agare-1" not in opened.content[0].text
-    _call("start_run", {"link": "2926877904", "profile": "x"})
+    assert _sent(app) is None
+    app.answer = _answer()
+    assert "agare-1" not in _open().content[0].text
+    assert _sent(app) == "4"
+    app.answer = _answer(closed_at="2026-12-28T20:00:00+00:00")
     _call("update_campaign_session", {"session_id": 4, "closed": True})
-    _call("summary", {})
-    assert _headers(app) == [
-        ("agare-1", None), ("agare-1", None), ("agare-1", "4"), ("agare-1", "4"), ("agare-1", None),
-    ]  # fmt: skip
+    assert _sent(app) is None
+    assert {owner for owner, _ in _headers(app)} == {"agare-1"}
 
 
-def test_a_refused_open_or_close_keeps_the_session(app):  # noqa: F811
-    app.answer = httpx.Response(201, json={"id": 4})
-    _call("open_campaign_session", {"ref": "a/b", "title": "A", "name": "A"})
-    app.answer = httpx.Response(409, json={"detail": "Kampanjen sköts av Kampanj: B."})
-    assert _call("open_campaign_session", {"ref": "c/d", "title": "C", "name": "C"}).is_error
+@pytest.mark.parametrize("tool", ["get_campaign_session", "update_campaign_session"])
+def test_after_a_restart_the_own_session_is_found_again(app, tool):  # noqa: F811
+    app.answer = _answer(owner="nagon-annan")
+    _call("get_campaign_session", {"session_id": 4})
+    assert _sent(app) is None
+    app.answer = _answer()
+    _call(tool, {"session_id": 4})
+    assert _sent(app) == "4"
+
+
+def test_a_refused_or_lost_session_never_makes_paid_calls_free(app):  # noqa: F811
+    app.answer = _answer()
+    _open()
+    app.answer = httpx.Response(409, json={"detail": "The campaign is taken by B."})
+    assert _open("c/d").is_error
     assert _call("update_campaign_session", {"session_id": 4, "closed": True}).is_error
-    _call("start_run", {"link": "2926877904", "profile": "x"})
-    # Öppna skickas utan sessionen: en stängd session får annars 409 och kan aldrig öppna en ny.
-    assert [session for _, session in _headers(app)] == [None, None, "4", "4"]
+    app.answer = _answer(owner="den-som-tog-over")
+    assert "den-som-tog-over" not in _call("get_campaign_session", {"session_id": 4}).content[0].text
+    assert _sent(app) == "4"  # appen svarar 409, så inget betalt anrop går utan ram
+
+
+def test_the_owners_are_not_shown_in_the_list(app):  # noqa: F811
+    app.answer = httpx.Response(200, json={"sessions": [{"id": 1, "owner": "hemlig", "free": True}], "lessons": []})
+    text = _call("list_campaign_sessions", {}).content[0].text
+    assert "hemlig" not in text and json.loads(text)["sessions"] == [{"id": 1, "free": True}]
+
+
+def test_against_the_real_routes(settings, monkeypatch):
+    """Öppna, spara, neka en annan ägare och stäng, genom appens riktiga vägar."""
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from campaign import api, kampanjsession_api
+
+    web = FastAPI()
+    web.include_router(kampanjsession_api.router)
+    web.add_middleware(kampanjsession_api.SessionGuard)
+    web.dependency_overrides[api.get_settings] = lambda: settings
+    monkeypatch.setattr(mcp_server, "http_client", lambda: TestClient(web, base_url=mcp_server.BASE_URL))
+    monkeypatch.setattr(mcp_server, "api_key", lambda: None)
+
+    first = json.loads(_open().content[0].text)["id"]
+    saved = _call("update_campaign_session", {
+        "session_id": first, "step": "join", "next_step": "Skapa kampanjen", "waiting": "Robin: gå med",
+        "budget_usd": 5, "tiktok": "@klipp", "note_kind": "choice", "note": "Bäst betalt"})  # fmt: skip
+    assert not saved.is_error, saved.content
+    session = json.loads(_call("get_campaign_session", {"session_id": first}).content[0].text)
+    assert (session["step"], session["cost"]["budget_usd"], session["tiktok"]) == ("join", 5, "klipp")
+    assert [n["text"] for n in session["notes"]] == ["Bäst betalt"]
+    assert json.loads(_call("update_campaign_session", {"session_id": first, "waiting": ""}).content[0].text)[
+        "waiting"] is None  # fmt: skip
+
+    monkeypatch.setenv("CLAUDE_CODE_HOST_SESSION_ID", "agare-2")
+    assert _open().is_error
+    assert _call("update_campaign_session", {"session_id": first, "budget_usd": 50}).is_error
+    monkeypatch.setenv("CLAUDE_CODE_HOST_SESSION_ID", "agare-1")
+    assert not _call("update_campaign_session", {"session_id": first, "closed": True}).is_error
+    assert not _open("c/d").is_error
 
 
 @pytest.mark.parametrize(
@@ -161,3 +225,48 @@ def test_without_a_claude_session_the_process_has_one_owner(app, monkeypatch):  
     _call("summary", {})
     (first, _), (second, _) = _headers(app)
     assert first and first == second
+
+
+def test_the_real_brief_route_decodes_the_slash(settings, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from campaign import api, scout_api
+    from campaign.scout import Scout
+
+    with Scout(settings)._db() as db:
+        db.execute("INSERT INTO scout_campaigns (ref, data) VALUES ('kazlic/clips', '{}')")
+    web = FastAPI()
+    web.include_router(scout_api.router)
+    web.dependency_overrides[api.get_settings] = lambda: settings
+    monkeypatch.setattr(mcp_server, "http_client", lambda: TestClient(web, base_url=mcp_server.BASE_URL))
+    monkeypatch.setattr(mcp_server, "api_key", lambda: None)
+    result = _call("campaign_brief", {"ref": "kazlic/clips"})
+    assert not result.is_error, result.content
+    assert json.loads(result.content[0].text)["ref"] == "kazlic/clips"
+    assert "candidates" in json.loads(_call("campaign_candidates", {"limit": 3}).content[0].text)
+
+
+SKILL = Path(__file__).resolve().parent.parent / ".claude" / "skills" / "kampanj" / "SKILL.md"
+
+
+def test_the_skill_only_names_tools_that_exist():
+    text = SKILL.read_text(encoding="utf-8")
+    prefixes = "campaign|check|list|account|refresh|open|update|create|get|save|collect|analy[sz]e|start|clip|edit|finish|send|schedule|tiktok|add|mark"
+    named = set(re.findall(rf"`((?:{prefixes})_[a-z_]+)`", text))
+    assert {"open_campaign_session", "campaign_brief", "schedule_upload"} <= named
+    assert named - {"open_id"} <= set(_tools())  # open_id är ett fält, inte ett verktyg
+
+
+def test_the_skills_campaign_yaml_marks_the_clip_as_paid_exactly_once(tmp_path):
+    from campaign.caption import build_caption, check_caption
+    from campaign.profile import load_profile
+
+    yaml = re.search(r"```yaml\n(.*?)```", SKILL.read_text(encoding="utf-8"), re.DOTALL).group(1)
+    (tmp_path / "x.yaml").write_text(f"name: x\nstreamer: X\n{yaml}", encoding="utf-8")
+    profile = load_profile("x", tmp_path)
+    caption = build_caption("Han säger det rakt ut", profile)
+    assert caption.startswith("#ad ") and caption.split().count("#ad") == 1
+    assert check_caption(caption, profile) == []
+    assert check_caption(caption.removeprefix("#ad "), profile) == ["Caption is missing '#ad'."]
+    assert profile.text == "#ad" and profile.text_required and profile.hook_text
