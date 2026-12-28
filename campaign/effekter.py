@@ -53,8 +53,10 @@ BIG_DIGITS = re.compile(r"\d,\d{3}|\d[km]$")
 SURE_WORDS = re.compile(r"^(one )?(hundred|100) ?(percent|%)$")  # "jag är helt säker", inget belopp
 TURNS = set("but then now unfortunately actually suddenly however until lost".split())
 STRONG = re.compile(
-    r"^(oh my (god|gosh|goodness)|omg|holy \S+|no way|wtf|what the \S+|let'?s go+o)\b"
+    r"^(oh[.!]* my[.!]* (god|gosh|goodness)|omg|holy \S+|no way|wtf|what the \S+|let'?s go+o)\b"
 )
+# Tas bort före jämförelsen. Punkt, ! och ? är kvar: "what?" är en reaktion, och "oh no. Way too much" är ingen.
+MARKS = re.compile(r"""[,;:"“”…—–]""")
 REACTION = re.compile(
     r"^(what[?!]|(insane|crazy|unbelievable|ridiculous|impossible|wow|whoa|woah)\b|wait a (second|minute)\b)"
 )
@@ -110,7 +112,9 @@ def _phrases(words: list[dict]) -> list[dict]:
     while i < len(words):
         n, score = _amount(words[i:])
         if not score:
-            said = " ".join(w["text"].lower().replace("’", "'") for w in words[i : i + 3])
+            said = " ".join(
+                MARKS.sub("", w["text"].lower().replace("’", "'")) for w in words[i : i + 3]
+            )
             hit = STRONG.match(said) or REACTION.match(said)
             score = WEIGHTS["strong" if STRONG.match(said) else "reaction"] if hit else 0.0
             n = len(hit.group().split()) if hit else max(n, 1)
@@ -350,20 +354,3 @@ def remove(recipe: dict) -> dict:
     elif keys:
         del new["layout"]["keyframes"]
     return new
-
-
-def moments(recipe: dict) -> list[dict]:
-    """Ögonblicken som redan ligger i receptet, ur smällarnas spår."""
-    words = _spoken(recipe)
-    phrases = _phrases(words)
-    found = []
-    for track in recipe["tracks"]:
-        if track.get("group") != GROUP or "/small-" not in str(track.get("src")):
-            continue
-        t = track["start"]
-        near = [p for p in phrases if abs(p["t"] - t) <= BEAT_S + 0.01]
-        # Robin kan ha flyttat smällen: då orden som börjar där
-        after = [w for w in words if w["t"] >= t - BEAT_S][:3]
-        text = near[0]["text"] if near else " ".join(w["text"] for w in after)
-        found.append({"t": t, "text": text})
-    return sorted(found, key=lambda m: m["t"])
