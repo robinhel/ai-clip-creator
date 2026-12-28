@@ -157,6 +157,19 @@ def test_a_failed_fetch_does_not_make_young_posts_mature(settings, ytdlp) -> Non
     assert konton.analyse(konton.load(settings.data_dir, NAME)[0])["mature"] == 0
 
 
+def test_an_account_removed_during_the_fetch_stays_removed(settings, monkeypatch) -> None:
+    monkeypatch.setattr(konton, "fetch", lambda name: [post(1, 10)])
+    konton.check(settings.data_dir, NAME, "aaa", NOW)
+
+    def fetch(name: str) -> list[dict]:
+        konton.remove(settings.data_dir, NAME, name)
+        return [post(2, 10)]
+
+    monkeypatch.setattr(konton, "fetch", fetch)
+    konton.check(settings.data_dir, NAME, "aaa", NOW + timedelta(days=1))
+    assert konton.load(settings.data_dir, NAME) == []
+
+
 def test_timeout_and_an_empty_list_give_an_error_text(settings, ytdlp) -> None:
     ytdlp.timeout = True
     konton.check(settings.data_dir, NAME, "aaa", NOW)
@@ -220,9 +233,29 @@ def test_formats_show_only_what_beats_chance() -> None:
     assert found["times"] > 1 and found["p"] < 0.1
 
 
+def test_the_same_account_is_not_counted_again_on_every_read(monkeypatch) -> None:
+    saved = account([post(100 + i, 8 + i, "Is he ok?" if i % 2 else "He did it") for i in range(20)])
+    first = konton.analyse(saved)
+    monkeypatch.setattr(konton.statistik, "p_value", None)  # ett nytt slumptest skulle krascha
+    assert konton.analyse(saved) == first
+
+
 def test_formats_are_empty_for_a_flat_account() -> None:
     posts = [post(100 + i * 7 % 31, 8 + i, "Is he ok?" if i % 2 else "He did it", 15 + 10 * (i % 3))
              for i in range(40)]  # fmt: skip
+    assert konton.analyse(account(posts))["formats"] == []
+
+
+def test_formats_need_a_higher_rank_and_not_only_a_higher_median() -> None:
+    """Frågorna har en median strax över kontots, men nästan alla andra inlägg över mitten går bättre."""
+    views = [*range(1, 11), *range(1000, 1011)]
+    others = [*range(100, 131), *range(5000, 5029)]
+    posts = [post(v, 8 + i, "Is he ok?") for i, v in enumerate(views)]
+    posts += [post(v, 40 + i, "He did it") for i, v in enumerate(others)]
+    middle = konton.median(views + others)
+    [question] = [f for f in konton._compared("title", [konton._title_type(p["title"]) for p in posts], posts, middle)
+                  if f["value"] == "question"]  # fmt: skip
+    assert question["times"] > 1 and question["p"] < 0.05  # provet når fram till regeln
     assert konton.analyse(account(posts))["formats"] == []
 
 
@@ -249,6 +282,18 @@ def test_suggestions_come_from_the_campaign_and_the_streamers_clips(settings, mo
     ]  # fmt: skip
     general.extend(clip(f"skiimasktimmy{i}") for i in range(9))
     assert len(konton.suggestions(settings.data_dir, profile, set())) == 6
+
+
+def test_suggestions_match_the_streamer_as_a_whole_word_in_the_title(settings, monkeypatch) -> None:
+    titles = {
+        "a1": "best jr moment", "a2": "tjrs new car", "b1": "TJR loses it", "b2": "He is back #tjr",
+        "tjr.clips221": "",
+    }  # fmt: skip
+    clips = [{"url": f"https://www.tiktok.com/@{n}/video/1", "title": t} for n, t in titles.items()]
+    monkeypatch.setattr(viral, "load", lambda profile: [])
+    monkeypatch.setattr(viral, "load_general", lambda data_dir: clips)
+    profile = SimpleNamespace(name="tjr", streamer="TJR")
+    assert konton.suggestions(settings.data_dir, profile, set()) == ["b1", "b2", "tjr.clips221"]
 
 
 # ---------- API ----------

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import random
 import shutil
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
-from campaign import viralpoang
+from campaign import statistik, viralpoang
 from campaign.brain import Brain
 from campaign.cliplog import ClipLog
 
@@ -209,6 +212,39 @@ def test_check_counts_a_clip_once_with_its_best_mature_post(log) -> None:
     answer = viralpoang.check(log, NOW)
     assert [c["views"] for c in answer["clips"]] == [300]
     assert (answer["n"], answer["waiting"]) == (1, 0)
+
+
+def test_check_counts_versions_of_a_clip_as_one_clip(log) -> None:
+    root = _posted(log, 50, 100)
+    best = _posted(log, 50, 900, version_of=root)
+    _posted(log, 50, 9000, days=1, version_of=root)  # för nytt, men familjen räknas redan
+    waiting = _posted(log, 60, 100, days=1)
+    _posted(log, 60, 100, days=1, version_of=waiting)
+    unscored = _posted(log, None, 100)
+    _posted(log, None, 100, version_of=unscored)
+    answer = viralpoang.check(log, NOW)
+    assert [(c["clip_id"], c["views"]) for c in answer["clips"]] == [(best, 900)]
+    assert (answer["n"], answer["waiting"], answer["unscored"]) == (1, 1, 1)
+
+
+def test_check_with_versions_and_no_link_is_wrong_in_about_10_percent(monkeypatch) -> None:
+    """Versioner har samma poäng och liknande visningar. Som egna klipp gav de ett samband i 4 av 10 fall."""
+    monkeypatch.setattr(viralpoang, "spearman_p", partial(statistik.spearman_p, rounds=200))
+    rng, rounds, wrong = random.Random(5), 300, 0
+    for _ in range(rounds):
+        clips, posts = [], []
+        for family in range(12):
+            root, score, normal = family * 10 + 1, rng.randint(30, 90), rng.gauss(6, 1.5)
+            for clip_id in range(root, root + rng.randint(1, 6)):
+                version_of = root if clip_id > root else None
+                clips.append({"id": clip_id, "title": "x", "score": score, "subscores": SUBS,
+                              "version_of": version_of})  # fmt: skip
+                created = (NOW - timedelta(days=rng.uniform(8, 60))).isoformat()
+                views = int(100 * 2 ** (normal + rng.gauss(0, 0.5)))
+                posts.append({"clip_id": clip_id, "views": views, "created": created})
+        log = SimpleNamespace(list=lambda c=clips: c, posts=lambda p=posts: p)
+        wrong += viralpoang.check(log, NOW)["state"] != "no_link"
+    assert wrong / rounds <= 0.14  # 10 % och lite marginal för slumpen i provet
 
 
 # visningarnas ordning när poängen stiger, och svaret

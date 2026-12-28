@@ -297,7 +297,7 @@ def test_larande3_an_apify_error_does_not_stop_the_round(
 # ---------- 5b. Spärren mot slump ----------
 
 
-def test_larande3_random_clips_change_a_setting_in_at_most_about_10_percent(
+def test_larande3_random_clips_change_a_setting_in_at_most_about_5_percent(
     settings, setup, monkeypatch
 ) -> None:
     """Längd, cold open, hook-stil och taggar som inte hänger ihop med farten. Utan spärren ändrade rundan minst
@@ -322,8 +322,8 @@ def test_larande3_random_clips_change_a_setting_in_at_most_about_10_percent(
         keys = {key for key, _, _ in larande._proposals(profile, settings, clips)}
         tagged += "caption.hashtags" in keys
         wrong += bool(keys - {"caption.hashtags"})
-    assert wrong / rounds <= 0.13  # 10 % och lite marginal för slumpen i provet
-    assert tagged / rounds <= 0.13
+    assert wrong / rounds <= 0.08  # 5 % och lite marginal för slumpen i provet
+    assert tagged / rounds <= 0.08
 
 
 def test_larande3_the_why_text_says_how_likely_luck_is(settings, setup) -> None:

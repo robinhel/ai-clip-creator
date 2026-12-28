@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bandText, formatText, luckText, scoreText, timesText, trendText } from "./checkText";
+import { bandText, formatText, luckText, notFetched, scoreText, timesText, trendText } from "./checkText";
 
 describe("scoreText", () => {
   it("svarar i en mening för varje läge", () => {
@@ -36,12 +36,12 @@ describe("timesText", () => {
 
 describe("trendText", () => {
   it("säger trenden i ord", () => {
-    expect(trendText({ state: "tiring", ratio: 0.45 })).toBe("Slowing down. The last 10 posts get about half of what is normal.");
-    expect(trendText({ state: "tiring", ratio: 0.3 })).toBe("Slowing down. The last 10 posts get about a third of what is normal.");
-    expect(trendText({ state: "tiring", ratio: 0.1 })).toBe("Slowing down. The last 10 posts get less than a fifth of what is normal.");
-    expect(trendText({ state: "steady", ratio: 0.75 })).toBe("Steady. The last 10 posts get about three quarters of what is normal.");
-    expect(trendText({ state: "steady", ratio: 1.04 })).toBe("Steady. The last 10 posts get about what is normal.");
-    expect(trendText({ state: "growing", ratio: 2.1 })).toBe("Growing. The last 10 posts get about 2.1x what is normal.");
+    expect(trendText({ state: "tiring", ratio: 0.45 })).toBe("Slowing down. The 10 newest posts that are at least 7 days old get about half of what is normal.");
+    expect(trendText({ state: "tiring", ratio: 0.3 })).toBe("Slowing down. The 10 newest posts that are at least 7 days old get about a third of what is normal.");
+    expect(trendText({ state: "tiring", ratio: 0.1 })).toBe("Slowing down. The 10 newest posts that are at least 7 days old get less than a fifth of what is normal.");
+    expect(trendText({ state: "steady", ratio: 0.75 })).toBe("Steady. The 10 newest posts that are at least 7 days old get about three quarters of what is normal.");
+    expect(trendText({ state: "steady", ratio: 1.04 })).toBe("Steady. The 10 newest posts that are at least 7 days old get about what is normal.");
+    expect(trendText({ state: "growing", ratio: 2.1 })).toBe("Growing. The 10 newest posts that are at least 7 days old get about 2.1x what is normal.");
   });
 });
 
@@ -55,5 +55,14 @@ describe("formatText", () => {
     expect(formatText({ feature: "title", value: "question", times: 1.8 })).toBe("Titles that ask a question get 1.8x normal");
     expect(formatText({ feature: "title", value: "number", times: 1.8 })).toBe("Titles with a number get 1.8x normal");
     expect(formatText({ feature: "title", value: "statement", times: 1.8 })).toBe("Titles without a question or a number get 1.8x normal");
+  });
+});
+
+describe("notFetched", () => {
+  const old = [{ handle: "a", checked_at: "1" }, { handle: "b", checked_at: "1" }];
+  it("är sant bara när inget konto är nytt eller har en ny tid", () => {
+    expect(notFetched(old, old)).toBe(true);
+    expect(notFetched(old, [old[0], { handle: "b", checked_at: "2" }])).toBe(false);
+    expect(notFetched(old, [...old, { handle: "c", checked_at: "1" }])).toBe(false);
   });
 });
