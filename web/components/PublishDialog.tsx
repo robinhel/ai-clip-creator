@@ -426,7 +426,10 @@ const pasteCaption = (clip: CampaignClip, copied: boolean, copiedText: string): 
 function ScheduledDone({ post, onClose }: { post: ScheduledPost; onClose?: () => void }) {
   return (
     <div className="space-y-3">
-      <Good>{post.reminder ? "The reminder is scheduled. You get a notification on the Mac at that time." : "The clip is scheduled. The app uploads it at that time, if the Mac is on."}</Good>
+      <Good>
+        {post.reminder ? "The reminder is scheduled. You get a notification on the Mac at that time." : "The clip is scheduled. The app uploads it at that time, if the Mac is on."}
+        {post.platform === "tiktok" && !post.reminder && " After the upload, it can take a few minutes before it shows on the profile."}
+      </Good>
       {post.warning && (
         <p data-schedule-warning className="flex items-start gap-1.5 rounded-lg border border-[#3a3018] px-2.5 py-1.5 text-[13px] text-warn/80">
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
