@@ -28,10 +28,11 @@ from . import profile_edit as edit
 from .config import Settings
 from .profile import HOOK_STYLES, Profile, load_profile
 from .rubrik import SWEAR
-from .statistik import ALPHA, MATURE_DAYS, ROUNDS, adjust, p_value, percent
+from .statistik import MATURE_DAYS, ROUNDS, adjust, p_value, percent
 
 log = logging.getLogger(__name__)
 
+CHANGE_ALPHA = 0.05  # hårdare än statistik.ALPHA: rundan provar om varje vecka, så falska ändringar samlas
 MIN_CLIPS = 30  # ett mönster kräver så många klipp med måttet (beslut 19)
 LENGTH_DIFF_S = 5  # toppens medianlängd måste skilja så mycket från lågas
 LENGTH_SPAN_S = 10  # appens längd blir toppens median plus minus detta
@@ -41,7 +42,7 @@ TAG_SHARE = 0.30  # en tagg måste finnas i minst så stor del av toppen
 FIELDS = ("length_s", "cold_open", "hook_style", "hashtags")  # måtten; None = okänt för klippet
 TAG = re.compile(r"#(\w+)")
 WORD = re.compile(r"^\w+$")
-SOURCES = ("content_rewards", "apify", "own")  # topp och låg räknas per källa
+SOURCES = ("content_rewards", "apify", "own")  # topp och låg räknas per källa och plattform
 
 Proposal = tuple[str, object, str]  # nyckel, nytt värde, varför
 
@@ -77,6 +78,7 @@ def _cr_clips(profile: Profile, settings: Settings) -> list[dict]:
         out.append(
             {
                 "source": "content_rewards",
+                "platform": clip.get("platform"),
                 "views_per_day": clip.get("views_per_day"),
                 "length_s": taste.get("length_s"),
                 "cold_open": cold if isinstance(cold, bool) else None,
@@ -101,6 +103,7 @@ def _general(settings: Settings) -> list[dict]:
     return [
         {
             "source": "apify",
+            "platform": p.get("platform"),
             "views_per_day": p.get("views_per_day"),
             "length_s": p.get("length_s"),
             "cold_open": None,
@@ -189,15 +192,16 @@ def _thirds(groups: list[list]) -> tuple[list, list]:
 
 
 def _groups(clips: list[dict], field: str) -> list[list[dict]] | None:
-    """Klippen med måttet per källa, snabbast först, eller None under MIN_CLIPS. Varje källa delas för sig, så att
-    TikTok-hits inte jämförs mot kampanjens egna klipp eller inlägg."""
+    """Klippen med måttet per källa och plattform, snabbast först, eller None under MIN_CLIPS. Varje grupp delas för
+    sig: längd och fart skiljer mellan TikTok och YouTube, och det är inget mönster. Egna inlägg är en grupp,
+    eftersom kvoten redan jämför med det egna kontot."""
     have = [c for c in clips if c[field] is not None]
     if len(have) < MIN_CLIPS:
         return None
-    return [
-        sorted((c for c in have if c["source"] == source), key=lambda c: -_rank(c))
-        for source in SOURCES
-    ]
+    groups: dict[tuple, list[dict]] = {}
+    for clip in sorted(have, key=lambda c: (SOURCES.index(c["source"]), -_rank(c))):
+        groups.setdefault((clip["source"], clip.get("platform")), []).append(clip)
+    return list(groups.values())
 
 
 def _split(clips: list[dict], field: str) -> tuple[list[dict], list[dict]] | None:
@@ -367,19 +371,24 @@ def _tag_luck(groups: list[list], diffs: dict[str, float]) -> dict[str, float]:
         count = _count(top)
         count.subtract(_count(low))
         largest.append(max(count.values(), default=0) / len(top))
-    return {tag: p_value(diff, lambda _, d=iter(largest): next(d)) for tag, diff in diffs.items()}
+    return {
+        tag: (sum(x >= diff - 1e-12 for x in largest) + 1) / (len(largest) + 1)
+        for tag, diff in diffs.items()
+    }
 
 
 def _hashtags(clips: list[dict], profile: Profile) -> list[Proposal]:
     groups = _groups(clips, "hashtags")
-    if not groups:
-        return []
+    return _tag_proposal(groups, profile) if groups else []
+
+
+def _tag_proposal(groups: list[list[dict]], profile: Profile) -> list[Proposal]:
     known = _known(profile)
     tags = [[_new_tags(c["hashtags"], known) for c in part] for part in groups]
     top, low = _thirds(tags)
     in_top, diffs = _count(top), _rising(top, low)
     luck = _tag_luck(tags, diffs) if diffs else {}
-    new = [t for t, p in luck.items() if p <= ALPHA][: _room(profile)]
+    new = [t for t, p in luck.items() if p <= CHANGE_ALPHA][: _room(profile)]
     if not new:
         return []
     listed = ", ".join(f"#{t} {_pct(in_top[t] / len(top))}" for t in new)
@@ -395,7 +404,7 @@ def _proposals(profile: Profile, settings: Settings, clips: list[dict]) -> list[
     found = [
         (key, value, why + _risk(p))
         for field, p in luck.items()
-        if p <= ALPHA
+        if p <= CHANGE_ALPHA
         for key, value, why in rules[field]()
     ]
     return [*found, *_hashtags(clips, profile)]
