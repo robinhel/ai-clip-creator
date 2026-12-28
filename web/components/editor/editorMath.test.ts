@@ -17,6 +17,7 @@ import {
   loopDrift,
   loopTime,
   splitBox,
+  withLayout,
   withMode,
   fitBox,
   panelAspect,
@@ -331,14 +332,53 @@ describe("delad skärm", () => {
     expect(y(withMode(clip("split", 0.3), "square"))).toBe(0.3);
   });
 
-  it("rutan får målets form in i och ut ur split, och null förblir null", () => {
-    const start = clip("stacked", 0.6, [0.2, 0, 0.5, 0.95]);
+  it("in i split ger den förvalda rutan (null), ut ur split den förvalda rutan i det nya lägets form", () => {
+    const start = clip("stacked", 0.6, [0.1, 0.1, 0.4, 0.7]);
     const split = withMode(start, "split");
-    expect(shape(split.layout.game!)).toBeCloseTo(2, 6);
+    expect(split.layout.game).toBeNull();
+    expect(withMode(clip("stacked", 0.6), "split").layout.game).toBeNull();
+    // Aldrig null på vägen ut: servern drar ut bilden när stacked saknar ruta.
     expect(shape(withMode(split, "stacked").layout.game!)).toBeCloseTo(panelAspect("game", 0.4), 6);
     expect(shape(withMode(split, "zoom").layout.game!)).toBeCloseTo(9 / 16, 6);
-    expect(start.layout.game).toEqual([0.2, 0, 0.5, 0.95]);
-    expect(withMode(clip("stacked", 0.6), "split").layout.game).toBeNull();
+    expect(start.layout.game).toEqual([0.1, 0.1, 0.4, 0.7]);
+  });
+
+  it("rutan krymper inte när läget byts fram och tillbaka, och en dragen ruta i split följer inte med ut", () => {
+    let now = withMode(clip("split", 0.44, [0.3, 0.3, 0.2, 0.1]), "stacked");
+    const first = now.layout.game;
+    for (let i = 0; i < 3; i++) {
+      now = withMode(now, "split");
+      expect(now.layout.game).toBeNull();
+      now = withMode(now, "stacked");
+      expect(now.layout.game).toEqual(first);
+    }
+  });
+
+  it("en vald bakgrund följer med när läget byts fram och tillbaka", () => {
+    const start = clip("split", 0.44);
+    start.layout.background = "b.mp4";
+    expect(withMode(withMode(start, "square"), "split").layout.background).toBe("b.mp4");
+  });
+
+  it("en mall utan bakgrund tar inte bort klippets bakgrund, en mall med egen byter den", () => {
+    const start = clip("split", 0.44);
+    start.layout.background = "b.mp4";
+    const template: Layout = { mode: "split", webcam: null, game: null, split: 0.4 };
+    expect(withLayout(start, { ...template, background: null }).layout.background).toBe("b.mp4");
+    expect(withLayout(start, { ...template, background: "c.mp4" }).layout.background).toBe("c.mp4");
+  });
+
+  it("ett färdigt 9:16-klipp byter inte läge in i eller ut ur split med en mall", () => {
+    const raw = (mode: Layout["mode"], y: number) => {
+      const r = clip(mode, y);
+      return { ...r, source: { ...r.source, kind: "raw" } } as Recipe;
+    };
+    const to = (mode: Layout["mode"]): Layout => ({ mode, webcam: null, game: null, split: 0.4 });
+    const into = withLayout(raw("center", 0.75), to("split"));
+    expect([into.layout.mode, y(into)]).toEqual(["center", 0.75]);
+    const out = withLayout(raw("split", 0.44), to("stacked"));
+    expect([out.layout.mode, y(out)]).toEqual(["split", 0.44]);
+    expect(withLayout(raw("center", 0.75), to("square")).layout.mode).toBe("square");
   });
 
   it("byte mellan två gamla lägen ändrar bara läget", () => {
