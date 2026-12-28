@@ -37,8 +37,9 @@ NAMES = {"hook": "hook", "engagement": "engagemang", "value": "värde", "shareab
          "narrative": "berättelse"}
 NEUTER = {"engagement", "value"}  # ett engagemang, ett värde: starkt, svagt
 STRONG, WEAK = 18, 12  # delpoäng från 18 är stark, till och med 12 svag
+# samma mål som metrics.VIRAL_VIEWS, som ger cirkelimport när modulen startas först
+GOAL_VIEWS = 2000
 CHECK_MIN = 12  # så många mogna klipp behövs innan check säger något om sambandet
-GOAL_VIEWS = 2000  # samma mål som metrics.VIRAL_VIEWS, som inte går att importera först (cirkelimport)
 VIRAL_MIN_S, VIRAL_MAX_S = 16, 32  # de flesta virala klipp är 16-32 s (smak/gta.md)
 
 SYSTEM = """\
@@ -208,6 +209,13 @@ def _state(link: tuple[float, float] | None) -> str:
     return "works" if link[0] > 0 else "backwards"
 
 
+def _link(rows: list[dict], dates: list[float]) -> dict:
+    """Svaret om sambandet mellan poäng och visningar, med datumet borträknat."""
+    link = spearman_p([r["score"] for r in rows], [r["views"] for r in rows], dates)
+    rho, p = link or (None, None)
+    return {"state": _state(link), "rho": rho, "p": p, "bands": _bands(rows)}
+
+
 def _best_posts(posts: list[dict], limit: datetime) -> dict[int, tuple[int, float]]:
     """Per klipp: visningarna för inlägget med flest, och när det kom ut. Bara inlägg från limit eller tidigare."""
     from .visningar import _created
@@ -215,32 +223,51 @@ def _best_posts(posts: list[dict], limit: datetime) -> dict[int, tuple[int, floa
     best: dict[int, tuple[int, float]] = {}
     for post in posts:
         created = _created(post)
-        if post["views"] is not None and created and created <= limit:
+        if post["views"] is None or not created:
+            continue
+        if created <= limit:
             found = (post["views"], created.timestamp())
             best[post["clip_id"]] = max(found, best.get(post["clip_id"], found))
     return best
 
 
+def _family(clip: dict) -> int:
+    """Originalets id. version_of pekar alltid på originalet, aldrig på en annan version (versions._root)."""
+    return clip["version_of"] or clip["id"]
+
+
+def _rows(clips: list[dict], best: dict[int, tuple[int, float]]) -> list[dict]:
+    """En rad per familj, för klippet med flest visningar, högst poäng först."""
+    mature = sorted((c for c in clips if c["id"] in best), key=lambda c: best[c["id"]])
+    top = {_family(c): c for c in mature}  # den sista, med flest visningar, blir kvar
+    return [
+        {"clip_id": c["id"], "title": c["title"], "score": c["score"], "views": best[c["id"]][0]}
+        for c in sorted(top.values(), key=lambda c: -c["score"])
+    ]
+
+
+def _families(clips: list[dict]) -> set[int]:
+    return {_family(c) for c in clips}
+
+
 def check(log: ClipLog, now: datetime | None = None) -> dict:
-    """Stämmer poängen med visningarna? Alla kampanjer ihop. Ett klipp räknas en gång, med det mogna inlägget
-    som har flest visningar. Samband, p och grupper finns bara från CHECK_MIN klipp. Datumet räknas bort, så
-    att ett konto som växer inte ser ut som en poäng som stämmer."""
+    """Stämmer poängen med visningarna? Alla kampanjer ihop. Ett klipp och dess versioner har samma poäng och
+    räknas därför som ett, med det mogna inlägget som har flest visningar. Samband, p och grupper finns bara
+    från CHECK_MIN klipp. Datumet räknas bort, så att ett konto som växer inte ser ut som en poäng som stämmer."""
     posts = log.posts()
+    # shortcut: åldern räknas till nu, inte till mätningen. visningar.py sparar bara ökande siffror, så senaste
+    # mätningen vore för tidig för ett klipp som stannat av. Byt när varje mätning sparas med sin tid.
     best = _best_posts(posts, (now or datetime.now(UTC)) - timedelta(days=MATURE_DAYS))
     posted = {post["clip_id"] for post in posts}
     clips = [c for c in log.list() if c["id"] in posted]
     scored = [c for c in clips if not needs_grade(c)]
-    rows = [
-        {"clip_id": c["id"], "title": c["title"], "score": c["score"], "views": best[c["id"]][0]}
-        for c in sorted(scored, key=lambda c: -c["score"])
-        if c["id"] in best
-    ]
+    rows = _rows(scored, best)
     answer = {
         "state": "too_few",
         "n": len(rows),
         "needed": CHECK_MIN,
-        "waiting": len(scored) - len(rows),
-        "unscored": sum(needs_grade(c) and c["id"] in best for c in clips),
+        "waiting": len(_families(scored)) - len(rows),
+        "unscored": len(_families([c for c in clips if c["id"] in best]) - _families(scored)),
         "rho": None,
         "p": None,
         "bands": [],
@@ -248,13 +275,7 @@ def check(log: ClipLog, now: datetime | None = None) -> dict:
     }
     if len(rows) < CHECK_MIN:
         return answer
-    link = spearman_p(
-        [r["score"] for r in rows],
-        [r["views"] for r in rows],
-        [best[r["clip_id"]][1] for r in rows],
-    )
-    rho, p = link or (None, None)
-    return {**answer, "state": _state(link), "rho": rho, "p": p, "bands": _bands(rows)}
+    return {**answer, **_link(rows, [best[r["clip_id"]][1] for r in rows])}
 
 
 def _run(log: ClipLog, settings: Settings, dry_run: bool) -> int:
