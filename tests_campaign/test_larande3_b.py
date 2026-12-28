@@ -326,6 +326,19 @@ def test_larande3_random_clips_change_a_setting_in_at_most_about_5_percent(
     assert tagged / rounds <= 0.08
 
 
+@pytest.mark.parametrize("source", ["apify", "content_rewards"])
+def test_larande3_a_platform_is_only_compared_with_itself(settings, setup, source: str) -> None:
+    """TikTok-klippen är kortare och snabbare än YouTube-klippen, men inom plattformarna finns inget mönster."""
+    platforms = (("tiktok", 10_000, 15), ("youtube", 10, 45))
+    rows = [(name, speed + i, length + i % 3) for name, speed, length in platforms for i in range(18)]
+    if source == "apify":
+        settings.general = [{**_post(speed, length), "platform": name} for name, speed, length in rows]
+    else:
+        clips = [{**_cr(speed, length_s=length), "platform": name} for name, speed, length in rows]
+        _save_cr(settings, clips)
+    assert larande.run_round(_profile(settings), settings) == []
+
+
 def test_larande3_the_why_text_says_how_likely_luck_is(settings, setup) -> None:
     settings.general = _posts(top_tags=["bodycam"])
     changes = larande.run_round(_profile(settings), settings)

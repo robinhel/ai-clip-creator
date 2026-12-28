@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import random
 import shutil
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from types import SimpleNamespace
@@ -304,6 +307,21 @@ def test_jamfor_writes_the_same_answer_in_swedish(log, capsys) -> None:
     out = capsys.readouterr().out
     assert f"#{clip_id}  poäng  55  visningar 2890" in out
     assert "För få klipp: 1 av 12." in out
+
+
+def test_jamfor_works_in_a_new_process(settings, log) -> None:
+    """Cirkelimporter syns bara när modulen startas först, utan andra importer."""
+    for i in range(12):
+        _posted(log, 40 + i, 300 * i, days=30 + i % 5)
+    result = subprocess.run(
+        [sys.executable, "-m", "campaign.viralpoang", "--jamfor"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, "KLIPP_ROOT": str(settings.root)},
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "Poäng 40-43: 4 klipp" in result.stdout
 
 
 def test_api_sends_score_why(client, settings) -> None:  # noqa: F811  fixturen från test_api
