@@ -15,7 +15,6 @@ export function Accounts({ profileId }: { profileId: string }) {
   const [data, setData] = useState<AccountList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [account, setAccount] = useState("");
   /** Det som körs: "add", eller check: och remove: med kontots namn. */
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -61,32 +60,7 @@ export function Accounts({ profileId }: { profileId: string }) {
         <Loading error={loadError} onRetry={() => setAttempt((n) => n + 1)} />
       ) : (
         <div className="space-y-4">
-          <form
-            className="flex max-w-[640px] flex-wrap items-end gap-2"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              if (await check("add", account.trim())) setAccount("");
-            }}
-          >
-            <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs text-muted-foreground">
-              TikTok account
-              <Input value={account} onChange={(e) => setAccount(e.target.value)} placeholder="@name or a TikTok link" autoCapitalize="none" spellCheck={false} />
-            </label>
-            <Button type="submit" disabled={blocked || !account.trim()}>
-              {busy === "add" && <Loader2 className="animate-spin" aria-hidden />}
-              Check
-            </Button>
-          </form>
-          {data.suggestions.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              Suggestions:
-              {data.suggestions.map((name) => (
-                <Button key={name} size="sm" variant="outline" aria-label={`Check @${name}`} disabled={blocked} onClick={() => check(`check:${name}`, name)}>
-                  {busy === `check:${name}` && <Loader2 className="animate-spin" aria-hidden />}@{name}
-                </Button>
-              ))}
-            </div>
-          )}
+          <AddAccount suggestions={data.suggestions} busy={busy} blocked={blocked} onCheck={check} />
           {busy && !busy.startsWith("remove:") && (
             <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" aria-hidden /> Reading the account on TikTok… This takes 2 to 10 seconds.
@@ -115,6 +89,46 @@ export function Accounts({ profileId }: { profileId: string }) {
         </div>
       )}
     </Section>
+  );
+}
+
+/** Fältet för ett nytt konto, och förslagen som knappar. */
+function AddAccount({ suggestions, busy, blocked, onCheck }: {
+  suggestions: string[];
+  busy: string | null;
+  blocked: boolean;
+  onCheck: (key: string, name: string) => Promise<boolean>;
+}) {
+  const [account, setAccount] = useState("");
+  return (
+    <>
+      <form
+        className="flex max-w-[640px] flex-wrap items-end gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (await onCheck("add", account.trim())) setAccount("");
+        }}
+      >
+        <label className="flex min-w-48 flex-1 flex-col gap-1 text-xs text-muted-foreground">
+          TikTok account
+          <Input value={account} onChange={(e) => setAccount(e.target.value)} placeholder="@name or a TikTok link" autoCapitalize="none" spellCheck={false} />
+        </label>
+        <Button type="submit" disabled={blocked || !account.trim()}>
+          {busy === "add" && <Loader2 className="animate-spin" aria-hidden />}
+          Check
+        </Button>
+      </form>
+      {suggestions.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          Suggestions:
+          {suggestions.map((name) => (
+            <Button key={name} size="sm" variant="outline" aria-label={`Check @${name}`} disabled={blocked} onClick={() => onCheck(`check:${name}`, name)}>
+              {busy === `check:${name}` && <Loader2 className="animate-spin" aria-hidden />}@{name}
+            </Button>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
