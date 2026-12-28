@@ -25,7 +25,14 @@ export function ScoreCheck({ check }: { check: Check }) {
             </p>
           )}
         </div>
-        {enough && check.bands.length > 0 && <Bands bands={check.bands} />}
+        {enough && check.bands.length > 0 && (
+          <>
+            <Bands bands={check.bands} />
+            <p className="text-xs text-muted-foreground">
+              The answer also looks at when each clip was posted. The groups do not, so they can look different.
+            </p>
+          </>
+        )}
         <div className="space-y-1 text-xs text-muted-foreground">
           <p>A clip counts when it is posted, has a score, and the post is at least 7 days old.</p>
           {check.waiting > 0 && <p>Waiting: {clips(check.waiting)}. The post is too new, or has no views yet.</p>}

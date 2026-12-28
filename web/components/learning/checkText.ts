@@ -1,6 +1,7 @@
 import type { Account, AccountFormat } from "@/lib/kontonApi";
 import type { CampaignLearning } from "@/lib/types";
 
+type Checked = Pick<Account, "handle" | "checked_at">;
 type ScoreCheck = NonNullable<CampaignLearning["score_check"]>;
 
 /** Svaret på "Does the viral score work?" i en mening. */
@@ -37,9 +38,13 @@ function shareText(ratio: number): string {
   return `about ${timesText(ratio)} what is normal`;
 }
 
-/** De 10 senaste inläggen mot kontots normala. */
+/** De 10 nyaste mogna inläggen mot kontots normala. */
 export const trendText = ({ state, ratio }: NonNullable<Account["trend"]>) =>
-  `${TREND[state]}. The last 10 posts get ${shareText(ratio)}.`;
+  `${TREND[state]}. The 10 newest posts that are at least 7 days old get ${shareText(ratio)}.`;
+
+/** Kontrollen hämtade inget nytt: varje konto fanns redan, med samma tid. */
+export const notFetched = (before: Checked[], after: Checked[]) =>
+  after.every((a) => before.some((b) => b.handle === a.handle && b.checked_at === a.checked_at));
 
 /** Titeltyperna från servern (hook_type i campaign/vinnare.py). */
 const TITLES: Record<string, string> = {

@@ -5,20 +5,20 @@ import { ExternalLink, Loader2, RotateCw, Search, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { type Account, type AccountList, kontonApi, type Outlier } from "@/lib/kontonApi";
-import { formatText, timesText, trendText } from "./checkText";
+import { formatText, notFetched, timesText, trendText } from "./checkText";
 import { useFindLike } from "./hooks";
 import { Alert, CARD, dateText, Empty, FindStatus, Loading, message, num, Section, whenText } from "./shared";
 
-/** Andras TikTok-konton: vad som är normalt där, klippen som stack ut och formaten som går bäst.
- * Hämtar bara när du klickar. */
-export function Accounts({ profileId }: { profileId: string }) {
+/** Kampanjens konton, och anropen som ändrar dem. */
+function useAccounts(profileId: string) {
   const [data, setData] = useState<AccountList | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   /** Det som körs: "add", eller check: och remove: med kontots namn. */
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const find = useFindLike(profileId);
+  /** Kontrollen svarade med det sparade, utan att läsa TikTok igen. */
+  const [saved, setSaved] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -36,6 +36,7 @@ export function Accounts({ profileId }: { profileId: string }) {
   async function act(key: string, call: () => Promise<AccountList>) {
     setBusy(key);
     setError(null);
+    setSaved(false);
     try {
       setData(await call());
       return true;
@@ -47,7 +48,22 @@ export function Accounts({ profileId }: { profileId: string }) {
     }
   }
 
-  const check = (key: string, name: string) => act(key, () => kontonApi.check(profileId, name));
+  const check = (key: string, name: string) =>
+    act(key, async () => {
+      const next = await kontonApi.check(profileId, name);
+      setSaved(notFetched(data?.accounts ?? [], next.accounts));
+      return next;
+    });
+  const remove = (name: string) => act(`remove:${name}`, () => kontonApi.remove(profileId, name));
+  const retry = () => setAttempt((n) => n + 1);
+  return { data, loadError, retry, busy, error, saved, check, remove };
+}
+
+/** Andras TikTok-konton: vad som är normalt där, klippen som stack ut och formaten som går bäst.
+ * Hämtar bara när du klickar. */
+export function Accounts({ profileId }: { profileId: string }) {
+  const { data, loadError, retry, busy, error, saved, check, remove } = useAccounts(profileId);
+  const find = useFindLike(profileId);
   const blocked = busy !== null || find.busy !== null;
 
   return (
@@ -57,38 +73,63 @@ export function Accounts({ profileId }: { profileId: string }) {
       hint="See which clips did much better than normal on a TikTok account. Free. Each account is read at most once an hour."
     >
       {!data ? (
-        <Loading error={loadError} onRetry={() => setAttempt((n) => n + 1)} />
+        <Loading error={loadError} onRetry={retry} />
       ) : (
         <div className="space-y-4">
           <AddAccount suggestions={data.suggestions} busy={busy} blocked={blocked} onCheck={check} />
-          {busy && !busy.startsWith("remove:") && (
-            <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" aria-hidden /> Reading the account on TikTok… This takes 2 to 10 seconds.
-            </p>
-          )}
-          {error && <Alert>{error}</Alert>}
+          <CheckStatus reading={busy !== null && !busy.startsWith("remove:")} saved={saved} error={error} />
           {find.error && <Alert>{find.error}</Alert>}
           {find.busy && <FindStatus />}
-          {data.accounts.length === 0 ? (
-            <Empty>No accounts yet. Add an account that clips the same streamer.</Empty>
-          ) : (
-            <ul className="grid gap-4 lg:grid-cols-2">
-              {data.accounts.map((a) => (
-                <AccountCard
-                  key={a.handle}
-                  account={a}
-                  busy={busy}
-                  blocked={blocked}
-                  onCheck={() => check(`check:${a.handle}`, a.handle)}
-                  onRemove={() => act(`remove:${a.handle}`, () => kontonApi.remove(profileId, a.handle))}
-                  onFind={find.findLike}
-                />
-              ))}
-            </ul>
-          )}
+          <AccountCards accounts={data.accounts} busy={busy} blocked={blocked} onCheck={check} onRemove={remove} onFind={find.findLike} />
         </div>
       )}
     </Section>
+  );
+}
+
+/** Kontona som kort, eller en rad när det inte finns något än. */
+function AccountCards({ accounts, busy, blocked, onCheck, onRemove, onFind }: {
+  accounts: Account[];
+  busy: string | null;
+  blocked: boolean;
+  onCheck: (key: string, name: string) => void;
+  onRemove: (name: string) => void;
+  onFind: (url: string) => void;
+}) {
+  if (accounts.length === 0) return <Empty>No accounts yet. Add an account that clips the same streamer.</Empty>;
+  return (
+    <ul className="grid gap-4 lg:grid-cols-2">
+      {accounts.map((a) => (
+        <AccountCard
+          key={a.handle}
+          account={a}
+          busy={busy}
+          blocked={blocked}
+          onCheck={() => onCheck(`check:${a.handle}`, a.handle)}
+          onRemove={() => onRemove(a.handle)}
+          onFind={onFind}
+        />
+      ))}
+    </ul>
+  );
+}
+
+/** Hur det går med kontrollen av ett konto. */
+function CheckStatus({ reading, saved, error }: { reading: boolean; saved: boolean; error: string | null }) {
+  return (
+    <>
+      {reading && (
+        <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+          <Loader2 className="size-4 animate-spin" aria-hidden /> Reading the account on TikTok… This takes 2 to 10 seconds.
+        </p>
+      )}
+      {saved && (
+        <p role="status" className="text-sm text-muted-foreground">
+          Checked less than an hour ago. Showing the saved result.
+        </p>
+      )}
+      {error && <Alert>{error}</Alert>}
+    </>
   );
 }
 
