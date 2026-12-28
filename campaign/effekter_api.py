@@ -48,6 +48,21 @@ def _note(r: dict, found: list[dict], profile: Profile, settings: Settings) -> s
     return NO_MUSIC if silent else OWN_KEYS if own else None
 
 
+def _add(
+    r: dict, clip_id: int, profile: Profile, settings: Settings
+) -> tuple[dict, list[dict], str | None]:
+    """effekter.add med texten till Robin. Fel ger 400."""
+    try:
+        new, found = effekter.add(r, settings, sounds=profile.music != "forbidden")
+        note = _note(r, found, profile, settings)
+    except (ValueError, RuntimeError) as error:
+        raise HTTPException(400, f"The effects could not be added: {error}") from error
+    except OSError as error:
+        logger.warning("The effects could not be added to clip %s: %s", clip_id, error)
+        raise HTTPException(400, NO_FILES) from error
+    return new, found, note
+
+
 @router.post(
     "/clips/{clip_id}/edit/effects",
     summary="Add or remove riser, hit and zoom in the recipe, without saving it",
@@ -67,14 +82,7 @@ def edit_effects(
     sent, r = r, effekter.remove(r)
     if body.remove:
         return {"recipe": r, "moments": [], "note": None}
-    try:
-        new, found = effekter.add(r, settings, sounds=profile.music != "forbidden")
-        note = _note(r, found, profile, settings)
-    except (ValueError, RuntimeError) as error:
-        raise HTTPException(400, f"The effects could not be added: {error}") from error
-    except OSError as error:
-        logger.warning("The effects could not be added to clip %s: %s", clip_id, error)
-        raise HTTPException(400, NO_FILES) from error
+    new, found, note = _add(r, clip_id, profile, settings)
     if note and new == r != sent:
         note += REMOVED
     return {"recipe": new, "moments": found, "note": note}
