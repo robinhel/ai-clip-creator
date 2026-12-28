@@ -88,6 +88,12 @@ describe("effectsMoved", () => {
     expect(effectsMoved(moveIn(fresh, 102.5))).toBe(false);
   });
 
+  it("nyss uppdaterad zoom vid klippningar på halva bildrutor (25 fps), nyckelbilder från effekter._keyframes", () => {
+    const keyframes = [zoomKey(9.92, 1), zoomKey(10.08, 1.0896), zoomKey(10.32, 1.0896), zoomKey(10.41, 1.14), zoomKey(11.14, 1.14), zoomKey(11.84, 1)];
+    const cuts = [{ start: 9.5, end: 9.94, why: "paus" }, { start: 10.06, end: 10.3, why: "paus" }];
+    expect(effectsMoved(recipe([], { source: { in: 100, out: 130, fps: 25 }, layout: { mode: "fit", keyframes }, cuts }))).toBe(false);
+  });
+
   it("en klippning under risern: den slutar efter att smällen har börjat", () => {
     expect(effectsMoved(removeFillers(fresh))).toBe(true);
     expect(effectsMoved(shortenPauses(fresh))).toBe(true);
@@ -130,6 +136,12 @@ describe("hasOwnZoom", () => {
   it("säger till när ljuden är effekternas men zoomen är Robins", () => {
     const own = { ...fresh, layout: { ...fresh.layout, keyframes: ownZoom(fresh.layout.keyframes!) } };
     expect([fresh, own, withFx, recipe([], { layout: own.layout })].map(hasOwnZoom)).toEqual([false, true, false, false]);
+  });
+
+  it("säger inget när Robins nyckelbilder inte zoomar in", () => {
+    const key = (t: number, zoom?: number) => ({ t, zoom, x: 0.3, y: 0.5, ease: "linear" });
+    const own = (...keyframes: object[]) => hasOwnZoom({ ...withFx, layout: { mode: "fit", keyframes } } as unknown as Recipe);
+    expect([own(key(1, 1)), own(key(1), key(2, 1)), own(key(1, 1), key(2, 1.05))]).toEqual([false, false, true]);
   });
 });
 

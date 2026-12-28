@@ -102,6 +102,15 @@ describe("A2: stryka ett ord", () => {
     expect(sourceTime(r, 1.2)).toBeCloseTo(101.7, 6);
   });
 
+  it("halva bildrutor avrundas till jämnt tal, som servern", () => {
+    // Facit från _frame i campaign/timemap.py.
+    const facit: [number, number, number][] = [[25, 0.02, 0], [25, 0.06, 0.08], [25, 0.1, 0.08], [25, 0.14, 0.16], [25, 3.14, 3.12], [25, 3.18, 3.2], [30, 0.05, 0.066667], [30, 0.083333, 0.066667], [60, 0.025, 0.033333], [29.97, 0.05005, 0.033367]];
+    for (const [fps, t, want] of facit) {
+      const r = recipe(WORDS);
+      expect(keptPieces({ ...r, source: { ...r.source, fps }, cold_open: [t, 5] })[0][0], `${t} vid ${fps} fps`).toBe(want);
+    }
+  });
+
   it("cold open läggs först, och dess ord visas två gånger", () => {
     const r = { ...recipe(WORDS), cold_open: [3, 3.5] as [number, number] };
     expect(keptPieces(r)[0]).toEqual([3, 3.5]);
