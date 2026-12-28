@@ -4,15 +4,17 @@ loggas i profile_changes, en notis per runda och Ångra per nyckel. Påhittad sa
 from __future__ import annotations
 
 import json
+import random
 import shutil
 import threading
+from functools import partial
 
 import pytest
 import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from campaign import api, larande, pipeline, profiles_api, samling, scout, taste
+from campaign import api, larande, pipeline, profiles_api, samling, scout, statistik, taste
 from campaign import profile_edit as edit
 from campaign.profile import load_profile
 from campaign.profile_changes import ProfileChanges
@@ -65,7 +67,7 @@ def _cr(views_per_day: float, **taste_fields) -> dict:
         "url": f"https://www.tiktok.com/@b/video/{views_per_day:.0f}",
         "source": "content_rewards",
         "title": "",
-        "views": int(views_per_day * 5),
+        "views": int(views_per_day * 10),
         "views_per_day": views_per_day,
         "measured": True,
         "taste": taste_fields,
@@ -290,6 +292,61 @@ def test_larande3_an_apify_error_does_not_stop_the_round(
     settings.general = _posts()
     assert larande.run_round(_profile(settings), settings)
     assert "Apify is down" in caplog.text
+
+
+# ---------- 5b. Spärren mot slump ----------
+
+
+def test_larande3_random_clips_change_a_setting_in_at_most_about_10_percent(
+    settings, setup, monkeypatch
+) -> None:
+    """Längd, cold open, hook-stil och taggar som inte hänger ihop med farten. Utan spärren ändrade rundan minst
+    en inställning nästan varje gång."""
+    monkeypatch.setattr(larande, "p_value", partial(statistik.p_value, rounds=200), raising=False)
+    profile, rng = _profile(settings), random.Random(7)
+    rounds = 150
+    wrong, tagged = 0, 0
+    for _ in range(rounds):
+        clips = [
+            {
+                "source": "content_rewards",
+                "views_per_day": rng.random(),
+                "length_s": rng.uniform(10, 60),
+                "cold_open": rng.random() < 0.5,
+                "hook_style": rng.choice(["serif", "sans"]),
+                "hashtags": [f"tag{i}" for i in range(12) if rng.random() < 0.3],
+            }
+            for _ in range(30)
+        ]
+        keys = {key for key, _, _ in larande._proposals(profile, settings, clips)}
+        tagged += "caption.hashtags" in keys
+        wrong += bool(keys - {"caption.hashtags"})
+    assert wrong / rounds <= 0.13  # 10 % och lite marginal för slumpen i provet
+    assert tagged / rounds <= 0.13
+
+
+def test_larande3_the_why_text_says_how_likely_luck_is(settings, setup) -> None:
+    settings.general = _posts(top_tags=["bodycam"])
+    changes = larande.run_round(_profile(settings), settings)
+    assert {c["key"] for c in changes} == {
+        "clip.min_seconds",
+        "clip.max_seconds",
+        "caption.hashtags",
+    }
+    assert all(c["why"].endswith(" Risk that this is luck: under 1%.") for c in changes)
+
+
+def test_larande3_clips_under_7_days_do_not_count(settings, setup) -> None:
+    """Nya klipp har för hög fart. Åldern vid mätningen är visningarna delat med visningar per dygn."""
+    young = [{**p, "views": int(p["views_per_day"] * 6.9)} for p in _posts()]
+    settings.general = young
+    _save_cr(settings, [{**_cr(100 + i, length_s=30.0), "views": 100} for i in range(9)])
+    assert larande.run_round(_profile(settings), settings) == []
+    assert larande.progress(_profile(settings), settings) == {"measured": 0, "needed": 30}
+    # precis 7 dygn räknas, och ett klipp utan visningar har ingen känd ålder
+    settings.general = [{**p, "views": p["views_per_day"] * 7} for p in _posts()] + [_post(0, 9)]
+    assert larande.progress(_profile(settings), settings) == {"measured": 30, "needed": 30}
+    assert larande.run_round(_profile(settings), settings)
 
 
 # ---------- 6. Notisen ----------
