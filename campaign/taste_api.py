@@ -143,7 +143,7 @@ def get_taste(profile_id: str, settings: Settings = Depends(get_settings)) -> di
 @router.get("/profiles/{profile_id}/learning",
             summary="What the app has learned: examples, yes per week, reject reasons and views")
 def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) -> dict:
-    from . import metrics, taste
+    from . import metrics, taste, viralpoang
     from .cliplog import ClipLog
 
     profile = _load(profile_id, settings)
@@ -158,6 +158,7 @@ def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) ->
         "recreated": metrics.recreated(clips),
         "own_winners": log.fast_winners(profile.name),
         "winner_traits": winner_traits(log, profile.name),
+        "score_check": viralpoang.check(log),  # alla kampanjer ihop
     }
 
 

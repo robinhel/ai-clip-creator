@@ -16,6 +16,8 @@ import re
 import subprocess
 import sys
 import threading
+from collections import Counter
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from statistics import median
@@ -82,8 +84,8 @@ def _why(stderr: str) -> str:
     return "The app could not read this account. Try again in an hour."
 
 
-def fetch(name: str) -> list[dict]:
-    """Kontots senaste inlägg, nyast först (fästa inlägg ligger annars överst). RuntimeError med en text för appen."""
+def _ytdlp(name: str) -> dict:
+    """yt-dlp:s svar för kontots lista. RuntimeError med en text för appen."""
     cmd = ["--ignore-config", "--flat-playlist", "-J", "--playlist-end", str(MAX_POSTS), "--no-warnings"]
     try:
         done = subprocess.run(
@@ -98,9 +100,14 @@ def fetch(name: str) -> list[dict]:
         log.warning("yt-dlp kunde inte läsa kontot %s: %s", name, done.stderr.strip()[-300:])
         raise RuntimeError(_why(done.stderr))
     try:
-        entries = (json.loads(done.stdout) or {}).get("entries") or []
+        return json.loads(done.stdout) or {}
     except ValueError:
         raise RuntimeError(_why("")) from None
+
+
+def fetch(name: str) -> list[dict]:
+    """Kontots senaste inlägg, nyast först (fästa inlägg ligger annars överst). RuntimeError med en text för appen."""
+    entries = _ytdlp(name).get("entries") or []
     posts = [_post(e) for e in entries if e and e.get("view_count") is not None]
     if not posts:
         raise RuntimeError("This account has no posts that the app can read.")
@@ -178,24 +185,28 @@ def _title_type(title: str) -> str | None:
     return hook_type(text, None) if text else None
 
 
+def _median_of(value: str, rows: list[tuple[str, int]]) -> float:
+    return median(views for v, views in rows if v == value)
+
+
+def _compared(feature: str, values: list[str | None], posts: list[dict], middle: float) -> list[dict]:
+    """Varje värde med minst MIN_FORMAT inlägg mot kontots andra inlägg. Inlägg utan värde räknas inte."""
+    rows = [(v, p["views"]) for v, p in zip(values, posts, strict=True) if v is not None]
+    found = []
+    common = {v: n for v, n in Counter(v for v, _ in rows).items() if n >= MIN_FORMAT}
+    for value, n in common.items():
+        result = statistik.spearman_p([int(v == value) for v, _ in rows], [views for _, views in rows])
+        if result:  # None: alla inlägg har värdet, inget att jämföra med
+            times = _median_of(value, rows) / middle
+            found.append({"feature": feature, "value": value, "n": n, "times": times, "p": result[1]})
+    return found
+
+
 def _formats(posts: list[dict], middle: float) -> list[dict]:
     """Längderna och titeltyperna som går bättre än kontots median, och där det knappast är slump."""
-    columns = {
-        "length": [_bucket(p["length_s"], LENGTHS, "50+") for p in posts],
-        "title": [_title_type(p["title"]) for p in posts],
-    }
-    found = []
-    for feature, values in columns.items():
-        rows = [(v, p["views"]) for v, p in zip(values, posts, strict=True) if v is not None]
-        views = [n for _, n in rows]
-        for value in sorted({v for v, _ in rows}):
-            has = [int(v == value) for v, _ in rows]
-            result = statistik.spearman_p(has, views) if sum(has) >= MIN_FORMAT else None
-            if result:  # None: alla inlägg har värdet, inget att jämföra med
-                times = median(n for v, n in rows if v == value) / middle
-                found.append(
-                    {"feature": feature, "value": value, "n": sum(has), "times": times, "p": result[1]}
-                )
+    lengths = [_bucket(p["length_s"], LENGTHS, "50+") for p in posts]
+    titles = [_title_type(p["title"]) for p in posts]
+    found = _compared("length", lengths, posts, middle) + _compared("title", titles, posts, middle)
     adjusted = statistik.adjust([f["p"] for f in found])
     good = [
         {**f, "times": round(f["times"], 2), "p": round(p, 3)}
@@ -226,7 +237,7 @@ def analyse(account: dict) -> dict:
     """Ett sparat konto som appen visar det."""
     posts = _mature(account)
     views = [p["views"] for p in posts]
-    middle = median(views) if views else None
+    middle = median(views) if views else 0
     enough = len(posts) >= MIN_MATURE
     ready = enough and middle  # medianen 0 går inte att dela med
     return {
@@ -236,7 +247,7 @@ def analyse(account: dict) -> dict:
         "error": account["error"],
         "posts": len(account["posts"]),
         "mature": len(posts),
-        "median": round(middle) if middle is not None else None,
+        "median": round(middle) if views else None,
         "enough": enough,
         "trend": _trend(views, middle) if ready else None,
         "outliers": _outliers(posts, middle) if ready else [],
@@ -247,7 +258,7 @@ def analyse(account: dict) -> dict:
 # ---------- förslag ----------
 
 
-def _read(load_clips) -> list[dict]:
+def _read(load_clips: Callable[[], list[dict]]) -> list[dict]:
     """Klippen med flest visningar först. En trasig fil ger inga förslag, men stoppar inte kontona."""
     try:
         clips = [c for c in load_clips() if isinstance(c, dict)]
