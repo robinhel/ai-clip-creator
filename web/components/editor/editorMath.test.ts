@@ -362,9 +362,9 @@ describe("delad skärm", () => {
   });
 
   it("en förstorad nyckelbild flyttas helt ovanför rutan, också när den vanliga storleken går fri", () => {
-    const start = clip("square", 0.3, null, { ...own, keyframes: [{ t: 0, y: 0.35 }, { t: 1, y: 0.35, scale: 3 }] }, "ett-ord");
+    const start = clip("square", 0.3, null, { ...own, keyframes: [{ t: 0, y: 0.4 }, { t: 1, y: 0.4, scale: 3 }] }, "ett-ord");
     const next = cap(withMode(start, "split"));
-    expect(next.keyframes![0].y).toBe(0.35);
+    expect(next.keyframes![0].y).toBe(0.4);
     expect(next.keyframes![1].y! + (3 * 0.05) / 2).toBeLessThanOrEqual((960 - 208 / 2) / 1920);
   });
 

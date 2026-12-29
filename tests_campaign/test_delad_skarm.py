@@ -1010,12 +1010,12 @@ def test_the_face_is_searched_between_the_clips_in_and_out(settings, profile, tu
 
 
 def test_a_big_keyframe_is_moved_all_the_way_above_the_box(settings) -> None:
-    """Skalan 1 går fritt på 0.35, men dubbelt så stort når blocket ner i rutan."""
-    captions = {"max_lines": 1, "position": {"x": 0.5, "y": 0.35}, "style": {"size": 0.1},
-                "keyframes": [{"t": 0, "y": 0.35}, {"t": 1, "y": 0.35, "scale": 2}]}
+    """Skalan 1 går fritt på 0.36, men dubbelt så stort når blocket ner i rutan."""
+    captions = {"max_lines": 1, "position": {"x": 0.5, "y": 0.36}, "style": {"size": 0.1},
+                "keyframes": [{"t": 0, "y": 0.36}, {"t": 1, "y": 0.36, "scale": 2}]}
     edit_templates.delad.captions_off_seam(captions, 180)
     top = (960 - 180 / 2) / 1920
-    assert captions["position"]["y"] == captions["keyframes"][0]["y"] == 0.35
+    assert captions["position"]["y"] == captions["keyframes"][0]["y"] == 0.36
     assert captions["keyframes"][1]["y"] + 0.1 <= top
 
 

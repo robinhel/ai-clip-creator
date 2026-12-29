@@ -105,6 +105,18 @@ def test_a_suggested_hook_differs_from_the_used_ones_and_fits(vclip, settings, m
     assert HEADLINE_RULES in str(fake.messages.calls[0]["system"])  # samma regler som rubriken i urvalet
 
 
+@needs_ffmpeg
+def test_the_campaigns_rules_follow_with_both_questions(vclip, monkeypatch) -> None:  # noqa: F811
+    from campaign import variant
+
+    client, _, clip_id = vclip
+    monkeypatch.setattr(variant.fraga, "campaign_rules", lambda *a: "Say Bodycam.")
+    fake = _claude_hook(monkeypatch, "No way", "Nobody saw that coming")
+    assert _suggest(client, clip_id).status_code == 200
+    assert len(fake.messages.calls) == 2
+    assert all("Say Bodycam." in str(call["system"]) and "No way" in str(call) for call in fake.messages.calls)
+
+
 def test_the_hook_prompt_has_the_headline_rules_and_the_language() -> None:
     text = HOOK_SYSTEM.format(language="sv", rules=HEADLINE_RULES)
     assert HEADLINE_RULES in text and "code sv" in text

@@ -77,6 +77,19 @@ def test_a_bad_answer_gives_a_simple_own_cut(settings, monkeypatch, answer) -> N
     assert abs(cut["start"] - 0.0) >= versions.NEW_START_S or abs(cut["end"] - 10.0) >= versions.NEW_START_S
 
 
+def test_the_campaigns_rules_follow_with_both_questions(settings, monkeypatch) -> None:
+    """Första frågan och det nya försöket får kampanjens regler, och hookarna som redan finns."""
+    from campaign import variant
+
+    set_profile(settings, clip={"min_seconds": 3, "max_seconds": 60})
+    monkeypatch.setattr(variant.fraga, "campaign_rules", lambda *a: "Say Bodycam.")
+    fake = _claude(monkeypatch, {**GOOD, "headlines": [{"headline": "wow", "question": "", "answer": ""}]})
+    variant.suggest_cut(settings, _profile(settings), WORDS, (0.0, 10.0), [], 10.0, fits=lambda text: True,
+                        hooks=["No way"])
+    assert len(fake.messages.calls) == 2
+    assert all("Say Bodycam." in str(call["system"]) and "No way" in str(call) for call in fake.messages.calls)
+
+
 def test_a_cut_like_a_sibling_gives_another_cut(settings, monkeypatch) -> None:
     set_profile(settings, clip={"min_seconds": 3, "max_seconds": 60})
     cut = _cut(settings, monkeypatch, GOOD, siblings=[(0.5, 7.0)])

@@ -107,6 +107,34 @@ def test_m1b_a_moment_saved_during_the_choice_has_its_checked_headline(
     assert len(asked) == 1  # samma klipp kontrolleras, och kan kosta ett nytt försök, bara en gång
 
 
+def test_m1c_a_moment_is_kept_without_its_headline_when_robin_cancels(
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+) -> None:
+    pick = _pick(100, 120, "Roof jump")
+    pick.pick.headline = "he lands in the pool"
+    pick.pick.headlines = [{"headline": "he lands in the pool", "question": "", "answer": ""}]
+    _make_clips_setup(settings, monkeypatch, [pick])
+    set_profile(settings, on_screen_text={"text": "", "required": False, "hook_text": True})
+    run_id = _run("pending", VOD)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    log.add_run(run_id, VOD, "skiimasktimmy", None, mode="ogonblick")
+
+    def select(*a, on_pick=None, **k):
+        pipeline.cancel(run_id)  # Avbryt medan Claude väljer
+        on_pick(pick)
+        raise AssertionError("the run went on after cancel")
+
+    monkeypatch.setattr(pipeline, "select_clips", select)
+    pipeline.run_campaign_vod(run_id, VOD, "skiimasktimmy", None, settings, mode="ogonblick")
+    (row,) = Moments(log.db_path).of_run(run_id)
+    saved = json.loads(row["pick"])["pick"]
+    # rubriken är inte kontrollerad: den visas inte, och ögonblicket säger varför
+    assert (saved["headline"], saved["headlines"]) == ("", [])
+    assert saved["headline_warning"] == fraga.WARNING
+
+
 def test_m2_replace_auto_keeps_other_runs_and_sources(settings) -> None:
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     store = Moments(settings.data_dir / "klipp.db")
