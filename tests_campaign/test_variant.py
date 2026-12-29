@@ -12,7 +12,8 @@ from campaign.profile import load_profile
 from .conftest import FakeClient, needs_ffmpeg, needs_subtitles, set_profile
 from .test_ny_version import _make, vclip  # noqa: F401
 
-GOOD = {"start": 0.4, "end": 6.8, "cuts": [[2.7, 5.8]], "hook": "Nobody saw that coming",
+GOOD = {"start": 0.4, "end": 6.8, "cuts": [[2.7, 5.8]],
+        "headlines": [{"headline": "Nobody saw that coming", "question": "What happened?", "answer_s": 6.2}],
         "title": "Wild bodycam moment"}
 
 
@@ -43,11 +44,12 @@ def _profile(settings):
 WORDS = [{"start": 0.5, "end": 0.9, "word": "Bro,"}, {"start": 6.0, "end": 6.5, "word": "wow"}]
 
 
-def _cut(settings, monkeypatch, answer, siblings=()):
+def _cut(settings, monkeypatch, answer, siblings=(), **kwargs):
     from campaign import variant
 
     _claude(monkeypatch, answer)
-    return variant.suggest_cut(settings, _profile(settings), WORDS, (0.0, 10.0), list(siblings), 10.0)
+    return variant.suggest_cut(settings, _profile(settings), WORDS, (0.0, 10.0), list(siblings), 10.0,
+                               **kwargs)
 
 
 def test_a_good_answer_is_kept(settings, monkeypatch) -> None:
@@ -81,6 +83,34 @@ def test_a_cut_like_a_sibling_gives_another_cut(settings, monkeypatch) -> None:
         assert abs(cut["start"] - start) >= versions.NEW_START_S or abs(cut["end"] - end) >= versions.NEW_START_S
 
 
+@pytest.mark.parametrize("answer_s, warning", [
+    (6.2, False),  # 6,2 s i källan är 2,7 s in i varianten: 0,4-2,7 och 5,8-6,8
+    (5.9, False),
+    (1.2, True),  # 0,8 s in: i första sekunden
+    (4.0, True),  # i den bortklippta biten
+    (7.5, True),  # efter slutet
+])
+def test_the_answer_must_be_heard_in_the_variant(settings, monkeypatch, answer_s, warning) -> None:
+    set_profile(settings, clip={"min_seconds": 3, "max_seconds": 60})
+    answer = {**GOOD, "headlines": [{**GOOD["headlines"][0], "answer_s": answer_s}]}
+    cut = _cut(settings, monkeypatch, answer, fits=lambda text: True)
+    assert cut["hook"] == "Nobody saw that coming" and bool(cut["hook_warning"]) is warning
+
+
+def test_a_used_hook_gives_the_originals_without_a_warning(settings, monkeypatch) -> None:
+    set_profile(settings, clip={"min_seconds": 3, "max_seconds": 60})
+    cut = _cut(settings, monkeypatch, GOOD, fits=lambda text: True, hooks=["nobody SAW that coming"])
+    assert (cut["hook"], cut["hook_warning"]) == (None, "")
+
+
+def test_split_lets_the_hook_be_a_sentence(settings, monkeypatch) -> None:
+    set_profile(settings, clip={"min_seconds": 3, "max_seconds": 60})
+    long = "Bodycam shows what he was HIDING behind the door 😳"
+    answer = {**GOOD, "headlines": [{**GOOD["headlines"][0], "headline": long}]}
+    assert _cut(settings, monkeypatch, answer, fits=lambda text: True)["hook"] is None
+    assert _cut(settings, monkeypatch, answer, fits=lambda text: True, frame="split")["hook"] == long
+
+
 @needs_subtitles
 def test_a_variant_needs_no_account_and_no_approved_clip(vclip, settings, monkeypatch) -> None:  # noqa: F811
     _, log, clip_id = vclip
@@ -103,7 +133,7 @@ def test_a_variant_needs_no_account_and_no_approved_clip(vclip, settings, monkey
 @needs_subtitles
 def test_a_bad_answer_still_gives_a_variant(vclip, settings, monkeypatch) -> None:  # noqa: F811
     _, log, clip_id = vclip
-    _claude(monkeypatch, {"start": 99, "end": 100, "cuts": [], "hook": "", "title": ""})
+    _claude(monkeypatch, {"start": 99, "end": 100, "cuts": [], "headlines": [], "title": ""})
     seen = _spy_prepare(monkeypatch)
     new_id = versions.variant(settings, log, clip_id)
     assert log.get(new_id)["version_of"] == clip_id

@@ -69,12 +69,16 @@ def _claude_hook(monkeypatch, *hooks):
 
     from .conftest import FakeClient
 
-    fake = FakeClient({"hook": hooks[0]})
+    def options(hook):
+        found = hook if isinstance(hook, list) else [(hook, "What happens?", 5)]
+        return {"headlines": [dict(zip(("headline", "question", "answer_s"), o, strict=True)) for o in found]}
+
+    fake = FakeClient(options(hooks[0]))
     answers = iter(hooks)
     real = fake.messages.create
 
     def create(**kwargs):
-        fake.messages.answer = {"hook": next(answers, hooks[-1])}
+        fake.messages.answer = options(next(answers, hooks[-1]))
         return real(**kwargs)
 
     fake.messages.create = create
@@ -151,7 +155,7 @@ def test_a_suggested_hook_gets_the_words_said_in_the_clip(vclip, settings, monke
     fake = _claude_hook(monkeypatch, "Bro really said no wei")
     assert _suggest(client, clip_id).status_code == 200
     sent = fake.messages.calls[0]["messages"][0]["content"]
-    assert "word for word:\nwow" in sent and "Bro, no wei" not in sent  # orden före klippets start skickas inte
+    assert "the clip:\n[" in sent and "] wow" in sent and "Bro, no wei" not in sent  # orden före klippets start skickas inte
 
 
 @needs_ffmpeg
@@ -180,4 +184,17 @@ def test_a_suggested_hook_that_breaks_the_headline_rules_is_tried_again_then_400
     fake = _claude_hook(monkeypatch, "Wait for it, bro")
     answer = _suggest(client, clip_id)
     assert answer.status_code == 400 and "Try again" in answer.json()["detail"], answer.text
+    assert len(fake.messages.calls) == 2
+
+
+@needs_ffmpeg
+def test_a_hook_without_an_open_question_gives_one_new_try_then_a_warning(vclip, monkeypatch) -> None:  # noqa: F811
+    client, _, clip_id = vclip
+    closed = [("Bro said no wei", "", 5)]
+    fake = _claude_hook(monkeypatch, closed, [("What bro said next", "What did he say?", 5)])
+    assert _suggest(client, clip_id).json() == {"hook": "What bro said next"} and len(fake.messages.calls) == 2
+    assert "No way" in str(fake.messages.calls[1]["system"])  # hookarna som finns följer med i det nya försöket
+    fake = _claude_hook(monkeypatch, closed)
+    answer = _suggest(client, clip_id).json()
+    assert answer["hook"] == "Bro said no wei" and "open a question" in answer["warning"]
     assert len(fake.messages.calls) == 2

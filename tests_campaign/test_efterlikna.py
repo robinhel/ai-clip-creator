@@ -22,6 +22,9 @@ class FakeBrain:
     available = True
 
     def __init__(self, answer: dict | None = None, error: Exception | None = None):
+        if answer and "headline" in answer:  # ett förslag som öppnar en fråga, med svaret 5 s in
+            option = {"headline": answer["headline"], "question": "What happens?", "answer_s": 5}
+            answer = {"headlines": [option], **{k: v for k, v in answer.items() if k != "headline"}}
         self.answer, self.error, self.calls = answer, error, []
 
     def ask(self, **kwargs) -> dict:
@@ -212,13 +215,46 @@ def test_a_headline_with_a_quote_that_is_not_said_in_the_clip_is_not_used(settin
     assert (log.list()[0]["headline"], log.list()[0]["title"]) == ("", "her own good title")
 
 
+def _shown(settings) -> None:
+    """Kampanjen visar rubriken i bilden. Timmys profil gör det inte."""
+    from .test_ny_version import _hook_on
+
+    _hook_on(settings)
+
+
+def _headlines(*options: tuple) -> FakeBrain:
+    keys = ("headline", "question", "answer_s")
+    return FakeBrain({"headlines": [dict(zip(keys, o, strict=True)) for o in options], "title": "her own good title"})
+
+
+def test_the_headline_that_opens_a_question_is_used_and_claude_sees_the_times(settings, vod) -> None:
+    _shown(settings)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = _headlines(("she said it all", "", 5), ("why she said it", "Why?", 0.2), ("what she said next", "What?", 5))
+    run(settings, brain, log, max_n=1)
+    assert log.list()[0]["headline"] == "what she said next"
+    assert "[0.5] ord300 ord301" in brain.calls[0]["content"]  # sekunder från det egna klippets början (299,5)
+    assert [c["purpose"] for c in brain.calls] == ["efterlikna", "viralpoang"]
+
+
+def test_no_open_question_gives_one_new_try_and_then_a_warning_in_the_picks(settings, vod) -> None:
+    _shown(settings)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = _headlines(("she said it all", "", 5))
+    run(settings, brain, log, max_n=1)
+    assert log.list()[0]["headline"] == "she said it all"
+    assert [c["purpose"] for c in brain.calls] == ["efterlikna", "headline_question", "viralpoang"]
+    (picks,) = (settings.out_dir / VOD).rglob("picks.json")
+    assert "open a question" in json.loads(picks.read_text(encoding="utf-8"))[0]["pick"]["headline_warning"]
+
+
 def test_a_title_with_problems_is_not_used_either(settings, vod, capsys) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": 'he said "ord902" again'}),
         log, max_n=1)
     assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord300")  # reserven: repliken
     out = capsys.readouterr().out
-    assert "the quote is not said in the clip" in out and "förebildens titel" not in out
+    assert "klarade rubrikkontrollen" in out and "förebildens titel" not in out
 
 
 def test_without_budget_a_line_from_the_transcript_is_the_headline(settings, vod) -> None:

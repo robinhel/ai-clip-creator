@@ -516,13 +516,19 @@ class FakeBrain:
 def test_headline_suggestions_are_checked(setup, monkeypatch) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)
-    brain = FakeBrain(
-        {"headlines": ["He did not see that coming", "wait for it guys", "Bro said no way"]}
-    )
+    texts = ["He did not see that coming", "wait for it guys", "Bro said no way", "He said it all"]
+    options = [{"headline": t, "question": "What?", "answer_s": 3} for t in texts]
+    options[3]["question"] = ""  # öppnar ingen fråga
+    brain = FakeBrain({"headlines": options})
     monkeypatch.setattr(editor_api, "_brain", lambda settings: brain)
     response = client.post(f"/campaign/clips/{clip_id}/edit/headlines")
     assert response.status_code == 200, response.text
     assert response.json()["suggestions"] == ["He did not see that coming", "Bro said no way"]
+    assert response.json()["warning"] == "" and len(brain.calls) == 1
+    brain.answer = {"headlines": options[3:]}
+    response = client.post(f"/campaign/clips/{clip_id}/edit/headlines")
+    assert response.json()["suggestions"] == ["He said it all"]
+    assert "open a question" in response.json()["warning"] and len(brain.calls) == 3
 
 
 def test_keywords_are_word_indices(setup, monkeypatch) -> None:
