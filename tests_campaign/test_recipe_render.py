@@ -460,14 +460,17 @@ def test_an_empty_headline_draws_the_clip_title(settings, profile, monkeypatch) 
 
 
 def _frames(path: Path) -> dict[float, int]:
-    """Bildrutornas tider och ljushet. Ljusheten säger vilken bildruta ur _counting det är."""
-    ask = ["-select_streams", "v", "-show_entries", "frame=pts_time", "-of", "csv=p=0", str(path)]
-    times = subprocess.check_output(["ffprobe", "-v", "error", *ask], text=True).split()
+    """Bildrutornas tider, från filens början som ffmpeg räknar, och ljushet. Ljusheten säger vilken bildruta ur
+    _counting det är."""
+    ask = ["-select_streams", "v", "-show_entries", "frame=pts_time:format=start_time"]
+    *times, zero = subprocess.check_output(
+        ["ffprobe", "-v", "error", *ask, "-of", "csv=p=0", str(path)], text=True
+    ).split()
     shown = subprocess.check_output(
         ["ffmpeg", "-v", "error", "-i", str(path), "-fps_mode", "passthrough"]
         + ["-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"]
     )
-    return dict(zip((float(t.strip(",")) for t in times), shown, strict=True))
+    return dict(zip((float(t.strip(",")) - float(zero) for t in times), shown, strict=True))
 
 
 def _counting(path: Path, rate: str, keep: str, sound: bool) -> Path:
