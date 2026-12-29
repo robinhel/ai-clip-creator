@@ -177,7 +177,8 @@ def _zoom(layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: 
     x = f"max(0,min(iw-iw/zoom,({_expr(keys, 'x', 0.5, 'it', shift)})*iw-iw/zoom/2))"
     y = f"max(0,min(ih-ih/zoom,({_expr(keys, 'y', 0.5, 'it', shift)})*ih-ih/zoom/2))"
     pan = f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={size[0]}x{size[1]}:fps={rate}"
-    return f"fps={rate},{pan},setpts=PTS+round({first:.6f}/TB)"
+    # zoompan flyttar bilden två hela pixlar i taget. I dubbel storlek blir det en, och en långsam zoom darrar inte.
+    return f"fps={rate},scale=iw*2:ih*2:flags=bicubic,{pan},setpts=PTS+round({first:.6f}/TB)"
 
 
 def _media_input(track: dict, path: Path, skip: float, span: float, fps: float) -> list[str]:

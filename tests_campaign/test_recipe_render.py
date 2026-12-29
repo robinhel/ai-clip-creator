@@ -564,3 +564,27 @@ def test_the_zoom_renders_with_200_keyframes(settings, tmp_path) -> None:
     r = {"tracks": [], "layout": {"keyframes": _many_keys()}}
     recipe_render._effects(r, settings, video, 0.0)
     assert len(_frames(video)) == before
+
+
+def test_a_slow_zoom_does_not_tremble(settings, tmp_path) -> None:
+    """zoompan flyttar bilden i hela pixlar, två i taget. En kant ska ändå glida jämnt, på en pixel när."""
+    video, size, edge = tmp_path / "v.mp4", 480, 100
+    picture = f"color=black:s={size}x{size}:r=30,drawbox=x={edge}:w=280:h=ih:color=white:t=fill"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", picture, "-t", "2.5", "-threads", "4"]
+        + ["-c:v", "libx264", "-crf", "5", str(video)],
+        check=True,
+    )
+    keys = [{"t": 0.0, "zoom": 1.0}, {"t": 2.4, "zoom": 1.1}]
+    recipe_render._effects({"tracks": [], "layout": {"keyframes": keys}}, settings, video, 0.0)
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"format=gray,crop=200:1:0:{size // 2}"]
+        + ["-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    )
+    off = []
+    for n in range(72):
+        row = raw[n * 200 : (n + 1) * 200]
+        black, white = min(row), max(row)
+        shown = sum(white - v for v in row) / (white - black)
+        off.append(shown - ((edge - size / 2) * (1 + 0.1 * n / 72) + size / 2))
+    assert max(abs(b - a) for a, b in zip(off, off[1:])) <= 1.2
