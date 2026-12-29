@@ -20,6 +20,37 @@ RATE = 48000
 # Filen och dess längd i sekunder. Hela millisekunder, så att risern slutar exakt där smällen börjar.
 RISERS = {"riser-short.wav": 0.8, "riser-medium.wav": 1.2, "riser-long.wav": 1.8}
 HITS = {"small-deep.wav": 1.4, "small-punch.wav": 1.0, "small-wide.wav": 1.5}
+# De små ljuden, för effekter genom hela klippet.
+WHOOSHES = {"whoosh-fast.wav": 0.35, "whoosh-soft.wav": 0.6, "whoosh-deep.wav": 0.7}
+SMALL = {
+    "pop-high.wav": 0.08,
+    "pop-low.wav": 0.12,
+    "tick.wav": 0.06,
+    "ding.wav": 0.7,
+    "thud.wav": 0.3,
+}
+LENGTHS = {**RISERS, **HITS, **WHOOSHES, **SMALL}
+# Var toppen ligger i sekunder: lägg den på klippningen. Risern är starkast i slutet, övriga börjar direkt.
+PEAK = {
+    **dict.fromkeys(LENGTHS, 0.0),
+    **RISERS,
+    "whoosh-fast.wav": 0.16,
+    "whoosh-soft.wav": 0.3,
+    "whoosh-deep.wav": 0.34,
+}
+# Minst 10 dB under talet i 300-4000 Hz, de små 14 till 18 dB under (test_effektljud).
+VOLUMES = {
+    **dict.fromkeys(RISERS, 0.2),
+    **dict.fromkeys(HITS, 0.5),
+    "whoosh-fast.wav": 0.17,
+    "whoosh-soft.wav": 0.11,
+    "whoosh-deep.wav": 0.1,
+    "pop-high.wav": 0.13,
+    "pop-low.wav": 0.13,
+    "tick.wav": 0.23,
+    "ding.wav": 0.06,
+    "thud.wav": 0.26,
+}
 TITLES = {
     "riser-short.wav": "Riser short",
     "riser-medium.wav": "Riser medium",
