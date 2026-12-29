@@ -323,7 +323,7 @@ def test_a_campaign_without_music_gets_everything_but_the_sounds(
     [
         ({"effects": "off"}, WORDS, {}),
         ({}, WORDS, {"speed": 1.1}),
-        ({}, WORDS, {"audio": {"mode": "keep"}}),
+        ({}, WORDS, {"audio": {"mode": "mute"}}),
         ({}, WORDS, {"look": ",hflip"}),
         ({"effects": "moments"}, WORDS[:3], {}),  # inget ögonblick
         ({}, WORDS, {"subtitles": None}),  # ingen ordfil
@@ -350,6 +350,42 @@ def test_without_effects_finish_clip_gets_the_same_call(
     )
     assert calls == [((raw, out, profile, settings.root, settings.encoder), kw)]
     assert answer == {"source": "s"} and not rendered
+
+
+@pytest.mark.parametrize(
+    ("choices", "extra", "own"),
+    [
+        ({}, {}, False),
+        ({"framing": "fill"}, {}, False),  # bildläget och trimningen finns redan i råklippet
+        ({"mirror": True}, {}, True),
+        ({"filter": "warm"}, {}, True),
+        ({"brightness": 0.1}, {}, True),
+        ({"saturation": -0.1}, {}, True),
+        ({"speed": 1.1}, {}, True),
+        ({"audio": "mute"}, {}, True),
+        ({}, {"audio": {"mode": "music"}}, True),
+        ({}, {"overlay": Path("egen.png")}, True),
+        ({}, {"font_file": "egen.ttf"}, True),
+        ({}, {"sticker": {"path": "s.png"}}, True),
+        ({}, {"new_choice": None}, True),  # ett val som receptet inte känner till
+    ],
+)
+def test_only_a_real_choice_of_an_own_video_stops_the_effects(
+    settings, monkeypatch, rendered, choices, extra, own
+) -> None:
+    """Val-filen ger alltid alla val till finish_clip, också förvalen (drafts.EditLook). Utan rendering."""
+    from campaign import drafts, effektfinish
+
+    monkeypatch.setattr(effektfinish, "_recipe", lambda *a: {"effects_level": "full"})
+    profile, look, plain = _profile(), drafts.EditLook({"profile": "x", **choices}), []
+    kw = {**look.args(settings, profile, 10.0), **look.sound(settings), **extra}
+    assert {"look", "speed", "overlay", "font_file", "sticker", "audio"} <= set(kw)
+    raw = settings.root / "x.mp4"
+    effektfinish.finish(lambda *a, **k: plain.append(k) or {}, raw, raw, profile, settings, _clip(raw),
+                        title="", subtitles=Path("x.ass"), plan=None, frame="center", **kw)  # fmt: skip
+    assert (len(plain), len(rendered)) == ((1, 0) if own else (0, 1))
+    if own:  # valet följer med
+        assert {k: plain[0][k] for k in kw} == kw
 
 
 @pytest.mark.parametrize("effects", ["off", "moments", "auto"])

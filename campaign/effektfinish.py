@@ -24,6 +24,16 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 CAMPAIGN_LOOK = {"title", "subtitles", "plan", "frame"}  # det som receptet också har
+# Förvalen i drafts.EditLook, som en egen video alltid skickar med. Allt annat är ett eget val.
+NO_CHOICE = {"look": "", "speed": 1.0, "overlay": None, "font_file": None, "sticker": None}
+
+
+def _own_choice(kw: dict) -> bool:
+    """Klippet har ett eget val som receptet inte har: utseende, fart, overlay, font, klistermärke eller ljud."""
+    if (kw.get("audio") or {}).get("mode", "keep") != "keep":
+        return True
+    more = set(kw) - CAMPAIGN_LOOK - {"audio"}
+    return any(key not in NO_CHOICE or kw[key] != NO_CHOICE[key] for key in more)
 
 
 def _recipe(clip: dict, cut: Cut | None, src: Path, profile: Profile, settings: Settings) -> dict:
@@ -53,14 +63,14 @@ def finish(
     **kw,
 ) -> dict:
     """render (finish_clip) med kampanjens effekter. src är råklippet, clip klippet som det blir i klipploggen och cut
-    det som inte ligger på disken än (editor.Cut). kw går vidare till render som det är. Med effects off, egna val
-    (fart, ljud, utseende), utan undertext ur ordfilen eller utan ögonblick: bara render. Går effekterna fel görs
+    det som inte ligger på disken än (editor.Cut). kw går vidare till render som det är. Med effects off, ett
+    eget val (_own_choice), utan undertext ur ordfilen eller utan ögonblick: bara render. Går effekterna fel görs
     klippet utan dem, med en rad i manifestets notes."""
 
     def plain() -> dict:
         return render(src, out, profile, settings.root, settings.encoder, **kw)
 
-    if any((not profile.effects_level, not kw.get("subtitles"), set(kw) - CAMPAIGN_LOOK)):
+    if any((not profile.effects_level, not kw.get("subtitles"), _own_choice(kw))):
         return plain()
     from . import recipe_render  # här: se _recipe
 
