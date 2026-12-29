@@ -520,7 +520,7 @@ def test_larande3_undo_puts_back_only_that_key(settings, setup) -> None:
     assert answer["status"] == "undone"
     assert _yaml(settings)["edit"]["cold_open"] is True
     assert _config_clip(settings) == (30, 50)  # längden står kvar
-    rows = {c["key"]: c for c in _changes(settings)}
+    rows = {c["key"]: c for c in reversed(_changes(settings))}  # den nyaste raden per nyckel
     assert rows["edit.cold_open"]["status"] == "undone" and rows["edit.cold_open"]["undone_at"]
     assert rows["clip.min_seconds"]["status"] == "active"
     # det ångrade värdet är Robins: nästa runda rör det inte, men föreslår det

@@ -1,3 +1,5 @@
+import type { Suggestion } from "./suggestionsApi";
+
 export type RunStatus = "pending" | "running" | "done" | "failed";
 
 export interface Run {
@@ -963,6 +965,8 @@ export interface CampaignLearning {
   own_winners?: FastWinner[];
   /** Ny fas 4: vad vinnarna har gemensamt. Saknas hos äldre servrar. */
   winner_traits?: WinnerTraits;
+  /** Förslag för inställningar du har satt själv. Saknas hos äldre servrar. */
+  suggestions?: Suggestion[];
   /** Om viralpoängen stämmer med visningarna, för alla kampanjer ihop. rho, p och bands (lägst poäng först) finns
    * bara när n har nått needed. p är risken för slump, 0 till 1. Saknas hos äldre servrar. */
   score_check?: {

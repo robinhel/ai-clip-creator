@@ -3,6 +3,7 @@
 import type { CampaignClip, CampaignProfile, CampaignProject, CampaignRunInfo, CampaignStatus, CampaignSummary, ClipPost, TranscriptionSetting } from "../types";
 import type { GeneralSettings, GeneralSettingsBody } from "../generalApi";
 import type { AccountList } from "../kontonApi";
+import type { Suggestion } from "../suggestionsApi";
 import {
   DEMO_NOW,
   KEY_GROUPS,
@@ -47,6 +48,8 @@ interface Store {
   transcription: TranscriptionSetting;
   /** Settings > General. Only in memory. */
   general: GeneralSettings;
+  /** Campaigns where the suggestion in Learning is used. */
+  used: string[];
 }
 
 const GENERAL: GeneralSettings = {
@@ -69,7 +72,7 @@ const TRANSCRIPTION: TranscriptionSetting = {
 let store: Store | null = null;
 
 function state(): Store {
-  store ??= { clips: makeClips(), profiles: PROFILES.map((p) => ({ ...p })), submitHelper: true, transcription: TRANSCRIPTION, general: GENERAL };
+  store ??= { clips: makeClips(), profiles: PROFILES.map((p) => ({ ...p })), submitHelper: true, transcription: TRANSCRIPTION, general: GENERAL, used: [] };
   return store;
 }
 
@@ -99,13 +102,26 @@ function viewsByWeek(clips: CampaignClip[]) {
   });
 }
 
-/** What the app learned for a campaign (GET /learning): only the views and too few clips to check the score. The rest is empty in the demo. */
+/** The suggestion in Learning: a length that you set yourself. */
+const SUGGESTION: Suggestion = {
+  field: "length",
+  changes: [
+    { key: "clip.min_seconds", old_value: 20, new_value: 17 },
+    { key: "clip.max_seconds", old_value: 60, new_value: 37 },
+  ],
+  why: "Top clips are 27 s long (median), low clips 41 s. Risk that this is luck: 2%.",
+  clips: 63,
+};
+
+const suggestions = (profile: string) => (state().used.includes(profile) ? [] : [SUGGESTION]);
+
+/** What the app learned for a campaign (GET /learning): the views, a suggestion and too few clips to check the score. The rest is empty in the demo. */
 function learning(profile: string) {
   const clips = state().clips.filter((c) => c.profile === profile);
   const views = clips
     .flatMap((c) => (c.posts ?? []).map((p) => ({ clip_id: c.id, title: c.title, platform: p.platform, url: p.url, views: p.views, likes: p.likes, created: p.created })))
     .sort((a, b) => (b.created ?? "").localeCompare(a.created ?? ""));
-  return { examples: [], yes_rate_weeks: [], reject_reasons: [], views, recreated: { made: 0, yes: 0, rejected: 0 }, score_check: { state: "too_few", n: 5, needed: 12, waiting: 2, unscored: 0, rho: null, p: null, bands: [], clips: [] } };
+  return { examples: [], yes_rate_weeks: [], reject_reasons: [], views, recreated: { made: 0, yes: 0, rejected: 0 }, suggestions: suggestions(profile), score_check: { state: "too_few", n: 5, needed: 12, waiting: 2, unscored: 0, rho: null, p: null, bands: [], clips: [] } };
 }
 
 /** Accounts to learn from (GET /accounts): one made-up account. Checking an account is turned off, like everything that reads TikTok. */
@@ -123,14 +139,15 @@ function accounts(): AccountList {
   };
 }
 
-/** The app's own changes to a campaign (GET /changes), newest first. */
-function changes() {
+/** The app's own changes to a campaign (GET /changes), newest first. A used suggestion is on top. */
+function changes(profile: string) {
   const day = (n: number) => new Date(Date.parse(DEMO_NOW) - n * 86_400_000).toISOString();
   return {
     progress: { measured: 30, needed: 30 },
     changes: [
+      ...(state().used.includes(profile) ? SUGGESTION.changes.map((c, i) => ({ ...c, id: 3 + i, why: SUGGESTION.why, at: DEMO_NOW, undone_at: null, status: "active" })).reverse() : []),
       { id: 2, key: "caption.hashtags", old_value: ["#gaming", "#twitch"], new_value: ["#arcraiders", "#gaming", "#twitchclips"], why: "Top clips put the game name first.", at: day(3), undone_at: null, status: "active" },
-      { id: 1, key: "clip_max_s", old_value: 45, new_value: 32, why: "Shorter clips got 2.4x more views per day.", at: day(5), undone_at: null, status: "active" },
+      { id: 1, key: "clip.max_seconds", old_value: 45, new_value: 32, why: "Shorter clips got 2.4x more views per day.", at: day(5), undone_at: null, status: "changed_by_you" },
     ],
   };
 }
@@ -261,14 +278,18 @@ const GET: [RegExp, Handler][] = [
       .filter((r) => r.profile === name)
       .map((r) => ({ vod_id: r.vod_id, title: r.title, kind: r.project_id != null ? "local" : "twitch", created: r.created, duration_s: r.duration_s, has_video: false, has_transcript: r.status === "done", clips: Object.values(r.clip_counts).reduce((a, b) => a + (b ?? 0), 0), run_id: r.run_id }))],
   [/^\/campaign\/profiles\/([^/]+)\/chats$/, () => []],
+  // No viral clips yet: enough for Learning to open.
+  [/^\/campaign\/profiles\/([^/]+)\/taste$/, ([name]) => {
+    findProfile(name);
+    return { taste: null, clips: [], text: "", running: false, error: null, efterlikna: null };
+  }],
   [/^\/campaign\/profiles\/([^/]+)\/learning$/, ([name]) => learning(findProfile(name).name)],
   [/^\/campaign\/profiles\/([^/]+)\/accounts$/, ([name]) => {
     findProfile(name);
     return accounts();
   }],
   [/^\/campaign\/profiles\/([^/]+)\/changes$/, ([name]) => {
-    findProfile(name); // 400 for a campaign that does not exist, as on the server
-    return changes();
+    return changes(findProfile(name).name); // 400 for a campaign that does not exist, as on the server
   }],
   [/^\/campaign\/profiles\/([^/]+)\/reframe$/, () => ({ mode: "split", split_ratio: 0.36, webcam_rect: [1440, 0, 480, 270], webcam_rects: [[1440, 0, 480, 270]], gameplay_rect: [240, 0, 1440, 1080], source_width: 1920, source_height: 1080, webcam_aspect: 16 / 9, gameplay_aspect: 4 / 3 })],
   [/^\/campaign\/runs$/, () => runs()],
@@ -349,6 +370,12 @@ const WRITE: [string, RegExp, Handler][] = [
     const clip = state().clips.find((c) => c.posts?.some((p) => p.id === Number(id)));
     if (!clip) throw new DemoError("The post does not exist.", 404);
     return replaceClip(withPosts(clip, (clip.posts ?? []).filter((p) => p.id !== Number(id))));
+  }],
+  ["POST", /^\/campaign\/profiles\/([^/]+)\/learning\/suggestions$/, ([name]) => {
+    const profile = findProfile(name).name;
+    if (suggestions(profile).length === 0) throw new DemoError("This suggestion is no longer there. Reload the page.", 409);
+    state().used = [...state().used, profile];
+    return { changed: SUGGESTION.changes.length, message: "Saved. From now on the app can change this by itself. You can undo it below." };
   }],
   ["PUT", /^\/campaign\/general\/settings$/, (_, __, body) => {
     const { overlay, ...rest } = body as GeneralSettingsBody;

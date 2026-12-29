@@ -1,5 +1,7 @@
 import type { Account, AccountFormat } from "@/lib/kontonApi";
+import type { Suggestion } from "@/lib/suggestionsApi";
 import type { CampaignLearning } from "@/lib/types";
+import { valueText } from "./numbers";
 
 type Checked = Pick<Account, "handle" | "checked_at">;
 type ScoreCheck = NonNullable<CampaignLearning["score_check"]>;
@@ -61,3 +63,17 @@ function formatName({ feature, value }: Pick<AccountFormat, "feature" | "value">
 
 /** Ett format mot kontots normala: "Clips of 20-34 s get 2.1x normal". */
 export const formatText = (f: Pick<AccountFormat, "feature" | "value" | "times">) => `${formatName(f)} get ${timesText(f.times)} normal`;
+
+const onOff = (value: unknown) => (typeof value === "boolean" ? (value ? "on" : "off") : valueText(value));
+
+/** Förslaget som etikett, värdet i dag och det nya: "Clip length", "8-15 s", "17-37 s". */
+export function suggestionText({ field, changes }: Pick<Suggestion, "field" | "changes">): { label: string; from: string; to: string } {
+  const [first] = changes;
+  if (field !== "length") {
+    return { label: field === "cold_open" ? "Cold open" : "Hook style", from: onOff(first.old_value), to: onOff(first.new_value) };
+  }
+  const min = changes.find((c) => c.key === "clip.min_seconds");
+  const max = changes.find((c) => c.key === "clip.max_seconds");
+  if (min && max) return { label: "Clip length", from: `${min.old_value}-${max.old_value} s`, to: `${min.new_value}-${max.new_value} s` };
+  return { label: min ? "Shortest clip" : "Longest clip", from: `${first.old_value} s`, to: `${first.new_value} s` };
+}

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { suggestionText } from "@/components/learning/checkText";
+import { suggestionText } from "../components/learning/checkText";
 import { demoFetch, resetDemo } from "./demo";
 import { type Suggestion, suggestionsApi } from "./suggestionsApi";
 import type { CampaignLearning, ProfileChanges } from "./types";

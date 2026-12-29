@@ -56,6 +56,10 @@ class ViralLink(BaseModel):
     genre: Genre | Literal[""] | None = None  # viral-grunden; None ger kampanjens genre, "" ingen genre
 
 
+class UseSuggestion(BaseModel):
+    field: Literal["length", "cold_open", "hook_style"]
+
+
 class LinkGenre(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
 
@@ -143,7 +147,7 @@ def get_taste(profile_id: str, settings: Settings = Depends(get_settings)) -> di
 @router.get("/profiles/{profile_id}/learning",
             summary="What the app has learned: examples, yes per week, reject reasons and views")
 def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) -> dict:
-    from . import metrics, taste, viralpoang
+    from . import larande, metrics, taste, viralpoang
     from .cliplog import ClipLog
 
     profile = _load(profile_id, settings)
@@ -159,7 +163,23 @@ def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) ->
         "own_winners": log.fast_winners(profile.name),
         "winner_traits": winner_traits(log, profile.name),
         "score_check": viralpoang.check(log),  # alla kampanjer ihop
+        "suggestions": larande.suggestions(profile, settings),
     }
+
+
+@router.post("/profiles/{profile_id}/learning/suggestions", summary="Use a suggestion for a setting you set yourself",
+             dependencies=[Depends(verify_api_key)])
+def use_suggestion(profile_id: str, body: UseSuggestion, settings: Settings = Depends(get_settings)) -> dict:
+    from . import larande
+
+    profile = _load(profile_id, settings)
+    try:
+        changed = larande.use(profile, body.field, settings)
+    except LookupError as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return {"changed": changed, "message": "Saved. From now on the app can change this by itself. You can undo it below."}
 
 
 @router.post("/profiles/{profile_id}/viral/collect", summary="Fetch the campaign's viral clips and find the outliers",

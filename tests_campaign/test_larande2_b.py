@@ -203,6 +203,7 @@ def test_learning_gives_taste_examples_weeks_reasons_and_views(client, settings,
         "own_winners",
         "winner_traits",
         "score_check",
+        "suggestions",
     }  # reglerna kommer från GET /taste
     assert body["examples"] == TASTE["examples"]
     assert len(body["yes_rate_weeks"]) == 8

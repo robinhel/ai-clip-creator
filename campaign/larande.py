@@ -4,8 +4,11 @@ En runda: hämta nya Apify-klipp, läs kampanjens Content Rewards-klipp och Apif
 tredjedelen efter visningar per dygn) med låg (nedre tredjedelen) och ändra alla mönster som håller i samma
 runda. Ett mönster håller när det är tydligt nog och slumpen sällan ger ett lika starkt (campaign/statistik.py).
 Virala klipp räknas när de var minst en vecka gamla vid mätningen. Varje ändring går via
-profiles_api.save_change, som kontrollerar, sparar och loggar. En Mac-notis per runda med ändringar. Ångra låser
-inget: nästa runda får ändra igen.
+profiles_api.save_change, som kontrollerar, sparar och loggar. En Mac-notis per runda med ändringar.
+
+Rundan ändrar bara värden som appen själv har satt. Det Robin har satt, eller ångrat till, står kvar och blir ett
+förslag i fliken Learning (suggestions), som Robin kan använda med ett klick (use). Hashtags läggs alltid till,
+eftersom inget skrivs över.
 
 Cold open per klipp: bara Content Rewards-klipp där taste.cold_open är true eller false räknas (taste skriver
 fältet när klippet hittas i VOD:ens transkript).
@@ -407,17 +410,101 @@ def _tag_proposal(groups: list[list[dict]], profile: Profile) -> list[Proposal]:
     return [("caption.hashtags", [*profile.hashtags, *(f"#{t}" for t in new)], why)]
 
 
-def _proposals(profile: Profile, settings: Settings, clips: list[dict]) -> list[Proposal]:
-    luck = _luck(clips)
+def _patterns(profile: Profile, settings: Settings, clips: list[dict]) -> dict[str, list[Proposal]]:
+    """Ändringarna per mått i DIFFS som slumpen sällan ger, vem som än har satt värdet i dag."""
     rules = {"length_s": lambda: _length(clips, profile, settings)}
     rules |= {rule[0]: partial(_choice, clips, rule) for rule in CHOICES}
-    found = [
-        (key, value, why + _risk(p))
-        for field, p in luck.items()
+    return {
+        field: [(key, value, why + _risk(p)) for key, value, why in rules[field]()]
+        for field, p in _luck(clips).items()
         if p <= CHANGE_ALPHA
-        for key, value, why in rules[field]()
+    }
+
+
+# ---------- appens värden och Robins ----------
+
+
+def _is_apps(profile: Profile, key: str, value: object, settings: Settings) -> bool:
+    """Dagens värde är appens: loggen säger att appen skrev det, eller nyckeln saknas så att standardvärdet gäller.
+    Alla andra värden är Robins."""
+    from . import profiles_api as api
+
+    rows = api._change_log(settings).list(profile.name)
+    active = [c["new_value"] for c in rows if c["key"] == key and c["status"] == "active"]
+    if any(api._same(new, value) for new in active):  # högst en rad per nyckel är aktiv
+        return True
+    if key in api.CONFIG_KEYS:  # står alltid i config-filen
+        return False
+    text = (settings.profiles_dir / f"{profile.name}.yaml").read_text(encoding="utf-8")
+    return api._same(api._current(api._as_dict(edit.parse_yaml(text)), key), None)
+
+
+def _differing(found: list[Proposal], profile: Profile, settings: Settings) -> list[dict]:
+    """Ändringarna vars värde inte redan gäller, i samma ordning."""
+    from . import profiles_api as api
+
+    olds = [api._read_value(profile.name, profile, key, settings) for key, _, _ in found]
+    return [
+        {"key": key, "old_value": old, "new_value": value}
+        for (key, value, _), old in zip(found, olds, strict=True)
+        if not api._same(old, value)
     ]
-    return [*found, *_hashtags(clips, profile)]
+
+
+def _sorted_out(
+    profile: Profile, settings: Settings, clips: list[dict]
+) -> tuple[list[Proposal], list[dict]]:
+    """Mönstren som ändringar rundan får göra, och som förslag. Ett mått delas aldrig: är en av längderna Robins blir
+    båda ett förslag, annars kan längden bli halv."""
+    own: list[Proposal] = []
+    suggested: list[dict] = []
+    for field, found in _patterns(profile, settings, clips).items():
+        changes = _differing(found, profile, settings)
+        if all(_is_apps(profile, c["key"], c["old_value"], settings) for c in changes):
+            own += [(c["key"], c["new_value"], found[0][2]) for c in changes]
+        else:
+            count = sum(1 for c in clips if c[field] is not None)
+            name = field.removesuffix("_s")  # length_s heter length i appen
+            suggested.append(
+                {"field": name, "changes": changes, "why": found[0][2], "clips": count}
+            )
+    return own, suggested
+
+
+def suggestions(profile: Profile, settings: Settings) -> list[dict]:
+    """Förslagen för värden som Robin har satt, ur sparade klipp utan hämtning: {field, changes, why, clips}."""
+    from fastapi import HTTPException
+
+    try:
+        return _sorted_out(profile, settings, _clips(profile, settings))[1]
+    except (OSError, ValueError, HTTPException) as error:  # Learning ska gå att öppna ändå
+        detail = getattr(error, "detail", error)
+        log.warning("No suggestions for %s: %s", profile.name, detail)
+        return []
+
+
+def _save_all(profile: Profile, suggestion: dict, settings: Settings) -> int:
+    """Sparar förslagets nycklar. Går en fel läggs de som hann sparas tillbaka, så att inget blir halvt."""
+    from . import profiles_api as api
+
+    saved: list[int | None] = []
+    try:
+        for c in suggestion["changes"]:
+            why = suggestion["why"]
+            saved.append(api.save_change(profile.name, c["key"], c["new_value"], why, settings))
+    except Exception:
+        for change_id in filter(None, reversed(saved)):
+            api.undo_change(profile.name, change_id, settings)
+        raise
+    return len(saved) - saved.count(None)  # None: värdet var redan det nya
+
+
+def use(profile: Profile, field: str, settings: Settings) -> int:
+    """Sparar förslaget för field, räknat på nytt. Svarar med antalet ändringar. LookupError när det inte finns längre."""
+    for suggestion in suggestions(profile, settings):
+        if suggestion["field"] == field:
+            return _save_all(profile, suggestion, settings)
+    raise LookupError("This suggestion is no longer there. Reload the page.")
 
 
 # ---------- rundan ----------
@@ -458,7 +545,8 @@ def refresh_base(profile: Profile, settings: Settings) -> None:
 
 
 def run_round(profile: Profile, settings: Settings) -> list[dict]:
-    """En runda. Svarar med ändringarna som gjordes; tom lista när inget mönster höll eller allt redan stod."""
+    """En runda. Svarar med ändringarna som gjordes; tom lista när inget mönster höll, allt redan stod eller värdena är
+    Robins."""
     from fastapi import HTTPException
 
     from . import profiles_api, samling
@@ -474,7 +562,9 @@ def run_round(profile: Profile, settings: Settings) -> list[dict]:
         return []
     changes: list[dict] = []
     try:
-        for key, value, why in _proposals(profile, settings, _clips(profile, settings)):
+        clips = _clips(profile, settings)
+        own, _ = _sorted_out(profile, settings, clips)
+        for key, value, why in [*own, *_hashtags(clips, profile)]:
             try:
                 change_id = profiles_api.save_change(profile.name, key, value, why, settings)
             except (ValueError, HTTPException) as error:

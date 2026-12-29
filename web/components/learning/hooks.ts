@@ -46,10 +46,12 @@ export function useTaste(id: string) {
 }
 
 /** Det appen har lärt sig och hur det går. tasteUpdated är null tills smaken har laddats, så att /learning hämtas
- * en gång vid laddning. Laddas om när smaken ändras (updated), till exempel efter Analyse. */
+ * en gång vid laddning. Laddas om när smaken ändras (updated), till exempel efter Analyse. reload efter ett förslag
+ * eller Ångra. */
 export function useLearning(id: string, tasteUpdated: string | null) {
   const [learning, setLearning] = useState<CampaignLearning | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   // En annan kampanj: visa inte den förra kampanjens siffror.
   useEffect(() => setLearning(null), [id]);
@@ -65,9 +67,9 @@ export function useLearning(id: string, tasteUpdated: string | null) {
     return () => {
       alive = false;
     };
-  }, [id, tasteUpdated]);
+  }, [id, tasteUpdated, attempt]);
 
-  return { learning, error };
+  return { learning, error, reload: () => setAttempt((n) => n + 1) };
 }
 
 /** Appens ändringar. Laddas som /learning: en gång när smaken har laddats och igen när den ändras. reload efter Ångra. */

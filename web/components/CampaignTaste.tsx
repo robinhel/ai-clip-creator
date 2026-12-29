@@ -41,8 +41,13 @@ function tasteStatus(data: TasteData, error: ActError | null) {
 export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre | null }) {
   const { data, setData, loadError, retry } = useTaste(id);
   const tasteUpdated = data ? (data.taste?.updated ?? "") : null;
-  const { learning, error: learningError } = useLearning(id, tasteUpdated);
+  const { learning, error: learningError, reload: reloadLearning } = useLearning(id, tasteUpdated);
   const changes = useChanges(id, tasteUpdated);
+  /** Ångra och ett använt förslag ändrar båda listorna. */
+  const reloadChanges = () => {
+    changes.reload();
+    reloadLearning();
+  };
   const [error, setError] = useState<ActError | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [recreating, setRecreating] = useState<string | null>(null);
@@ -104,7 +109,7 @@ export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre 
 
       <div className="grid gap-4 lg:grid-cols-2">
         <WhatLearned taste={taste} text={text} base={changes.changes?.base} />
-        <WhatChanged id={id} {...changes} />
+        <WhatChanged id={id} {...changes} suggestions={learning?.suggestions} reload={reloadChanges} />
       </div>
 
       {learningError && <Alert>How it is going could not be loaded. {learningError}</Alert>}
