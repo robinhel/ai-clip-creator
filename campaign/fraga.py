@@ -175,7 +175,7 @@ def headlines(options: object, clip: Clip, brain: Brain | None, model: str) -> t
     good, true, why = _split(_options(options), clip)
     if not good:
         good, more, _ = _split(_again(clip, brain, model, why), clip)
-        true += more
+        true = list(dict.fromkeys([*true, *more]))  # det nya försöket kan ge samma rubrik igen
     return (good, "") if good else (true, WARNING)
 
 
