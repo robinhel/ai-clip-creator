@@ -281,13 +281,13 @@ def test_a_comma_in_a_tag_becomes_a_space() -> None:
 def test_v2_asks_for_three_headlines_with_their_question_and_answer() -> None:
     from clipsmith.llm.prompts import SCORED_ANSWER_FORMAT
 
-    for part in ('"headlines"', '"question"', '"answer_s"', "three different headlines"):
+    for part in ('"headlines"', '"question"', '"answer"', "three different headlines"):
         assert part in SCORED_ANSWER_FORMAT
 
 
 def test_the_first_option_is_the_headline_until_the_campaign_checks_them() -> None:
     options = [
-        {"headline": "what she did next", "question": "What?", "answer_s": 9},
+        {"headline": "what she did next", "question": "What?", "answer": "it burned"},
         {"headline": "why she ran", "question": "Why?", "answer_s": 9},
     ]
     pick = ClipPick.from_dict({"include": True, "headlines": [*options, "x"]})

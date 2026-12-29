@@ -13,7 +13,7 @@ from .conftest import FakeClient, needs_ffmpeg, needs_subtitles, set_profile
 from .test_ny_version import _make, vclip  # noqa: F401
 
 GOOD = {"start": 0.4, "end": 6.8, "cuts": [[2.7, 5.8]],
-        "headlines": [{"headline": "Nobody saw that coming", "question": "What happened?", "answer_s": 6.2}],
+        "headlines": [{"headline": "Nobody saw that coming", "question": "What happened?", "answer": "wow"}],
         "title": "Wild bodycam moment"}
 
 
@@ -41,7 +41,9 @@ def _profile(settings):
     return load_profile("skiimasktimmy", settings.profiles_dir)
 
 
-WORDS = [{"start": 0.5, "end": 0.9, "word": "Bro,"}, {"start": 6.0, "end": 6.5, "word": "wow"}]
+WORDS = [{"start": 0.5, "end": 0.9, "word": "Bro,"}, {"start": 4.0, "end": 4.2, "word": "cut"},
+         {"start": 4.3, "end": 4.5, "word": "away"}, {"start": 6.0, "end": 6.5, "word": "wow"},
+         {"start": 7.5, "end": 7.7, "word": "too"}, {"start": 7.8, "end": 8.0, "word": "late"}]
 
 
 def _cut(settings, monkeypatch, answer, siblings=(), **kwargs):
@@ -83,16 +85,15 @@ def test_a_cut_like_a_sibling_gives_another_cut(settings, monkeypatch) -> None:
         assert abs(cut["start"] - start) >= versions.NEW_START_S or abs(cut["end"] - end) >= versions.NEW_START_S
 
 
-@pytest.mark.parametrize("answer_s, warning", [
-    (6.2, False),  # 6,2 s i källan är 2,7 s in i varianten: 0,4-2,7 och 5,8-6,8
-    (5.9, False),
-    (1.2, True),  # 0,8 s in: i första sekunden
-    (4.0, True),  # i den bortklippta biten
-    (7.5, True),  # efter slutet
+@pytest.mark.parametrize("quote, warning", [
+    ("wow", False),  # 6,0 s i källan är 2,5 s in i varianten: 0,4-2,7 och 5,8-6,8
+    ("Bro", True),  # 0,1 s in: i första sekunden
+    ("cut away", True),  # i den bortklippta biten
+    ("too late", True),  # efter slutet
 ])
-def test_the_answer_must_be_heard_in_the_variant(settings, monkeypatch, answer_s, warning) -> None:
+def test_the_answer_must_be_heard_in_the_variant(settings, monkeypatch, quote, warning) -> None:
     set_profile(settings, clip={"min_seconds": 3, "max_seconds": 60})
-    answer = {**GOOD, "headlines": [{**GOOD["headlines"][0], "answer_s": answer_s}]}
+    answer = {**GOOD, "headlines": [{**GOOD["headlines"][0], "answer": quote}]}
     cut = _cut(settings, monkeypatch, answer, fits=lambda text: True)
     assert cut["hook"] == "Nobody saw that coming" and bool(cut["hook_warning"]) is warning
 

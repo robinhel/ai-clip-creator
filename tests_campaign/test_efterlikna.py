@@ -22,8 +22,8 @@ class FakeBrain:
     available = True
 
     def __init__(self, answer: dict | None = None, error: Exception | None = None):
-        if answer and "headline" in answer:  # ett förslag som öppnar en fråga, med svaret 5 s in
-            option = {"headline": answer["headline"], "question": "What happens?", "answer_s": 5}
+        if answer and "headline" in answer:  # ett förslag som öppnar en fråga, med ett svar som sägs i momentet
+            option = {"headline": answer["headline"], "question": "What happens?", "answer": "ord305"}
             answer = {"headlines": [option], **{k: v for k, v in answer.items() if k != "headline"}}
         self.answer, self.error, self.calls = answer, error, []
 
@@ -223,24 +223,24 @@ def _shown(settings) -> None:
 
 
 def _headlines(*options: tuple) -> FakeBrain:
-    keys = ("headline", "question", "answer_s")
+    keys = ("headline", "question", "answer")
     return FakeBrain({"headlines": [dict(zip(keys, o, strict=True)) for o in options], "title": "her own good title"})
 
 
-def test_the_headline_that_opens_a_question_is_used_and_claude_sees_the_times(settings, vod) -> None:
+def test_the_headline_that_opens_a_question_is_used(settings, vod) -> None:
     _shown(settings)
     log = ClipLog(settings.data_dir / "klipp.db")
-    brain = _headlines(("she said it all", "", 5), ("why she said it", "Why?", 0.2), ("what she said next", "What?", 5))
+    brain = _headlines(("she said it all", "", "ord305"), ("why she said it", "Why?", "ord300 ord301"),
+                       ("what she said next", "What?", "ord305 ord306"))
     run(settings, brain, log, max_n=1)
     assert log.list()[0]["headline"] == "what she said next"
-    assert "[0.5] ord300 ord301" in brain.calls[0]["content"]  # sekunder från det egna klippets början (299,5)
     assert [c["purpose"] for c in brain.calls] == ["efterlikna", "viralpoang"]
 
 
 def test_no_open_question_gives_one_new_try_and_then_a_warning_in_the_picks(settings, vod) -> None:
     _shown(settings)
     log = ClipLog(settings.data_dir / "klipp.db")
-    brain = _headlines(("she said it all", "", 5))
+    brain = _headlines(("she said it all", "", "ord305"))
     run(settings, brain, log, max_n=1)
     assert log.list()[0]["headline"] == "she said it all"
     assert [c["purpose"] for c in brain.calls] == ["efterlikna", "headline_question", "viralpoang"]

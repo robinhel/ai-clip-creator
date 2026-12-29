@@ -517,7 +517,7 @@ def test_headline_suggestions_are_checked(setup, monkeypatch) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)
     texts = ["He did not see that coming", "wait for it guys", "Bro said no way", "He said it all"]
-    options = [{"headline": t, "question": "What?", "answer_s": 3} for t in texts]
+    options = [{"headline": t, "question": "What?", "answer": "wow"} for t in texts]
     options[3]["question"] = ""  # öppnar ingen fråga
     brain = FakeBrain({"headlines": options})
     monkeypatch.setattr(editor_api, "_brain", lambda settings: brain)

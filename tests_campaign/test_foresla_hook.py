@@ -70,8 +70,8 @@ def _claude_hook(monkeypatch, *hooks):
     from .conftest import FakeClient
 
     def options(hook):
-        found = hook if isinstance(hook, list) else [(hook, "What happens?", 5)]
-        return {"headlines": [dict(zip(("headline", "question", "answer_s"), o, strict=True)) for o in found]}
+        found = hook if isinstance(hook, list) else [(hook, "What happens?", "wow")]
+        return {"headlines": [dict(zip(("headline", "question", "answer"), o, strict=True)) for o in found]}
 
     fake = FakeClient(options(hooks[0]))
     answers = iter(hooks)
@@ -106,7 +106,7 @@ def test_a_suggested_hook_differs_from_the_used_ones_and_fits(vclip, settings, m
 
 
 def test_the_hook_prompt_has_the_headline_rules_and_the_language() -> None:
-    text = HOOK_SYSTEM.format(language="sv")
+    text = HOOK_SYSTEM.format(language="sv", rules=HEADLINE_RULES)
     assert HEADLINE_RULES in text and "code sv" in text
     assert "60 characters" not in text and "already used" in text
 
@@ -155,7 +155,7 @@ def test_a_suggested_hook_gets_the_words_said_in_the_clip(vclip, settings, monke
     fake = _claude_hook(monkeypatch, "Bro really said no wei")
     assert _suggest(client, clip_id).status_code == 200
     sent = fake.messages.calls[0]["messages"][0]["content"]
-    assert "the clip:\n[" in sent and "] wow" in sent and "Bro, no wei" not in sent  # orden före klippets start skickas inte
+    assert "word for word:\nwow" in sent and "Bro, no wei" not in sent  # orden före klippets start skickas inte
 
 
 @needs_ffmpeg
@@ -190,8 +190,8 @@ def test_a_suggested_hook_that_breaks_the_headline_rules_is_tried_again_then_400
 @needs_ffmpeg
 def test_a_hook_without_an_open_question_gives_one_new_try_then_a_warning(vclip, monkeypatch) -> None:  # noqa: F811
     client, _, clip_id = vclip
-    closed = [("Bro said no wei", "", 5)]
-    fake = _claude_hook(monkeypatch, closed, [("What bro said next", "What did he say?", 5)])
+    closed = [("Bro said no wei", "", "wow")]
+    fake = _claude_hook(monkeypatch, closed, [("What bro said next", "What did he say?", "wow")])
     assert _suggest(client, clip_id).json() == {"hook": "What bro said next"} and len(fake.messages.calls) == 2
     assert "No way" in str(fake.messages.calls[1]["system"])  # hookarna som finns följer med i det nya försöket
     fake = _claude_hook(monkeypatch, closed)

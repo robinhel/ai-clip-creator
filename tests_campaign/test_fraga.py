@@ -18,8 +18,8 @@ from clipsmith.models.transcript import Segment, Transcript, Word
 SPLIT = "She shows what was HIDING under the floor 😳"
 
 
-def option(headline: str, question: str = "What did she find?", answer_s: object = 5.0) -> dict:
-    return {"headline": headline, "question": question, "answer_s": answer_s}
+def option(headline: str, question: str = "What did she find?", answer: object = "Word5, word6!") -> dict:
+    return {"headline": headline, "question": question, "answer": answer}
 
 
 class FakeBrain:
@@ -52,13 +52,19 @@ def test_the_first_good_option_wins_without_a_new_call() -> None:
 @pytest.mark.parametrize("bad", [
     option("she found it there", question=" "),  # ingen fråga
     {"headline": "she found it there"},  # inga fält alls
-    option("she found it there", answer_s=0.4),  # svaret i första sekunden
-    option("she found it there", answer_s=1.0),
-    option("she found it there", answer_s=12.5),  # efter klippets slut
-    option("she found it there", answer_s=None),
-    option("she found it there", answer_s="soon"),
-    option("she found it there", answer_s=True),
-    option("she found it there", answer_s=math.nan),
+    option("she found it there", answer="word0 word1"),  # svaret i första sekunden
+    option("she found it there", answer="word1"),  # börjar på 1,0 s
+    option("she found it there", answer="word5 word7"),  # sägs inte
+    option("she found it there", answer="ord5"),  # bara en del av ett ord
+    option("she found it there", answer=" ... "),
+    option("she found it there", answer=None),
+    option("she found it there", answer=5.0),
+    # gamla svar har sekunden i stället för citatet
+    {"headline": "she found it there", "question": "What?", "answer_s": 1.0},
+    {"headline": "she found it there", "question": "What?", "answer_s": 12.5},
+    {"headline": "she found it there", "question": "What?", "answer_s": "soon"},
+    {"headline": "she found it there", "question": "What?", "answer_s": True},
+    {"headline": "she found it there", "question": "What?", "answer_s": math.nan},
     option("wait for it now"),  # headline_problems
     option('she said "never" twice'),
     option(SPLIT),  # för lång utanför split
@@ -66,8 +72,27 @@ def test_the_first_good_option_wins_without_a_new_call() -> None:
 ])
 def test_a_bad_option_is_skipped_for_the_next(bad) -> None:
     brain = FakeBrain()
-    assert _pick([bad, option("why she ran away", answer_s=12.0)], brain) == (["why she ran away"], "")
+    assert _pick([bad, option("why she ran away", answer="WORD 10 word11")], brain) == (["why she ran away"], "")
     assert brain.calls == []
+
+
+def test_the_quotes_first_place_in_the_clip_counts() -> None:
+    words = [{"start": float(t), "text": text} for t, text in enumerate(["Seventy-two", "k.", "Up", "seventy", "two", "k"])]
+    clip = fraga.Clip(words=words, length=6.0)
+    assert fraga.said_at("up seventy-two", clip.words) == 2.0
+    assert fraga.said_at("seventy two K", clip.words) == 0.0  # först i första sekunden: svaret är redan sagt
+    assert fraga.headlines([option("what he is up", answer="seventy two k")], clip, None, "m")[1] == fraga.WARNING
+
+
+def test_a_clip_where_nothing_is_said_needs_only_a_question() -> None:
+    clip = fraga.Clip(words=[], length=6.0)
+    assert fraga.headlines([option("what waits behind it", answer="")], clip, None, "m") == (["what waits behind it"], "")
+    assert fraga.headlines([option("what waits behind it", question="")], clip, None, "m")[1] == fraga.WARNING
+
+
+def test_an_old_answer_with_seconds_still_works() -> None:
+    old = {"headline": "why she ran away", "question": "Why?", "answer_s": 5}
+    assert _pick([old]) == (["why she ran away"], "")
 
 
 def test_split_uses_its_own_limits_and_the_fit_in_the_picture_counts() -> None:
@@ -83,19 +108,19 @@ def test_all_bad_gives_exactly_one_short_new_call_with_the_reasons() -> None:
     call = brain.calls[0]
     assert HEADLINE_RULES in call["system"] and SPLIT_HEADLINE_RULES in call["system"]
     assert "code sv" in call["system"] and "Say Bodycam." in call["system"]
-    assert "[0.0] word0 word1" in call["content"] and "[10.0] word10 word11" in call["content"]
+    assert "word0 word1 word2" in call["content"] and "word11" in call["content"]
     assert "she found it there: no question" in call["content"]
 
 
 @pytest.mark.parametrize("brain", [
     None,
     FakeBrain(available=False),
-    FakeBrain(option("bad again now", answer_s=0)),
+    FakeBrain(option("bad again now", answer="nope")),
     FakeBrain(error=BudgetExceeded("slut")),
     FakeBrain(error=RuntimeError("nätverk")),
 ])
 def test_when_the_new_try_fails_the_best_true_headline_stays_with_a_warning(brain) -> None:
-    options = [option('she said "never" twice'), option("she found it there", answer_s=0)]
+    options = [option('she said "never" twice'), option("she found it there", answer="nope")]
     found, warning = _pick(options, brain)
     assert found[0] == "she found it there" and warning == fraga.WARNING
     assert brain is None or len(brain.calls) == int(brain.available)
@@ -137,25 +162,31 @@ def _claude_pick(*options: dict, **fields) -> ClipPick:
                                "headlines": list(options), **fields})
 
 
-def test_the_run_reads_the_answer_as_vod_seconds(settings, monkeypatch) -> None:
+@pytest.mark.parametrize("wrong, right", [
+    ({"answer": "word100 word101"}, {"answer": "word110 word111"}),  # i VOD:en, men i klippets första sekund
+    ({"answer": "word125"}, {"answer": "word110"}),  # sägs i VOD:en, men efter klippets slut
+    ({"answer_s": 100.5}, {"answer_s": 110}),  # gamla svar: VOD-sekunder
+])
+def test_only_what_is_said_inside_the_clip_answers_in_a_long_vod(settings, monkeypatch, wrong, right) -> None:
     brain = FakeBrain()
-    pick = _claude_pick(option("too early to count", answer_s=100.5), option("why she ran away", answer_s=110))
+    pick = _claude_pick({"headline": "too early to count", "question": "What?", **wrong},
+                        {"headline": "why she ran away", "question": "Why?", **right})
     _run(settings, monkeypatch, brain, pick)
     assert (pick.headline, pick.headline_warning, pick.headlines) == ("why she ran away", "", [])
     assert brain.calls == []
 
 
 def test_the_run_asks_again_with_the_clips_own_words_and_the_campaigns_rules(settings, monkeypatch) -> None:
-    brain = FakeBrain(option(SPLIT, answer_s=4))  # det nya svaret räknar från klippets början
-    pick = _claude_pick(option("too early to count", answer_s=100.5))
+    brain = FakeBrain(option(SPLIT, answer="word104"))
+    pick = _claude_pick(option("too early to count", answer="word100"))
     _run(settings, monkeypatch, brain, pick, frame="split")
     assert pick.headline == SPLIT and len(brain.calls) == 1
-    assert "[0.0] word100" in brain.calls[0]["content"] and "word121" not in brain.calls[0]["content"]
+    assert "word100 word101" in brain.calls[0]["content"] and "word121" not in brain.calls[0]["content"]
     assert "Say Bodycam." in brain.calls[0]["system"] and brain.calls[0]["model"] == "claude-sonnet-5-5"
 
 
 def test_a_failed_new_try_keeps_the_headline_with_a_warning_in_the_picks_file(settings, monkeypatch) -> None:
-    pick = _claude_pick(option("she found it there", answer_s=300))
+    pick = _claude_pick(option("she found it there", answer="word130"))
     _run(settings, monkeypatch, FakeBrain(error=BudgetExceeded("slut")), pick)
     saved = ClipPick.from_dict(pick.to_dict())
     assert (saved.headline, saved.headline_warning) == ("she found it there", fraga.WARNING)
@@ -186,6 +217,8 @@ def test_a_cancelled_run_stops_before_the_next_call(settings, monkeypatch) -> No
 
 def test_the_rules_open_a_question_and_keep_the_answer_secret() -> None:
     assert "question" in HEADLINE_RULES and "never give the answer away" in HEADLINE_RULES
+    assert 'no "only", "never", "always", "best"' in HEADLINE_RULES
+    assert "4 to 10 words" in SPLIT_HEADLINE_RULES and "the shorter one comes first" in HEADLINE_RULES
     assert "campaign's own rules about headlines go before" in HEADLINE_RULES
     assert headline_rules() == headline_rules("square") == HEADLINE_RULES
     assert headline_rules("split") == HEADLINE_RULES + SPLIT_HEADLINE_RULES
