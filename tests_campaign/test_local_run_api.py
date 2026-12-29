@@ -209,7 +209,7 @@ def test_a_campaign_session_without_a_frame_points_to_robins_approve(app, client
     if spent:
         sessions.update(session_id, "agare", {"budget_usd": 1})
         sessions.approve_budget(session_id, 1)
-        with session_scope(session_id, 1):
+        with session_scope(session_id):
             budget_from_settings(settings).record_apify(1, "test")
     client.headers.update({"X-Kampanj-Owner": "agare", "X-Kampanj-Session": str(session_id)})
     answer = _start(client, _file(tmp_path / "filer"))

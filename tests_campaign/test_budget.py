@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 import pytest
 
 from campaign.budget import Budget, BudgetExceeded, session_scope
+from campaign.kampanjsession import Sessions
 
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
 
@@ -17,6 +18,17 @@ def budget(settings) -> Budget:
     return Budget(
         settings.data_dir / "budget.db", settings.prices_path, 200.0, 10.0, now=lambda: NOW
     )
+
+
+def framed(settings, usd: float) -> int:
+    """En öppen kampanjsession med en godkänd ram."""
+    sessions = Sessions(settings)
+    ref = f"kampanj/{usd}-{len(sessions.list()['sessions'])}"
+    one = sessions.open(ref, "K", "K", "a")["id"]
+    if usd:
+        sessions.update(one, "a", {"budget_usd": usd})
+        sessions.approve_budget(one, usd)
+    return one
 
 
 def test_an_apify_cost_counts_for_the_month_and_the_day(budget) -> None:
@@ -39,31 +51,35 @@ def test_apify_can_reach_the_daily_cap(budget) -> None:
         budget.check()
 
 
-def test_a_session_without_a_frame_cannot_pay(budget) -> None:
-    with session_scope(1, 0), pytest.raises(BudgetExceeded, match="no approved cost frame"):
+def test_a_session_without_a_frame_cannot_pay(settings, budget) -> None:
+    with (
+        session_scope(framed(settings, 0)),
+        pytest.raises(BudgetExceeded, match="no approved cost frame"),
+    ):
         budget.check()
     budget.check()  # utanför sessionen gäller bara taken
 
 
-def test_a_spent_frame_stops_the_session_but_not_the_others(budget) -> None:
-    with session_scope(1, 0.5):
+def test_a_spent_frame_stops_the_session_but_not_the_others(settings, budget) -> None:
+    one, two = framed(settings, 0.5), framed(settings, 0.5)
+    with session_scope(one):
         budget.check()
         budget.record_apify(0.3, "apify")
         assert budget.left() == pytest.approx(0.2)
         budget.record_apify(0.2, "apify")
         with pytest.raises(BudgetExceeded, match="0.50 of 0.50"):
             budget.check()
-    with session_scope(2, 0.5):
+    with session_scope(two):
         budget.check()
         assert budget.left() == pytest.approx(0.5)
     budget.check()
     assert budget.left() == pytest.approx(9.5)
-    assert budget.session_cost(1) == pytest.approx(0.5) and budget.session_cost(2) == 0
+    assert budget.session_cost(one) == pytest.approx(0.5) and budget.session_cost(two) == 0
 
 
-def test_the_daily_cap_still_stops_a_session_with_a_frame(budget) -> None:
+def test_the_daily_cap_still_stops_a_session_with_a_frame(settings, budget) -> None:
     budget.record_apify(10.0, "apify")
-    with session_scope(1, 50), pytest.raises(BudgetExceeded, match="daily"):
+    with session_scope(framed(settings, 50)), pytest.raises(BudgetExceeded, match="daily"):
         budget.check()
 
 
@@ -78,7 +94,7 @@ def test_an_old_database_gets_the_session_column(settings) -> None:
         )
         db.execute("INSERT INTO usage (ts, usd) VALUES (?, 0.5)", (NOW.isoformat(),))
     budget = Budget(path, settings.prices_path, 200.0, 10.0, now=lambda: NOW)
-    with session_scope(3, 5):
+    with session_scope(3):
         budget.record_apify(0.1, "apify")
     assert budget.spent_today() == pytest.approx(0.6)
     assert budget.session_cost(3) == pytest.approx(0.1)

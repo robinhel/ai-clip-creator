@@ -11,6 +11,8 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from campaign import api, scout, scout_api
+from campaign.cliplog import ClipLog
+from campaign.kampanjsession import Sessions
 from campaign.scout import Scout
 
 NOW = datetime.now(UTC)
@@ -55,10 +57,9 @@ def _save(settings, ref: str, data: dict | None = None, dismissed: int = 0, upda
 
 
 def _session(settings, ref: str, name: str, closed_at: str | None = None) -> None:
+    session_id = Sessions(settings).open(ref, ref, name, name)["id"]
     with sqlite3.connect(settings.data_dir / "klipp.db") as db:
-        db.execute("CREATE TABLE IF NOT EXISTS campaign_sessions "
-                   "(id INTEGER PRIMARY KEY, ref TEXT, name TEXT, closed_at TEXT)")
-        db.execute("INSERT INTO campaign_sessions (ref, name, closed_at) VALUES (?, ?, ?)", (ref, name, closed_at))
+        db.execute("UPDATE campaign_sessions SET closed_at = ? WHERE id = ?", (closed_at, session_id))
 
 
 @pytest.fixture
@@ -147,6 +148,30 @@ def test_a_candidate_has_what_a_session_needs_to_choose(client, settings) -> Non
     assert found["cr_url"] == CR and found["checked_at"] == _iso(hours=1)
     assert len(found["weakest"]) == 3 and set(found["weakest"][0]) == {"label", "fact"}
     assert found["organizer_flag"] is None
+
+
+def _median_fact(client) -> str:
+    return next(part["fact"] for part in _brief(client, "a/one")["parts"] if part["key"] == "minimum")
+
+
+def test_the_median_is_an_assumption_until_robin_has_enough_posts(client, settings) -> None:
+    _save(settings, "a/one")
+    answer = _candidates(client)
+    assert (answer["median_views"], answer["median_is_default"]) == (1260, True)
+    assert "median_views" not in answer["candidates"][0]
+    assert "assumed to be 1,260" in _median_fact(client) and "your median is 1,260" not in _median_fact(client)
+
+    log = ClipLog(settings.data_dir / "klipp.db")
+    for i in range(20):
+        clip_id = log.add(vod_id="1", profile="skiimasktimmy", file=f"/x/{i}.mp4", title="t", caption="c",
+                          status="postad")
+        log.add_post(clip_id, "tiktok", f"https://www.tiktok.com/@a/video/{i}")
+    with log._db() as db:
+        db.execute("UPDATE posts SET views = 3000")
+    Scout(settings).rescore()
+    answer = _candidates(client)
+    assert (answer["median_views"], answer["median_is_default"]) == (3000, False)
+    assert "your median is 3,000" in _median_fact(client)
 
 
 @pytest.mark.parametrize(("over", "about", "kind"), [

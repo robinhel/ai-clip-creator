@@ -242,6 +242,94 @@ def test_against_the_real_routes(settings, monkeypatch):
     assert not _open("c/d").is_error
 
 
+def _restart(monkeypatch) -> None:
+    """Claude Code startar om MCP-servern: numret glöms, ägaren är kvar."""
+    monkeypatch.setattr(mcp_server, "_session_id", None)
+
+
+@pytest.fixture
+def real_app(settings, monkeypatch):
+    """Den riktiga appen med SessionGuard. Inget jobb får starta och inget får hämtas."""
+    from fastapi.testclient import TestClient
+
+    from campaign import api
+    from campaign.scout import Scout
+    from clipsmith.api.app import app as web
+    from clipsmith.api.deps import get_db
+
+    monkeypatch.delenv("CLIPSMITH_API_KEY", raising=False)
+    monkeypatch.setattr(Scout, "run_once", lambda self: None)
+    monkeypatch.setitem(web.dependency_overrides, api.get_settings, lambda: settings)
+    monkeypatch.setitem(web.dependency_overrides, get_db, lambda: None)
+    client = TestClient(web, base_url=mcp_server.BASE_URL, raise_server_exceptions=False)
+    monkeypatch.setattr(mcp_server, "http_client", lambda: client)
+    monkeypatch.setattr(mcp_server, "api_key", lambda: None)
+    return client
+
+
+@pytest.mark.parametrize("lost", ["closed", "taken over"])
+def test_after_a_restart_a_lost_session_never_makes_paid_calls_free(real_app, monkeypatch, lost):
+    mine = json.loads(_open().content[0].text)["id"]
+    if lost == "closed":
+        assert not _call("update_campaign_session", {"session_id": mine, "closed": True}).is_error
+    else:
+        monkeypatch.setenv("CLAUDE_CODE_HOST_SESSION_ID", "agare-2")
+        taken = {"ref": "a/b", "title": "A", "name": "B", "take_over": True}
+        assert not _call("open_campaign_session", taken).is_error
+        monkeypatch.setenv("CLAUDE_CODE_HOST_SESSION_ID", "agare-1")
+    _restart(monkeypatch)
+    refused = _call("refresh_scout", {})
+    assert refused.is_error and "409" in refused.content[0].text
+    assert "open_campaign_session" in refused.content[0].text
+    assert not _call("list_campaign_sessions", {}).is_error  # läsa går alltid
+    assert not _open("c/d").is_error  # öppna också, och då gäller den nya sessionens ram
+    _restart(monkeypatch)
+    assert "cost frame" in _call("refresh_scout", {}).content[0].text
+
+
+def test_a_claude_session_without_a_campaign_works_as_before(real_app, monkeypatch):
+    _open()
+    monkeypatch.setenv("CLAUDE_CODE_HOST_SESSION_ID", "vanlig")
+    _restart(monkeypatch)
+    assert not _call("refresh_scout", {}).is_error
+
+
+def _paid_calls() -> list[tuple[str, dict]]:
+    """Varje verktyg som kostar pengar, med alla fält ifyllda. chat_send har två vägar."""
+    calls = [("chat_send", {"profile_id": "x", "message": "x"})]
+    for name, tool in _tools().items():
+        if tool.description.startswith("Costs money"):
+            fields = tool.input_schema.get("properties", {})
+            calls.append((name, {k: "2926877904" if k == "link" else _dummy(v) for k, v in fields.items()}))
+    return calls
+
+
+def test_every_paid_tool_says_no_at_once_without_a_frame(real_app, settings):
+    from campaign.budget import budget_from_settings, session_scope
+
+    calls = _paid_calls()
+    before = {str(call): _call(*call).content[0].text for call in calls}  # en vanlig Claude-session
+    assert not [text for text in before.values() if "cost frame" in text]
+
+    one = json.loads(_open().content[0].text)["id"]
+
+    def refused(reason: str) -> list[str]:
+        """Verktygen som inte nekas med skälet och med vad Robin ska göra."""
+        texts = {call[0]: _call(*call).content[0].text for call in calls}
+        return [name for name, text in texts.items()
+                if not (reason in text and "Robin approves it" in text and "start page" in text)]  # fmt: skip
+
+    assert refused("no approved cost frame") == []
+    assert not _call("update_campaign_session", {"session_id": one, "budget_usd": 1}).is_error
+    assert refused("no approved cost frame") == []  # bara ett förslag
+    assert real_app.post(f"/campaign/sessions/{one}/budget", json={"usd": 1}).status_code == 200
+    # med en ram är svaret detsamma som utan session
+    assert {str(call): _call(*call).content[0].text for call in calls} == before
+    with session_scope(one):
+        budget_from_settings(settings).record_apify(1, "test")
+    assert refused("cost frame is spent") == []
+
+
 @pytest.mark.parametrize(
     ("host", "own", "expected"), [("h", "s", "h"), ("", "s", "s"), (None, "s", "s")]
 )

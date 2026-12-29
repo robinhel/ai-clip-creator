@@ -11,7 +11,13 @@ from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
 
 from campaign import api, larande, locate, pipeline, taste
-from campaign.budget import BudgetExceeded, budget_from_settings, run_scope, session_scope
+from campaign.budget import (
+    BudgetExceeded,
+    SessionFrameExceeded,
+    budget_from_settings,
+    run_scope,
+    session_scope,
+)
 from campaign.cliplog import ClipLog
 from campaign.config import Settings
 from campaign.kampanjsession import Sessions, SessionMissing, SessionTaken
@@ -330,7 +336,7 @@ def test_a_higher_frame_is_only_a_proposal(sessions):
     one = start(sessions)["id"]
     assert frame(sessions.get(one)) == (0, None)
     assert frame(sessions.update(one, "a", {"budget_usd": 5})) == (0, 5)
-    assert sessions.get(one)["cost"]["budget_usd"] == 0 and sessions.enter(one, "a") == 0
+    assert sessions.get(one)["cost"]["budget_usd"] == 0
     assert frame(sessions.list()["sessions"][0]) == (0, 5)
     assert frame(sessions.approve_budget(one, 5)) == (5, None)
     assert sessions.enter(one, "a") == 5
@@ -394,12 +400,51 @@ def test_a_takeover_keeps_the_approved_frame(sessions):
     assert sessions.enter(one, "b") == 5
 
 
-def test_a_database_from_before_the_proposal_gets_the_column(settings, sessions):
-    start(sessions)
+def framed(sessions: Sessions, usd: float) -> int:
+    """En öppen session med en godkänd ram."""
+    one = start(sessions)["id"]
+    if usd:
+        sessions.update(one, "a", {"budget_usd": usd})
+        sessions.approve_budget(one, usd)
+    return one
+
+
+def test_a_running_job_follows_the_frame_as_it_is_now(settings, sessions):
+    one, budget = framed(sessions, 0), budget_from_settings(settings)
+    with session_scope(one):  # jobbet startade utan ram
+        with pytest.raises(SessionFrameExceeded, match="no approved cost frame"):
+            budget.check()
+        sessions.update(one, "a", {"budget_usd": 5})
+        with pytest.raises(SessionFrameExceeded):  # bara ett förslag
+            budget.check()
+        sessions.approve_budget(one, 5)
+        budget.check()
+        assert budget.left() == pytest.approx(5)
+        budget.record_apify(1, "job")
+        sessions.update(one, "a", {"budget_usd": 1})
+        with pytest.raises(SessionFrameExceeded, match="1.00 of 1.00"):
+            budget.check()
+        assert budget.left() == pytest.approx(0)
+
+
+def test_a_running_job_keeps_the_approved_frame_when_the_session_is_closed(settings, sessions):
+    one, budget = framed(sessions, 5), budget_from_settings(settings)
+    with session_scope(one):
+        sessions.update(one, "a", {"closed": True})
+        budget.check()
+        assert budget.left() == pytest.approx(5)
+
+
+@pytest.mark.parametrize("broken", ["DROP TABLE campaign_sessions", "DELETE FROM campaign_sessions"])
+def test_a_frame_that_cannot_be_read_stops_the_paid_call(settings, sessions, broken):
+    one, budget = framed(sessions, 5), budget_from_settings(settings)
     with sqlite3.connect(settings.data_dir / "klipp.db") as db:
-        db.execute("ALTER TABLE campaign_sessions DROP COLUMN budget_wanted_usd")
-    out = race([lambda: Sessions(settings).list() for _ in range(6)])
-    assert [frame(x["sessions"][0]) for x in out] == [(0, None)] * 6
+        db.execute(broken)
+    with session_scope(one):
+        for paid in (budget.check, budget.left):
+            with pytest.raises(SessionFrameExceeded, match="cannot be read"):
+                paid()
+    budget.check()  # webben påverkas inte
 
 
 # ---------- vägarna och märkningen, i den riktiga appen ----------
@@ -554,14 +599,29 @@ def test_a_call_without_the_number_counts_on_the_owners_open_session(client, set
     assert usage(settings) == [("job", one)]
 
 
-def test_an_owner_without_an_open_session_works_as_the_web(client, settings):
+def test_an_owner_who_never_had_a_session_works_as_the_web(client, settings):
+    opened(client)
+    for owner in ("never", ""):
+        assert client.post("/campaign/test-paid", headers=headers(owner)).status_code == 200, owner
+    assert usage(settings) == [("job", None)] * 2
+
+
+def test_an_owner_who_lost_the_session_must_open_it_again(client, settings):
+    """Numret är borta efter en omstart, och ingen öppen session finns. Utan spärren gick anropet utan ram."""
     opened(client)
     opened(client, "b", take_over=True)
     two = opened(client, "c", "xqc/clips")
     client.patch(f"/campaign/sessions/{two}", json={"closed": True}, headers=headers("c"))
-    for owner in ("a", "c", "never", ""):
-        assert client.post("/campaign/test-paid", headers=headers(owner)).status_code == 200, owner
-    assert usage(settings) == [("job", None)] * 4
+    for owner in ("a", "c"):
+        refused = client.post("/campaign/test-paid", headers=headers(owner))
+        assert refused.status_code == 409, owner
+        assert "open_campaign_session" in refused.json()["detail"]
+        assert client.get("/campaign/test-paid", headers=headers(owner)).status_code == 200  # läsa
+    assert usage(settings) == [("job", None)] * 2
+    again = opened(client, "c", "xqc/clips")
+    approved(client, again, 5, "c")
+    assert client.post("/campaign/test-paid", headers=headers("c")).status_code == 200
+    assert usage(settings)[2:] == [("job", again)]
 
 
 def test_an_owner_with_several_open_sessions_must_open_one_first(client, settings):
@@ -628,7 +688,7 @@ def test_the_taste_refresh_counts_on_the_session_but_not_on_the_run(settings, mo
     monkeypatch.setattr(taste, "refresh", lambda profile, brain: pay("taste"))
     monkeypatch.setattr(larande, "run_round", lambda profile, s: pay("round"))
     monkeypatch.setattr(larande, "refresh_base", lambda profile, s: pay("base"))
-    with session_scope(7, 5), run_scope(3):
+    with session_scope(7), run_scope(3):
         thread = START_REFRESH(load_profile(P, settings.profiles_dir), settings)
     assert thread is not None
     thread.join(5)
@@ -645,7 +705,7 @@ def test_opper_for_a_clip_stops_without_a_frame(tmp_path, settings, monkeypatch)
     video = tmp_path / "clip.mp4"
     video.write_bytes(b"")
     clip = {"id": "x", "path": str(video)}
-    with session_scope(7, 0):
+    with session_scope(framed(Sessions(settings), 0)):
         for listen in (locate.locate, locate.try_words, locate.try_locate):
             with pytest.raises(
                 BudgetExceeded
