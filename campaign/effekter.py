@@ -315,7 +315,7 @@ class Spot(NamedTuple):
     anchor: float = 0.5  # står still när bilden zoomar
     top: float = 0.0  # ord som poppar upp ligger mellan top och bottom
     bottom: float = 1.0
-    pop: float = 0.6  # och helst här, mellan ansiktet och undertexten
+    pop: float = 0.63  # och helst här: under hakan, strax över undertexten
 
 
 def _spot(layout: dict) -> Spot:

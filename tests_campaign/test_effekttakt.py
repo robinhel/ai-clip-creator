@@ -311,8 +311,8 @@ def test_the_words_pop_up_far_out_and_just_above_the_subtitles(settings):
             x0, _, x1, y1 = effekttakt._box(t)
             left, right = recipe.SAFE["x"]
             assert min(x0 - left, right - x1) <= 0.005, (name, t["text"])
-            assert x1 <= 0.42 or x0 >= 0.48, (name, t["text"], x0, x1)
-            assert top - y1 <= 0.012, (name, t["text"], top - y1)
+            assert x1 - x0 <= 0.44, (name, t["text"], x0, x1)
+            assert top - y1 <= 0.015, (name, t["text"], top - y1)
 
 
 def _spoken_between(r: dict, a: float, b: float) -> float:

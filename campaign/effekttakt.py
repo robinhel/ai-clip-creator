@@ -31,6 +31,7 @@ FIRST_S = 1.0  # den första kommer inom så lång tid
 CLOSEST_S, TARGET_S, FARTHEST_S = 1.3, 2.0, 2.8
 LAST_S, END_S = 2.4, 1.0  # den sista ligger mellan så långt och så nära slutet
 BEFORE_BIG_S = 1.0  # luften före en stor smäll
+WORD_APART_S = 6.0  # högst så långt mellan två ord som sticker ut, när någon talar
 THREE_BIG_FROM_S = 30.0  # så långt klipp får tre stora smällar
 FLASH_APART_S = 4.0
 EXTRA_FLASH_S = 8.0  # klippningar som inte blev valda får också en blixt, så här glest
@@ -39,21 +40,20 @@ EXTRA_FLASH_S = 8.0  # klippningar som inte blev valda får också en blixt, så
 PUNCH = (1.09, 0.15, 0.7, 0.35)
 SLOW = (1.10, 2.6, 0.0, 0.35)
 OUT = (1.10, 0.12, 0.0, 1.5)
-WHIP = (1.10, 0.10, 0.22, 0.40)
-SHAKE = (1.06, 0.06, 0.3, 0.30)
+WHIP = (1.15, 0.10, 0.22, 0.40)
+SHAKE = (1.08, 0.06, 0.3, 0.30)
 BIG = (1.17, 0.25, 0.9, 0.7)
-WHIP_X = 0.04  # svepet åt var sida, andel av bredden
-SHAKE_S, SHAKE_X = 0.3, 0.012  # skakningens längd, och utslag åt var sida
-SMALL_IN_ZOOM = (
-    0.5  # läget zoom: bilden växer ner mot undertexten, så där är de små zoomarna mindre
-)
+WHIP_X = 0.06  # svepet åt var sida, andel av bredden
+SHAKE_S, SHAKE_X = 0.3, 0.018  # skakningens längd, och utslag åt var sida
+# Läget zoom: bilden växer ner mot undertexten, så där är de små zoomarna hälften så stora och aldrig över taket.
+SMALL_IN_ZOOM, SMALL_ZOOM_MAX = 0.5, 1.05
 
 # Orden. Storlekar är andelar av höjden, bredder av bredden.
 WORD_SCALE, WORD_SCALE_MIN = 1.35, 1.12
 LINE_MAX = 0.94  # undertextens rad med det stora ordet
 POP_S, POP_IN_S = 1.2, 0.15
-POP_SIZE, POP_WIDTH = 0.07, 0.5
-BIG_POP_SIZE, BIG_POP_WIDTH = 0.095, 0.62
+POP_SIZE, POP_WIDTH = 0.065, 0.42  # smalare än halva bilden: ansiktet är i mitten
+BIG_POP_SIZE, BIG_POP_WIDTH = 0.08, 0.36
 POP_CHARS = 14
 YELLOW, RED, GREEN, CYAN, ORANGE = "#FFD400", "#FF4D4D", "#3DFF7A", "#3DD9FF", "#FF9F1C"
 ACCENTS = (CYAN, GREEN, ORANGE, YELLOW)
@@ -244,7 +244,11 @@ def _question(words: list[dict], end: int) -> tuple[int, str | None]:
 
 
 def _colour(words: list[dict], first: int, n: int) -> str:
-    """Rött för en förlust, grönt för en vinst, annars gult: orden strax före beloppet, det närmaste först."""
+    """Rött för en förlust, grönt för en vinst, annars gult: orden strax före beloppet, det närmaste först.
+    Efter only är beloppet ingen vinst att fira: gult."""
+    before = " ".join(w["text"] for w in words[max(0, first - 4) : first])
+    if "only" in effekter._plain(re.split(r"[.?!]", before)[-1]).split():
+        return YELLOW
     for w in reversed(words[max(0, first - 4) : first + n]):
         said = effekter._plain(w["text"])
         if said in LOSS | GAIN:
@@ -391,7 +395,8 @@ def _shaking(up: float, zoom: float, x: float) -> list[Move]:
 def _path(kind: str, at: float, end: float, small: float) -> list[Move]:
     """Rörelsen från at till senast end. Den börjar och slutar på zoom 1, som webben räknar med."""
     zoom, fast, hold, back = MOVES[kind]
-    zoom = zoom if kind == "hit" else 1 + (zoom - 1) * small
+    if kind != "hit" and small < 1:
+        zoom = min(1 + (zoom - 1) * small, SMALL_ZOOM_MAX)
     room, shakes = end - at, kind in ("shake", "hit")
     if kind == "slow":
         fast = min(fast, room - back)
@@ -517,7 +522,7 @@ class _Chooser:
             max(recipe.SAFE["y"][0], self.spot.top),
             min(recipe.SAFE["y"][1], self.spot.bottom),
         )
-        return [y for i in range(40) if (y := top + size / 2 + 0.02 * i) + size / 2 <= bottom]
+        return [y for i in range(80) if (y := top + size / 2 + 0.01 * i) + size / 2 <= bottom]
 
     def _pop(self, place: dict, size: float = POP_SIZE, wide: float = POP_WIDTH) -> dict | None:
         """Textlagret som poppar upp åt sidan, där inget annat står. None utan text, plats eller med en svordom."""
@@ -527,28 +532,28 @@ class _Chooser:
         size = round(min(size, wide / (_width(text, "Montserrat") * 16 / 9)), 4)
         look = {"font": "Montserrat", "size": size, "color": place["color"]}
         layer = {"text": text, "style": {**look, "stroke": "#000000", "stroke_width": 0.006}}
-        for spot in self._spots(text, size, _box(layer)[2] - 0.5):
+        for spot in self._spots(size, _box(layer)[2] - 0.5):
             box = _box({**layer, "transform": spot})
             if not any(_meet(box, t) for t in self.taken):
                 self.pops += 1
                 return {**layer, "transform": spot}
         return None
 
-    def _spots(self, text: str, size: float, half: float) -> list[dict]:
+    def _spots(self, size: float, half: float) -> list[dict]:
         """Platserna att prova, den bästa först. Varannan text till vänster. half: textens halva bredd."""
         left, right = recipe.SAFE["x"]
-        sides = [(right - half - 0.02, 4), (left + half + 0.02, -4)]
+        sides = [(right - half - 0.001, 4), (left + half + 0.001, -4)]
         sides = sides[self.pops % 2 :] + sides[: self.pops % 2]
-        best = self.spot.pop - 0.015 * (zlib.crc32(text.encode()) % 3)  # olika höjd i olika fall
-        rows = sorted(self._rows(size), key=lambda y: abs(y - best))
+        rows = sorted(self._rows(size), key=lambda y: abs(y - self.spot.pop))
         return [
             {"x": round(x, 4), "y": round(y, 4), "rotate": turn} for y in rows for x, turn in sides
         ]
 
     def _word_colour(self, place: dict) -> str:
-        """Platsens färg, eller en ur ACCENTS. Aldrig den som undertexten redan har på ordet som sägs."""
+        """Beloppets färg betyder något och används alltid. Annars platsens färg eller en ur ACCENTS, aldrig den som
+        undertexten redan har på ordet som sägs."""
         used = self.captions["style"].get("active")
-        if place["color"] not in (None, used):
+        if place["reason"] == "amount" or place["color"] not in (None, used):
             return place["color"]
         free = [c for c in ACCENTS if c != used]
         return free[zlib.crc32(self.words[place["words"][0]]["text"].encode()) % len(free)]
@@ -624,11 +629,34 @@ class _Chooser:
         word = effekter._plain(self.words[place["words"][0]]["text"]) if place["words"] else ""
         return {**place, "text": word if len(word) >= 3 else None, "color": YELLOW}
 
+    def _near(self, low: float, high: float, target: float) -> list[dict]:
+        """Platserna mellan low och high (färdig tid), den bästa först."""
+        near = [p for p in self.places if low - 1e-6 <= p["at"] <= high + 1e-6]
+        return sorted(near, key=lambda p: DISTANCE * abs(p["at"] - target) - WEIGHTS[p["reason"]])
+
+    def _next_word_by(self, low: float) -> float:
+        """När nästa ord som sticker ut senast ska komma. Aldrig när en stor smäll med ett ord hinner före."""
+        shown = [e["at"] for e in self.events if e.get("pop") or e.get("styles")]
+        latest = (shown[-1] if shown else self.begin) + WORD_APART_S
+        soon = any(b["pop"] and low < b["at"] <= latest for b in self.bigs)
+        return math.inf if soon else latest
+
+    def _word_due(self, low: float, high: float, target: float) -> list[tuple[str, dict]]:
+        """Orden att prova först när det snart har gått WORD_APART_S utan ett ord som sticker ut."""
+        latest = self._next_word_by(low)
+        if target + TARGET_S <= latest:  # nästa effekt hinner
+            return []
+        near = [p for p in self._near(low, max(low + 0.5, min(high, latest)), target) if p["words"]]
+        last = self.events[-1]["kind"] if self.events else None
+        tries = [(kind, p) for p in near for kind in ("pop", "word")]
+        tries += [("pop", self._said(p)) for p in near]
+        return [(kind, p) for kind, p in tries if kind != last]
+
     def pick(self, low: float, high: float, target: float) -> dict | None:
         """Lägg en effekt på den bästa platsen mellan low och high (färdig tid)."""
-        near = [p for p in self.places if low - 1e-6 <= p["at"] <= high + 1e-6]
-        near.sort(key=lambda p: DISTANCE * abs(p["at"] - target) - WEIGHTS[p["reason"]])
-        tries = [(kind, p) for p in near for kind in self._kinds(p)]
+        near = self._near(low, high, target)
+        tries = self._word_due(low, high, target)
+        tries += [(kind, p) for p in near for kind in self._kinds(p)]
         empty = _empty(min(max(target, low), high), "empty")
         tries += [(kind, empty) for kind in self._kinds(empty) if kind != "word"]
         if not self.events or self.events[-1]["kind"] != "pop":
