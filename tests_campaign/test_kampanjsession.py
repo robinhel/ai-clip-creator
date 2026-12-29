@@ -544,6 +544,48 @@ def test_no_frame_and_a_spent_frame_stop_only_that_session(client, settings):
     assert usage(settings) == [("job", one), ("job", two), ("job", None)]
 
 
+def test_a_call_without_the_number_counts_on_the_owners_open_session(client, settings):
+    """MCP-servern glömmer numret när Claude Code startar om. Ägaren är kvar."""
+    one = opened(client)
+    assert client.post("/campaign/test-paid", headers=headers()).status_code == 500  # ingen ram
+    approved(client, one, 0.4)
+    assert client.post("/campaign/test-paid", headers=headers()).status_code == 200
+    assert client.post("/campaign/test-paid", headers=headers()).status_code == 500  # ramen är slut
+    assert usage(settings) == [("job", one)]
+
+
+def test_an_owner_without_an_open_session_works_as_the_web(client, settings):
+    opened(client)
+    opened(client, "b", take_over=True)
+    two = opened(client, "c", "xqc/clips")
+    client.patch(f"/campaign/sessions/{two}", json={"closed": True}, headers=headers("c"))
+    for owner in ("a", "c", "never", ""):
+        assert client.post("/campaign/test-paid", headers=headers(owner)).status_code == 200, owner
+    assert usage(settings) == [("job", None)] * 4
+
+
+def test_an_owner_with_several_open_sessions_must_open_one_first(client, settings):
+    one, two = opened(client), opened(client, "a", "xqc/clips")
+    frame_of_5 = {"budget_usd": 5}
+    refused = client.post("/campaign/test-paid", headers=headers())
+    assert refused.status_code == 409 and "open_campaign_session" in refused.json()["detail"]
+    assert (
+        client.patch(f"/campaign/sessions/{two}", json=frame_of_5, headers=headers()).status_code
+        == 409
+    )
+    assert usage(settings) == []
+    assert client.get("/campaign/sessions", headers=headers()).status_code == 200
+    assert opened(client) == one  # öppna går alltid, och ger numret tillbaka
+    marked = headers("a", two)
+    assert (
+        client.patch(f"/campaign/sessions/{two}", json=frame_of_5, headers=marked).status_code
+        == 200
+    )
+    assert client.post(f"/campaign/sessions/{two}/budget", json={"usd": 5}).status_code == 200
+    assert client.post("/campaign/test-paid", headers=marked).status_code == 200
+    assert usage(settings) == [("job", two)]
+
+
 def test_a_lost_closed_or_unknown_session_cannot_write_anywhere(client, settings):
     one = opened(client)
     opened(client, "b", take_over=True)
@@ -604,8 +646,9 @@ def test_opper_for_a_clip_stops_without_a_frame(tmp_path, settings, monkeypatch)
     video.write_bytes(b"")
     clip = {"id": "x", "path": str(video)}
     with session_scope(7, 0):
-        with pytest.raises(BudgetExceeded):
-            locate.locate(clip, {})
-        assert locate.try_words(clip) == []  # som andra fel i transkriberingen
-        assert locate.try_locate(clip) is None
+        for listen in (locate.locate, locate.try_words, locate.try_locate):
+            with pytest.raises(
+                BudgetExceeded
+            ):  # inte tomt: anroparen ska veta att klippet inte är hört
+                listen(clip)
     assert calls == []

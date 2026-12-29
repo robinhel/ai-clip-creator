@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from campaign import viral
+from campaign.budget import BudgetExceeded
 from campaign.facit import compare, load_facit
 from campaign.profile import Profile
 from campaign.transcribe import transcribe_vod
@@ -643,6 +644,16 @@ def test_add_link_fortsatter_nar_locate_kastar(profile, ydl, monkeypatch):
     assert clip["location"] is None and clip["measured"] is True
     assert not ydl.files[0].exists()
     assert viral.load(profile) == [clip]
+
+
+@pytest.mark.usefixtures("root", "taste")
+def test_add_link_sparar_klippet_utan_plats_nar_ramen_ar_slut(profile, ydl, monkeypatch):
+    def spent(clip, vod_transcripts=None, words=None):
+        raise BudgetExceeded("The daily cap is reached.")
+
+    monkeypatch.setattr(viral.locate, "locate", spent)
+    clip = viral.add_link(profile, URL)
+    assert clip["location"] is None and viral.load(profile) == [clip]
 
 
 # Platsen i VOD:en (viral vod)
