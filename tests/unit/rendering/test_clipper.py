@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from clipsmith.rendering import face
 from clipsmith.rendering.clipper import (
     SQUARE_TOP,
@@ -255,18 +257,30 @@ def test_split_rect_takes_a_9_to_8_box_with_a_small_tolerance() -> None:
         assert split_rect(bad) is None
 
 
-def test_split_box_is_as_big_as_possible_around_the_face_and_inside_the_source() -> None:
+def test_split_box_without_a_face_is_as_big_as_possible_in_the_middle() -> None:
     assert split_box(1920, 1080, None) == [352, 0, 1214, 1080]
-    assert split_box(1920, 1080, 0.55) == [448, 0, 1214, 1080]
-    assert split_box(1920, 1080, 0.0) == [0, 0, 1214, 1080]
-    assert split_box(1920, 1080, 1.0) == [706, 0, 1214, 1080]
-    assert split_box(1080, 1920, 0.9) == [0, 480, 1080, 960]  # narrower than 9:8: the whole width
+    assert split_box(1080, 1920, None) == [0, 480, 1080, 960]  # narrower than 9:8: the whole width
+
+
+@pytest.mark.parametrize(
+    ("found", "box"),
+    [
+        ((0.494, 0.2875, 0.2056), [500, 22, 896, 798]),  # the clip the share is measured on: 74 %
+        ((0.5, 0.5, 0.05), [596, 306, 728, 648]),  # a small face: never below 60 %
+        ((0.5, 0.5, 0.5), [352, 0, 1214, 1080]),  # a big face: the whole height
+        ((0.02, 0.02, 0.2056), [0, 0, 896, 798]),  # near the edges: inside the source
+        ((0.98, 0.98, 0.2056), [1024, 282, 896, 798]),
+    ],
+)
+def test_split_box_follows_the_size_and_the_place_of_the_face(found, box) -> None:
+    assert split_box(1920, 1080, found) == box
+    assert split_rect(box) == box
 
 
 def test_only_split_looks_for_a_face(monkeypatch, tmp_path: Path) -> None:
     asked = []
     monkeypatch.setattr(face, "size", lambda video: (1920, 1080))
-    monkeypatch.setattr(face, "middle", lambda *a: asked.append(a) or 0.55)
+    monkeypatch.setattr(face, "typical", lambda *a: asked.append(a) or (0.55, 0.5, 0.5))
     for mode in ("center", "stacked", "zoom", "square", "fit", "face", "none"):
         old = ReframeConfig(mode=mode)
         assert split_reframe(old, tmp_path / "v.mp4", 1.0, 5.0) is old

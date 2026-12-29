@@ -164,6 +164,10 @@ ZOOM_TOP = 416
 SQUARE_TOP = 420
 # split: the picture is 1080x960 from the top edge and ends here. The background video stands below.
 SPLIT_SEAM = 960
+# split's default box: the detected face (forehead to chin) is this share of the box's height, measured
+# on a clip where the box should be 74 % of the source. Its middle stands FACE_Y down in the box.
+FACE_SHARE, FACE_Y = 0.278, 0.36
+SPLIT_MIN = 0.6  # a smaller share of the source's height gives a blurry picture
 
 
 def split_rect(rect: list[int] | None) -> list[int] | None:
@@ -174,11 +178,22 @@ def split_rect(rect: list[int] | None) -> list[int] | None:
     return rect if h > 0 and nine_to_eight else None
 
 
-def split_box(width: int, height: int, face_x: float | None) -> list[int]:
-    """split: the biggest 9:8 box in the source, with the face (0-1) in the middle. None: the middle."""
+def split_box(width: int, height: int, found: face.Face | None) -> list[int]:
+    """split: the default 9:8 box in the source, in proportion to the face. No face: as big as possible
+    in the middle."""
     w, h = min(width, height * 9 // 8) // 2 * 2, min(height, width * 8 // 9) // 2 * 2
-    x = round((0.5 if face_x is None else face_x) * width - w / 2)
-    return [min(max(x, 0), width - w) // 2 * 2, (height - h) // 2, w, h]
+    if found is None:
+        return [(width - w) // 4 * 2, (height - h) // 2, w, h]
+    x, y, tall = found
+    h = min(h, round(height * max(tall / FACE_SHARE, SPLIT_MIN))) // 2 * 2
+    w = min(w, h * 9 // 8) // 2 * 2
+    left, top = round(x * width - w / 2), round(y * height - FACE_Y * h)
+    return [
+        min(max(left, 0), width - w) // 2 * 2,
+        min(max(top, 0), height - h) // 2 * 2,
+        w,
+        h,
+    ]
 
 
 def split_reframe(reframe: ReframeConfig, video: Path, start: float, end: float) -> ReframeConfig:
@@ -186,7 +201,7 @@ def split_reframe(reframe: ReframeConfig, video: Path, start: float, end: float)
     if reframe.mode != "split" or split_rect(reframe.gameplay_rect):
         return reframe
     dims = face.size(video)
-    box = split_box(*dims, face.middle(video, start, end)) if dims else None
+    box = split_box(*dims, face.typical(video, start, end)) if dims else None
     return reframe.model_copy(update={"gameplay_rect": box})
 
 
