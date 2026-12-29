@@ -865,9 +865,7 @@ def _extras(r: dict, profile: Profile, settings: Settings) -> dict:
             r, _ = effekter.add(
                 r, settings, sounds=profile.music != "forbidden", level=profile.effects_level
             )
-        except (
-            Exception
-        ) as error:  # som i effektfinish: klippet ska alltid gå att öppna. add ändrar inte r
+        except Exception as error:  # som i effektfinish: klippet ska alltid gå att öppna
             logger.warning("Clip %s opens without effects: %s", r["clip_id"], error, exc_info=True)
     r["tracks"] += _auto_music(profile, settings)
     return r
