@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Loader2, Music, Plus, Sparkles, Trash2, Upload, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { addMusic, listMusic, musicFileUrl, suggestMusic, updateMusic } from "@/lib/api";
 import { clipDuration, type MusicTrack, type MusicTrackInfo, type Recipe, type SfxTrack } from "@/lib/recipe";
 import { updateTrack } from "./editorMath";
 import { isEffectSound } from "./effects";
-import { LIMITS, songProblem, withSound, type SongForm } from "./panelMath";
+import { limitText, songProblem, withSound, type SongForm } from "./panelMath";
 import { CheckField, Field, NumberField, SelectField, TextField } from "./fields";
 import type { Apply } from "./types";
 
@@ -17,12 +17,13 @@ interface Props {
   recipe: Recipe;
   apply: Apply;
   clipId: number;
-  time: number;
+  /** Spelhuvudet i receptets tid. En funktion, så att panelen inte ritas om för varje bildruta. */
+  time: () => number;
   /** En licens är sparad: regelpanelen ska visa det nya läget. */
   onLicense?: () => void;
 }
 
-export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props) {
+export const MusicPanel = memo(function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props) {
   const [songs, setSongs] = useState<MusicTrackInfo[] | null>(null);
   const [moods, setMoods] = useState<string[]>(["hype", "chaos", "calm", "sfx"]);
   const [error, setError] = useState<string | null>(null);
@@ -45,9 +46,9 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
   useEffect(() => void load(), [clipId]);
 
   function add(song: MusicTrackInfo, type: "music" | "sfx") {
-    const next = withSound(recipe, song, t, type);
+    const next = withSound(recipe, song, t(), type);
     if (next) apply(next);
-    else setError(`A clip can have at most ${LIMITS[type]} ${type === "music" ? "music tracks" : "sound effects"}.`);
+    else setError(limitText(recipe, type));
   }
 
   async function suggest() {
@@ -127,7 +128,8 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
             <div className="flex items-baseline justify-between gap-2">
               <span className="truncate font-medium">{song.title}</span>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {song.mood ?? "mood ?"} · {song.bpm ? `${song.bpm} BPM` : "BPM ?"} · {time(song.duration_s)}
+                {song.mood ?? "mood ?"}
+                {song.bpm ? ` · ${song.bpm} BPM` : ""} · {time(song.duration_s)}
               </span>
             </div>
             <p className="truncate text-xs text-muted-foreground">License: {song.license ?? "none saved"}</p>
@@ -160,7 +162,7 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
       <AddSong clipId={clipId} moods={moods} onAdded={() => void load()} />
     </div>
   );
-}
+});
 
 /** En fil i mappen utan licens: editorn använder den först när licensen är sparad. */
 function AddLicense({ song, moods, onSaved }: { song: MusicTrackInfo; moods: string[]; onSaved: () => void }) {

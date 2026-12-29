@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Loader2, Plus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { suggestHeadlines } from "@/lib/api";
@@ -9,12 +9,14 @@ import { clipDuration, type Recipe, type TextAnimation, type TextTrack, type Tra
 import { cn } from "@/lib/utils";
 import { clamp, TEXT_STYLE, TEXT_TRANSFORM, updateTrack } from "./editorMath";
 import { NumberField, TextField } from "./fields";
+import { TRACKS_MAX } from "./panelMath";
 import type { Apply, Selection } from "./types";
 
 interface Props {
   id: number;
   recipe: Recipe;
-  rel: number;
+  /** Spelhuvudet i receptets tid. En funktion, så att panelen inte ritas om för varje bildruta. */
+  rel: () => number;
   /** Kampanjtexten och overlayen som de var när editorn öppnades, så att de går att lägga tillbaka. */
   originals: Track[];
   selection: Selection;
@@ -24,7 +26,7 @@ interface Props {
   headlineShown: boolean;
 }
 
-export function TextPanel({ id, recipe, rel, originals, selection, onSelect, apply, headlineShown }: Props) {
+export const TextPanel = memo(function TextPanel({ id, recipe, rel, originals, selection, onSelect, apply, headlineShown }: Props) {
   const [ideas, setIdeas] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +52,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
 
   function add() {
     const n = Math.max(0, ...recipe.tracks.map((tr) => Number(/^t(\d+)$/.exec(tr.id)?.[1] ?? 0))) + 1;
-    const start = clamp(rel, 0, Math.max(0, duration - 0.5));
+    const start = clamp(rel(), 0, Math.max(0, duration - 0.5));
     const track: TextTrack = {
       id: `t${n}`,
       type: "text",
@@ -104,7 +106,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-medium">Text layers</h3>
-          <Button variant="outline" size="sm" onClick={add}>
+          <Button variant="outline" size="sm" onClick={add} disabled={recipe.tracks.length >= TRACKS_MAX}>
             <Plus aria-hidden /> Add text
           </Button>
         </div>
@@ -176,7 +178,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
       </section>
     </div>
   );
-}
+});
 
 const IN_NAMES: { value: TextAnimation["in"]; label: string }[] = [
   { value: "none", label: "None" },

@@ -3,7 +3,15 @@ import type { MediaFile, MediaTrack, MusicTrack, MusicTrackInfo, Recipe, SfxTrac
 import { clamp } from "./editorMath";
 
 /** Högst så här många spår av varje sort (samma gräns som servern). */
-export const LIMITS = { music: 3, sfx: 20, media: 20 } as const;
+export const LIMITS = { music: 3, sfx: 60, media: 20 } as const;
+export const TRACKS_MAX = 120;
+const NAMES = { music: "music tracks", sfx: "sound effects", media: "images and videos" } as const;
+
+/** Varför inget mer spår av sorten får plats. null: det får plats. */
+export function limitText(recipe: Recipe, type: keyof typeof LIMITS): string | null {
+  if (recipe.tracks.filter((tr) => tr.type === type).length >= LIMITS[type]) return `A clip can have at most ${LIMITS[type]} ${NAMES[type]}.`;
+  return recipe.tracks.length >= TRACKS_MAX ? `A clip can have at most ${TRACKS_MAX} layers.` : null;
+}
 
 const IMAGE_S = 3; // en bild visas så här länge från spelhuvudet
 
@@ -17,7 +25,7 @@ export function nextId(recipe: Recipe, prefix: string): string {
 
 /** Receptet med låten som musikspår eller ljudeffekt vid tiden t. null: gränsen för spår är nådd. */
 export function withSound(recipe: Recipe, song: MusicTrackInfo, t: number, type: "music" | "sfx"): Recipe | null {
-  if (recipe.tracks.filter((tr) => tr.type === type).length >= LIMITS[type]) return null;
+  if (limitText(recipe, type)) return null;
   const start = clamp(t, 0, duration(recipe));
   const track: MusicTrack | SfxTrack =
     type === "music"
@@ -29,7 +37,7 @@ export function withSound(recipe: Recipe, song: MusicTrackInfo, t: number, type:
 /** Receptet med filen som mediaspår vid tiden t: en bild i 3 s, en video i sin längd, högst till klippets slut.
  * null: gränsen för mediaspår är nådd. */
 export function withMedia(recipe: Recipe, file: MediaFile, t: number): Recipe | null {
-  if (recipe.tracks.filter((tr) => tr.type === "media").length >= LIMITS.media) return null;
+  if (limitText(recipe, "media")) return null;
   const end = duration(recipe);
   const start = clamp(t, 0, end);
   const length = file.kind === "video" ? (file.duration_s ?? IMAGE_S) : IMAGE_S;
