@@ -13,6 +13,8 @@ import zlib
 from collections.abc import Iterator
 from statistics import median
 
+from clipsmith.rendering.clipper import SQUARE_TOP
+
 from . import beats, effektljud, music_library, recipe, recipe_render
 from .config import Settings
 from .montage import SURE
@@ -299,9 +301,10 @@ def _keyframes(r: dict, found: list[dict]) -> list[dict]:
     """Zoomen: in till smällen, håll, mjukt tillbaka. y väljs så att bildens fasta punkt står still.
     Ligger en klippning strax före smällen börjar zoomen efter den, och är framme högst ZOOM_IN_S efter smällen."""
     layout, total = r["layout"], recipe.length(r)
-    # stacked: skarven, split från överkanten (clipper._stacked_filter_complex). Annars mitten av bilden:
-    # zoom är 1000 px från clipper.ZOOM_TOP (416), square ligger mitt i.
-    anchor = {"stacked": layout["split"], "zoom": 916 / 1920}.get(layout["mode"], 0.5)
+    # stacked: skarven, split från överkanten (clipper._stacked_filter_complex). square: bildens överkant, så att
+    # den inte växer upp i rubriken. Annars mitten av bilden: zoom är 1000 px från clipper.ZOOM_TOP (416).
+    anchors = {"stacked": layout["split"], "square": SQUARE_TOP / 1920, "zoom": 916 / 1920}
+    anchor = anchors.get(layout["mode"], 0.5)
     points: dict[float, float] = {}
     for m in found:
         at = m["at"]
