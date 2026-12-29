@@ -494,7 +494,7 @@ def test_the_zoom_never_jumps(settings, more):
 
 @pytest.mark.parametrize(
     ("mode", "anchor"),
-    [("stacked", 0.4), ("center", 0.5), ("square", 0.5), ("zoom", 916 / 1920)],
+    [("stacked", 0.4), ("center", 0.5), ("square", 420 / 1920), ("zoom", 916 / 1920)],
 )
 def test_the_fixed_point_stands_still(settings, mode, anchor):
     r, _ = effekter.add(_money(mode=mode), settings)

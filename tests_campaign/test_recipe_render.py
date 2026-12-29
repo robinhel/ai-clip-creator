@@ -454,3 +454,49 @@ def test_an_empty_headline_draws_the_clip_title(settings, profile, monkeypatch) 
             r, {"id": 1, "title": "No way"}, profile, settings, settings.root / "d.mp4"
         )
     assert seen == ["No way"]
+
+
+# ---------- zoomens bildrutor ligger kvar i tiden ----------
+
+
+def _frames(path: Path) -> dict[float, int]:
+    """Bildrutornas tider och ljushet. Ljusheten säger vilken bildruta ur _counting det är."""
+    ask = ["-select_streams", "v", "-show_entries", "frame=pts_time", "-of", "csv=p=0", str(path)]
+    times = subprocess.check_output(["ffprobe", "-v", "error", *ask], text=True).split()
+    shown = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(path), "-fps_mode", "passthrough"]
+        + ["-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"]
+    )
+    return dict(zip((float(t.strip(",")) for t in times), shown, strict=True))
+
+
+def _counting(path: Path, rate: str, keep: str, sound: bool) -> Path:
+    """3 s video där varje bildruta är två steg ljusare än den förra. keep: rutorna som finns kvar."""
+    light = f"color=black:s=270x480:r={rate},format=yuv420p,geq=lum='20+mod(2*N,200)':cb=128:cr=128"
+    audio = ["-f", "lavfi", "-i", "sine=sample_rate=48000"] if sound else []
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", f"{light},select='{keep}'", *audio]
+        + ["-t", "3", "-fps_mode", "vfr", "-c:v", "libx264", "-threads", "4"]
+        + ["-preset", "ultrafast", "-crf", "5", str(path)],
+        check=True,
+    )
+    return path
+
+
+@pytest.mark.parametrize("sound", [True, False])
+@pytest.mark.parametrize("keep", ["1", "not(eq(n,40))"])  # hel, och med en lucka på en bildruta
+@pytest.mark.parametrize("rate", ["30", "24000/1001", "60"])
+@pytest.mark.parametrize("start", [0.0, 0.503])  # 0.503: filens första bildruta ligger efter 0
+def test_the_zoom_keeps_every_frame_at_its_time(settings, tmp_path, start, rate, keep, sound):
+    source, base = _counting(tmp_path / "in.mp4", rate, keep, sound), tmp_path / "base.mp4"
+    recipe_render._trim(source, base, start, 2.9, "libx264")
+    before = _frames(base)
+    layout = {"keyframes": [{"t": 1.0, "zoom": 1.0}, {"t": 2.0, "zoom": 1.14}]}
+    recipe_render._effects({"tracks": [], "layout": layout}, settings, base, 0.0)
+    after = _frames(base)
+    for t, light in before.items():
+        near = min(after, key=lambda a: abs(a - t))
+        assert near == pytest.approx(t, abs=0.001)
+        assert after[near] == pytest.approx(light, abs=1)
+    assert min(after) == pytest.approx(min(before), abs=0.001)
+    assert max(after) == pytest.approx(max(before), abs=0.001)
