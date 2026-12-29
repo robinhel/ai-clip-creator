@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clipEffects } from "../../lib/api";
-import { cutWords, historyReducer, newHistory, normalizeCuts, removeFillers, shortenPauses, type Recipe } from "../../lib/recipe";
-import { moveIn } from "./editorMath";
-import { effectCount, effectKind, effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom, isEffectSound, levelOf, ownCut, ownZoom, withTemplateLayout, withWordStyle, templateLayout } from "./effects";
+import { cutWords, historyReducer, newHistory, normalizeCuts, removeFillers, shortenPauses, type Recipe, type SfxTrack, type TextTrack } from "../../lib/recipe";
+import { dragIn, moveIn, placeAt, splitTrack, updateTrack } from "./editorMath";
+import { effectCount, effectKind, effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom, isEffectSound, levelOf, ownCut, ownZoom, withKeyword, withTemplateLayout, withWordStyle, templateLayout } from "./effects";
 
 const word = (text: string, start: number, end = start + 0.3) => ({ text, start, end });
 const sfx = (id: string, file: string, start: number, group: string | undefined = "effects") => ({ id, type: "sfx", src: `_effekter/${file}`, start, volume: 0.5, group });
@@ -226,6 +226,35 @@ describe("märkena i etapp 2", () => {
   });
 });
 
+describe("Robin ändrar ett av effekternas spår", () => {
+  const r = full([sfx("fx1", "pop-low.wav", 2), { ...pop("fx2", "$80K", 2), transform: { x: 0.3, y: 0.3, scale: 1, rotate: 0 } }]);
+  const groups = (x: Recipe) => x.tracks.slice(1).map((tr) => (tr as SfxTrack).group);
+
+  it("spåret blir hans eget, och de andra är kvar som effekter", () => {
+    expect(groups(updateTrack<SfxTrack>(r, "fx1", (tr) => ({ ...tr, volume: 0.1 })))).toEqual([undefined, "effects"]);
+    expect(groups(updateTrack<TextTrack>(r, "fx2", (tr) => ({ ...tr, text: "$90K" })))).toEqual(["effects", undefined]);
+    expect(groups(placeAt(r, "fx2", { x: 0.6 }, 2))).toEqual(["effects", undefined]);
+    expect(splitTrack(r.tracks[2] as TextTrack, 2.4, 30, "t9")!.map((tr) => tr.group)).toEqual([undefined, undefined]);
+  });
+
+  it("utan ändring behåller det märket, och starten av klippet är ingen ändring av spåret", () => {
+    expect(updateTrack<SfxTrack>(r, "fx1", (tr) => ({ ...tr }))).toEqual(r);
+    expect(groups(moveIn(r, 101))).toEqual(["effects", "effects"]);
+  });
+
+  it("montagets grupp rörs inte", () => {
+    const montage = recipe([{ id: "b1", type: "media", src: "a.png", start: 0, end: 2, group: "montage" }]);
+    expect(groups(updateTrack(montage, "b1", (tr) => ({ ...tr, start: 1 }) as typeof tr))).toEqual(["montage"]);
+  });
+});
+
+describe("withKeyword", () => {
+  it("ett effektord tappar effektens storlek, ett eget ord behåller sin", () => {
+    expect(withKeyword({ ...word("a", 1), style: { color: "#FF0000", scale: 1.4, fx: true } }, "#FFD700").style).toEqual({ color: "#FFD700" });
+    expect(withKeyword({ ...word("a", 1), style: { scale: 1.4 } }, "#FFD700").style).toEqual({ color: "#FFD700", scale: 1.4 });
+  });
+});
+
 describe("när starten dras i nivån full", () => {
   it("allt ligger kvar i källan, och det som hamnar före början tas bort helt", () => {
     const styled = [{ ...word("he", 1), style: { fx: true, scale: 1.3 } }, { ...word("lost", 6), style: { fx: true, scale: 1.3 } }];
@@ -242,6 +271,15 @@ describe("när starten dras i nivån full", () => {
     expect(next.effects_level).toBe("full");
     const rounded = (x: Recipe) => JSON.parse(JSON.stringify(x, (_, v) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v)));
     expect(rounded(moveIn(moveIn(r, 99), 100))).toEqual(rounded(r));
+  });
+});
+
+describe("dragIn", () => {
+  it("fram och tillbaka i samma drag tar inte bort effekter, och den sparade versionen följer med", () => {
+    const r = full([sfx("fx1", "pop-low.wav", 1), sfx("fx2", "pop-low.wav", 6)], { cold_open: null });
+    const ahead = { ...dragIn(r, r, 103), version: 8, rendered_version: 7 };
+    expect(ahead.tracks).toHaveLength(2);
+    expect(dragIn(r, ahead, 100)).toEqual({ ...r, version: 8, rendered_version: 7 });
   });
 });
 

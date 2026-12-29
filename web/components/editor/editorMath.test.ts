@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Recipe, TextTrack } from "@/lib/recipe";
 import {
+  dragIn,
   isCut,
   locate,
   moveIn,
@@ -48,6 +49,12 @@ describe("restoreSpan", () => {
       { start: 1.0, end: 2, why: "ord" },
       { start: 3, end: 4, why: "paus" },
     ]);
+  });
+
+  it("ett återlagt ord mitt i en klippning med blixt: bara den första halvan har blixten", () => {
+    const flash = { start: 0, end: 2, why: "ord" as const, transition: "flash" as const, fx: true as const };
+    expect(restoreSpan([flash], { start: 0.6, end: 1 })).toEqual([{ ...flash, end: 0.6 }, { start: 1, end: 2, why: "ord" }]);
+    expect(restoreSpan([flash], { start: 0, end: 0.4 })).toEqual([{ ...flash, start: 0.4 }]);
   });
 });
 
