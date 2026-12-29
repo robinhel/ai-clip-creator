@@ -93,6 +93,13 @@ def _changes(settings, name="skiimasktimmy") -> list[dict]:
     return ProfileChanges(settings.data_dir / "klipp.db").list(name)
 
 
+def _app_set_the_length(settings) -> None:
+    """Loggen säger att appen skrev längden som gäller, så att en runda får ändra den."""
+    log = ProfileChanges(settings.data_dir / "klipp.db")
+    for key, value in zip(profiles_api.CONFIG_KEYS, _config_clip(settings), strict=True):
+        log.add("skiimasktimmy", key, 1, value, "earlier round")
+
+
 # ---------- 1. Tabellen ----------
 
 
@@ -186,6 +193,7 @@ def test_larande3_a_change_that_breaks_the_profile_is_not_saved(settings, setup)
 
 
 def test_larande3_length_follows_the_top_clips_within_the_campaign(settings, setup) -> None:
+    _app_set_the_length(settings)
     settings.general = _posts(top_length=40.0, low_length=20.0)
 
     changes = larande.run_round(_profile(settings), settings)
@@ -198,10 +206,11 @@ def test_larande3_length_follows_the_top_clips_within_the_campaign(settings, set
     assert all("40" in c["why"] for c in changes)
     # samma mönster nästa runda: värdet är redan det nya, inget ändras eller loggas
     assert larande.run_round(_profile(settings), settings) == []
-    assert len(_changes(settings)) == 2
+    assert [c["status"] for c in _changes(settings)] == ["active"] * 2 + ["replaced"] * 2
 
 
 def test_larande3_length_is_clamped_to_the_campaign_limits(settings, setup) -> None:
+    _app_set_the_length(settings)
     settings.general = _posts(top_length=58.0, low_length=20.0)
     larande.run_round(_profile(settings), settings)
     assert _config_clip(settings) == (48, 60)  # 58 + 10 är över kampanjens 60 s
@@ -210,6 +219,7 @@ def test_larande3_length_is_clamped_to_the_campaign_limits(settings, setup) -> N
 def test_larande3_nothing_changes_under_30_clips_or_without_a_clear_pattern(
     settings, setup
 ) -> None:
+    _app_set_the_length(settings)
     settings.general = _posts(n=9)  # 27 klipp
     assert larande.run_round(_profile(settings), settings) == []
     settings.general = _posts(top_length=32.0, low_length=28.0)  # 4 s skillnad
@@ -285,6 +295,8 @@ def test_larande3_up_to_three_hashtags_from_titles_and_apify(settings, setup) ->
 def test_larande3_an_apify_error_does_not_stop_the_round(
     settings, setup, monkeypatch, caplog
 ) -> None:
+    _app_set_the_length(settings)
+
     def boom(s):
         raise RuntimeError("Apify is down")
 
@@ -295,6 +307,14 @@ def test_larande3_an_apify_error_does_not_stop_the_round(
 
 
 # ---------- 5b. Spärren mot slump ----------
+
+
+def _pattern_keys(profile, settings, clips: list[dict]) -> set[str]:
+    """Nycklarna som mönstren gäller, vem som än har satt värdet i dag."""
+    patterns = larande._patterns(profile, settings, clips)
+    return {key for found in patterns.values() for key, _, _ in found} | {
+        key for key, _, _ in larande._hashtags(clips, profile)
+    }
 
 
 def test_larande3_random_clips_change_a_setting_in_at_most_about_5_percent(
@@ -319,7 +339,7 @@ def test_larande3_random_clips_change_a_setting_in_at_most_about_5_percent(
             }
             for _ in range(30)
         ]
-        keys = {key for key, _, _ in larande._proposals(profile, settings, clips)}
+        keys = _pattern_keys(profile, settings, clips)
         tagged += "caption.hashtags" in keys
         wrong += bool(keys - {"caption.hashtags"})
     assert wrong / rounds <= 0.08  # 5 % och lite marginal för slumpen i provet
@@ -329,6 +349,7 @@ def test_larande3_random_clips_change_a_setting_in_at_most_about_5_percent(
 @pytest.mark.parametrize("source", ["apify", "content_rewards"])
 def test_larande3_a_platform_is_only_compared_with_itself(settings, setup, source: str) -> None:
     """TikTok-klippen är kortare och snabbare än YouTube-klippen, men inom plattformarna finns inget mönster."""
+    _app_set_the_length(settings)
     platforms = (("tiktok", 10_000, 15), ("youtube", 10, 45))
     rows = [(name, speed + i, length + i % 3) for name, speed, length in platforms for i in range(18)]
     if source == "apify":
@@ -351,15 +372,15 @@ def test_larande3_an_account_is_only_compared_with_itself(
         for i in range(18):
             rows.append((account, speed + i, length + (i // 6 * 8 if pattern else i % 3)))
     if source == "apify":
-        settings.general = [{**_post(speed, length), "account": name} for name, speed, length in rows]
+        settings.general = [
+            {**_post(speed, length), "account": name} for name, speed, length in rows
+        ]
     else:
         clips = [{**_cr(speed, length_s=length), "creator": name} for name, speed, length in rows]
         _save_cr(settings, clips)
     profile = _profile(settings)
-    found = larande._proposals(profile, settings, larande._clips(profile, settings))
-    assert {key for key, _, _ in found} == (
-        {"clip.min_seconds", "clip.max_seconds"} if pattern else set()
-    )
+    keys = _pattern_keys(profile, settings, larande._clips(profile, settings))
+    assert keys == ({"clip.min_seconds", "clip.max_seconds"} if pattern else set())
 
 
 def test_larande3_an_account_needs_6_clips_for_a_group_of_its_own(settings, setup) -> None:
@@ -370,6 +391,7 @@ def test_larande3_an_account_needs_6_clips_for_a_group_of_its_own(settings, setu
 
 
 def test_larande3_the_why_text_says_how_likely_luck_is(settings, setup) -> None:
+    _app_set_the_length(settings)
     settings.general = _posts(top_tags=["bodycam"])
     changes = larande.run_round(_profile(settings), settings)
     assert {c["key"] for c in changes} == {
@@ -384,6 +406,7 @@ def test_larande3_the_why_text_says_how_likely_luck_is(settings, setup) -> None:
 
 def test_larande3_clips_under_7_days_do_not_count(settings, setup) -> None:
     """Nya klipp har för hög fart. Åldern vid mätningen är visningarna delat med visningar per dygn."""
+    _app_set_the_length(settings)
     young = [{**p, "views": int(p["views_per_day"] * 6.9)} for p in _posts()]
     settings.general = young
     _save_cr(settings, [{**_cr(100 + i, length_s=30.0), "views": 100} for i in range(9)])
@@ -395,10 +418,80 @@ def test_larande3_clips_under_7_days_do_not_count(settings, setup) -> None:
     assert larande.run_round(_profile(settings), settings)
 
 
+# ---------- 5c. Robins värden (K12) ----------
+
+
+def _cold_clips(settings) -> None:
+    """Toppen öppnar inte kallt, låg gör det."""
+    _save_cr(
+        settings,
+        [_cr(10_000 + i, cold_open=False) for i in range(15)]
+        + [_cr(10 + i, cold_open=True) for i in range(15)],
+    )
+
+
+def _set_yaml(settings, values: dict) -> None:
+    path = settings.profiles_dir / "skiimasktimmy.yaml"
+    path.write_text(edit.update_profile(path.read_text(encoding="utf-8"), values), encoding="utf-8")
+
+
+def test_larande3_a_round_never_changes_what_robin_set_and_suggests_it(settings, setup) -> None:
+    _set_yaml(settings, {"edit.cold_open": True})  # samma som standard, men Robin har skrivit det
+    _cold_clips(settings)
+    settings.general = _posts()
+
+    assert larande.run_round(_profile(settings), settings) == []
+
+    assert _config_clip(settings) == (15, 45) and _yaml(settings)["edit"]["cold_open"] is True
+    assert _changes(settings) == [] and setup == []
+    length, cold = larande.suggestions(_profile(settings), settings)
+    assert length["field"] == "length" and length["clips"] == 30
+    assert length["changes"] == [
+        {"key": "clip.min_seconds", "old_value": 15, "new_value": 30},
+        {"key": "clip.max_seconds", "old_value": 45, "new_value": 50},
+    ]
+    assert length["why"].startswith("Top clips are 40 s long") and "luck" in length["why"]
+    assert cold["field"] == "cold_open"
+    assert cold["changes"] == [{"key": "edit.cold_open", "old_value": True, "new_value": False}]
+
+
+def test_larande3_a_value_robin_changed_after_the_app_is_robins(settings, setup) -> None:
+    _app_set_the_length(settings)
+    config = settings.root / "config.timmy.yaml"
+    config.write_text(
+        edit.set_keys(config.read_text(encoding="utf-8"), "clip", {"max_seconds": "44"})
+    )
+    settings.general = _posts()
+    # bara den längsta är Robins, men längden är ett val: den ändras aldrig halv
+    assert larande.run_round(_profile(settings), settings) == []
+    assert _config_clip(settings) == (15, 44)
+    assert [s["field"] for s in larande.suggestions(_profile(settings), settings)] == ["length"]
+
+
+def test_larande3_the_apps_own_values_give_no_suggestion(settings, setup) -> None:
+    _app_set_the_length(settings)
+    settings.general = _posts()
+    assert larande.suggestions(_profile(settings), settings) == []  # nästa runda ändrar själv
+
+
+def test_larande3_a_suggestion_only_has_the_keys_that_differ(settings, setup) -> None:
+    settings.general = _posts(top_length=25.0, low_length=40.0)  # 15 till 35 s
+    [suggestion] = larande.suggestions(_profile(settings), settings)
+    assert suggestion["changes"] == [{"key": "clip.max_seconds", "old_value": 45, "new_value": 35}]
+
+
+def test_larande3_no_suggestion_when_the_config_file_is_gone(settings, setup) -> None:
+    """Learning ska gå att öppna ändå."""
+    settings.general = _posts()
+    (settings.root / "config.timmy.yaml").unlink()
+    assert larande.suggestions(_profile(settings), settings) == []
+
+
 # ---------- 6. Notisen ----------
 
 
 def test_larande3_one_notice_per_round_with_changes(settings, setup) -> None:
+    _app_set_the_length(settings)
     settings.general = _posts()
     larande.run_round(_profile(settings), settings)
     [(message, url)] = setup
@@ -412,6 +505,7 @@ def test_larande3_one_notice_per_round_with_changes(settings, setup) -> None:
 
 
 def test_larande3_undo_puts_back_only_that_key(settings, setup) -> None:
+    _app_set_the_length(settings)
     _save_cr(
         settings,
         [_cr(10_000 + i, cold_open=False) for i in range(15)]
@@ -429,8 +523,12 @@ def test_larande3_undo_puts_back_only_that_key(settings, setup) -> None:
     rows = {c["key"]: c for c in _changes(settings)}
     assert rows["edit.cold_open"]["status"] == "undone" and rows["edit.cold_open"]["undone_at"]
     assert rows["clip.min_seconds"]["status"] == "active"
-    # inget lås: nästa runda får ändra igen
-    assert [c["key"] for c in larande.run_round(_profile(settings), settings)] == ["edit.cold_open"]
+    # det ångrade värdet är Robins: nästa runda rör det inte, men föreslår det
+    assert larande.run_round(_profile(settings), settings) == []
+    [suggestion] = larande.suggestions(_profile(settings), settings)
+    assert suggestion["changes"] == [
+        {"key": "edit.cold_open", "old_value": True, "new_value": False}
+    ]
 
 
 def test_larande3_undo_touches_nothing_when_robin_changed_the_value(settings, setup) -> None:
@@ -483,6 +581,69 @@ def test_larande3_the_routes_list_and_undo_changes(settings, client) -> None:
     answer = client.post(f"/campaign/profiles/skiimasktimmy/changes/{change_id}/undo")
     assert answer.status_code == 200 and answer.json()["status"] == "undone"
     assert client.post("/campaign/profiles/skiimasktimmy/changes/999/undo").status_code == 404
+
+
+SUGGESTIONS = "/campaign/profiles/skiimasktimmy/learning/suggestions"
+
+
+def test_larande3_use_this_saves_both_lengths_and_can_be_undone(settings, client) -> None:
+    settings.general = _posts(top_length=50.0)  # 40 till 60 s
+    learning = client.get("/campaign/profiles/skiimasktimmy/learning").json()
+    assert [s["field"] for s in learning["suggestions"]] == ["length"]
+
+    answer = client.post(SUGGESTIONS, json={"field": "length"})
+
+    assert answer.status_code == 200 and answer.json()["changed"] == 2 and answer.json()["message"]
+    assert _config_clip(settings) == (40, 60)
+    assert client.get("/campaign/profiles/skiimasktimmy/learning").json()["suggestions"] == []
+    for change in _changes(settings):
+        assert (
+            profiles_api.undo_change("skiimasktimmy", change["id"], settings)["status"] == "undone"
+        )
+    assert _config_clip(settings) == (15, 45)
+
+
+def test_larande3_use_this_saves_the_longest_first_when_the_new_shortest_is_above_it(
+    settings, client
+) -> None:
+    config = settings.root / "config.timmy.yaml"
+    lengths = {"min_seconds": "8", "max_seconds": "15"}
+    config.write_text(edit.set_keys(config.read_text(encoding="utf-8"), "clip", lengths))
+    settings.general = _posts()
+    assert client.post(SUGGESTIONS, json={"field": "length"}).json()["changed"] == 2
+    assert _config_clip(settings) == (30, 50)
+
+
+@pytest.mark.parametrize("error", [ValueError("broken"), OSError("disk full")])
+def test_larande3_a_half_saved_length_is_put_back(settings, client, monkeypatch, error) -> None:
+    real = profiles_api.save_change
+
+    def save(profile_id, key, value, why, s):
+        if key == "clip.max_seconds":
+            raise error
+        return real(profile_id, key, value, why, s)
+
+    monkeypatch.setattr(profiles_api, "save_change", save)
+    settings.general = _posts()
+    if isinstance(error, ValueError):
+        answer = client.post(SUGGESTIONS, json={"field": "length"})
+        assert answer.status_code == 400 and answer.json()["detail"] == "broken"
+    else:
+        with pytest.raises(OSError):
+            client.post(SUGGESTIONS, json={"field": "length"})
+    assert _config_clip(settings) == (15, 45)
+    assert [c["status"] for c in _changes(settings)] == ["undone"]
+
+
+def test_larande3_use_this_answers_409_when_the_suggestion_is_gone(settings, client) -> None:
+    answer = client.post(SUGGESTIONS, json={"field": "length"})
+    assert answer.status_code == 409 and "suggestion" in answer.json()["detail"]
+    assert client.post(SUGGESTIONS, json={"field": "caption"}).status_code == 422
+
+
+def test_larande3_use_this_needs_the_api_key(settings, client, monkeypatch) -> None:
+    monkeypatch.setenv("CLIPSMITH_API_KEY", "hemlig")
+    assert client.post(SUGGESTIONS, json={"field": "length"}).status_code == 401
 
 
 def test_larande3_undo_needs_the_api_key(settings, client, monkeypatch) -> None:
@@ -548,6 +709,7 @@ def test_larande3_an_error_in_the_round_is_logged_and_never_raised(
 def test_larande3_done_when_a_trial_round_gives_a_change_a_notice_and_an_undo(
     settings, setup
 ) -> None:
+    _app_set_the_length(settings)
     _save_cr(
         settings,
         [_cr(10_000 + i, hook_style="serif") for i in range(15)]
@@ -571,6 +733,7 @@ def test_larande3_done_when_a_trial_round_gives_a_change_a_notice_and_an_undo(
 
 def test_larande3_rounds_do_not_overlap_the_write_lock(settings, setup) -> None:
     """Sparvägen tar samma lås som formulären."""
+    _app_set_the_length(settings)
     settings.general = _posts()
     with profiles_api._write_lock:
         thread = threading.Thread(target=larande.run_round, args=(_profile(settings), settings))
@@ -640,6 +803,7 @@ def test_larande3_the_round_reads_the_profile_again_after_the_apify_fetch(
 def test_larande3_an_http_error_skips_that_key_and_the_notice_still_comes(
     settings, setup, monkeypatch
 ) -> None:
+    _app_set_the_length(settings)
     from fastapi import HTTPException
 
     real = profiles_api.save_change
@@ -659,6 +823,7 @@ def test_larande3_an_http_error_skips_that_key_and_the_notice_still_comes(
 def test_larande3_the_notice_comes_for_saved_changes_when_a_later_one_breaks(
     settings, setup, monkeypatch
 ) -> None:
+    _app_set_the_length(settings)
     real = profiles_api.save_change
 
     def save(profile_id, key, value, why, s):
