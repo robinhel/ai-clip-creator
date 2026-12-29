@@ -529,5 +529,5 @@ def test_an_uneven_rate_does_not_fill_the_zoom_with_frames(settings, tmp_path, t
     layout = {"keyframes": [{"t": 0.0, "zoom": 1.14}]}
     recipe_render._effects({"tracks": [], "layout": layout}, settings, base, 0.0)
     after = _frames(base)
-    assert len(after) <= most * (max(before) - min(before)) + 2
+    assert len(after) <= most * 2.25  # 2 s, och den sista bildrutan får stå kvar 0,22 s
     assert all(min(abs(a - t) for a in after) <= 0.5 / 60 + 0.001 for t in before)

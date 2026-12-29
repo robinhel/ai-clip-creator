@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
 
 from clipsmith.rendering import face
@@ -144,13 +145,16 @@ def _media_file(settings: Settings, src: str) -> Path:
 
 
 def _clock(base: Path) -> tuple[str, float]:
-    """Bildens takt som bråk, och tiden för den första bildrutan. En lucka sänker probe()s fps, men inte takten."""
-    ask = ["-show_entries", "stream=r_frame_rate,start_time:format=start_time"]
+    """Bildens takt som bråk, och tiden för den första bildrutan. En lucka sänker probe()s fps, men inte takten.
+    Med ojämna bildtider gissar ffprobe upp till 90000. Över 60 gäller därför medeltakten, dock minst 60."""
+    ask = ["-show_entries", "stream=r_frame_rate,avg_frame_rate,start_time:format=start_time"]
     form = ["-select_streams", "v:0", "-of", "default=noprint_wrappers=1:nokey=1"]
     found = subprocess.check_output(
         [need("ffprobe"), "-v", "error", *ask, *form, str(base)], text=True
     )
-    rate, first, zero = found.split()
+    rate, mean, first, zero = found.split()
+    if Fraction(rate) > 60:
+        rate = str(max(Fraction(60), Fraction(mean)))
     return rate, float(first) - float(zero)  # ffmpeg räknar från filens början
 
 
