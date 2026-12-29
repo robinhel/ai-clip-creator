@@ -277,6 +277,72 @@ def test_a_flash_keeps_away_from_robins_flash(settings):
     assert "transition" not in out["cuts"][0]
 
 
+def test_a_transition_robin_has_chosen_stays(settings):
+    """Väljer Robin None sparar webben transition none utan fx. Update effects lägger inte tillbaka blixten."""
+    r = _recipe([], 20.0, cuts=[(5.0, 5.5), (15.0, 15.5)])
+    once, _ = effekter.add(r, settings)
+    flashed = [c for c in once["cuts"] if c.get("transition") == "flash"]
+    assert flashed
+    for c in flashed:
+        del c["fx"]
+        c["transition"] = "none"
+    again, _ = effekter.add(once, settings)
+    assert again["cuts"] == once["cuts"] == effekter.remove(again)["cuts"]
+
+
+def _own(track: dict, **more) -> dict:
+    """Spåret som Robin har ändrat: webben tar bort group."""
+    return {k: v for k, v in track.items() if k != "group"} | more
+
+
+@pytest.mark.parametrize("name", ["insats", "tva-dagar-2"])
+def test_a_text_robin_has_changed_gives_no_copy(settings, name):
+    r, _ = effekter.add(_real(name), settings)
+    pops = _fx_text(r)
+    for i in range(len(pops)):
+        own = _own(pops[i], text="MINE")
+        changed = {**r, "tracks": [own if t["id"] == pops[i]["id"] else t for t in r["tracks"]]}
+        again, _ = effekter.add(changed, settings)
+        assert own in again["tracks"] and own in effekter.remove(again)["tracks"]
+        a, b = _at(r, own["start"]), _at(r, own["end"])
+        for t in _fx_text(again):
+            assert _at(r, t["end"]) <= a + 1e-3 or _at(r, t["start"]) >= b - 1e-3, t["text"]
+        assert _fx_text(again)  # de andra orden poppar fortfarande upp
+        assert effekttakt.gaps(again)["longest"] <= 4.0
+
+
+def test_a_headline_does_not_stop_the_words(settings):
+    r = _real("insats")
+    r["tracks"][-1] |= {"start": 0.0, "end": recipe.length(r) + 5.0}
+    assert _fx_text(effekter.add(r, settings)[0])
+
+
+@pytest.mark.parametrize("level", effekter.LEVELS)
+def test_a_sound_robin_has_changed_gives_no_copy(settings, level):
+    r, _ = effekter.add(_real("insats"), settings, level=level)
+    ours = [t for t in r["tracks"] if t["type"] == "sfx"]
+    for sound in ours:
+        own = _own(sound, start=round(sound["start"] + 0.2, 3), volume=0.9)
+        changed = {**r, "tracks": [own if t["id"] == sound["id"] else t for t in r["tracks"]]}
+        again, _ = effekter.add(changed, settings, level=level)
+        assert own in again["tracks"]
+        at = _at(r, own["start"])
+        new = [t for t in again["tracks"] if t["type"] == "sfx" and t.get("group") == "effects"]
+        assert new and all(abs(_at(r, t["start"]) - at) > 0.5 for t in new), sound["src"]
+
+
+def test_own_layers_count_as_something_that_happens():
+    r = _money()
+    text = {"type": "text", "text": "MINE", "start": 5.0, "end": 6.0}
+    r["tracks"] += [
+        {"id": "a", **text},
+        {"id": "b", **text, "start": 0.0, "end": None},  # en rubrik
+        {"id": "c", "type": "sfx", "src": "_effekter/tick.wav", "start": 9.0, "volume": 0.2},
+        {"id": "d", "type": "sfx", "src": "timmy/skratt.mp3", "start": 15.0, "volume": 0.2},
+    ]
+    assert effekttakt.gaps(r)["times"] == [5.0, 9.0]
+
+
 def _boxes(r: dict) -> list[tuple[float, float, tuple[float, float, float, float]]]:
     """Alla textlager: från, till och rutan."""
     total = recipe.length(r)
