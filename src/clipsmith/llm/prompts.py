@@ -88,7 +88,8 @@ Skip: dead air, filler, anything needing prior context.\
 HEADLINE_RULES = """\
 - 3 to 7 words and at most 40 characters, so it fits in the picture.
 - Open one question in the viewer's head that only the clip answers. It needs no question mark. Promise something concrete from the clip, but never give the answer away. Closed: "she burned the cake". Open: "what she did with the burnt cake".
-- The answer is in the clip, after its first second. Promise nothing that does not happen or is not said there.
+- Read the headline alone. If it tells what happened, how it ended or how it turned, it is closed, however surprising it is: leave that part out. Closed: "she led until a tyre burst". Open: "what stopped her one lap from the win".
+- The answer is a line said in the clip, after its first second and not already given there, and it answers the question fully. Promise nothing that does not happen or is not said there.
 - What the headline states must be found in what is said in the clip, between its start and its end: word for word, or clearly reworded with the same meaning. Put no words in anyone's mouth.
 - A line spoken in the clip works when it leaves something open, such as "I know a shortcut, no way". The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
 - Show the before state or tease the after state, so the viewer waits for the change.
@@ -143,9 +144,9 @@ Respond ONLY with a valid JSON object matching this schema (no markdown, no extr
   "end_quote": <string>,       // the clip's last 3-6 words, copied exactly from the transcript
   "title": <string>,           // 3-7 word title, no hashtags, no spoilers
   "headlines": [               // three different headlines, the best first, see the headline rules below
-    {"headline": <string>,     // the short line shown on screen
-     "question": <string>,     // the question it opens in the viewer's head, at most 10 words
-     "answer_s": <number>}     // VOD seconds where the clip gives the answer
+    {"question": <string>,     // first pick a question the clip answers, at most 10 words
+     "answer_s": <number>,     // VOD seconds where the clip gives the answer
+     "headline": <string>}     // the short line shown on screen: it opens the question and hides the answer
   ],
   "tags": [<string>],          // 5-8 search terms about the creator, the content and the moment: lowercase, 1-3 words each, no #, only what the clip shows
   "reason": <string>,          // 1-2 sentences: why, and the first sentence of the clip

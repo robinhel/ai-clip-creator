@@ -24,15 +24,16 @@ from .rubrik import headline_problems
 log = logging.getLogger(__name__)
 
 ANSWER_AFTER_S = 1.0  # kommer svaret i första sekunden är frågan för svag
-WORDS_PER_LINE = 10
+WORDS_PER_LINE = 5  # korta rader: Claude svarar med radens början, och den ska ligga nära svaret
 MAX_TOKENS = 2000  # Sonnet 5.5 tänker först; svaret är cirka 120 tokens
 WARNING = "The headline may not open a question that the clip answers. Check it, or write your own."
 OPTIONS = {"type": "array", "maxItems": 3, "description": "Three different headlines, the best first.", "items": {
-    "type": "object", "required": ["headline", "question", "answer_s"], "properties": {
-        "headline": {"type": "string", "description": "The short line shown on screen."},
-        "question": {"type": "string", "description": "The question it opens in the viewer's head, at most 10 words."},
+    "type": "object", "required": ["question", "answer_s", "headline"], "properties": {
+        "question": {"type": "string", "description": "First pick a question the clip answers, at most 10 words."},
         "answer_s": {"type": "number", "description": "The second where the clip gives the answer, read from the "
-                                                      "times in the transcript."}}}}
+                                                      "times in the transcript."},
+        "headline": {"type": "string", "description": "The short line shown on screen: it opens the question and "
+                                                      "hides the answer."}}}}
 SCHEMA = {"type": "object", "properties": {"headlines": OPTIONS}, "required": ["headlines"]}
 SYSTEM = ("You write the headline: the text shown on a short vertical clip while it plays. Write it in the language "
           "with code {language}. Give three different headlines, the best first. Follow these rules:\n{rules}")
@@ -41,7 +42,7 @@ SYSTEM = ("You write the headline: the text shown on a short vertical clip while
 @dataclass
 class Clip:
     """Det rubriken kontrolleras mot. words: {"start", "text"} i sekunder från klippets början. mode: bildläget.
-    fits: ryms texten i bilden och får den användas? rules: kampanjens egna regler."""
+    fits: ryms texten i bilden och får den användas? rules: det som går före de vanliga reglerna, t.ex. kampanjens."""
 
     words: list[dict]
     length: float
@@ -77,10 +78,16 @@ def clip_words(words: Iterable[dict], pieces: list) -> list[dict]:
     return [{"start": start, "text": text} for start, text in placed if start is not None and text]
 
 
+def clean(text: object) -> str:
+    """Claudes text med vanliga blanksteg, utan < > och utan ord som börjar med # eller @."""
+    words = str(text or "").replace("<", "").replace(">", "").split()
+    return " ".join(w for w in words if not w.startswith(("#", "@")))
+
+
 def _options(answer: object) -> list[dict]:
-    """Förslagen ur svaret med rubriken i vanliga blanksteg. Det som inte är ett förslag tas bort."""
+    """Förslagen ur svaret med ren rubrik. Det som inte är ett förslag tas bort."""
     items = [o for o in answer if isinstance(o, dict)] if isinstance(answer, list) else []
-    return [{**o, "headline": " ".join(str(o.get("headline") or "").split())} for o in items]
+    return [{**o, "headline": clean(o.get("headline"))} for o in items]
 
 
 def _untrue(option: dict, clip: Clip) -> list[str]:
@@ -120,7 +127,7 @@ def _again(clip: Clip, brain: Brain | None, model: str, why: list[str]) -> list[
         return []
     system = SYSTEM.format(language=clip.language, rules=headline_rules(clip.mode))
     if clip.rules.strip():
-        system += f"\nThe campaign's own rules:\n{clip.rules.strip()}"
+        system += f"\nThis goes before the rules above:\n{clip.rules.strip()}"
     content = (f"The clip is {clip.length:.1f} s. What is said in it, each line with its second in the clip:\n"
                f"{clip.lines or '(nothing is said)'}\n\nThese headlines were turned down:\n{chr(10).join(why) or '-'}")
     try:
