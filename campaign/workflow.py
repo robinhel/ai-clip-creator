@@ -143,6 +143,14 @@ def _usable(headline: str, said: str, mode: str, profile: Profile, settings: Set
     return headline if fits and not headline_problems(headline, said, (), mode) else ""
 
 
+def _headline_notes(pick: dict, headline: str, mode: str, profile: Profile) -> list[str]:
+    """Varningen om rubriken. split utan rubrik visar titeln, som ingen har kontrollerat: klipp ur chatten,
+    sökningen och egna ögonblick."""
+    unchecked = mode == "split" and profile.hook_text and not headline
+    warning = pick.get("headline_warning") or (fraga.WARNING if unchecked else "")
+    return [warning] if warning else []
+
+
 def finish_vod(
     vod_id: str,
     profile: Profile,
@@ -241,9 +249,7 @@ def finish_vod(
         caption = build_caption(title, profile, game)
         out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
 
-        # split utan rubrik visar titeln, som ingen har kontrollerat: chatten, sökningen och egna ögonblick
-        unchecked = fraga.WARNING if mode == "split" and profile.hook_text and not headline else ""
-        review_result, notes = None, list(filter(None, [pick.get("headline_warning") or unchecked]))
+        review_result, notes = None, _headline_notes(pick, headline, mode, profile)
         if review and brain is not None and brain.available:
             try:
                 review_result = review_clip(

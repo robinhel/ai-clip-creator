@@ -74,6 +74,14 @@ def material_warning(profile: Profile) -> str | None:
             "Check with the campaign before you post.")
 
 
+def _background(manifest: dict, profile: Profile) -> list[str]:
+    """Varningar om bakgrundsvideon i läget split."""
+    material = material_warning(profile) if manifest.get("background") else None
+    missing = manifest.get("background_missing")
+    gone = f"The background video {missing} is not in the library, so the clip has another one." if missing else None
+    return [text for text in (material, gone) if text]
+
+
 def check_clip(
     info: dict,
     manifest: dict,
@@ -101,10 +109,7 @@ def check_clip(
         problems.append("The overlay is missing. Put the image in overlays/ and run finish again.")
     problems += check_caption(caption, profile)
     warnings += _sound_rules(manifest, profile)
-    if manifest.get("background") and (material := material_warning(profile)):
-        warnings.append(material)
-    if missing := manifest.get("background_missing"):
-        warnings.append(f"The background video {missing} is not in the library, so the clip has another one.")
+    warnings += _background(manifest, profile)
 
     if profile.formats:
         if clip_format is None:

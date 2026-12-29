@@ -64,10 +64,16 @@ def test_m1_each_pick_is_saved_at_once_and_replaced_by_the_final_ones(
     assert all(json.loads(r["why"]) is not None for r in rows if r["source"] == "auto")
 
 
-def test_m1b_a_moment_saved_during_the_choice_has_its_checked_headline(client, settings, monkeypatch) -> None:  # noqa: F811
+def test_m1b_a_moment_saved_during_the_choice_has_its_checked_headline(
+    client,  # noqa: F811
+    settings,
+    monkeypatch,
+) -> None:
     pick = _pick(100, 120, "Roof jump")
-    pick.pick.headlines = [{"headline": "he lands in the pool", "question": "", "answer": ""},
-                           {"headline": "what he jumps into", "question": "Into what?", "answer": "the pool"}]
+    pick.pick.headlines = [
+        {"headline": "he lands in the pool", "question": "", "answer": ""},
+        {"headline": "what he jumps into", "question": "Into what?", "answer": "the pool"},
+    ]
     pick.pick.headline = "he lands in the pool"
     _make_clips_setup(settings, monkeypatch, [pick])
     set_profile(settings, on_screen_text={"text": "", "required": False, "hook_text": True})
@@ -82,13 +88,19 @@ def test_m1b_a_moment_saved_during_the_choice_has_its_checked_headline(client, s
 
     def select(*a, on_pick=None, **k):
         on_pick(pick)
-        row, = Moments(log.db_path).of_run(run_id)
+        (row,) = Moments(log.db_path).of_run(run_id)
         seen.append(json.loads(row["pick"])["pick"]["headline"])
         return [pick]
 
     asked, settle = [], fraga.settle_picks
-    monkeypatch.setattr(fraga, "settle_picks", lambda picks, *a, **k: (
-        asked.extend(p for p in picks if p.pick.headlines), settle(picks, *a, **k)))
+    monkeypatch.setattr(
+        fraga,
+        "settle_picks",
+        lambda picks, *a, **k: (
+            asked.extend(p for p in picks if p.pick.headlines),
+            settle(picks, *a, **k),
+        ),
+    )
     monkeypatch.setattr(pipeline, "select_clips", select)
     pipeline.run_campaign_vod(run_id, VOD, "skiimasktimmy", None, settings, mode="ogonblick")
     assert seen == ["what he jumps into"]
