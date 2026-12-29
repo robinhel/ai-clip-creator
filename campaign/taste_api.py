@@ -58,6 +58,7 @@ class ViralLink(BaseModel):
 
 class UseSuggestion(BaseModel):
     field: Literal["length", "cold_open", "hook_style"]
+    changes: list[dict]  # ändringarna som knappen visade: {key, old_value, new_value}
 
 
 class LinkGenre(BaseModel):
@@ -174,12 +175,13 @@ def use_suggestion(profile_id: str, body: UseSuggestion, settings: Settings = De
 
     profile = _load(profile_id, settings)
     try:
-        changed = larande.use(profile, body.field, settings)
+        changed = larande.use(profile, body.field, body.changes, settings)
     except LookupError as error:
         raise HTTPException(409, str(error)) from error
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
-    return {"changed": changed, "message": "Saved. From now on the app can change this by itself. You can undo it below."}
+    by_itself = "From now on the app can change this by itself. " if larande.owned(profile, body.field, settings) else ""
+    return {"changed": changed, "message": f"Saved. {by_itself}You can undo it below."}
 
 
 @router.post("/profiles/{profile_id}/viral/collect", summary="Fetch the campaign's viral clips and find the outliers",
