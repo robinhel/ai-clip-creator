@@ -3,7 +3,6 @@ Ingen riktig Claude."""
 
 from __future__ import annotations
 
-import math
 from types import SimpleNamespace
 
 import pytest
@@ -59,12 +58,7 @@ def test_the_first_good_option_wins_without_a_new_call() -> None:
     option("she found it there", answer=" ... "),
     option("she found it there", answer=None),
     option("she found it there", answer=5.0),
-    # gamla svar har sekunden i stället för citatet
-    {"headline": "she found it there", "question": "What?", "answer_s": 1.0},
-    {"headline": "she found it there", "question": "What?", "answer_s": 12.5},
-    {"headline": "she found it there", "question": "What?", "answer_s": "soon"},
-    {"headline": "she found it there", "question": "What?", "answer_s": True},
-    {"headline": "she found it there", "question": "What?", "answer_s": math.nan},
+    {"headline": "she found it there", "question": "What?"},  # inget citat
     option("wait for it now"),  # headline_problems
     option('she said "never" twice'),
     option(SPLIT),  # för lång utanför split
@@ -88,11 +82,6 @@ def test_a_clip_where_nothing_is_said_needs_only_a_question() -> None:
     clip = fraga.Clip(words=[], length=6.0)
     assert fraga.headlines([option("what waits behind it", answer="")], clip, None, "m") == (["what waits behind it"], "")
     assert fraga.headlines([option("what waits behind it", question="")], clip, None, "m")[1] == fraga.WARNING
-
-
-def test_an_old_answer_with_seconds_still_works() -> None:
-    old = {"headline": "why she ran away", "question": "Why?", "answer_s": 5}
-    assert _pick([old]) == (["why she ran away"], "")
 
 
 def test_split_uses_its_own_limits_and_the_fit_in_the_picture_counts() -> None:
@@ -165,7 +154,6 @@ def _claude_pick(*options: dict, **fields) -> ClipPick:
 @pytest.mark.parametrize("wrong, right", [
     ({"answer": "word100 word101"}, {"answer": "word110 word111"}),  # i VOD:en, men i klippets första sekund
     ({"answer": "word125"}, {"answer": "word110"}),  # sägs i VOD:en, men efter klippets slut
-    ({"answer_s": 100.5}, {"answer_s": 110}),  # gamla svar: VOD-sekunder
 ])
 def test_only_what_is_said_inside_the_clip_answers_in_a_long_vod(settings, monkeypatch, wrong, right) -> None:
     brain = FakeBrain()

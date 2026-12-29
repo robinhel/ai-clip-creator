@@ -597,6 +597,23 @@ def test_a_headline_warning_is_shown_but_stops_nothing(settings, campaign, libra
     assert "The headline gives away the answer." in clip["warnings"] and "gives away" not in str(clip["problems"])
 
 
+@needs_ffmpeg
+@needs_subtitles
+@pytest.mark.parametrize(("mode", "shown", "warned"), [("split", True, 1), ("split", False, 0), ("square", True, 0)])
+def test_a_clip_without_a_headline_gets_the_warning_only_in_split(settings, campaign, library, mode, shown,
+                                                                 warned) -> None:
+    """Klipp ur chatten, sökningen och egna ögonblick har bara en titel. Den är inte kontrollerad."""
+    from campaign import fraga
+
+    raw = _split_raw(settings)
+    subtitles.save_words(raw, WORDS, CaptionConfig(enabled=True), ReframeConfig(mode=mode), raw)
+    pick = {"title": "One", "start_offset_s": 0.0, "end_offset_s": 6.0}
+    (settings.work_dir / "123" / "picks.json").write_text(json.dumps([{"pick": pick}]), encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    result, = finish_vod("123", dataclasses.replace(campaign, hook_text=shown), settings, log, review=False)
+    assert log.get(result["id"])["warnings"].count(fraga.WARNING) == warned
+
+
 def _split_run(settings, monkeypatch, *options: dict, brain=None, **pick) -> dict:
     """En hel körning i split där Claude, nedladdningen och urvalet är påhittade. Returnerar körningens rad."""
     from campaign import fraga
@@ -642,7 +659,11 @@ def _split_run(settings, monkeypatch, *options: dict, brain=None, **pick) -> dic
 def test_the_headline_of_the_run_reaches_the_clip(client, settings, library, monkeypatch) -> None:  # noqa: F811
     good = {"headline": "What he found under the FLOOR 😳", "question": "What was there?", "answer": "an old car"}
     early = {"headline": "What he said to his BROTHER 😳", "question": "What did he say?", "answer": "he looked"}
+    frames, build = [], pipeline.build_stream_context
+    monkeypatch.setattr(pipeline, "build_stream_context",
+                        lambda *a, **k: frames.append(k.get("frame")) or build(*a, **k))
     state = _split_run(settings, monkeypatch, early, good)
+    assert frames == ["split"]  # Claude får veta att rubriken är en mening på skarven
     clip, = ClipLog(settings.data_dir / "klipp.db").list()
     assert state["status"] == "done" and clip["headline"] == good["headline"]
     assert not [w for w in clip["warnings"] if "open a question" in w]
@@ -669,17 +690,27 @@ def test_the_picks_of_an_old_run_still_work(client, settings, library, monkeypat
 
 
 def test_cancel_stops_before_a_new_try_for_the_headline(client, settings, library, monkeypatch) -> None:  # noqa: F811
-    from campaign import berattelse
+    from campaign import berattelse, fraga
 
     from .test_fraga import FakeBrain
 
-    brain, cut = FakeBrain(), []
+    brain, cut, stopped, settle = FakeBrain(), [], [], fraga.settle_picks
+
+    def watched(*args, **kwargs) -> None:
+        try:
+            settle(*args, **kwargs)
+        except pipeline.RunCancelled:
+            stopped.append(1)
+            raise
+
+    monkeypatch.setattr(fraga, "settle_picks", watched)
     monkeypatch.setattr(pipeline, "cut_picks", lambda *a, **k: cut.append(1))
     # Robin trycker på Avbryt precis när valet är klart
     monkeypatch.setattr(berattelse, "weak_start", lambda *a: pipeline.cancel(max(pipeline._cancel_flags)))
     state = _split_run(settings, monkeypatch, {"headline": "x", "question": "", "answer": ""}, brain=brain)
     assert state["error"] == pipeline.CANCELLED
     assert brain.calls == [] and cut == []
+    assert stopped == [1]  # rubrikens steg stoppade, inte ett senare
 
 
 def test_a_variant_keeps_the_warning_about_its_hook(settings, monkeypatch) -> None:
@@ -723,7 +754,7 @@ def test_a_variant_in_split_may_have_a_headline_of_14_words(settings, monkeypatc
     monkeypatch.setattr(versions, "hooks_used", lambda *a: [])
     monkeypatch.setattr(versions, "_render", lambda *a, **k: got.append(k["hook"]) or 2)
     _claude(monkeypatch, {"start": 1.0, "end": 9.5, "cuts": [], "title": "A title",
-                          "headlines": [{"headline": hook, "question": "Why?", "answer_s": 6.0}]})
+                          "headlines": [{"headline": hook, "question": "Why?", "answer": "w7"}]})
     log = type("Log", (), {"get": lambda *a: root, "family": lambda *a: [1]})()
     versions.variant(settings, log, 1)
     assert (got == [hook]) is kept
@@ -916,7 +947,7 @@ def test_a_change_to_split_takes_the_next_background_once(settings, profile, tur
     assert first["layout"]["background"] == "a.mp4"
     again = _change(how, first, {"mode": "split", "background": None}, profile, settings)
     assert again["layout"]["background"] == "a.mp4" and turns == ["b.mp4"]  # valet ändras aldrig
-    own = _change(how, _saved(), {"mode": "split", "background": "z.mp4"}, profile, settings)
+    own = _change("put", _saved(), {"mode": "split", "background": "z.mp4"}, profile, settings)
     assert own["layout"]["background"] == "z.mp4" and turns == ["b.mp4"]
     assert not _change(how, _saved(), {"mode": "center"}, profile, settings)["layout"].get("background")
     turns.clear()  # tomt bibliotek: receptet går att spara, renderingen säger felet
@@ -935,10 +966,9 @@ def test_a_finished_9_16_clip_cannot_change_to_or_from_split(settings, profile, 
     assert out["tracks"][0]["position"]["y"] == 0.7
 
 
-@both_ways
-def test_a_finished_split_clip_can_change_its_background(settings, profile, turns, how) -> None:
+def test_a_finished_split_clip_can_change_its_background(settings, profile, turns) -> None:
     saved = _saved("split", kind="raw", background="z.mp4")
-    out = _change(how, saved, {"mode": "split", "background": "y.mp4"}, profile, settings)
+    out = _change("put", saved, {"mode": "split", "background": "y.mp4"}, profile, settings)
     assert out["layout"]["background"] == "y.mp4"
 
 
@@ -949,7 +979,44 @@ def test_a_box_of_another_shape_is_not_used_in_split(settings, profile, turns, h
     old = _change(how, tall, {"mode": "split", "game": [0.1, 0.1, 0.5, 0.4444]}, profile, settings)  # 2:1
     assert old["layout"]["game"] == MIDDLE_SHARE
     wide = [0.0, 0.0, 0.4688, 0.7407]
-    assert _change(how, tall, {"mode": "split", "game": wide}, profile, settings)["layout"]["game"] == wide
+    assert _change("put", tall, {"mode": "split", "game": wide}, profile, settings)["layout"]["game"] == wide
+
+
+STACKED_SHARE = [0.2363, 0.0, 0.5273, 1.0]  # defaultGame i webben: mitten av källan i spelpanelens form, 1080:1152
+
+
+@both_ways
+@pytest.mark.parametrize("sent", [{}, {"game": None}])
+def test_out_of_split_the_box_gets_the_shape_of_the_new_layout(settings, profile, turns, how, sent) -> None:
+    """MCP och en mall byter bara läget. Servern drar ut bilden när rutan har en annan form än panelen."""
+    split = _saved("split", game=[0.1, 0.1, 0.4688, 0.7407], background="a.mp4")
+    out = {mode: _change(how, split, {"mode": mode, **sent}, profile, settings)["layout"]["game"]
+           for mode in ("stacked", "zoom")}
+    assert out["stacked"] == pytest.approx(STACKED_SHARE, abs=1e-4)
+    assert out["zoom"] == pytest.approx([0.3418, 0.0, 0.3164, 1.0], abs=1e-4)
+    own = [0.2, 0.0, 0.5, 0.9]
+    assert _change(how, split, {"mode": "stacked", "game": own}, profile, settings)["layout"]["game"] == own
+    old = _saved("stacked", game=None)
+    assert _change(how, old, {"mode": "zoom"}, profile, settings)["layout"]["game"] is None  # gamla lägen: orört
+
+
+def test_the_face_is_searched_between_the_clips_in_and_out(settings, profile, turns, monkeypatch) -> None:
+    asked = []
+    monkeypatch.setattr(face, "typical", lambda video, start, end: asked.append((start, end)))
+    saved = _saved()
+    saved["source"].update({"in": 1.5, "out": 4.0})
+    _change("template", saved, {"mode": "split"}, profile, settings)
+    assert asked == [(1.5, 4.0)]
+
+
+def test_a_big_keyframe_is_moved_all_the_way_above_the_box(settings) -> None:
+    """Skalan 1 går fritt på 0.35, men dubbelt så stort når blocket ner i rutan."""
+    captions = {"max_lines": 1, "position": {"x": 0.5, "y": 0.35}, "style": {"size": 0.1},
+                "keyframes": [{"t": 0, "y": 0.35}, {"t": 1, "y": 0.35, "scale": 2}]}
+    edit_templates.delad.captions_off_seam(captions, 180)
+    top = (960 - 180 / 2) / 1920
+    assert captions["position"]["y"] == captions["keyframes"][0]["y"] == 0.35
+    assert captions["keyframes"][1]["y"] + 0.1 <= top
 
 
 def test_a_template_moves_the_subtitles_like_the_editor(settings, profile, turns) -> None:
@@ -1095,6 +1162,31 @@ def test_a_missing_file_gives_another_background(settings, profile, library, tmp
     manifest = finish_clip(_split_raw(settings, 2), tmp_path / "x.mp4", profile, settings.root, frame="split",
                            background="gone.mp4")
     assert manifest["background"] == "a.mp4"
+    info = {"width": 1080, "height": 1920, "duration": 9.0, "has_audio": True}
+    _, warnings = check_clip(info, manifest, profile, "c")
+    assert [w for w in warnings if "gone.mp4" in w and "another one" in w]
+    found = finish_clip(_split_raw(settings, 2), tmp_path / "y.mp4", profile, settings.root, frame="split",
+                        background="b.mp4")
+    assert not [w for w in check_clip(info, found, profile, "c")[1] if "b.mp4" in w]
+
+
+@needs_ffmpeg
+@needs_subtitles
+def test_a_missing_background_is_shown_on_the_clip_also_after_a_new_cut(settings, campaign, library) -> None:
+    raw = _split_raw(settings)
+    subtitles.save_words(raw, WORDS, CaptionConfig(enabled=True), ReframeConfig(mode="split", background="gone.mp4"), raw)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    result, = finish_vod("123", campaign, settings, log, review=False)
+
+    def told() -> bool:
+        return any("gone.mp4" in w for w in log.get(result["id"])["warnings"])
+
+    assert told()
+    log.update(result["id"], start_s=0.0, end_s=6.0)
+    editor.reframe_clip(log.get(result["id"]), campaign, settings, log)
+    assert told()
+    editor.edit_clip(log.get(result["id"]), campaign, settings, log, title="Another title")
+    assert told()
 
 
 @needs_ffmpeg
@@ -1125,9 +1217,19 @@ def test_the_background_must_be_a_plain_file_name(settings, name) -> None:
         recipe.validate(r)
 
 
-def test_a_template_keeps_the_background(settings) -> None:
-    part = {"layout": {"mode": "split", "background": "a.mp4"}}
-    assert edit_templates.add("Split", part, settings)["part"] == part
+def test_a_split_template_has_no_box_and_no_background(settings, profile, turns) -> None:
+    """Rutan följer ansiktet i varje klipp, och bakgrunden går i tur. Gamla mallar med dem behandlas likadant."""
+    layout = {"mode": "split", "game": [0.0, 0.0, 0.4688, 0.7407], "background": "z.mp4", "split": 0.4}
+    saved = edit_templates.add("Split", {"layout": layout}, settings)["part"]
+    assert saved == {"layout": {**layout, "game": None, "background": None}}
+    other = {"layout": {**layout, "mode": "stacked"}}
+    assert edit_templates.add("Stacked", other, settings)["part"] == other  # andra lägen sparas som förut
+    for part, background in ((saved["layout"], "a.mp4"), (layout, "b.mp4")):
+        out = _change("template", _saved(), part, profile, settings)["layout"]
+        assert (out["game"], out["background"]) == (MIDDLE_SHARE, background)
+    own = _saved("split", game=[0.1, 0.1, 0.4688, 0.7407], background="own.mp4")
+    out = _change("template", own, layout, profile, settings)["layout"]  # var redan split: klippets egna är kvar
+    assert (out["game"], out["background"]) == (own["layout"]["game"], "own.mp4")
 
 
 def test_the_image_review_is_told_about_the_background(settings, monkeypatch, tmp_path) -> None:

@@ -26,7 +26,7 @@ import {
   splitTrack,
   toPixels,
 } from "./editorMath";
-import { captionHome, withLayout as changeLayout, withMode as changeMode } from "./layoutChange";
+import { captionHome, templateLayout, withLayout as changeLayout, withMode as changeMode } from "./layoutChange";
 
 const words = [
   { start: 0, end: 0.5 },
@@ -359,6 +359,30 @@ describe("delad skärm", () => {
     const next = withMode(clip("square", 0.5, null, { keyframes: [{ t: 0, y: 0.52 }, { t: 1, y: 0.2 }, { t: 2, scale: 1 }] }, "ord-for-ord"), "split");
     expect(cap(next).keyframes).toEqual([{ t: 0, y: 0.395 }, { t: 1, y: 0.2 }, { t: 2, scale: 1 }]);
     expect(cap(next).preset).toBe("ord-for-ord");
+  });
+
+  it("en förstorad nyckelbild flyttas helt ovanför rutan, också när den vanliga storleken går fri", () => {
+    const start = clip("square", 0.3, null, { ...own, keyframes: [{ t: 0, y: 0.35 }, { t: 1, y: 0.35, scale: 3 }] }, "ett-ord");
+    const next = cap(withMode(start, "split"));
+    expect(next.keyframes![0].y).toBe(0.35);
+    expect(next.keyframes![1].y! + (3 * 0.05) / 2).toBeLessThanOrEqual((960 - 208 / 2) / 1920);
+  });
+
+  it("ett klick på läget som redan är valt ändrar inget, så att en dragen ruta är kvar", () => {
+    const start = clip("split", 0.395, [0.3, 0.3, 0.2, 0.3]);
+    expect(withMode(start, "split")).toBe(start);
+  });
+
+  it("en mall i split har varken ruta eller bakgrund: klippets egna behålls, annars fyller servern i dem", () => {
+    const old: Layout = { mode: "split", webcam: null, game: [0, 0, 0.5, 0.7], split: 0.4, background: "z.mp4" };
+    const use = (r: Recipe) => withLayout(r, templateLayout(r, old)).layout;
+    const other = use(clip("stacked", 0.6, [0.1, 0.1, 0.4, 0.7]));
+    expect([other.mode, other.game, other.background ?? null]).toEqual(["split", null, null]);
+    const mine = clip("split", 0.395, [0.3, 0.3, 0.2, 0.3]);
+    mine.layout.background = "b.mp4";
+    expect([use(mine).game, use(mine).background]).toEqual([[0.3, 0.3, 0.2, 0.3], "b.mp4"]);
+    const stacked: Layout = { ...old, mode: "stacked" };
+    expect(templateLayout(mine, stacked)).toBe(stacked);
   });
 
   it("byte från split ger lägets förval bara när undertexten står i splits förval", () => {

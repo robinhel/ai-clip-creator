@@ -288,7 +288,7 @@ def test_v2_asks_for_three_headlines_with_their_question_and_answer() -> None:
 def test_the_first_option_is_the_headline_until_the_campaign_checks_them() -> None:
     options = [
         {"headline": "what she did next", "question": "What?", "answer": "it burned"},
-        {"headline": "why she ran", "question": "Why?", "answer_s": 9},
+        {"headline": "why she ran", "question": "Why?", "answer": "the fire"},
     ]
     pick = ClipPick.from_dict({"include": True, "headlines": [*options, "x"]})
     assert pick.headline == "what she did next" and pick.headlines == options

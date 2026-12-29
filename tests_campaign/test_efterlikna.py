@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 import yaml
 
-from clipsmith.llm.prompts import HEADLINE_RULES
+from clipsmith.llm.prompts import HEADLINE_RULES, SPLIT_HEADLINE_RULES
 
 from campaign import efterlikna
 from campaign.budget import BudgetExceeded
 from campaign.cliplog import ClipLog
 from campaign.profile import load_profile
 from campaign.workflow import load_picks
+
+from .conftest import PAKET
 
 VOD = "2925991945"
 
@@ -246,6 +249,27 @@ def test_no_open_question_gives_one_new_try_and_then_a_warning_in_the_picks(sett
     assert [c["purpose"] for c in brain.calls] == ["efterlikna", "headline_question", "viralpoang"]
     (picks,) = (settings.out_dir / VOD).rglob("picks.json")
     assert "open a question" in json.loads(picks.read_text(encoding="utf-8"))[0]["pick"]["headline_warning"]
+
+
+@pytest.mark.parametrize("in_a_format", [True, False])
+def test_the_campaigns_layout_and_rules_reach_haiku_but_a_format_has_its_own_layout(settings, vod, monkeypatch,
+                                                                                   in_a_format) -> None:
+    """Ett format skär klippet i sitt eget bildläge och kapar en lång rubrik. Då gäller de korta reglerna."""
+    _shown(settings)
+    config = (PAKET / "config.timmy.yaml").read_text(encoding="utf-8")
+    config = re.sub(r"(?m)^  mode: \w+", "  mode: split", config).replace("\nllm:\n", "\nllm:\n  instructions: Say Bodycam.\n")
+    (settings.root / "config.timmy.yaml").write_text(config, encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = _headlines(("What she said to her BROTHER in the old car 😳", "What?", "ord305"),
+                       ("what she said next", "What?", "ord305"))
+    cut, finish = fake_steps(settings, log)
+    if not in_a_format:
+        monkeypatch.setattr(efterlikna, "_default_cut", lambda *a: cut)
+    efterlikna.run(VOD, load_profile("skiimasktimmy", settings.profiles_dir), settings, log=log, brain=brain,
+                   cut=cut if in_a_format else None, finish=finish, max_n=1)
+    system = brain.calls[0]["system"]
+    assert (SPLIT_HEADLINE_RULES in system) is not in_a_format and "Say Bodycam." in system
+    assert (log.list()[0]["headline"] == "what she said next") is in_a_format
 
 
 def test_a_title_with_problems_is_not_used_either(settings, vod, capsys) -> None:

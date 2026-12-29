@@ -45,7 +45,14 @@ def test_list_and_play_a_background(client, film) -> None:
     assert part.status_code == 206 and part.content == film.read_bytes()[:10]
     assert part.headers["content-type"] == "video/mp4"
     assert client.get("/campaign/backgrounds/borta.mp4/file").status_code == 404
-    assert client.get("/campaign/backgrounds/..%2Fstate.json/file").status_code == 404
+
+
+@needs_ffmpeg
+def test_a_link_out_of_the_library_is_never_shown(client, film, tmp_path) -> None:
+    outside = make_video(tmp_path / "hemlig.mp4")
+    (film.parent / "ute.mp4").symlink_to(outside)
+    assert client.get("/campaign/backgrounds/ute.mp4/file").status_code == 404
+    assert [f["file"] for f in client.get("/campaign/backgrounds").json()] == ["min film.mp4"]
 
 
 @needs_ffmpeg

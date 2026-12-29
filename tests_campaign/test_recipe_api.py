@@ -531,6 +531,24 @@ def test_headline_suggestions_are_checked(setup, monkeypatch) -> None:
     assert "open a question" in response.json()["warning"] and len(brain.calls) == 3
 
 
+def test_headline_suggestions_in_split_may_be_a_sentence_and_follow_the_campaign(setup, settings, monkeypatch) -> None:
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    config = settings.root / "config.timmy.yaml"
+    config.write_text(config.read_text(encoding="utf-8").replace("\nllm:\n", "\nllm:\n  instructions: Say Bodycam.\n"),
+                      encoding="utf-8")
+    assert "Say Bodycam." in config.read_text(encoding="utf-8")
+    text = "What he saw in the DARK behind the old house 😳"  # 9 ord och emojin
+    brain = FakeBrain({"headlines": [{"headline": text, "question": "What?", "answer": "wow"}]})
+    monkeypatch.setattr(editor_api, "_brain", lambda settings: brain)
+    for mode, found in (("split", [text]), ("square", [])):
+        recipe.save({**r, "layout": {**r["layout"], "mode": mode}}, settings)
+        answer = client.post(f"/campaign/clips/{clip_id}/edit/headlines")
+        assert answer.status_code == 200 and answer.json()["suggestions"] == found
+    # första anropet i split, sedan det första och det nya försöket i square
+    assert len(brain.calls) == 3 and all("Say Bodycam." in call["system"] for call in brain.calls)
+
+
 def test_keywords_are_word_indices(setup, monkeypatch) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)

@@ -8,13 +8,14 @@ import shutil
 
 from fastapi import HTTPException
 
-from campaign import editor_api, moments_api, pipeline
+from campaign import editor_api, fraga, moments_api, pipeline
 from campaign.cliplog import ClipLog
 from campaign.moments import Moments
 from clipsmith.db.models import Run, RunStatus
 from clipsmith.db.session import get_session
+from clipsmith.models.transcript import Segment, Transcript, Word
 
-from .conftest import PAKET
+from .conftest import PAKET, set_profile
 from .test_api import client  # noqa: F401  (fixture)
 from .test_fas1_ogonblick import VOD, _make_clips_setup, _moment_run, _pick, _transcript, _work
 from .test_natt_lage import _run
@@ -61,6 +62,37 @@ def test_m1_each_pick_is_saved_at_once_and_replaced_by_the_final_ones(
     assert auto == [(100.0, 118.0, 90), (500.0, 530.0, 60)]  # de slutliga, inga dubbletter
     assert sorted(r["source"] for r in rows) == ["auto", "auto", "manuell", "sok"]
     assert all(json.loads(r["why"]) is not None for r in rows if r["source"] == "auto")
+
+
+def test_m1b_a_moment_saved_during_the_choice_has_its_checked_headline(client, settings, monkeypatch) -> None:  # noqa: F811
+    pick = _pick(100, 120, "Roof jump")
+    pick.pick.headlines = [{"headline": "he lands in the pool", "question": "", "answer": ""},
+                           {"headline": "what he jumps into", "question": "Into what?", "answer": "the pool"}]
+    pick.pick.headline = "he lands in the pool"
+    _make_clips_setup(settings, monkeypatch, [pick])
+    set_profile(settings, on_screen_text={"text": "", "required": False, "hook_text": True})
+    said = "He jumps off the roof and lands in the pool".split()
+    words = [Word(101.0 + i, 101.5 + i, word, 1.0) for i, word in enumerate(said)]
+    text = Transcript(VOD, "en", [Segment(100.0, 112.0, " ".join(said), words)])
+    (settings.work_dir / VOD / "transcript.json").write_text(text.to_json(), encoding="utf-8")
+    run_id = _run("pending", VOD)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    log.add_run(run_id, VOD, "skiimasktimmy", None, mode="ogonblick")
+    seen = []
+
+    def select(*a, on_pick=None, **k):
+        on_pick(pick)
+        row, = Moments(log.db_path).of_run(run_id)
+        seen.append(json.loads(row["pick"])["pick"]["headline"])
+        return [pick]
+
+    asked, settle = [], fraga.settle_picks
+    monkeypatch.setattr(fraga, "settle_picks", lambda picks, *a, **k: (
+        asked.extend(p for p in picks if p.pick.headlines), settle(picks, *a, **k)))
+    monkeypatch.setattr(pipeline, "select_clips", select)
+    pipeline.run_campaign_vod(run_id, VOD, "skiimasktimmy", None, settings, mode="ogonblick")
+    assert seen == ["what he jumps into"]
+    assert len(asked) == 1  # samma klipp kontrolleras, och kan kosta ett nytt försök, bara en gång
 
 
 def test_m2_replace_auto_keeps_other_runs_and_sources(settings) -> None:
