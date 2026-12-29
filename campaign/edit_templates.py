@@ -115,6 +115,12 @@ def _move_captions(recipe: dict, old: dict, part: dict) -> None:
         delad.captions_off_seam(captions, seam_height(TALLEST if title == "" else title or ""))
 
 
+def new_layout(template: dict, recipe: dict) -> dict:
+    """Receptets layout med mallens del."""
+    part = copy.deepcopy(template["part"].get("layout", {}))
+    return {**recipe["layout"], **_template_layout(part, recipe["layout"])}
+
+
 def apply(template: dict, recipe: dict, settings: Settings) -> dict:
     """Receptet med mallens del, kontrollerat (recipe.validate) och med nästa version. Sparar inte."""
     out = copy.deepcopy(recipe)
@@ -124,8 +130,7 @@ def apply(template: dict, recipe: dict, settings: Settings) -> dict:
         if captions is None:
             raise ValueError("The clip has no subtitle track.")
         captions.update(copy.deepcopy(part["captions"]))
-    if "layout" in part:
-        out["layout"] = {**out["layout"], **_template_layout(copy.deepcopy(part["layout"]), out["layout"])}
+    out["layout"] = new_layout(template, out)
     out = recipes.validate(out)
     if delad.settle(out, recipe, settings):
         delad.move_zoom(out, recipe["layout"])

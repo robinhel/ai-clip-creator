@@ -239,7 +239,9 @@ def test_typical_opens_the_video_once_and_sees_the_same_frames(tmp_path, monkeyp
     monkeypatch.setattr(cv2, "VideoCapture", lambda name: opened.append(name) or real(name))
     monkeypatch.setattr(face.detect, "_cascade", lambda: None)
     seen = []
-    monkeypatch.setattr(face, "_face", lambda frame, _: seen.append(float(frame.mean())) or (seen[-1],) * 3)
+    monkeypatch.setattr(
+        face, "_face", lambda frame, _: seen.append(float(frame.mean())) or (seen[-1],) * 3
+    )
     assert face.typical(video, 1.0, 5.0) == (median(expected),) * 3
     assert seen == expected and len(set(seen)) > 1
     assert len(opened) == 1

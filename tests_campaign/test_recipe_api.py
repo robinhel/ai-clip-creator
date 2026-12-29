@@ -461,7 +461,9 @@ def test_the_face_is_searched_before_the_lock_and_only_in_the_saved_source(
     shutil.copy(settings.work_dir / "123" / "123.mp4", own)
     if how == "put":
         source = {**r["source"], "file": str(own)}
-        answer = _put(client, clip_id, {**r, "source": source, "layout": {**r["layout"], "mode": "split"}})
+        answer = _put(
+            client, clip_id, {**r, "source": source, "layout": {**r["layout"], "mode": "split"}}
+        )
     else:
         part = {"layout": {"mode": "split"}}
         saved = client.post("/campaign/edit/templates", json={"name": "Split", "part": part}).json()

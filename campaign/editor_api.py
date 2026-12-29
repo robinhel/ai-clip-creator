@@ -9,7 +9,7 @@ import shutil
 import tempfile
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -210,7 +210,9 @@ class RecipeBody(BaseModel):
 
 @router.put("/clips/{clip_id}/edit", summary="Save the clip's recipe", dependencies=[Depends(verify_api_key)])
 def put_recipe(clip_id: int, body: RecipeBody, settings: Settings = Depends(get_settings)) -> dict:
-    clip, _, profile = _editing(clip_id, settings)
+    clip, saved, profile = _editing(clip_id, settings)
+    with suppress(ValueError):  # före låset, som alla klipp delar. Ett trasigt recept ger sitt fel i update
+        recipe.find_face(saved, body.recipe, clip, profile, settings)
     with _recipe_lock:
         if editor.editing == clip_id:  # inuti låset: Klar sparar rendered_version under samma lås
             raise HTTPException(409, "The clip is rendering. Wait until it is done.")
@@ -464,8 +466,12 @@ def apply_template(template_id: int, body: ApplyBody, settings: Settings = Depen
         raise HTTPException(404, "The template does not exist.")
     log = _log(settings)
     applied, skipped = [], []
-    with _recipe_lock:
-        for clip_id in dict.fromkeys(body.clip_ids):
+    for clip_id in dict.fromkeys(body.clip_ids):
+        with suppress(HTTPException, ValueError):  # före låset, som i put_recipe. Felen svarar loopen under på
+            clip, saved, profile = _editing(clip_id, settings)
+            new = {**saved, "layout": edit_templates.new_layout(template, saved)}
+            recipe.find_face(saved, new, clip, profile, settings)
+        with _recipe_lock:
             r = recipe.load(clip_id, settings)
             try:
                 in_editing = log.get(clip_id)["status"] == "redigeras"

@@ -18,7 +18,7 @@ Face = tuple[float, float, float]  # ansiktsrutans mitt x, mitt y och höjd, 0-1
 
 # Haar på en mindre bild går mycket fortare och hittar samma ansikten.
 _DETECT_WIDTH = 640
-SAMPLES = 15
+SAMPLES = 15  # färre flyttar rutan mer än 0,01 av bilden på fyra av fem uppmätta klipp
 
 
 def _face(frame: Any, cascade: Any) -> Face | None:
@@ -40,11 +40,14 @@ def _face(frame: Any, cascade: Any) -> Face | None:
 
 def track(video: Path, start: float, end: float, step: float = 0.2) -> Points:
     """(källans tid, ansiktets mitt x 0-1) var step sekund. Tom lista utan cv2 eller ansikte."""
-    return [(t, x) for t, (x, _, _) in _faces(video, start, end, step)]
+    return [(t, x) for t, (x, _, _) in _faces(video, [(start, end)], step)]
 
 
-def _faces(video: Path, start: float, end: float, step: float = 0.2) -> list[tuple[float, Face]]:
-    """(källans tid, ansiktet) var step sekund. Tom lista utan cv2 eller ansikte."""
+def _faces(
+    video: Path, spans: list[tuple[float, float]], step: float = 0.2
+) -> list[tuple[float, Face]]:
+    """(källans tid, ansiktet) var step sekund i varje bit (start, slut). Tom lista utan cv2 eller ansikte.
+    Videon öppnas en gång."""
     try:
         import cv2  # type: ignore[import-untyped]
 
@@ -57,20 +60,21 @@ def _faces(video: Path, start: float, end: float, step: float = 0.2) -> list[tup
     try:
         if not cap.isOpened():
             return []
-        # En sökning, sedan läses rutorna i följd: snabbare än en sökning per stickprov.
-        cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
-        due = start
-        while due <= end + 1e-6 and cap.grab():
-            t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-            if t + 1e-3 < due:
-                continue
-            ok, frame = cap.retrieve()
-            if not ok:
-                break
-            found = _face(frame, cascade)
-            if found is not None:
-                points.append((round(due, 3), found))
-            due += step
+        # En sökning per bit, sedan läses rutorna i följd: snabbare än en sökning per stickprov.
+        for start, end in spans:
+            cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
+            due = start
+            while due <= end + 1e-6 and cap.grab():
+                t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                if t + 1e-3 < due:
+                    continue
+                ok, frame = cap.retrieve()
+                if not ok:
+                    break
+                found = _face(frame, cascade)
+                if found is not None:
+                    points.append((round(due, 3), found))
+                due += step
     finally:
         cap.release()
     return points
@@ -85,7 +89,7 @@ def typical(video: Path, start: float, end: float) -> Face | None:
 def _typical(video: Path, start: float, end: float, mtime: float) -> Face | None:
     """mtime: en ny fil söks om. Varje stickprov är en egen sökning: snabbare än att läsa hela klippet."""
     times = [start + (end - start) * (i + 0.5) / SAMPLES for i in range(SAMPLES)]
-    found = [face for t in times for _, face in _faces(video, t, t)]
+    found = [face for _, face in _faces(video, [(t, t) for t in times])]
     if not found:
         return None
     x, y, height = zip(*found)

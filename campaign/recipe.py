@@ -1072,9 +1072,9 @@ def _trim(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> Non
             t["start"] = 0.0
 
 
-def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
-    """Ett nytt recept från webben, normaliserat och med nästa version. Källans fil, gränser och storlek,
-    formatet, klippets id, rendered_version och overlayns bild tas från det sparade receptet."""
+def _checked(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
+    """Ett nytt recept från webben, kontrollerat (validate). Källans fil, gränser och storlek, formatet, klippets
+    id, rendered_version och overlayns bild tas från det sparade receptet."""
     new = copy.deepcopy(_dict(new, "The recipe"))
     source = _dict(new.get("source"), "source")
     new["source"] = {**saved["source"], "in": source.get("in"), "out": source.get("out")}
@@ -1097,7 +1097,22 @@ def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Setti
             _trim(new, clip, profile, settings)
         except (TypeError, KeyError, AttributeError, IndexError, ValueError):
             pass  # trasigt recept: validate säger vad som är fel
-    recipe = validate(new)
+    return validate(new)
+
+
+def find_face(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> None:
+    """Söker ansiktet när new är split och ska få en ny ruta. Anroparen gör det innan den tar sitt lås: sökningen tar
+    sekunder, och sedan har settle_box svaret i cachen. Källan är den sparade. ValueError när new är trasigt."""
+    layout = new.get("layout")
+    if not isinstance(layout, dict) or layout.get("mode") != "split":
+        return
+    if saved["layout"]["mode"] != "split" or not layout.get("game"):
+        delad.settle_box(_checked(saved, new, clip, profile, settings), settings)
+
+
+def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
+    """Ett nytt recept från webben, normaliserat och med nästa version (se _checked)."""
+    recipe = _checked(saved, new, clip, profile, settings)
     sent = {**recipe["layout"]}
     delad.settle(recipe, saved, settings)
     layout = recipe["layout"]
