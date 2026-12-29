@@ -38,7 +38,8 @@ from .statistik import MATURE_DAYS, ROUNDS, adjust, percent
 
 log = logging.getLogger(__name__)
 
-CHANGE_ALPHA = 0.05  # hårdare än statistik.ALPHA: rundan provar om varje vecka, så falska ändringar samlas
+# hårdare än statistik.ALPHA: rundan provar om varje vecka, så falska ändringar samlas
+CHANGE_ALPHA = 0.05
 MIN_CLIPS = 30  # ett mönster kräver så många klipp med måttet (beslut 19)
 ACCOUNT_CLIPS = 6  # ett konto med så många klipp jämförs bara med sig självt
 LENGTH_DIFF_S = 5  # toppens medianlängd måste skilja så mycket från lågas
@@ -611,8 +612,10 @@ def run_round(profile: Profile, settings: Settings) -> list[dict]:
     changes: list[dict] = []
     try:
         clips = _clips(profile, settings)
+        # långsamt, så före Robins värden läses: de ska vara färska när rundan sparar
+        tags = _hashtags(clips, profile, settings)
         own, _ = _sorted_out(profile, settings, clips)
-        for key, value, why in [*own, *_hashtags(clips, profile, settings)]:
+        for key, value, why in [*own, *tags]:
             try:
                 change_id = profiles_api.save_change(profile.name, key, value, why, settings)
             except (ValueError, HTTPException) as error:

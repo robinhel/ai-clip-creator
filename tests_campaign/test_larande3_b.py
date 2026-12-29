@@ -364,9 +364,13 @@ def test_larande3_a_platform_is_only_compared_with_itself(settings, setup, sourc
     """TikTok-klippen är kortare och snabbare än YouTube-klippen, men inom plattformarna finns inget mönster."""
     _app_set_the_length(settings)
     platforms = (("tiktok", 10_000, 15), ("youtube", 10, 45))
-    rows = [(name, speed + i, length + i % 3) for name, speed, length in platforms for i in range(18)]
+    rows = [
+        (name, speed + i, length + i % 3) for name, speed, length in platforms for i in range(18)
+    ]
     if source == "apify":
-        settings.general = [{**_post(speed, length), "platform": name} for name, speed, length in rows]
+        settings.general = [
+            {**_post(speed, length), "platform": name} for name, speed, length in rows
+        ]
     else:
         clips = [{**_cr(speed, length_s=length), "platform": name} for name, speed, length in rows]
         _save_cr(settings, clips)
