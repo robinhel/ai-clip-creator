@@ -271,7 +271,8 @@ def seam_layout(title: str, font: str | None = None) -> SeamText:
         whole = " ".join(lines) == text  # inget ord är delat eller kortat
         if whole and len(lines) <= 2:
             break
-    if whole and len(lines) > 1 and " " not in lines[-1]:
+    lonely = whole and len(lines) > 1 and " " not in lines[-1]
+    if lonely:
         lines = _even_lines(lines, fits, units)
     widest = max(map(units, lines), default=0) * size / 1000
     return SeamText(size, lines, math.ceil((widest + 2 * SEAM_PAD_X) / 2) * 2)
