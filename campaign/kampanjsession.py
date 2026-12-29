@@ -91,13 +91,6 @@ class Sessions:
             db.execute("""CREATE TABLE IF NOT EXISTS campaign_session_notes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, at TEXT NOT NULL,
                 kind TEXT NOT NULL, text TEXT NOT NULL)""")
-            columns = {row["name"] for row in db.execute("PRAGMA table_info(campaign_sessions)")}
-            if "budget_wanted_usd" not in columns:
-                try:
-                    db.execute("ALTER TABLE campaign_sessions ADD COLUMN budget_wanted_usd REAL")
-                except sqlite3.OperationalError as error:  # en annan tråd hann först
-                    if "duplicate column" not in str(error):
-                        raise
             for column in LOCKED:
                 db.execute(
                     f"CREATE UNIQUE INDEX IF NOT EXISTS campaign_sessions_{column} "
