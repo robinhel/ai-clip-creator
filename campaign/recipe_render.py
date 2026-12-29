@@ -358,12 +358,10 @@ def _render(
     shift: float = 0.0,
     fades: list[list[tuple[str, str, float]]] | None = None,
     sound: bool = True,
-    background_at: float = 0.0,
 ) -> dict:
-    """Rendera bitarna (tider från source.in) till out. shift: bitarnas början på det färdiga klippets
-    tidslinje, så att undertexten följer med när bara en del renderas. fades: övergångarna per bit
-    (_transitions). sound: blanda in receptets musik (inte i frame). background_at: var i bakgrundsvideon den
-    första bildrutan ligger (split)."""
+    """Rendera bitarna (tider från source.in) till out. shift: första bildrutans tid på det färdiga klippet,
+    så att undertexten och bakgrundsvideon (split) följer med när bara en del renderas. fades: övergångarna per bit
+    (_transitions). sound: blanda in receptets musik (inte i frame)."""
     src = recipe["source"]
     path = _source(recipe, settings)
     first, last = min(a for a, _ in pieces), max(b for _, b in pieces)
@@ -390,7 +388,6 @@ def _render(
             output_words(recipe),
             ass,
             (recipe["format"]["width"], recipe["format"]["height"]),
-            shift,
         )
         moved = [(round(x - first, 6), round(y - first, 6)) for x, y in pieces]
         cuts = recipe["cuts"]
@@ -421,7 +418,8 @@ def _render(
             plan=plan,
             frame=recipe["layout"]["mode"],
             background=recipe["layout"].get("background"),
-            background_at=background_at,
+            background_at=shift,
+            subtitles_at=shift,
         )
         tracks = _sound(recipe) if sound else []
         if tracks:
@@ -482,11 +480,10 @@ def frame(
                 clip_part,
                 [(lo, hi)],
                 False,
-                shift=t - before,
+                shift=t - round(before * fps) / fps,  # den första bildrutan, som är hel
                 # Filen börjar med första bildrutan efter lo, så övergångarnas tider räknas därifrån.
                 fades=[_transitions(recipe, k, math.ceil(lo * fps - 1e-6) / fps, hi - lo)],
                 sound=False,
-                background_at=t - round(before * fps) / fps,
             )
         except ValueError as error:  # en fil saknas: vägen för Exact frame visar bara RuntimeError
             raise RuntimeError(str(error)) from error

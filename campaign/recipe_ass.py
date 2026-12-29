@@ -154,7 +154,7 @@ def _word_text(
 
 
 def _caption_events(
-    recipe: dict, track: dict, words: list[dict], size: tuple[int, int], shift: float = 0.0
+    recipe: dict, track: dict, words: list[dict], size: tuple[int, int]
 ) -> list[tuple[int, str, float, float, str]]:
     width, height = size
     position = track["position"]
@@ -167,7 +167,7 @@ def _caption_events(
     events = []
     for p, page in enumerate(found):
         next_start = found[p + 1][0][0]["start"] if p + 1 < len(found) else math.inf
-        events += _page_events(track, page, next_start, pos, motion, size, shift)
+        events += _page_events(track, page, next_start, pos, motion, size)
     return events
 
 
@@ -178,11 +178,10 @@ def _page_events(
     pos: str,
     motion: Callable[[float, float, list[float]], Motion] | None = None,
     size: tuple[int, int] = (0, 0),
-    shift: float = 0.0,
 ) -> list[tuple[int, str, float, float, str]]:
     """Sidan till nästa sidas start, högst HOLD_S efter sista ordet. Nytt event vid varje ords start och slut.
     motion: undertextens nyckelbilder, som delar varje event i raka steg med egen plats, skala och
-    genomskinlighet. Stegen delas också vid shift (write_ass)."""
+    genomskinlighet."""
     flat = [w for line in page for w in line]
     end = min(next_start, flat[-1]["end"] + HOLD_S)
     times = sorted(
@@ -191,7 +190,7 @@ def _page_events(
     events = []
     for a, b in zip(times, times[1:]):
         steps: list[tuple[float, float, tuple[Look, Look] | None]] = (
-            [(o0, o1, (v0, v1)) for o0, o1, v0, v1 in motion(a, b, [shift])]
+            [(o0, o1, (v0, v1)) for o0, o1, v0, v1 in motion(a, b, [])]
             if motion
             else [(a, b, None)]
         )
@@ -276,7 +275,7 @@ def out_time(t: float, pieces: list[tuple[float, float]], cold_open: bool) -> fl
 
 
 def _text_events(
-    recipe: dict, size: tuple[int, int], shift: float = 0.0
+    recipe: dict, size: tuple[int, int]
 ) -> list[tuple[int, str, float, float, str]]:
     layers = [t for t in recipe["tracks"] if t.get("type") == "text" and not t.get("role")]
     if not layers:
@@ -298,7 +297,7 @@ def _text_events(
             base = _base(layer)
             events.append((2, "Text", a, b, f"{{{_layer_tags(layer, size, base, base)}}}{text}"))
             continue
-        events += _moving_layer(recipe, layer, text, a, b, size, shift)
+        events += _moving_layer(recipe, layer, text, a, b, size)
     return events
 
 
@@ -326,9 +325,8 @@ def _moving_layer(
     a: float,
     b: float,
     size: tuple[int, int],
-    shift: float = 0.0,
 ) -> list[tuple[int, str, float, float, str]]:
-    """Ett textlager med nyckelbilder eller animation: ett event per rakt steg, delat också vid shift."""
+    """Ett textlager med nyckelbilder eller animation: ett event per rakt steg."""
     base, keys = _base(layer), layer.get("keyframes") or []
     anim = layer.get("animation") or {}
     kind_in, kind_out = anim.get("in", "none"), anim.get("out", "none")
@@ -344,7 +342,6 @@ def _moving_layer(
 
     marks = [a + d] if kind_in != "none" else []
     marks += [b - d] if kind_out != "none" else []
-    marks.append(shift)
     typed = len(text) if kind_in == "typewriter" and d > 0 else 0
     marks += [a + d * k / typed for k in range(1, typed)]
     events = []
@@ -388,10 +385,9 @@ def write_words(words: list[dict], out: Path, font: str | None = None) -> None:
 
 
 def write_ass(
-    recipe: dict, words: list[dict], out: Path, size: tuple[int, int], shift: float = 0.0
+    recipe: dict, words: list[dict], out: Path, size: tuple[int, int]
 ) -> None:
-    """ASS-filen för receptet i storleken size. words är output_words (det färdiga klippets tider). shift flyttar
-    allt bakåt, så att en bit av klippet som börjar vid shift kan renderas för sig (recipe_render.frame)."""
+    """ASS-filen för receptet i storleken size. words är output_words (det färdiga klippets tider)."""
     width, height = size
     track = next((t for t in recipe["tracks"] if t.get("type") == "captions"), None)
     style: dict = (
@@ -410,17 +406,14 @@ def write_ass(
     shadow = _n(SHADOW * height) if style.get("shadow") else "0"
     box = style.get("box") or "#000000"
     events = (
-        _caption_events(recipe, track, words, size, shift)
+        _caption_events(recipe, track, words, size)
         if track and track.get("enabled", True)
         else []
     )
-    # Stegen delas vid shift: ett steg som började före klipps annars till 0 av _ass_time, och \move och \t
-    # sträcks då över resten av steget (fel plats i frame()).
-    events += _text_events(recipe, size, shift)
+    events += _text_events(recipe, size)
     dialogue = [
-        f"Dialogue: {layer},{_ass_time(a - shift)},{_ass_time(b - shift)},{name},,0,0,0,,{text}"
+        f"Dialogue: {layer},{_ass_time(a)},{_ass_time(b)},{name},,0,0,0,,{text}"
         for layer, name, a, b, text in events
-        if b - shift > 0
     ]
     out.write_text(
         "[Script Info]\nScriptType: v4.00+\nWrapStyle: 2\nScaledBorderAndShadow: yes\n"

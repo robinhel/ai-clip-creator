@@ -526,6 +526,7 @@ def build_filter(
     subtitles: Path | None = None, pieces: list[tuple[float, float]] | None = None, cold_open: bool = False,
     sticker: dict | None = None, look: str = "", speed: float = 1.0, frame: str = "", hook_font: str | None = None,
     hook_dir: Path | None = None, fades: list[list[tuple[str, str, float]]] | None = None, background: str = "",
+    subtitles_at: float = 0.0,
 ) -> str:
     """Filtergrafen. Ingång 0 är klippet, sedan hooken (cold_open), overlay-bilden och klistermärket om de finns.
     Med bitar (tidskartan) sätts de ihop först. Undertexten bränns in sedan, så att overlayen ligger ovanpå den.
@@ -536,9 +537,12 @@ def build_filter(
     font är kampanjens vita text. hook_dir: mappen där hookens rader med emoji sparas som PNG (_hook). En
     rubrik utan emoji behöver ingen mapp och skriver inga filer; en rubrik med emoji utan mapp ger ValueError.
     fades: övergångarna i skarvarna per bit (_pieces). background: filtren på bakgrundsvideon, den sista ingången
-    (_background_chain). Den läggs efter bitarna, så att den går utan hopp genom skarvarna, och under all text."""
+    (_background_chain). Den läggs efter bitarna, så att den går utan hopp genom skarvarna, och under all text.
+    subtitles_at: klippets tid vid bildens första ruta, när bara en bit av klippet renderas."""
     # fontsdir: libass hittar typsnitten i fonts/ (receptets undertext); systemets typsnitt finns kvar.
     burn = f",subtitles=filename='{_esc(str(subtitles))}':fontsdir='{_esc(str(FONTS))}'" if subtitles else ""
+    if burn and subtitles_at:  # klippets klocka under undertexten: ASS-tiderna har bara hundradelar och flyttas inte
+        burn = f",setpts=PTS+round({subtitles_at:.6f}/TB){burn},setpts=PTS-round({subtitles_at:.6f}/TB)"
     parts = _pieces(pieces, has_audio, cold_open, fades) if pieces else []
     ov = 2 if pieces and cold_open else 1
     video, audio = ("cv", "ca") if pieces else ("0:v", "0:a")
@@ -584,11 +588,12 @@ def finish_clip(
     subtitles: Path | None = None, plan: dict | None = None, overlay: Path | None = None,
     font_file: str | None = None, sticker: dict | None = None, look: str = "", speed: float = 1.0,
     frame: str = "", audio: dict | None = None, background: str | None = None, background_at: float = 0.0,
+    subtitles_at: float = 0.0,
 ) -> dict:
     """Rendera den kampanjklara versionen. plan är tidskartan (campaign.timemap). En ny version kan ge en egen
     overlay, en fontfil till texten på skärmen och hooken, och ett klistermärke (med path). Utan fontfil får
     hooken stilens font. background: bakgrundsvideons filnamn i läget split (None: den första i biblioteket),
-    och background_at var i den klippet börjar. Returnerar ett manifest om vad som gjordes."""
+    och background_at var i den klippet börjar. subtitles_at: se build_filter. Returnerar ett manifest om vad som gjordes."""
     title = hook_clean(title)
     info = probe(src)
     overlay = _overlay_used(profile, root, overlay)
@@ -614,7 +619,8 @@ def finish_clip(
             build_filter(profile, has_overlay, info["has_audio"], font, title, subtitles,
                          plan["pieces"] if plan else None, cold_open, sticker, look, speed, frame, font_file,
                          hook_dir=Path(hook_dir), fades=plan.get("fades") if plan else None,
-                         background=_background_chain(background_at, info["fps"]) if behind else ""),
+                         background=_background_chain(background_at, info["fps"]) if behind else "",
+                         subtitles_at=subtitles_at),
             "-map",
             "[vout]",
         ]

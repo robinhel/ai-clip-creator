@@ -564,6 +564,22 @@ def test_the_run_the_editor_and_a_version_give_the_same_picture(settings, campai
             assert sum(abs(x - y) for x, y in zip(a, b)) / len(a) < 1.5, box
 
 
+@needs_ffmpeg
+@needs_subtitles
+def test_the_exact_frame_shows_the_same_word_as_the_file(settings, profile, library, tmp_path) -> None:
+    """ASS-tider har hundradelar. Avrundas de en gång till för den korta biten byter ordet en bildruta fel."""
+    r = _recipe(settings, mode="center") | {"cuts": [], "cold_open": None}
+    r["tracks"][0]["words"] = [{"text": "MMMM", "start": 0.2, "end": 1.705}, {"text": "I", "start": 1.705, "end": 3.33},
+                               {"text": "MMMM", "start": 3.33, "end": 4.0}]
+    r, out = recipe.validate(r), tmp_path / "ut.mp4"
+    recipe_render.render(r, {"id": 1, "title": ""}, profile, settings, out)
+    for n in (50, 51, 52, 99, 100, 101):
+        png = tmp_path / f"{n}.png"
+        recipe_render.frame(r, {"id": 1, "title": ""}, profile, settings, n / FPS, png)
+        a, b = (Image.open(f).convert("L").crop((240, 690, 840, 830)) for f in (png, _still(out, n, tmp_path / "f.png")))
+        assert sum(abs(x - y) for x, y in zip(a.getdata(), b.getdata())) / (600 * 140) < 1.5, n
+
+
 # ---------- varningen om rubriken ----------
 
 
