@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import subprocess
 import time
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
@@ -503,3 +504,30 @@ def test_the_zoom_keeps_every_frame_at_its_time(settings, tmp_path, start, rate,
         assert after[near] == pytest.approx(light, abs=1)
     assert min(after) == pytest.approx(min(before), abs=0.001)
     assert max(after) == pytest.approx(max(before), abs=0.001)
+
+
+@pytest.mark.parametrize(
+    ("times", "most"),
+    [
+        ("N*3000+if(eq(N,40),777,0)", 60),  # 30 fps med en sned bildruta: ffprobe gissar 120
+        ("(N+0.6*random(0))*750", 125),  # ojämna 120 fps: ffprobe gissar tusentals
+        ("if(lt(N,20),N*1500,30000+(N-20)*20000)", 60),  # 60 fps som sedan nästan står still
+    ],
+)
+def test_an_uneven_rate_does_not_fill_the_zoom_with_frames(settings, tmp_path, times, most):
+    source, base = tmp_path / "in.mp4", tmp_path / "base.mp4"
+    picture = f"testsrc2=s=270x480:r=30,settb=1/90000,setpts='{times}'"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", picture, "-frames:v", "90"]
+        + ["-fps_mode", "passthrough", "-enc_time_base", "1/90000", "-video_track_timescale"]
+        + ["90000", "-c:v", "libx264", "-threads", "4", "-preset", "ultrafast", str(source)],
+        check=True,
+    )
+    recipe_render._trim(source, base, 0.0, 2.0, "libx264")
+    assert Fraction(recipe_render._clock(base)[0]) <= most  # före zoomen, som annars tar minuter
+    before = _frames(base)
+    layout = {"keyframes": [{"t": 0.0, "zoom": 1.14}]}
+    recipe_render._effects({"tracks": [], "layout": layout}, settings, base, 0.0)
+    after = _frames(base)
+    assert len(after) <= most * (max(before) - min(before)) + 2
+    assert all(min(abs(a - t) for a in after) <= 0.5 / 60 + 0.001 for t in before)
