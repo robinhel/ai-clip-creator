@@ -88,13 +88,13 @@ Skip: dead air, filler, anything needing prior context.\
 HEADLINE_RULES = """\
 - 3 to 7 words and at most 40 characters, so it fits in the picture. Of two equally good headlines, the shorter one comes first.
 - Open one question in the viewer's head that only the clip answers. It needs no question mark. Name a concrete thing from the clip, such as an amount, an object or an event, not general words such as "a person" or "a situation", but never give the answer away. Closed: "she burned the cake". Open: "what she did with the burnt cake".
-- Read the headline alone. If it tells what happened, how it ended or how it turned, it is closed, however surprising it is: leave that part out. Closed: "she led until a tyre burst". Open: "what stopped her one lap from the win".
+- Read the headline alone. If it tells or hints at the outcome (a win or a loss, who won, good or bad) or the turn, it is closed, also when it asks how much or why: leave that part out. What the first second already tells is not the outcome. Closed: "she led until a tyre burst". Open: "what stopped her one lap from the win".
 - The answer is a line said in the clip after its first second, and it answers the question fully. What the first line already tells is no answer. Promise nothing that does not happen or is not said there.
 - What the headline states must be found in what is said in the clip, between its start and its end: word for word, or clearly reworded with the same meaning. Put no words in anyone's mouth.
 - A line spoken in the clip works when it leaves something open, such as "I know a shortcut, no way". The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
 - Show the before state or tease the after state, so the viewer waits for the change.
 - Pick what makes a stranger feel something at once: a laugh, shock, cringe or awe.
-- Do not interpret the picture. Never claim an intent, a feeling or a fact that is not said in the clip. A feeling given to the streamer, such as panic, counts as a claim. Never state it harder than the clip does: no "only", "never", "always", "best" or the like unless it is said there. No invented facts, numbers or names.
+- Do not interpret the picture. Never claim an intent, a feeling or a fact that is not said in the clip. A feeling given to the streamer, such as panic, counts as a claim. Never state it harder than the clip does: no "only", "never", "always", "best", and no loaded word such as "insane", unless it is said there. No invented facts, numbers or names.
 - If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip title and reason; describe nothing you cannot read.
 - No swear words unless the campaign's rules allow them.
 - Write it like a comment under the clip, in plain words that a friend would say out loud, in sentence case or lowercase, never a title-case label. Never put the headline in quotation marks.

@@ -218,6 +218,7 @@ def test_a_cancelled_run_stops_before_the_next_call(settings, monkeypatch) -> No
 def test_the_rules_open_a_question_and_keep_the_answer_secret() -> None:
     assert "question" in HEADLINE_RULES and "never give the answer away" in HEADLINE_RULES
     assert 'no "only", "never", "always", "best"' in HEADLINE_RULES
+    assert "a win or a loss, who won, good or bad" in HEADLINE_RULES
     assert "4 to 10 words" in SPLIT_HEADLINE_RULES and "the shorter one comes first" in HEADLINE_RULES
     assert "campaign's own rules about headlines go before" in HEADLINE_RULES
     assert headline_rules() == headline_rules("square") == HEADLINE_RULES
