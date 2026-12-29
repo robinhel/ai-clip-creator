@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { applyTemplate, deleteTemplate, listEditing, listTemplates } from "./api";
+import { api, applyTemplate, deleteTemplate, listEditing, listTemplates, suggestHeadlines } from "./api";
 
 // Svaren är formen som campaign/editor_api.py ger.
 describe("editorns API mot serverns svar", () => {
@@ -39,6 +39,14 @@ describe("editorns API mot serverns svar", () => {
       "POST",
       { clip_ids: [1, 2] },
     ]);
+  });
+
+  it("rubrikförslagen har en varning, och den får saknas", async () => {
+    const spy = stubFetch({ suggestions: ["What he did next"], warning: "Check it." });
+    expect(await suggestHeadlines(1)).toEqual({ suggestions: ["What he did next"], warning: "Check it." });
+    expect([call(spy)[0], call(spy)[1]?.method]).toEqual(["/api/campaign/clips/1/edit/headlines", "POST"]);
+    stubFetch({ hook: "What he did next" });
+    expect((await api.campaign.clips.suggestVersionHook(1)).warning).toBeUndefined();
   });
 
   it("listEditing tål ett klipp utan recept (length_s och version null)", async () => {

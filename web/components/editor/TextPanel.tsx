@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Loader2, Plus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { Problems } from "@/components/LiveWatch";
 import { Button } from "@/components/ui/button";
 import { suggestHeadlines } from "@/lib/api";
 import { HEADLINE_MAX } from "@/lib/headline";
@@ -29,6 +30,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
   const [ideas, setIdeas] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text");
   const headline = texts.find((tr) => tr.role === "headline");
   const free = texts.filter((tr) => !tr.role);
@@ -40,8 +42,11 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
   async function suggest() {
     setBusy(true);
     setError(null);
+    setWarning(null);
     try {
-      setIdeas((await suggestHeadlines(id)).suggestions);
+      const answer = await suggestHeadlines(id);
+      setIdeas(answer.suggestions);
+      setWarning(answer.warning ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not suggest headlines");
     } finally {
@@ -84,6 +89,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
             {error}
           </p>
         )}
+        <Problems warning={warning} error={null} />
         {headline &&
           ideas.map((idea) => (
             <button
