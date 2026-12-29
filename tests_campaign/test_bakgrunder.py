@@ -167,21 +167,54 @@ def test_no_ball_gets_stuck() -> None:
     assert speed.min() > balls.SPEED * 0.3 and speed.max() < balls.SPEED * 2
 
 
-def test_the_ball_breaks_ring_after_ring_and_never_jumps_through_one() -> None:
-    for seed in (1, 2, 3):
-        rings = bakgrundsfilm.Rings(np.random.default_rng(seed))
-        broken, longest, wait = 0, 0, 0
-        for _ in range(60 * bakgrundsfilm.FPS):
-            before, first = rings.pos.copy(), rings.rings[0]
-            rings.step(1 / bakgrundsfilm.FPS)
-            assert np.linalg.norm(rings.pos - before) < 50
-            wait += 1
-            if rings.rings[0] is not first:
-                broken, wait = broken + 1, 0
-            longest = max(longest, wait)
-            assert np.linalg.norm(rings.pos) + rings.BALL <= rings.rings[0].radius + 0.01
-        assert broken >= 10
-        assert longest < 12 * bakgrundsfilm.FPS
+@pytest.fixture(scope="module", params=[(1, 0), (1, 1), (2, 0), (2, 1)])
+def lap(request) -> list[bakgrundsfilm.Rings]:
+    """Varven i rings-1 och rings-2, en Rings per bildruta."""
+    return bakgrundsfilm.ring_lap(*request.param)
+
+
+def test_the_ball_only_leaves_a_ring_through_its_opening(lap) -> None:
+    for before, now in zip(lap, lap[1:], strict=False):
+        assert now.broken - before.broken in (0, 1)
+        if before.broken == now.COUNT:
+            continue
+        i = before.broken
+        out = np.hypot(*now.pos) + now.BALL > now.inner[i] + 0.01
+        assert out == (now.broken > i)
+        if out:
+            ball = np.arctan2(now.pos[1], now.pos[0])
+            off = (ball - now.angle[i] + np.pi) % (2 * np.pi) - np.pi
+            half = np.arcsin(now.BALL / np.hypot(*now.pos))
+            assert abs(off) + half < now.gap[i] / 2 + 0.05  # hela bollen är i öppningen
+
+
+def test_every_ring_breaks_in_the_lap_without_dead_time(lap) -> None:
+    fps = bakgrundsfilm.FPS
+    assert len(lap) == bakgrundsfilm.LAP_S * fps
+    breaks = [next(n for n, w in enumerate(lap) if w.broken > i) for i in range(lap[0].COUNT)]
+    built = len(lap) - bakgrundsfilm.BUILD_S * fps  # då börjar nästa varvs ringar synas
+    assert np.diff([0, *breaks, built]).max() <= 4 * fps
+    assert breaks[-1] > 0.85 * len(lap)  # ute först sent
+    assert (
+        np.abs(lap[-1].pos).max() > bakgrundsfilm.W / 2 + lap[0].BALL
+    )  # och borta när det börjar om
+
+
+def test_the_ball_moves_evenly_and_never_stops(lap) -> None:
+    steps = [np.hypot(*(b.pos - a.pos)) for a, b in zip(lap, lap[1:], strict=False)]
+    assert max(steps) < 40
+    five = np.convolve(steps, np.ones(5), "valid")  # i en studs kan en enda bildruta vara kort
+    assert five.min() > 30
+
+
+def test_the_rings_film_starts_over_without_a_jump() -> None:
+    seconds = bakgrundsfilm.LAP_S
+    film = bakgrundsfilm.rings(bakgrundsfilm.RING_PALETTES[0], 1, seconds, width=216)
+    frames = [frame.astype(int) for frame in film]
+    seam = np.abs(frames[-1] - frames[0]).mean()
+    usual = [np.abs(a - b).mean() for a, b in zip(frames[:60], frames[1:61], strict=True)]
+    assert seam < 1.5 * max(usual)
+    assert np.abs(frames[0] - frames[450]).mean() > 5 * seam
 
 
 def test_pendulum_film_starts_over_without_a_jump() -> None:
