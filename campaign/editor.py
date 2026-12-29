@@ -361,9 +361,11 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
 def _manifest(rendered: dict | None, clip: dict, profile: Profile, settings: Settings) -> dict:
     """Det check_clip behöver. Utan ny rendering: kampanjens overlay och text, och ordfilens bakgrund. En egen video
     får vara utan ljud."""
+    saved = _saved_background(raw_path(clip, settings))
     shown = rendered or {"overlay_applied": _has_overlay(profile, settings), "text_applied": bool(profile.text),
-                         "background": _saved_background(raw_path(clip, settings))}
-    return {"background": shown.get("background"), "overlay_applied": shown["overlay_applied"], "text_applied": shown["text_applied"],
+                         "background": saved,
+                         "background_missing": saved if saved and not bakgrunder.path(settings.root, saved) else None}
+    return {"background": shown.get("background"), "background_missing": shown.get("background_missing"), "overlay_applied": shown["overlay_applied"], "text_applied": shown["text_applied"],
             "own_video": clip["vod_id"] == drafts.UPLOAD, **drafts.heard(raw_path(clip, settings))}
 
 
@@ -395,8 +397,9 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
     reframe = split_reframe(reframe, video, start, start + state["duration_s"])
     if reframe.mode == "split":  # klippets egen bakgrund, configens eller nästa i tur; tomt bibliotek ger ValueError
         name = (data or {}).get("reframe", {}).get("background") or reframe.background
-        file = bakgrunder.resolve(settings.root, name or bakgrunder.next_file(settings.root))
-        reframe = reframe.model_copy(update={"background": file.name})
+        name = name or bakgrunder.next_file(settings.root)
+        bakgrunder.resolve(settings.root, name)
+        reframe = reframe.model_copy(update={"background": name})  # en saknad fil ger en varning i finish
         data = data or {"words": [], "caption": config.caption.model_dump()}  # bildläget läses ur ordfilen
     meta, source = edit_meta(raw), source_path(raw)
     done = raw.parent / "klara" / raw.name

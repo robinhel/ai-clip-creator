@@ -103,6 +103,8 @@ def check_clip(
     warnings += _sound_rules(manifest, profile)
     if manifest.get("background") and (material := material_warning(profile)):
         warnings.append(material)
+    if missing := manifest.get("background_missing"):
+        warnings.append(f"The background video {missing} is not in the library, so the clip has another one.")
 
     if profile.formats:
         if clip_format is None:

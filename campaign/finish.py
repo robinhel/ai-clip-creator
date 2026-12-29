@@ -54,7 +54,7 @@ EMOJI_SIZE = 109  # Noto Color Emoji är en bitmapfont med bara den här storlek
 EMOJI_PX = 135.71875 * HOOK_FONT_SIZE / EMOJI_SIZE
 EMOJI_SPLIT = re.compile(f"({EMOJI.pattern})")  # re.split med emojin kvar, varannan del
 # split: rubriken står i en vit ruta mitt på skarven, svart i Poppins. Samma mått och radbrytning som
-# web/components/editor/seamHeadline.ts, räknat i heltal (enheter * storlek), så att båda bryter lika.
+# web/components/editor/seam.ts, räknat i heltal (enheter * storlek), så att båda bryter lika.
 SEAM_FONT = FONTS / "Poppins-Bold.ttf"
 SEAM_UNITS: dict[str, int] = json.loads((FONTS / "widths.json").read_text(encoding="utf-8"))[SEAM_FONT.name]["widths"]
 SEAM_EMOJI = 1245  # en emojis bredd i enheter, 1000 per em (Notos 135,71875 / 109)
@@ -639,6 +639,7 @@ def finish_clip(
         "fillers_cut": plan["fillers_cut"] if plan else 0,
         "cold_open_s": plan["cold_open_s"] if plan else 0.0,
         "background": behind.name if behind else None,
+        "background_missing": background if behind and background != behind.name else None,  # den valda finns inte
         "text_applied": bool(profile.text),
         "text": profile.text,
         "hook_text": title if profile.hook_text and title else None,
