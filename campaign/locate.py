@@ -16,7 +16,7 @@ from pathlib import Path
 from clipsmith.config.models import TranscribeConfig
 from clipsmith.models.transcript import Transcript
 
-from .budget import budget_from_settings
+from .budget import BudgetExceeded, budget_from_settings
 from .config import OPPER_MISSING, load_settings
 from .local_whisper import transcribe_local
 from .transcribe import opper_post, transcribe_vod
@@ -82,6 +82,7 @@ def _transcribe_clip(clip: dict) -> list[dict]:
 
 def _transcribe(video: Path, video_id: str, out_path: Path) -> Transcript:
     """Samma motorval som pipeline: Opper kostar och loggas i budgeten, lokal whisper är gratis.
+    BudgetExceeded före anropet till Opper när ett tak eller kampanjsessionens ram är nått.
     Språket skickas inte (None), så att whisper gissar det; "auto" är ingen giltig språkkod."""
     settings = load_settings()
     if settings.engine == "local":
@@ -89,11 +90,13 @@ def _transcribe(video: Path, video_id: str, out_path: Path) -> Transcript:
                                 model=settings.local_whisper_model, language=None)
     if not settings.opper_api_key:
         raise ValueError(OPPER_MISSING)
+    budget = budget_from_settings(settings)
+    budget.check()
     post = opper_post(settings.opper_api_key)
     return transcribe_vod(
         video, video_id, out_path,
         post=post,
-        model=settings.transcribe_model, language=None, budget=budget_from_settings(settings),
+        model=settings.transcribe_model, language=None, budget=budget,
     )
 
 
@@ -157,9 +160,12 @@ def locate(
 
 
 def try_words(clip: dict) -> list[dict]:
-    """Klippets ord (word, start, end), som locate letar med. Ett fel i whisper ger en varning och []."""
+    """Klippets ord (word, start, end), som locate letar med. Ett fel i whisper ger en varning och [].
+    BudgetExceeded går vidare: då är klippet inte hört, och anroparen kan försöka igen en annan gång."""
     try:
         return _transcribe_clip(clip)
+    except BudgetExceeded:
+        raise
     except Exception as error:
         log.warning("Could not transcribe %s (%s)", clip.get("id"), type(error).__name__)
         return []
@@ -167,9 +173,12 @@ def try_words(clip: dict) -> list[dict]:
 
 def try_locate(clip: dict, words: list[dict] | None = None) -> dict | None:
     """locate, men ett fel (till exempel i whisper) ger en varning och None i stället för att avbryta.
-    Platsen är en bonus; klippet och mätningen sparas ändå. words från try_words: då transkriberas inget igen."""
+    Platsen är en bonus; klippet och mätningen sparas ändå. words från try_words: då transkriberas inget igen.
+    BudgetExceeded går vidare, som i try_words."""
     try:
         return locate(clip, words=words)
+    except BudgetExceeded:
+        raise
     except Exception as error:
         log.warning("Could not locate %s in the stream (%s)", clip.get("id"), type(error).__name__)
         return None
