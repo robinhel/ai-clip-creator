@@ -105,7 +105,7 @@ export function EffectsNotice({ recipe, busy, run, said, inClip }: Props) {
       {moved && (
         <>
           <p role="status" className="text-warn">
-            Your cuts moved the effects out of place.
+            Your changes moved the effects out of place.
           </p>
           <Button size="sm" onClick={() => void run(false, inClip ?? undefined)} disabled={!!busy}>
             {busy === "add" ? <Loader2 className="animate-spin" aria-hidden /> : <Zap aria-hidden />}

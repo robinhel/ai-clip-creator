@@ -19,7 +19,7 @@ import {
   type Track,
 } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
-import { clamp, fmtTime, isCut, keyframesOf, moveIn, moveSpan, updateTrack, withKeyframes } from "./editorMath";
+import { clamp, dragIn, fmtTime, isCut, keyframesOf, moveIn, moveSpan, updateTrack, withKeyframes } from "./editorMath";
 import { effectKind, effectTexts, ownZoom, type EffectKind } from "./effects";
 import type { Apply, Selection } from "./types";
 
@@ -106,6 +106,8 @@ const Lanes = memo(function Lanes({ id, recipe, apply, seekRel, selection, onSel
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag>(null);
   const drags = useRef(0);
+  // Receptet där draget av starten började.
+  const dragFrom = useRef(recipe);
   const [a, b] = view;
   const span = Math.max(b - a, 0.001);
   const pct = (abs: number) => `${((abs - a) / span) * 100}%`;
@@ -143,6 +145,9 @@ const Lanes = memo(function Lanes({ id, recipe, apply, seekRel, selection, onSel
   function setIn(abs: number, merge?: string) {
     apply(moveIn(recipe, clamp(abs, source.min, source.out - MIN_LEN)), merge);
   }
+  function dragStart(abs: number) {
+    apply(dragIn(dragFrom.current, recipe, clamp(abs, source.min, source.out - MIN_LEN)), `trim-in-${drags.current}`);
+  }
   function setOut(abs: number, merge?: string) {
     apply({ ...recipe, source: { ...source, out: clamp(abs, source.in + MIN_LEN, source.max) } }, merge);
   }
@@ -153,6 +158,7 @@ const Lanes = memo(function Lanes({ id, recipe, apply, seekRel, selection, onSel
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     (e.currentTarget as HTMLElement).focus();
     drag.current = what;
+    dragFrom.current = recipe;
     drags.current += 1;
     if (what !== "seek") setFrozen(view);
     if (what === "seek") seekRel(timeAt(e.clientX) - source.in);
@@ -160,7 +166,8 @@ const Lanes = memo(function Lanes({ id, recipe, apply, seekRel, selection, onSel
   function grab(e: React.PointerEvent, next: Exclude<Drag, string | null>) {
     e.preventDefault();
     e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    // Tidslinjen fångar musen: en effekttext byter rad när den blir Robins egen, och då försvinner elementet han drar i.
+    track.current!.setPointerCapture(e.pointerId);
     drags.current += 1;
     drag.current = { ...next, key: `${next.key}-${drags.current}` };
     setFrozen(view);
@@ -195,7 +202,7 @@ const Lanes = memo(function Lanes({ id, recipe, apply, seekRel, selection, onSel
       return apply(updateTrack<Track>(recipe, d.id, (tr) => withSpan(tr, span, duration)), d.key);
     }
     if (drag.current === "seek") seekRel(clamp(abs, source.in, source.out) - source.in);
-    else if (drag.current === "in") setIn(abs, `trim-in-${drags.current}`);
+    else if (drag.current === "in") dragStart(abs);
     else if (drag.current === "out") setOut(abs, `trim-out-${drags.current}`);
   }
   function up() {

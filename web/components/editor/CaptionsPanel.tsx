@@ -7,7 +7,7 @@ import { suggestKeywords } from "@/lib/api";
 import { captionTrack, type Animation, type CaptionStyle, type CaptionTrack, type Preset, type PresetList, type Recipe, type RecipeWord } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
 import { updateTrack } from "./editorMath";
-import { withWordStyle } from "./effects";
+import { withKeyword, withWordStyle } from "./effects";
 import { CheckField, ColorField, NumberField, RangeField, SelectField, TextField } from "./fields";
 import type { Apply, Selection } from "./types";
 
@@ -52,7 +52,7 @@ export function CaptionsPanel({ id, recipe, presets, selection, apply, onPreview
       apply(
         withCaptions(recipe, (t) => ({
           ...t,
-          words: t.words.map((w, i) => (indices.includes(i) ? withWordStyle(w, { color: t.style.active }) : w)),
+          words: t.words.map((w, i) => (indices.includes(i) ? withKeyword(w, t.style.active) : w)),
         }))
       );
     } catch (err) {

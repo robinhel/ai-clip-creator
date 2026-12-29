@@ -1,6 +1,6 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
 import { ease, setKeyframe, valueAt, type Box, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
-import { moveEffects } from "./effects";
+import { moveEffects, ownTrack } from "./effects";
 
 type Span = { start: number; end: number };
 type Piece = readonly [number, number];
@@ -12,13 +12,14 @@ export function isCut(word: Span, cuts: Span[]): boolean {
   return len <= 0 ? cuts.some((c) => c.start <= word.start && word.start < c.end) : inside > len / 2;
 }
 
-/** Cuts utan ordets intervall: ordet kommer tillbaka. Ett cut som täcker ordet delas i två. */
+/** Cuts utan ordets intervall: ordet kommer tillbaka. Ett cut som täcker ordet delas i två, och den första behåller
+ * övergången. */
 export function restoreSpan(cuts: Cut[], span: Span): Cut[] {
   return cuts.flatMap((c) => {
     if (c.end <= span.start || c.start >= span.end) return [c];
     const parts: Cut[] = [];
     if (c.start < span.start) parts.push({ ...c, end: span.start });
-    if (c.end > span.end) parts.push({ ...c, start: span.end });
+    if (c.end > span.end) parts.push(parts.length ? { start: span.end, end: c.end, why: c.why } : { ...c, start: span.end });
     return parts;
   });
 }
@@ -46,10 +47,7 @@ export function splitTrack(track: TextTrack, t: number, end: number, newId: stri
   const start = track.start ?? 0;
   const stop = track.end ?? end;
   if (t <= start + 0.05 || t >= stop - 0.05) return null;
-  return [
-    { ...track, end: t },
-    { ...track, id: newId, start: t, end: track.end },
-  ];
+  return [ownTrack(track, { ...track, end: t }), ownTrack(track, { ...track, id: newId, start: t, end: track.end })];
 }
 
 /** Flytta in-punkten. Tider i receptet räknas från source.in, så cuts, cold_open, ord, textlager och montaget flyttas lika
@@ -82,6 +80,10 @@ export function moveIn(recipe: Recipe, nextIn: number): Recipe {
     }),
   } as Recipe;
 }
+
+/** In-punkten under ett drag. Räknas från receptet där draget började, så att det som hamnade före början kommer
+ * tillbaka när Robin drar tillbaka. now har versionen som en autosparning under draget kan ha ändrat. */
+export const dragIn = (start: Recipe, now: Recipe, nextIn: number): Recipe => ({ ...moveIn(start, nextIn), version: now.version, rendered_version: now.rendered_version });
 
 /** Värdet fäst vid mitten (0,5) när det ligger inom tröskeln. */
 export function snapCenter(v: number, threshold = 0.02): { value: number; snapped: boolean } {
@@ -117,9 +119,9 @@ export function coverRect(rect: Box, srcW: number, srcH: number, aspect: number)
 export const TEXT_TRANSFORM = { x: 0.5, y: 0.3, scale: 1, rotate: 0 };
 export const TEXT_STYLE = { font: "Montserrat", size: 0.05, color: "#FFFFFF", stroke: "#000000" };
 
-/** Receptet med spåret id ändrat av fn. */
+/** Receptet med spåret id ändrat av fn. Bara för Robins egna ändringar: effekternas spår blir hans eget. */
 export function updateTrack<T extends Track>(recipe: Recipe, id: string, fn: (track: T) => T): Recipe {
-  return { ...recipe, tracks: recipe.tracks.map((tr) => (tr.id === id ? fn(tr as T) : tr)) };
+  return { ...recipe, tracks: recipe.tracks.map((tr) => (tr.id === id ? ownTrack(tr as T, fn(tr as T)) : tr)) };
 }
 
 /** Var spåret står (mitten, andelar) och hur stort det är: undertextens storlek eller textlagrets skala. */

@@ -1,5 +1,5 @@
 // Rena funktioner för fliken Effects. Relativa importer, så att vitest kan köra dem utan alias.
-import { captionTrack, isCut, keptPieces, valueAt, type Cut, type EffectsLevel, type Layout, type LayoutKeyframe, type Recipe, type RecipeWord, type SfxTrack, type TextTrack, type Transition, type WordStyle } from "../../lib/recipe";
+import { captionTrack, isCut, keptPieces, valueAt, type Cut, type EffectsLevel, type Layout, type LayoutKeyframe, type Recipe, type RecipeWord, type SfxTrack, type TextTrack, type Track, type Transition, type WordStyle } from "../../lib/recipe";
 import { relToOutput } from "./editorMath";
 
 const NEAR_S = 1; // längre från närmaste ord än så: smällen hör inte till några ord
@@ -68,6 +68,17 @@ export function ownZoom(before: LayoutKeyframe[], after: LayoutKeyframe[]): Layo
 
 /** Ordet med Robins egen färg eller storlek. */
 export const withWordStyle = (word: RecipeWord, patch: WordStyle): RecipeWord => ({ ...word, style: unmarked({ ...word.style, ...patch }) });
+
+/** Ordet färgat som nyckelord. Ett effektord tappar också effektens storlek, för märket som tar bort den försvinner. */
+export const withKeyword = (word: RecipeWord, color: string): RecipeWord => (word.style?.fx ? { ...word, style: { color } } : withWordStyle(word, { color }));
+
+/** Spåret efter Robins ändring: ett av effekternas spår blir hans eget. */
+export function ownTrack<T extends Track>(before: T, after: T): T {
+  if (!("group" in after) || after.group !== "effects" || JSON.stringify(before) === JSON.stringify(after)) return after;
+  const out = { ...after };
+  delete out.group;
+  return out;
+}
 
 /** Klippningen med övergången som Robin har valt. */
 export const ownCut = (cut: Cut, transition: Transition): Cut => ({ ...unmarked(cut), transition });
