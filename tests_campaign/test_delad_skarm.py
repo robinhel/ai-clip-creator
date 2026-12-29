@@ -224,7 +224,11 @@ def test_zoom_stays_inside_the_picture_of_the_clip(settings, profile, library, t
     assert max(_luma(png, "1080:416:0:0")) < 18  # rubrikens svarta fält är orört
     assert min(_luma(png, "480:240:300:570")) > 225  # mitten av klippets bild, dubbelt så stor
     assert max(_luma(png, "100:500:0:440")) < 130
-    assert _numbers(png) == [45]  # bakgrunden zoomas inte
+    r["layout"]["keyframes"], plain = [], tmp_path / "plain.png"
+    recipe_render.frame(recipe.validate(r), {"id": 1, "title": ""}, profile, settings, 1.5, plain)
+    lower = "64:64:500:1400"
+    assert _luma(plain, lower) == pytest.approx([155], abs=2)  # bildruta 45; PNG sänker ljusheten lite
+    assert _luma(png, lower) == pytest.approx(_luma(plain, lower), abs=0.3)  # bakgrunden rörs inte
 
 
 def _shown(path: Path) -> dict[float, tuple[float, int]]:
@@ -259,13 +263,13 @@ def test_zoom_keeps_every_frame_at_its_time(settings, profile, library, tmp_path
         assert near == pytest.approx(t, abs=0.002)
         assert zoomed[near] == (pytest.approx(light, abs=1), number), t  # bildrutan bredvid skiljer 2 och 1
     if keep == "1":  # Exact frame: delens första bildruta ligger en halv bildruta efter noll
-        times = sorted(zoomed)
         for n in (0, 29, 30, 60, 118):
-            png = tmp_path / f"{n}.png"
+            png, same = tmp_path / f"{n}.png", tmp_path / f"{n}-klar.png"
             recipe_render.frame(recipe.validate(r), {"id": 1, "title": ""}, profile, settings, n / FPS, png)
-            light, number = zoomed[times[n]]
-            assert _luma(png, "64:64:500:650") == [pytest.approx(light, abs=1)], n
-            assert _numbers(png) == [number], n
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(done["zoom"]), "-vf", f"select=eq(n\\,{n})",
+                            "-frames:v", "1", str(same)], check=True)
+            assert _luma(png, "64:64:500:650") == pytest.approx(_luma(same, "64:64:500:650"), abs=1), n
+            assert _numbers(png) == _numbers(same), n
 
 
 # ---------- K2: undertexten över skarven ----------

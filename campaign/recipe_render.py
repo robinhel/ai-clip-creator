@@ -143,21 +143,37 @@ def _media_file(settings: Settings, src: str) -> Path:
     return found
 
 
-def _zoom(layout: dict, size: tuple[int, int], fps: float, shift: float) -> str:
-    """Zoom och panorering ur layoutens nyckelbilder: zoom 1 är hela bilden, x och y mitten av det som visas."""
+def _clock(base: Path) -> tuple[str, float]:
+    """Bildens takt som bråk, och tiden för den första bildrutan. En lucka sänker probe()s fps, men inte takten."""
+    ask = ["-show_entries", "stream=r_frame_rate,start_time:format=start_time"]
+    form = ["-select_streams", "v:0", "-of", "default=noprint_wrappers=1:nokey=1"]
+    found = subprocess.check_output(
+        [need("ffprobe"), "-v", "error", *ask, *form, str(base)], text=True
+    )
+    rate, first, zero = found.split()
+    return rate, float(first) - float(zero)  # ffmpeg räknar från filens början
+
+
+def _zoom(layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: float) -> str:
+    """Zoom och panorering ur layoutens nyckelbilder: zoom 1 är hela bilden, x och y mitten av det som visas.
+    zoompan numrerar om bildrutorna från 0. Därför fyller fps luckorna före, och setpts lägger tillbaka starten."""
+    rate, first = clock
     keys = layout["keyframes"]
     z = f"max(1,{_expr(keys, 'zoom', 1, 'it', shift)})"
     x = f"max(0,min(iw-iw/zoom,({_expr(keys, 'x', 0.5, 'it', shift)})*iw-iw/zoom/2))"
     y = f"max(0,min(ih-ih/zoom,({_expr(keys, 'y', 0.5, 'it', shift)})*ih-ih/zoom/2))"
-    return f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={size[0]}x{size[1]}:fps={fps:g}"
+    pan = f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={size[0]}x{size[1]}:fps={rate}"
+    return f"fps={rate},{pan},setpts=PTS+round({first:.6f}/TB)"
 
 
-def _layout_zoom(layout: dict, size: tuple[int, int], fps: float, shift: float) -> str:
+def _layout_zoom(
+    layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: float
+) -> str:
     """Zoomen över hela bilden. I split bara över klippets bild, så att rubrikens svarta fält är orört."""
-    if layout["mode"] != "split":
-        return _zoom(layout, size, fps, shift)
+    if layout.get("mode") != "split":
+        return _zoom(layout, size, clock, shift)
     width, height = size[0], SPLIT_SEAM - SQUARE_TOP
-    inside = _zoom(layout, (width, height), fps, shift)
+    inside = _zoom(layout, (width, height), clock, shift)
     return f"crop={width}:{height}:0:{SQUARE_TOP},{inside},pad={width}:{size[1]}:0:{SQUARE_TOP}:black"
 
 
@@ -225,7 +241,8 @@ def _effects(recipe: dict, settings: Settings, base: Path, shift: float) -> None
         return
     info = probe(base)
     size = (info["width"], info["height"])
-    parts = [f"[0:v]{_layout_zoom(recipe['layout'], size, info['fps'], shift) if zoom else 'null'}[v0]"]
+    look = _layout_zoom(recipe["layout"], size, _clock(base), shift) if zoom else "null"
+    parts = [f"[0:v]{look}[v0]"]
     inputs: list[str] = []
     last, n = "v0", 0
     for track in media:
