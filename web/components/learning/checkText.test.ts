@@ -68,10 +68,25 @@ describe("notFetched", () => {
 });
 
 describe("undoError", () => {
-  const refused = (status: number) => Object.assign(new Error("min_seconds must be below max_seconds"), { status });
-  it("säger vad du ska göra när en längd inte går att ångra först", () => {
-    expect(undoError("clip.min_seconds", refused(400))).toBe("Undo the other length first, then this one.");
-    expect(undoError("clip.max_seconds", refused(503))).toBe("min_seconds must be below max_seconds");
-    expect(undoError("edit.cold_open", refused(400))).toBe("min_seconds must be below max_seconds");
+  // Serverns texter i campaign/profiles_api.py.
+  const CLASH = "The app's shortest clip must be at least 1 second and shorter than the longest.";
+  const OUTSIDE = "The app must clip within what the campaign allows: 15–60 s.";
+  const REPLACED = "A newer change to the same setting replaced this one. Undo the newer one.";
+  const refused = (text: string, status = 400) => Object.assign(new Error(text), { status });
+  const min = { key: "clip.min_seconds", status: "active" as const };
+  const max = { key: "clip.max_seconds", status: "active" as const };
+
+  it("säger att den andra längden ska ångras först när längderna krockar", () => {
+    expect(undoError("clip.min_seconds", [min, max], refused(CLASH))).toBe("Undo the other length first, then this one.");
+    expect(undoError("clip.max_seconds", [min, max], refused(CLASH))).toBe("Undo the other length first, then this one.");
+  });
+  it("visar serverns text när den andra längden inte har en ändring att ångra", () => {
+    expect(undoError("clip.min_seconds", [min], refused(CLASH))).toBe(CLASH);
+    expect(undoError("clip.min_seconds", [min, { ...max, status: "undone" }], refused(CLASH))).toBe(CLASH);
+  });
+  it("visar serverns text för alla andra fel", () => {
+    expect(undoError("clip.min_seconds", [min, max], refused(OUTSIDE))).toBe(OUTSIDE);
+    expect(undoError("clip.min_seconds", [min, max], refused(REPLACED))).toBe(REPLACED);
+    expect(undoError("edit.cold_open", [min, max], refused("Broken."))).toBe("Broken.");
   });
 });

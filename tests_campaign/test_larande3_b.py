@@ -861,6 +861,22 @@ def test_larande3_the_round_reads_the_profile_again_after_the_apify_fetch(
     assert "#mine" in hashtags and "#bodycam" in hashtags
 
 
+def test_larande3_a_value_robin_saves_while_hashtags_are_counted_is_kept(
+    settings, setup, monkeypatch
+) -> None:
+    _app_set_the_length(settings)
+    settings.general = _posts(top_length=40.0, low_length=20.0)
+    low, high = _config_clip(settings)
+
+    def robin_saves(*_):
+        profiles_api._write_lengths(settings.root / "config.timmy.yaml", {"max_seconds": high - 1})
+        return []
+
+    monkeypatch.setattr(larande, "_hashtags", robin_saves)
+    assert larande.run_round(_profile(settings), settings) == []
+    assert _config_clip(settings) == (low, high - 1)
+
+
 def test_larande3_an_http_error_skips_that_key_and_the_notice_still_comes(
     settings, setup, monkeypatch
 ) -> None:
