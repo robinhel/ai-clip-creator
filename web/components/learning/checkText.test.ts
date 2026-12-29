@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bandText, formatText, luckText, notFetched, scoreText, timesText, trendText } from "./checkText";
+import { bandText, formatText, luckText, notFetched, scoreText, timesText, trendText, undoError } from "./checkText";
 
 describe("scoreText", () => {
   it("svarar i en mening för varje läge", () => {
@@ -64,5 +64,14 @@ describe("notFetched", () => {
     expect(notFetched(old, old)).toBe(true);
     expect(notFetched(old, [old[0], { handle: "b", checked_at: "2" }])).toBe(false);
     expect(notFetched(old, [...old, { handle: "c", checked_at: "1" }])).toBe(false);
+  });
+});
+
+describe("undoError", () => {
+  const refused = (status: number) => Object.assign(new Error("min_seconds must be below max_seconds"), { status });
+  it("säger vad du ska göra när en längd inte går att ångra först", () => {
+    expect(undoError("clip.min_seconds", refused(400))).toBe("Undo the other length first, then this one.");
+    expect(undoError("clip.max_seconds", refused(503))).toBe("min_seconds must be below max_seconds");
+    expect(undoError("edit.cold_open", refused(400))).toBe("min_seconds must be below max_seconds");
   });
 });

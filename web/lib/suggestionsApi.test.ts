@@ -26,12 +26,12 @@ describe("suggestionText", () => {
 describe("suggestionsApi", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("skickar fältet", async () => {
+  it("skickar fältet och värdena som visades", async () => {
     const spy = vi.fn(async () => new Response(JSON.stringify({ changed: 2, message: "Saved." })));
     vi.stubGlobal("fetch", spy);
-    expect(await suggestionsApi.use("tjr", "length")).toEqual({ changed: 2, message: "Saved." });
+    expect(await suggestionsApi.use("tjr", { field: "length", changes: [change("clip.max_seconds", 45, 35)] })).toEqual({ changed: 2, message: "Saved." });
     const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
-    expect([url, init.method, init.body]).toEqual(["/api/campaign/profiles/tjr/learning/suggestions", "POST", '{"field":"length"}']);
+    expect([url, init.method, init.body]).toEqual(["/api/campaign/profiles/tjr/learning/suggestions", "POST", '{"field":"length","changes":[{"key":"clip.max_seconds","old_value":45,"new_value":35}]}']);
   });
 });
 

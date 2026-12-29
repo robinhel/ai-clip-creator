@@ -7,14 +7,13 @@ import json
 import random
 import shutil
 import threading
-from functools import partial
 
 import pytest
 import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from campaign import api, larande, pipeline, profiles_api, samling, scout, statistik, taste
+from campaign import api, larande, pipeline, profiles_api, samling, scout, taste
 from campaign import profile_edit as edit
 from campaign.profile import load_profile
 from campaign.profile_changes import ProfileChanges
@@ -292,6 +291,21 @@ def test_larande3_up_to_three_hashtags_from_titles_and_apify(settings, setup) ->
     assert hashtags[4:] == ["#bodycam", "#extraction", "#loot"]
 
 
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_larande3_a_tag_robin_removed_is_never_added_again(settings, setup, by_hand: bool) -> None:
+    settings.general = _posts(top_tags=["bodycam"], low_length=38.0)
+    [change] = larande.run_round(_profile(settings), settings)
+    if by_hand:
+        _set_yaml(settings, {"caption.hashtags": ["#fps"]})
+    else:
+        profiles_api.undo_change("skiimasktimmy", change["id"], settings)
+    assert larande.run_round(_profile(settings), settings) == []
+    # en annan tagg får fortfarande läggas till
+    settings.general = _posts(top_tags=["bodycam", "loot"], low_length=38.0)
+    [change] = larande.run_round(_profile(settings), settings)
+    assert change["new_value"][-1] == "#loot" and "#bodycam" not in change["new_value"]
+
+
 def test_larande3_an_apify_error_does_not_stop_the_round(
     settings, setup, monkeypatch, caplog
 ) -> None:
@@ -313,7 +327,7 @@ def _pattern_keys(profile, settings, clips: list[dict]) -> set[str]:
     """Nycklarna som mönstren gäller, vem som än har satt värdet i dag."""
     patterns = larande._patterns(profile, settings, clips)
     return {key for found in patterns.values() for key, _, _ in found} | {
-        key for key, _, _ in larande._hashtags(clips, profile)
+        key for key, _, _ in larande._hashtags(clips, profile, settings)
     }
 
 
@@ -322,8 +336,7 @@ def test_larande3_random_clips_change_a_setting_in_at_most_about_5_percent(
 ) -> None:
     """Längd, cold open, hook-stil och taggar som inte hänger ihop med farten. Utan spärren ändrade rundan minst
     en inställning nästan varje gång."""
-    monkeypatch.setattr(larande, "p_value", partial(statistik.p_value, rounds=200), raising=False)
-    monkeypatch.setattr(larande, "ROUNDS", 200, raising=False)
+    monkeypatch.setattr(larande, "ROUNDS", 200)
     profile, rng = _profile(settings), random.Random(7)
     rounds = 150
     wrong, tagged = 0, 0
@@ -388,6 +401,24 @@ def test_larande3_an_account_needs_6_clips_for_a_group_of_its_own(settings, setu
     settings.general = [{**_post(100 + i, 30.0), "account": name} for i, name in enumerate(names)]
     clips = larande._clips(_profile(settings), settings)
     assert sorted(len(g) for g in larande._groups(clips, "length_s")) == [6, 24]
+
+
+def test_larande3_only_clips_that_are_compared_count(settings, setup) -> None:
+    """En grupp under 3 klipp har varken topp eller låg."""
+    settings.general = _posts()
+    lonely = [{**_post(50 + i, 30.0), "platform": "youtube"} for i in range(2)]
+    settings.general += lonely
+    assert larande.suggestions(_profile(settings), settings)[0]["clips"] == 30
+    settings.general = _posts()[1:] + lonely  # 31 klipp, men bara 29 jämförs
+    assert larande.suggestions(_profile(settings), settings) == []
+    assert larande.progress(_profile(settings), settings) == {"measured": 29, "needed": 30}
+
+
+def test_larande3_unchanged_clips_are_not_counted_again(settings, setup, monkeypatch) -> None:
+    settings.general = _posts()
+    first = larande.suggestions(_profile(settings), settings)
+    monkeypatch.setattr(larande, "_shuffled", None)  # en ny blandning skulle krascha
+    assert first and larande.suggestions(_profile(settings), settings) == first
 
 
 def test_larande3_the_why_text_says_how_likely_luck_is(settings, setup) -> None:
@@ -584,6 +615,31 @@ def test_larande3_the_routes_list_and_undo_changes(settings, client) -> None:
 
 
 SUGGESTIONS = "/campaign/profiles/skiimasktimmy/learning/suggestions"
+LEARNING = "/campaign/profiles/skiimasktimmy/learning"
+
+
+def _use_first(client):
+    """Ett klick på det första förslaget, med värdena som visades."""
+    shown = client.get(LEARNING).json()["suggestions"][0]
+    return client.post(SUGGESTIONS, json={"field": shown["field"], "changes": shown["changes"]})
+
+
+def test_larande3_use_this_never_saves_other_values_than_the_ones_shown(settings, client) -> None:
+    settings.general = _posts()
+    shown = client.get(LEARNING).json()["suggestions"][0]
+    settings.general = _posts(top_length=50.0)  # en ny hämtning medan sidan är öppen
+    answer = client.post(SUGGESTIONS, json={"field": "length", "changes": shown["changes"]})
+    assert answer.status_code == 409 and "Reload" in answer.json()["detail"]
+    assert _config_clip(settings) == (15, 45) and _changes(settings) == []
+    assert client.post(SUGGESTIONS, json={"field": "length"}).status_code == 422
+
+
+def test_larande3_use_this_says_when_the_app_can_change_it_by_itself(settings, client) -> None:
+    settings.general = _posts(top_length=25.0, low_length=40.0)  # 15 till 35 s: bara den längsta ändras
+    assert _use_first(client).json()["message"] == "Saved. You can undo it below."  # 15 s är Robins
+    settings.general = _posts(top_length=50.0)  # 40 till 60 s: båda ändras
+    message = _use_first(client).json()["message"]
+    assert message == "Saved. From now on the app can change this by itself. You can undo it below."
 
 
 def test_larande3_use_this_saves_both_lengths_and_can_be_undone(settings, client) -> None:
@@ -591,7 +647,7 @@ def test_larande3_use_this_saves_both_lengths_and_can_be_undone(settings, client
     learning = client.get("/campaign/profiles/skiimasktimmy/learning").json()
     assert [s["field"] for s in learning["suggestions"]] == ["length"]
 
-    answer = client.post(SUGGESTIONS, json={"field": "length"})
+    answer = _use_first(client)
 
     assert answer.status_code == 200 and answer.json()["changed"] == 2 and answer.json()["message"]
     assert _config_clip(settings) == (40, 60)
@@ -610,7 +666,7 @@ def test_larande3_use_this_saves_the_longest_first_when_the_new_shortest_is_abov
     lengths = {"min_seconds": "8", "max_seconds": "15"}
     config.write_text(edit.set_keys(config.read_text(encoding="utf-8"), "clip", lengths))
     settings.general = _posts()
-    assert client.post(SUGGESTIONS, json={"field": "length"}).json()["changed"] == 2
+    assert _use_first(client).json()["changed"] == 2
     assert _config_clip(settings) == (30, 50)
 
 
@@ -626,19 +682,19 @@ def test_larande3_a_half_saved_length_is_put_back(settings, client, monkeypatch,
     monkeypatch.setattr(profiles_api, "save_change", save)
     settings.general = _posts()
     if isinstance(error, ValueError):
-        answer = client.post(SUGGESTIONS, json={"field": "length"})
+        answer = _use_first(client)
         assert answer.status_code == 400 and answer.json()["detail"] == "broken"
     else:
         with pytest.raises(OSError):
-            client.post(SUGGESTIONS, json={"field": "length"})
+            _use_first(client)
     assert _config_clip(settings) == (15, 45)
     assert [c["status"] for c in _changes(settings)] == ["undone"]
 
 
 def test_larande3_use_this_answers_409_when_the_suggestion_is_gone(settings, client) -> None:
-    answer = client.post(SUGGESTIONS, json={"field": "length"})
+    answer = client.post(SUGGESTIONS, json={"field": "length", "changes": []})
     assert answer.status_code == 409 and "suggestion" in answer.json()["detail"]
-    assert client.post(SUGGESTIONS, json={"field": "caption"}).status_code == 422
+    assert client.post(SUGGESTIONS, json={"field": "caption", "changes": []}).status_code == 422
 
 
 def test_larande3_use_this_needs_the_api_key(settings, client, monkeypatch) -> None:

@@ -149,6 +149,13 @@ def test_a_failed_fetch_keeps_the_saved_posts(settings, ytdlp, stderr: str, word
     assert result["checked_at"] == (NOW + timedelta(days=30)).isoformat()
 
 
+def test_a_failed_fetch_is_not_tried_again_within_an_hour(settings, ytdlp) -> None:
+    ytdlp.error = BLOCKED
+    for minutes, runs in ((0, 1), (59, 1), (61, 2)):
+        konton.check(settings.data_dir, NAME, "tjr.clips221", NOW + timedelta(minutes=minutes))
+        assert len(ytdlp.cmds) == runs
+
+
 def test_a_failed_fetch_does_not_make_young_posts_mature(settings, ytdlp) -> None:
     ytdlp.entries = [entry(100, 1)]
     konton.check(settings.data_dir, NAME, "tjr.clips221", NOW)
@@ -204,6 +211,12 @@ def test_too_few_mature_posts_give_no_outliers() -> None:
     result = konton.analyse(account(posts))
     assert result["enough"] is False
     assert (result["outliers"], result["formats"], result["trend"]) == ([], [], None)
+
+
+def test_exactly_ten_mature_posts_are_enough() -> None:
+    result = konton.analyse(account([post(100, 8 + i) for i in range(9)] + [post(9000, 30)]))
+    assert (result["mature"], result["enough"]) == (10, True)
+    assert [o["views"] for o in result["outliers"]] == [9000]
 
 
 @pytest.mark.parametrize(
