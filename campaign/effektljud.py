@@ -1,4 +1,4 @@
-"""Ljuden till risern och smällen, gjorda med kod: inget laddas ner och ingen annan har rättigheter till dem.
+"""Ljuden till effekterna, gjorda med kod: inget laddas ner och ingen annan har rättigheter till dem.
 
 Filerna ligger i musik/_effekter/ med en rad var i musik/index.json. Samma kod ger samma bytes varje gång.
 """
@@ -58,12 +58,34 @@ TITLES = {
     "small-deep.wav": "Hit deep",
     "small-punch.wav": "Hit punch",
     "small-wide.wav": "Hit wide",
+    "whoosh-fast.wav": "Whoosh fast",
+    "whoosh-soft.wav": "Whoosh soft",
+    "whoosh-deep.wav": "Whoosh deep",
+    "pop-high.wav": "Pop high",
+    "pop-low.wav": "Pop low",
+    "tick.wav": "Tick",
+    "ding.wav": "Ding",
+    "thud.wav": "Thud",
 }
 # Smällens karaktär: kroppens tonhöjd (från, till Hz), övertonerna (Hz), svansens tid och brusets andel.
 HIT_SHAPES: dict[str, tuple[float, float, tuple[float, ...], float, float]] = {
     "small-deep.wav": (110, 42, (126, 168), 0.32, 0.10),
     "small-punch.wav": (170, 58, (145, 232), 0.18, 0.22),
     "small-wide.wav": (90, 48, (132, 198, 247), 0.42, 0.30),
+}
+# Whooshens tonhöjd i början och slutet, och vid toppen (Hz).
+WHOOSH_SHAPES = {
+    "whoosh-fast.wav": (700, 4000),
+    "whoosh-soft.wav": (500, 2200),
+    "whoosh-deep.wav": (250, 1000),
+}
+# Det lilla ljudets toner (från, till Hz, styrka), svansens tid och brusets andel.
+SMALL_SHAPES: dict[str, tuple[tuple[tuple[float, float, float], ...], float, float]] = {
+    "pop-high.wav": (((700, 1500, 1),), 0.018, 0),
+    "pop-low.wav": (((900, 420, 1),), 0.028, 0),
+    "tick.wav": (((2600, 2200, 1),), 0.009, 0.5),
+    "ding.wav": (((1319, 1319, 1), (2637, 2637, 0.4), (3951, 3951, 0.15)), 0.16, 0),
+    "thud.wav": (((190, 85, 1), (430, 330, 0.6), (640, 520, 0.3)), 0.06, 0.3),
 }
 
 
@@ -114,8 +136,42 @@ def _hit(name: str) -> np.ndarray:
     return x
 
 
+def _whoosh(name: str) -> np.ndarray:
+    side, top = WHOOSH_SHAPES[name]
+    n = round(WHOOSHES[name] * RATE)
+    near = np.interp(np.arange(n) / RATE, [0, PEAK[name], WHOOSHES[name]], [0, 1, 0])[:, None]
+    center = np.log2(side) + np.log2(top / side) * near
+    noise, x = _noise(n, name), np.zeros((n, 2))
+    edges = np.geomspace(200, 9000, 12)
+    for low, high in zip(edges, edges[1:]):  # bruset följer tonhöjden upp och ner
+        band = _band(noise, low, high)
+        x += band / band.std() * np.exp(-((np.log2(low * high) / 2 - center) ** 2))
+    return x * near**2
+
+
+def _small(name: str) -> np.ndarray:
+    tones, tail, noise = SMALL_SHAPES[name]
+    n = round(SMALL[name] * RATE)
+    t = np.arange(n) / RATE
+    x = noise * _band(_noise(n, name), 300, 4000)
+    for start, end, level in tones:
+        x = x + level * _sweep(end + (start - end) * np.exp(-t / tail))
+    x = x * np.exp(-t / tail)[:, None]
+    fade_in, fade_out = round(0.001 * RATE), n // 3
+    x[:fade_in] *= np.linspace(0, 1, fade_in)[:, None]
+    x[-fade_out:] *= np.linspace(1, 0, fade_out)[:, None] ** 2
+    return x
+
+
+def _sound(name: str) -> np.ndarray:
+    for names, make in ((RISERS, _riser), (HITS, _hit), (WHOOSHES, _whoosh)):
+        if name in names:
+            return make(name)
+    return _small(name)
+
+
 def _save(target: Path) -> None:
-    x = _riser(target.name) if target.name in RISERS else _hit(target.name)
+    x = _sound(target.name)
     data = np.round(x / np.abs(x).max() * 0.89 * 32767).astype("<i2").tobytes()
     tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
@@ -154,8 +210,8 @@ def ensure(root: Path) -> None:
 def listing(root: Path) -> list[dict]:
     """Ljuden i samma form som music_library.load, utan att mäta filerna: längderna är kända."""
     ensure(root)
-    infos, lengths = music_library._infos(root), {**RISERS, **HITS}
+    infos = music_library._infos(root)
     return [
-        music_library._song(FOLDER, name, lengths[name], infos.get(f"{FOLDER}/{name}", {}))
-        for name in sorted(lengths)
+        music_library._song(FOLDER, name, LENGTHS[name], infos.get(f"{FOLDER}/{name}", {}))
+        for name in sorted(LENGTHS)
     ]
