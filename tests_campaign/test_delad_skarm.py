@@ -38,7 +38,7 @@ from clipsmith.rendering import face
 from clipsmith.rendering.clipper import _build_ffmpeg_cmd
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
-from .conftest import PAKET, needs_ffmpeg, needs_subtitles
+from .conftest import PAKET, needs_ffmpeg, needs_subtitles, set_profile
 from .test_api import client  # noqa: F401  (fixture)
 
 FPS, LOOP = 30, 60
@@ -471,7 +471,7 @@ def test_the_campaigns_text_and_overlay_stand_on_the_clip_under_the_box(settings
     texted = dataclasses.replace(titled, text="twitch.tv/x", text_position="top")
     finish_clip(raw, out, texted, settings.root, frame="split")
     with Image.open(_still(out, 5, tmp_path / "t.png")) as image:
-        assert min(image.convert("L").crop((0, 200, 1080, 400)).getdata()) < 60  # svart kant runt vit text på vitt
+        assert min(image.convert("L").crop((0, 100, 1080, 250)).getdata()) < 60  # svart kant runt vit text på vitt
 
 
 # ---------- den förvalda rutan med ansiktet i mitten ----------
@@ -619,6 +619,13 @@ def _split_run(settings, monkeypatch, *options: dict, brain=None, **pick) -> dic
     monkeypatch.setattr(fraga, "Brain", lambda *a, **k: brain or FakeBrain(available=False))
     config = settings.root / "config.timmy.yaml"
     config.write_text(re.sub(r"(?m)^  mode: \w+", "  mode: split", config.read_text(encoding="utf-8")), encoding="utf-8")
+    set_profile(settings, on_screen_text={"text": "", "required": False, "hook_text": True})  # Timmy visar den inte
+    said = "he looked and found an old car".split()
+    words = [{"start": t * 0.7, "end": t * 0.7 + 0.5, "word": word, "probability": 1.0}
+             for t, word in enumerate(said)]
+    transcript = {"video_id": VOD, "language": "en",
+                  "segments": [{"start": 0.0, "end": 5.0, "text": " ".join(said), "words": words}]}
+    (settings.work_dir / VOD / "transcript.json").write_text(json.dumps(transcript), encoding="utf-8")
     _lavfi(settings.work_dir / VOD / f"{VOD}.mp4", f"color=white:s=1920x1080:r={FPS}", 440, 6)
     run_id = new_run("pending", VOD)
     ClipLog(settings.data_dir / "klipp.db").add_run(run_id, VOD, "skiimasktimmy", None)
@@ -633,8 +640,8 @@ def _split_run(settings, monkeypatch, *options: dict, brain=None, **pick) -> dic
 @needs_ffmpeg
 @needs_subtitles
 def test_the_headline_of_the_run_reaches_the_clip(client, settings, library, monkeypatch) -> None:  # noqa: F811
-    good = {"headline": "What he found under the FLOOR 😳", "question": "What was there?", "answer_s": 4.0}
-    early = {"headline": "What he said to his BROTHER 😳", "question": "What did he say?", "answer_s": 0.2}
+    good = {"headline": "What he found under the FLOOR 😳", "question": "What was there?", "answer": "an old car"}
+    early = {"headline": "What he said to his BROTHER 😳", "question": "What did he say?", "answer": "he looked"}
     state = _split_run(settings, monkeypatch, early, good)
     clip, = ClipLog(settings.data_dir / "klipp.db").list()
     assert state["status"] == "done" and clip["headline"] == good["headline"]
@@ -670,7 +677,7 @@ def test_cancel_stops_before_a_new_try_for_the_headline(client, settings, librar
     monkeypatch.setattr(pipeline, "cut_picks", lambda *a, **k: cut.append(1))
     # Robin trycker på Avbryt precis när valet är klart
     monkeypatch.setattr(berattelse, "weak_start", lambda *a: pipeline.cancel(max(pipeline._cancel_flags)))
-    state = _split_run(settings, monkeypatch, {"headline": "x", "question": "", "answer_s": 0}, brain=brain)
+    state = _split_run(settings, monkeypatch, {"headline": "x", "question": "", "answer": ""}, brain=brain)
     assert state["error"] == pipeline.CANCELLED
     assert brain.calls == [] and cut == []
 
@@ -702,7 +709,7 @@ def test_a_variant_keeps_the_warning_about_its_hook(settings, monkeypatch) -> No
 @pytest.mark.parametrize("mode, kept", [("split", True), ("square", False)])
 def test_a_variant_in_split_may_have_a_headline_of_14_words(settings, monkeypatch, mode, kept) -> None:
     """versions.variant skickar läget vidare, så att hooken får vara en mening bara i split."""
-    from .test_variant import _claude, set_profile
+    from .test_variant import _claude
 
     set_profile(settings, clip={"min_seconds": 3, "max_seconds": 60})
 
