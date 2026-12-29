@@ -12,9 +12,9 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from clipsmith.llm.prompts import HEADLINE_RULES
+from clipsmith.llm.prompts import headline_rules
 
-from . import editor
+from . import editor, fraga
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .caption import build_caption, check_caption
@@ -22,9 +22,9 @@ from .cliplog import ClipLog
 from .config import Settings
 from .editor import _game
 from .finish import hook_clean, hook_fits
+from .media import probe
 from .plattformstext import youtube_text
 from .profile import Profile, load_profile
-from .rubrik import headline_problems
 from .schedule import NAMES, Schedule, _norm
 from .subtitles import load_words
 from .versions import NEW_START_S, VersionError, hook_problem, hooks_used, pieces, plain_spaces
@@ -37,13 +37,11 @@ SYSTEM = ("You write the title for a short vertical clip that is posted on sever
           "own wording for the same clip, so write a title that is clearly different from the ones already used, not "
           "the same words in another order. Stay true to what happens in the clip. Write 3 to 10 words in the "
           "language with code {language}. No hashtags, no @mentions, no quotes, no emojis, and never 'coming soon'.")
-HOOK_SCHEMA = {"type": "object", "properties": {"hook": {"type": "string", "description": "The new hook, at most "
-                                                         "40 characters."}}, "required": ["hook"]}
-HOOK_SYSTEM = ("You write the hook: the text at the top of a short vertical clip, shown while it plays. The same clip "
-               "is posted on several accounts, so write a hook that is clearly different from the hooks already used, "
-               "not the same words in another order. Stay true to what happens in the clip. Write it in the language "
-               "with code {language}. No @mentions and no quotes around the hook. Rules for the hook:\n"
-               + HEADLINE_RULES)
+HOOK_SYSTEM = ("You write the hook: the text on a short vertical clip, shown while it plays. The same clip is posted "
+               "on several accounts, so write three hooks, the best first, that are clearly different from the hooks "
+               "already used, not the same words in another order. Stay true to what happens in the clip. "
+               "Write them in the language with code {language}. No @mentions and no quotes around the hook. Rules for "
+               "the hook:\n{rules}")
 QUOTES = "\"“”„«»"
 
 
@@ -57,8 +55,7 @@ class VariantError(Exception):
 
 def _clean(text: object, limit: int) -> str:
     """Claudes text utan < >, utan ord som börjar med # eller @, och högst limit tecken."""
-    words = str(text or "").replace("<", "").replace(">", "").split()
-    return " ".join(w for w in words if not w.startswith(("#", "@")))[:limit].strip()
+    return fraga.clean(text)[:limit].strip()
 
 
 def _ask(brain: Brain, **kwargs: Any) -> dict:
@@ -128,15 +125,17 @@ def _texts(clip: dict, profile: Profile, platform: str, caption: str) -> dict:
     return {"title": clip["title"], "caption": caption, "description": caption if platform == "youtube" else None}
 
 
-def _clean_hook(answer: dict) -> str:
-    """Hooken rensad som en rubrik, med vanliga blanksteg (som make) och utan citattecken runt."""
-    return _clean(plain_spaces(str(answer.get("hook") or "")).strip(QUOTES), TITLE_MAX).strip(QUOTES).strip()
+def _hooks(answer: dict) -> list[dict]:
+    """Förslagen med hooken i vanliga blanksteg (som make) och utan citattecken runt."""
+    items = answer.get("headlines")
+    return [{**o, "headline": plain_spaces(str(o.get("headline") or "")).strip(QUOTES).strip()}
+            for o in (items if isinstance(items, list) else []) if isinstance(o, dict)]
 
 
-def _new_hook(hook: str, taken: list[str], fits: Callable[[str], bool], clip_text: str = "") -> bool:
-    """Hooken är inte tom, ryms i bilden (hook_problem med fits), följer rubrikkontrollen (headline_problems mot
-    det som sägs i klippet) och finns inte redan (samma jämförelse som schemat, _norm)."""
-    return (bool(hook) and hook_problem(hook, fits) is None and not headline_problems(hook, clip_text, ())
+def _new_hook(hook: str, taken: list[str], fits: Callable[[str], bool]) -> bool:
+    """Hooken är inte tom, ryms i bilden (hook_problem med fits) och finns inte redan (samma jämförelse som schemat,
+    _norm). Rubrikkontrollen och den öppna frågan kollas i fraga.headlines."""
+    return (bool(hook_clean(hook)) and hook_problem(hook, fits) is None
             and _norm(hook) not in {_norm(text) for text in taken})
 
 
@@ -146,55 +145,53 @@ def _word_file(settings: Settings, clip: dict) -> tuple[Path | None, dict | None
     return raw, load_words(raw, editor.source_path(raw)) if raw is not None and raw.is_file() else None
 
 
-def _frame(settings: Settings, clip: dict) -> str:
+def clip_frame(settings: Settings, clip: dict) -> str:
     """Klippets bildläge ur ordfilen. Tomt när ordfilen saknas."""
     data = _word_file(settings, clip)[1]
     return data["reframe"]["mode"] if data else ""
 
 
-def _clip_text(settings: Settings, clip: dict) -> str | None:
-    """Det som sägs i klippet: orden i ordfilen mellan klippets start och slut (trimningen i redigeraren, annars
-    hela källan). None när ordfilen saknas."""
+def _heard(settings: Settings, clip: dict) -> tuple[list[dict] | None, float]:
+    """Orden som sägs i klippet, i klippets tid, och klippets längd: mellan start och slut (trimningen i redigeraren,
+    annars hela källan). (None, oändlig längd) när ordfilen saknas."""
     raw, data = _word_file(settings, clip)
     if raw is None or data is None:
-        return None
-    meta = editor.edit_meta(raw) or {}
-    start, end = float(meta.get("in_s", 0.0)), float(meta.get("out_s", float("inf")))
-    return " ".join(str(w["word"]) for w in data["words"] if start <= float(w["start"]) and float(w["end"]) <= end)
+        return None, float("inf")
+    meta = editor.edit_meta(raw)
+    start, end = (meta["in_s"], meta["out_s"]) if meta else (0.0, probe(editor.source_path(raw))["duration"])
+    return fraga.clip_words((w for w in data["words"] if float(w["end"]) <= end), [(start, end)]), end - start
 
 
-def _said(text: str | None) -> str:
+def _said(words: list[dict] | None, text: str) -> str:
     """Klippets text till Claude, eller att den saknas och att Claude då varken får citera eller hitta på."""
-    if text is None:
+    if words is None:
         return ("The clip's transcript is missing. Do not quote any line, and claim nothing that the clip title and "
                 "the reason above do not say.\n")
     return f"What is said in the clip, word for word:\n{text or '(nothing is said)'}\n"
 
 
 def suggest_hook(settings: Settings, clip: dict) -> dict:
-    """Ny hook för en ny version av klippet (originalet, om klippet är en version). Den ryms i bilden och skiljer sig
-    från hookarna på originalet och dess versioner."""
+    """Ny hook för en ny version av klippet (originalet, om klippet är en version). Den ryms i bilden, skiljer sig
+    från hookarna på originalet och dess versioner, och öppnar en fråga. Gör den inte det efter det nya försöket
+    följer en varning med ("warning")."""
     log = ClipLog(settings.data_dir / "klipp.db")
     root = log.get(clip["version_of"]) if clip.get("version_of") else clip
     profile, brain = _setup(settings, root)
-    taken = hooks_used(log, root)
-    game = _game(log, root)
-    frame = _frame(settings, root)
-    text = _clip_text(settings, root)
-    tried: list[str] = []
-    for _ in range(TRIES):
-        content = (f"{_about(root, game)}{_said(text)}"
-                   f"Hooks already used for this clip:\n{_listed([*taken, *tried])}")
-        answer = _ask(brain, purpose="version_hook", model=settings.review_model,
-                      system=HOOK_SYSTEM.format(language=profile.language), content=content, schema=HOOK_SCHEMA,
-                      max_tokens=150)
-        hook = _clean_hook(answer)
-        fits = partial(hook_fits, profile, settings.root, frame=frame)  # stil, overlay, bildläge
-        if _new_hook(hook, taken, fits, text or ""):
-            return {"hook": hook}
-        tried.append(hook)
-    raise VariantError("Claude suggested a hook that already exists, does not fit in the frame or breaks the headline "
-                       "rules. Try again.")
+    taken = f"Hooks already used for this clip:\n{_listed(used := hooks_used(log, root))}"
+    frame = clip_frame(settings, root)
+    words, length = _heard(settings, root)
+    fits = partial(hook_fits, profile, settings.root, frame=frame)  # stil, overlay, bildläge
+    heard = fraga.Clip(words=words or [], length=length, mode=frame, language=profile.language,
+                       fits=lambda hook: _new_hook(hook, used, fits), rules=taken)
+    answer = _ask(brain, purpose="version_hook", model=settings.review_model,
+                  system=HOOK_SYSTEM.format(language=profile.language, rules=headline_rules(frame)),
+                  content=f"{_about(root, _game(log, root))}{_said(words, heard.said)}{taken}", schema=fraga.SCHEMA,
+                  max_tokens=500)
+    found, warning = fraga.headlines(_hooks(answer), heard, brain, settings.review_model)
+    if not found:
+        raise VariantError("Claude suggested a hook that already exists, does not fit in the frame or breaks the "
+                           "headline rules. Try again.")
+    return {"hook": found[0], **({"warning": warning} if warning else {})}
 
 
 MAX_CUTS = 2  # bitar i mitten som en variant tar bort
@@ -204,16 +201,17 @@ CUT_SCHEMA = {"type": "object", "properties": {
     "cuts": {"type": "array", "maxItems": MAX_CUTS, "description": "At most 2 parts in the middle to remove, each "
              "[from, to] in seconds. Empty when nothing is removed.",
              "items": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2}},
-    "hook": {"type": "string", "description": "The new hook, at most 40 characters."},
+    "headlines": fraga.OPTIONS,
     "title": {"type": "string", "description": "The new title, 3 to 10 words."}},
-    "required": ["start", "end", "cuts", "hook", "title"]}
+    "required": ["start", "end", "cuts", "headlines", "title"]}
 CUT_SYSTEM = ("You make a variant of a short vertical clip. The platforms refuse reused edits, so the variant needs its "
               "own start, its own end and may remove at most 2 dull parts in the middle. Start and end must differ by "
               "at least {new:g} seconds from the original and from the other variants at the start or the end. Keep "
               "the moment that makes the clip worth watching. The variant must be {min:g} to {max:g} seconds long "
-              "after the removed parts. Use the word times. Also write a new hook (the text at the top, shown while "
-              "it plays) and a new title, both different from the ones already used, in the language with code "
-              "{language}. No hashtags, no @mentions, no quotes. Rules for the hook:\n" + HEADLINE_RULES)
+              "after the removed parts. Use the word times. Also write three new hooks in headlines (the "
+              "text shown while it plays), the best first, and a new title, all different from the ones already used, in "
+              "the language with code {language}. The answer to each hook must be heard in the "
+              "variant. No hashtags, no @mentions, no quotes around the hooks. Rules for the hooks:\n{rules}")
 
 
 def _differs(start: float, end: float, taken: list[tuple[float, float]]) -> bool:
@@ -267,10 +265,11 @@ def _own_cut(profile: Profile, taken: list[tuple[float, float]], duration: float
 
 def suggest_cut(settings: Settings, profile: Profile, words: list[dict], original: tuple[float, float],
                 siblings: list[tuple[float, float]], duration: float, about: str = "", hooks: list[str] | None = None,
-                fits: Callable[[str], bool] | None = None, keep: list[list[float]] | None = None) -> dict:
-    """Variantens snitt från Haiku: {start, end, cuts, hook, title}, i källans tid som orden. Svaret kontrolleras i
-    kod. Ett dåligt svar, eller ingen Claude, ger ett enkelt eget snitt (_own_cut) i stället för ett fel. hook och
-    title är None när de saknas eller inte går att använda (fits: hook_fits med klippets bildläge)."""
+                fits: Callable[[str], bool] | None = None, keep: list[list[float]] | None = None,
+                frame: str = "") -> dict:
+    """Variantens snitt från Haiku: {start, end, cuts, hook, hook_warning, title}, i källans tid som orden. Svaret
+    kontrolleras i kod. Ett dåligt svar, eller ingen Claude, ger ett enkelt eget snitt (_own_cut) i stället för ett
+    fel. hook och title är None när de saknas eller inte går att använda (fits: hook_fits med klippets bildläge, frame)."""
     taken = [original, *siblings]
     hooks = hooks or []
     brain = Brain(settings, budget_from_settings(settings))
@@ -281,14 +280,20 @@ def suggest_cut(settings: Settings, profile: Profile, words: list[dict], origina
                    f"Other variants:\n{_listed([f'{a:.2f}-{b:.2f} s' for a, b in siblings])}\n"
                    f"Hooks already used:\n{_listed(hooks)}\nWords with times:\n{listed}")
         system = CUT_SYSTEM.format(new=NEW_START_S, min=profile.min_seconds, max=profile.max_seconds,
-                                   language=profile.language)
+                                   language=profile.language, rules=headline_rules(frame))
         try:
             answer = brain.ask(purpose="variant_cut", model=settings.review_model, system=system, content=content,
-                               schema=CUT_SCHEMA, max_tokens=400)
+                               schema=CUT_SCHEMA, max_tokens=800)
         except Exception:  # budget, nätverk, fel nyckel: ett eget snitt i stället
             answer = {}
     cut = _checked(answer, profile, taken, duration, keep) or _own_cut(profile, taken, duration, keep)
-    said = " ".join(str(w["word"]) for w in words if cut["start"] <= float(w["start"]) and float(w["end"]) <= cut["end"])
-    hook = _clean_hook(answer)
-    good = bool(fits) and _new_hook(hook, hooks, fits, said) and bool(hook_clean(hook))  # type: ignore[arg-type]
-    return {**cut, "hook": hook if good else None, "title": _clean(answer.get("title"), TITLE_MAX) or None}
+    kept = pieces(cut["start"], cut["end"], cut["cuts"], keep) or [[cut["start"], cut["end"]]]
+    clip = fraga.Clip(words=fraga.clip_words(words, kept), length=sum(b - a for a, b in kept), mode=frame,
+                      language=profile.language, fits=lambda text: bool(fits) and _new_hook(text, hooks, fits),
+                      rules=f"Hooks already used for this clip:\n{_listed(hooks)}")
+    # utan svar eller utan text i bilden finns inget att fråga om igen
+    found, warning = fraga.headlines(_hooks(answer), clip, brain if answer and fits else None,
+                                     settings.review_model)
+    # inget förslag går att använda: None ger originalets hook, som varningen inte gäller
+    return {**cut, "hook": found[0] if found else None, "hook_warning": warning if found else "",
+            "title": _clean(answer.get("title"), TITLE_MAX) or None}
