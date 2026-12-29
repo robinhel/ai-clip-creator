@@ -83,22 +83,39 @@ Skip: dead air, filler, anything needing prior context.\
 
 # The rules for the line shown on screen (headline, also called the hook). One place, used by the
 # selection (SCORED_ANSWER_FORMAT), Föreslå hook (campaign.variant.HOOK_SYSTEM), efterlikna
-# (campaign.efterlikna.SYSTEM) and the headline test (campaign.rubrik). No curly braces: HOOK_SYSTEM
+# (campaign.efterlikna.SYSTEM), the new try (campaign.fraga) and the headline test (campaign.rubrik). No curly braces: HOOK_SYSTEM
 # is .format()-ed.
 HEADLINE_RULES = """\
 - 3 to 7 words and at most 40 characters, so it fits in the picture.
-- Main form: pick the strongest line spoken in the clip and write it short, best with a reaction of 1 to 3 words. Examples: "trust me, the brakes work 💀", "I know a shortcut, no way".
-- The line must be found in what is said in the clip, between its start and its end: word for word, or clearly reworded with the same meaning. Shorten it, but never change what it says.
-- The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
+- Open one question in the viewer's head that only the clip answers. It needs no question mark. Promise something concrete from the clip, but never give the answer away. Closed: "she burned the cake". Open: "what she did with the burnt cake".
+- The answer is in the clip, after its first second. Promise nothing that does not happen or is not said there.
+- What the headline states must be found in what is said in the clip, between its start and its end: word for word, or clearly reworded with the same meaning. Put no words in anyone's mouth.
+- A line spoken in the clip works when it leaves something open, such as "I know a shortcut, no way". The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
 - Show the before state or tease the after state, so the viewer waits for the change.
-- Pick the line that makes a stranger feel something at once: a laugh, shock, cringe or awe. Set up the payoff, never give it away (bad: "...it was a car the whole time").
+- Pick what makes a stranger feel something at once: a laugh, shock, cringe or awe.
 - Do not interpret the picture. Never claim an intent, a feeling or a fact that is not said in the clip. A feeling given to the streamer, such as panic, counts as a claim. No invented facts, numbers or names.
 - If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip title and reason; describe nothing you cannot read.
 - No swear words unless the campaign's rules allow them.
 - Write it like a comment under the clip, in sentence case or lowercase, never a title-case label. Never put the headline in quotation marks.
 - The game's name may be used when it fits naturally, but it is never needed. Name the streamer only when the joke needs it.
 - No calls to action or bait: no "wait for it", "watch till the end", "agree or disagree", "part 2". At most 2 emoji, at the end. No hashtags.
+- The campaign's own rules about headlines go before these rules.
 """
+
+# Split screen: the headline is a sentence in a box on the seam. Sent after HEADLINE_RULES. No curly
+# braces here either.
+SPLIT_HEADLINE_RULES = """\
+This clip is shown in split screen. This applies instead of the length and the letter case in the headline rules:
+- One sentence of 3 to 14 words and at most 75 characters, on one or two lines.
+- One or two words in CAPITALS, the ones that make the viewer curious, and exactly one emoji, last.
+- Example of the form: "She shows what was HIDING under the old floor 😳".
+"""
+
+
+def headline_rules(frame: str = "") -> str:
+    """The headline rules for the clip's picture layout (reframe.mode)."""
+    return HEADLINE_RULES + (SPLIT_HEADLINE_RULES if frame == "split" else "")
+
 
 # The new parts (nya fas 2), the same text in the selection and in campaign.viralpoang.
 STORY_GRADES = """\
@@ -125,7 +142,11 @@ Respond ONLY with a valid JSON object matching this schema (no markdown, no extr
   "start_quote": <string>,     // the clip's first 3-6 words, copied exactly from the transcript
   "end_quote": <string>,       // the clip's last 3-6 words, copied exactly from the transcript
   "title": <string>,           // 3-7 word title, no hashtags, no spoilers
-  "headline": <string>,        // the short line shown on screen, see the headline rules below
+  "headlines": [               // three different headlines, the best first, see the headline rules below
+    {"headline": <string>,     // the short line shown on screen
+     "question": <string>,     // the question it opens in the viewer's head, at most 10 words
+     "answer_s": <number>}     // VOD seconds where the clip gives the answer
+  ],
   "tags": [<string>],          // 5-8 search terms about the creator, the content and the moment: lowercase, 1-3 words each, no #, only what the clip shows
   "reason": <string>,          // 1-2 sentences: why, and the first sentence of the clip
   "hook": <integer>,           // 0-25
@@ -157,7 +178,7 @@ Rules:
 - Times are absolute VOD seconds. The transcript lines show offsets relative to the candidate center.
 - Start on the first word of a sentence and end after the last word of a sentence.
 - The quotes decide where the clip is cut, so copy the words exactly as the transcript has them.
-- If include is false, still fill the times and title with a best estimate.
+- If include is false, still fill the times and title with a best estimate. Leave headlines empty.
 - headline is shown on screen for the whole clip, in the language of the title. Follow the
   headline rules below. The campaign's rules for title also apply to headline.
 - Make the clip as long as the moment needs: end right after the payoff, with no wind-down, outro or next topic.
@@ -267,10 +288,12 @@ def build_stream_context(
     language: str = "English",
     formats: list[dict] | None = None,
     mode: str = "legacy",
+    frame: str = "",
 ) -> str:
     """Build the stable per-VOD context block sent before candidate prompts.
 
     formats: the campaign's clip formats (id, name, description). Claude then answers with "format".
+    frame: the clips' picture layout (reframe.mode); split has its own form for the headline.
     """
     context = (
         f"Stream context:\n"
@@ -304,6 +327,8 @@ def build_stream_context(
             f"seconds after start_offset_s. This applies instead of the clip length in the "
             f"instructions.\n"
         )
+    if frame == "split" and mode == "v2":
+        context += SPLIT_HEADLINE_RULES
     if focus.strip():
         context += f"The user is especially looking for: {focus.strip()}\n"
     return context
