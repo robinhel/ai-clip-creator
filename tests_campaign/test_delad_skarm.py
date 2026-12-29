@@ -482,9 +482,10 @@ def faces(monkeypatch):
     """Ett stort ansikte (hela höjden) vid 0.7 av bredden, och en lista över tiderna det söks på."""
     asked: list[tuple[float, float]] = []
 
-    def find(video, start, end, step=0.2):
-        asked.append((start, end))
-        return [(start, (0.7, 0.5, 0.5) if len(asked) % 3 else (0.1, 0.1, 0.1))]  # var tredje är fel: medianen gäller
+    def find(video, spans, step=0.2):
+        asked.extend(spans)
+        # var tredje är fel: medianen gäller
+        return [(a, (0.7, 0.5, 0.5) if (i + 1) % 3 else (0.1, 0.1, 0.1)) for i, (a, _) in enumerate(spans)]
 
     face._typical.cache_clear()
     monkeypatch.setattr(face, "_faces", find)

@@ -25,6 +25,8 @@ from campaign.profile import load_profile
 from campaign.workflow import finish_vod
 
 from clipsmith.models.transcript import Segment, Transcript, Word
+from clipsmith.rendering import face
+from clipsmith.rendering.clipper import split_box
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
 from .conftest import PAKET, make_clip, make_overlay, needs_ffmpeg
@@ -437,6 +439,48 @@ def test_deleting_the_clip_removes_its_recipe(setup, settings) -> None:
 
 
 # ---------- mallar, förval och Claude ----------
+
+
+@pytest.mark.parametrize("how", ["put", "template"])
+def test_the_face_is_searched_before_the_lock_and_only_in_the_saved_source(
+    setup, settings, monkeypatch, how
+) -> None:
+    """Sökningen tar många sekunder, och låset delas av alla klipp."""
+    client, _, clip_id = setup
+    _vod(settings)
+    r = _open(client, clip_id)["recipe"]
+    asked = []
+
+    def find(video, *spans, **_):
+        asked.append((video, editor_api._recipe_lock.locked()))
+        return [(0.0, (0.7, 0.5, 0.5))]
+
+    face._typical.cache_clear()
+    monkeypatch.setattr(face, "_faces", find)
+    own = settings.root / "own.mp4"
+    shutil.copy(settings.work_dir / "123" / "123.mp4", own)
+    if how == "put":
+        source = {**r["source"], "file": str(own)}
+        answer = _put(client, clip_id, {**r, "source": source, "layout": {**r["layout"], "mode": "split"}})
+    else:
+        part = {"layout": {"mode": "split"}}
+        saved = client.post("/campaign/edit/templates", json={"name": "Split", "part": part}).json()
+        answer = client.post(
+            f"/campaign/edit/templates/{saved['id']}/apply", json={"clip_ids": [clip_id]}
+        )
+    face._typical.cache_clear()
+    assert answer.status_code == 200, answer.text
+    assert {(video.resolve(), locked) for video, locked in asked} == {
+        ((settings.work_dir / "123" / "123.mp4").resolve(), False)
+    }
+    new = recipe.load(clip_id, settings)
+    box = split_box(320, 180, (0.7, 0.5, 0.5))
+    assert new["layout"]["mode"] == "split" and new["source"]["file"] == r["source"]["file"]
+    assert new["layout"]["game"] == [round(v / (320, 180)[i % 2], 4) for i, v in enumerate(box)]
+
+    # rutan finns: nästa sparning söker inte igen
+    asked.clear()
+    assert _put(client, clip_id, new).status_code == 200 and asked == []
 
 
 def test_templates_save_apply_and_delete(setup, settings) -> None:
