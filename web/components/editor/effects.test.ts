@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clipEffects } from "../../lib/api";
-import { cutWords, historyReducer, newHistory, removeFillers, shortenPauses, type Recipe } from "../../lib/recipe";
+import { cutWords, historyReducer, newHistory, normalizeCuts, removeFillers, shortenPauses, type Recipe } from "../../lib/recipe";
 import { moveIn } from "./editorMath";
-import { effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom, isEffectSound, ownZoom, withTemplateLayout, templateLayout } from "./effects";
+import { effectCount, effectKind, effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom, isEffectSound, ownCut, ownZoom, withTemplateLayout, withWordStyle, templateLayout } from "./effects";
 
 const word = (text: string, start: number, end = start + 0.3) => ({ text, start, end });
 const sfx = (id: string, file: string, start: number, group: string | undefined = "effects") => ({ id, type: "sfx", src: `_effekter/${file}`, start, volume: 0.5, group });
@@ -134,7 +134,7 @@ describe("effectsMoved", () => {
 
 describe("hasOwnZoom", () => {
   it("säger till när ljuden är effekternas men zoomen är Robins", () => {
-    const own = { ...fresh, layout: { ...fresh.layout, keyframes: ownZoom(fresh.layout.keyframes!) } };
+    const own = { ...fresh, layout: { ...fresh.layout, keyframes: ownZoom(fresh.layout.keyframes!, fresh.layout.keyframes!.slice(1)) } };
     expect([fresh, own, withFx, recipe([], { layout: own.layout })].map(hasOwnZoom)).toEqual([false, true, false, false]);
   });
 
@@ -146,12 +146,151 @@ describe("hasOwnZoom", () => {
 });
 
 describe("ownZoom", () => {
-  it("gör hela zoomen till Robins egen när en nyckelbild ändras", () => {
-    const key = (t: number, zoom: number, x = 0.500001) => ({ t, zoom, x, y: 0.5, ease: "in-out" as const });
-    const list = ownZoom([key(1, 1), key(1.25, 1.3), key(2, 1.14), key(3, 1), key(5, 2, 0.3)]);
-    expect(list.map((k) => k.x)).toEqual([0.5, 0.5, 0.5, 0.5, 0.3]);
-    expect(list.map((k) => k.zoom)).toEqual([1, 1.3, 1.14, 1, 2]);
-    expect(hasEffects(recipe([], { layout: { mode: "fit", keyframes: list } }))).toBe(false);
+  const old = (t: number, zoom: number) => ({ t, zoom, x: 0.500001, y: 0.5, ease: "in-out" as const });
+  const fx = (t: number, zoom: number, x = 0.5) => ({ t, zoom, x, y: 0.5, ease: "out" as const, fx: true as const });
+  // Tre rörelser: 1-3, 5-7 (skakning) och 7-9, som börjar där den förra slutar.
+  const list = [fx(1, 1), fx(2, 1.2), fx(3, 1), fx(5, 1), fx(6, 1.1, 0.52), fx(7, 1), fx(8, 1.3), fx(9, 1)];
+  const marked = (keys: { t: number; fx?: true }[]) => keys.filter((k) => k.fx).map((k) => k.t);
+
+  it("en ändrad nyckelbild: bara rörelsen den ligger i blir Robins", () => {
+    const next = ownZoom(list, list.map((k) => (k.t === 2 ? { ...k, zoom: 1.5 } : k)));
+    expect(marked(next)).toEqual([5, 6, 7, 8, 9]);
+    expect(next[1]).toEqual({ t: 2, zoom: 1.5, x: 0.5, y: 0.5, ease: "out" });
+  });
+
+  it("en ändrad rörelse behåller nyckelbilden där den slutar, också när nästa börjar där", () => {
+    expect(marked(ownZoom(list, list.filter((k) => k.t !== 6)))).toEqual([1, 2, 3, 8, 9]);
+  });
+
+  it("en ny nyckelbild: Robins egen, och rörelsen runt den också", () => {
+    expect(marked(ownZoom(list, [...list, fx(4, 1.4)]))).toEqual([1, 2, 3, 5, 6, 7, 8, 9]);
+    expect(marked(ownZoom(list, [...list, fx(1.5, 1.4)]))).toEqual([5, 6, 7, 8, 9]);
+  });
+
+  it("det gamla märket från etapp 1 tas bort på samma sätt", () => {
+    const first = [old(1, 1), old(1.25, 1.3), old(2, 1), old(5, 1), old(6, 1.14), old(7, 1)];
+    const next = ownZoom(first, first.map((k) => (k.t === 1.25 ? { ...k, zoom: 2 } : k)));
+    expect(next.map((k) => k.x)).toEqual([0.5, 0.5, 0.5, 0.500001, 0.500001, 0.500001]);
+  });
+
+  it("samma nyckelbilder ändrar ingenting", () => {
+    expect(ownZoom(list, list)).toEqual(list);
+  });
+});
+
+// Nivån full: allt som kontraktet märker.
+const pop = (id: string, text: string, start: number) => ({ id, type: "text", text, start, end: start + 0.8, group: "effects", animation: { in: "pop", out: "none", duration: 0.2 } });
+const big = (t: number, zoom: number) => ({ t, zoom, x: 0.5, y: 0, ease: "out", fx: true });
+const full = (tracks: unknown[] = [], extra: object = {}) => recipe(tracks, { effects_level: "full", ...extra });
+
+describe("märkena i etapp 2", () => {
+  const styled = [{ ...word("he", 1), style: { color: "#FFD700", scale: 1.3, fx: true } }, word("lost", 1.4)];
+  const only = {
+    ord: recipe([], { tracks: [{ id: "c", type: "captions", words: styled }] }),
+    text: recipe([pop("fx1", "$80K", 2)]),
+    zoom: recipe([], { layout: { mode: "fit", keyframes: [big(1, 1.1)] } }),
+    klippning: recipe([], { cuts: [{ start: 1, end: 2, why: "ord", transition: "flash", fx: true }] }),
+  };
+
+  it("varje sort räknas som en effekt", () => {
+    expect(Object.values(only).map(hasEffects)).toEqual([true, true, true, true]);
+    expect(Object.values(only).map(effectCount)).toEqual([1, 1, 1, 1]);
+  });
+
+  it("ändrad färg eller storlek tar bort märket från ordet", () => {
+    expect(withWordStyle(styled[0] as never, { scale: 2 }).style).toEqual({ color: "#FFD700", scale: 2 });
+    expect(withWordStyle(word("a", 1), { color: "#FFFFFF" }).style).toEqual({ color: "#FFFFFF" });
+  });
+
+  it("ändrad övergång tar bort märket från klippningen", () => {
+    expect(ownCut(only.klippning.cuts[0], "fade")).toEqual({ start: 1, end: 2, why: "ord", transition: "fade" });
+  });
+
+  it("normaliseringen av klippningar behåller fx och transition, också när en ny klippning rör vid den", () => {
+    const [cut] = only.klippning.cuts;
+    expect(normalizeCuts([cut, { start: 2, end: 2.5, why: "ord" }], 30)).toEqual([{ ...cut, end: 2.5 }]);
+  });
+
+  it("det som börjar samtidigt räknas som en effekt", () => {
+    const r = full([sfx("fx1", "pop-high.wav", 2), pop("fx2", "$80K", 2.05), sfx("fx3", "whoosh-fast.wav", 6)], { layout: { mode: "fit", keyframes: [big(2, 1), big(2.2, 1.1), big(3, 1), big(9, 1), big(10, 1.1)] } });
+    expect(effectCount(r)).toBe(3);
+  });
+
+  it("hasOwnZoom säger till när bara någon rörelse är Robins", () => {
+    const own = { t: 20, zoom: 1.4, x: 0.5, y: 0.5, ease: "linear" };
+    expect(hasOwnZoom(full([], { layout: { mode: "fit", keyframes: [big(1, 1), big(2, 1.1), big(3, 1), own] } }))).toBe(true);
+  });
+});
+
+describe("när starten dras i nivån full", () => {
+  it("allt ligger kvar i källan, och det som hamnar före början tas bort helt", () => {
+    const styled = [{ ...word("he", 1), style: { fx: true, scale: 1.3 } }, { ...word("lost", 6), style: { fx: true, scale: 1.3 } }];
+    const r = full([], {
+      cold_open: null,
+      layout: { mode: "fit", keyframes: [big(1, 1), big(2, 1.1), big(3, 1), big(3.5, 1.2), big(5, 1), big(8, 1), big(9, 1.1)] },
+      cuts: [{ start: 7, end: 8, why: "paus", transition: "flash", fx: true }],
+      tracks: [{ id: "c", type: "captions", words: styled }, sfx("fx1", "pop-low.wav", 1), sfx("fx2", "pop-low.wav", 6), pop("fx3", "NOW", 1.9), pop("fx4", "$80K", 6), { ...pop("t1", "min", 1.9), group: undefined }],
+    });
+    const next = moveIn(r, 102);
+    expect(next.tracks.slice(1).map((tr) => [tr.id, (tr as { start: number }).start])).toEqual([["fx2", 4], ["fx4", 4], ["t1", 0]]);
+    expect(next.layout.keyframes!.map((k) => k.t)).toEqual([1, 1.5, 3, 6, 7]);
+    expect(next.cuts).toEqual([{ start: 5, end: 6, why: "paus", transition: "flash", fx: true }]);
+    expect(next.effects_level).toBe("full");
+    expect(moveIn(moveIn(r, 99), 100)).toEqual(r);
+  });
+});
+
+describe("effectsMoved i nivån full", () => {
+  // En liten effekt på vart tredje ord i 30 s, och en stor smäll med riser vid 20.
+  const said = Array.from({ length: 60 }, (_, i) => word(`w${i}`, i * 0.5, i * 0.5 + 0.4));
+  const small = said.filter((_, i) => i % 3 === 0 && i !== 39).map((w, i) => (i % 2 ? pop(`p${i}`, "POP", w.start) : sfx(`p${i}`, "pop-high.wav", w.start)));
+  // Bilden rycker med flit över klippningen vid 10.
+  const keyframes = [big(9, 1), big(9.9, 1.2), big(10.5, 1.05), big(11, 1)];
+  const r = full([], {
+    layout: { mode: "fit", keyframes },
+    cuts: [{ start: 9.95, end: 10.45, why: "paus" }],
+    tracks: [{ id: "c", type: "captions", words: said }, ...small.filter((tr) => tr.start !== 10), sfx("r", "riser-medium.wav", 18.8), sfx("h", "small-deep.wav", 20)],
+  });
+  const strikeAt = (...at: number[]) => cutWords(r, at.map((t) => t * 2));
+
+  it("nyss inlagda effekter ger ingen rad", () => {
+    expect(effectsMoved(r)).toBe(false);
+  });
+
+  it("en eller två strukna små effekter ger ingen rad, tre gör det", () => {
+    expect(effectsMoved(strikeAt(3))).toBe(false);
+    expect(effectsMoved(strikeAt(3, 6))).toBe(false);
+    expect(effectsMoved(strikeAt(3, 6, 12))).toBe(true);
+  });
+
+  it("ett ord med både text och ljud räknas en gång", () => {
+    const twice = { ...r, tracks: [...r.tracks, pop("x1", "A", 3), sfx("x2", "pop-low.wav", 6)] } as Recipe;
+    expect(effectsMoved(cutWords(twice, [6, 12]))).toBe(false);
+  });
+
+  it("den stora smällen eller dess riser ger raden direkt", () => {
+    expect(effectsMoved(strikeAt(20))).toBe(true);
+    expect(effectsMoved(strikeAt(19.5))).toBe(true);
+  });
+});
+
+describe("Moments i nivån full", () => {
+  it("visar bara de stora smällarna", () => {
+    const r = full([sfx("a", "pop-high.wav", 1), sfx("b", "small-deep.wav", 10), sfx("c1", "thud.wav", 11)]);
+    expect(effectMoments(r).map((m) => m.id)).toEqual(["b"]);
+  });
+
+  it("utan ljud: de tre största zoomarna, i tidsordning", () => {
+    const keyframes = [1.1, 1.3, 1.05, 1.2, 1.4].flatMap((zoom, i) => [big(i * 3, 1), big(i * 3 + 1, zoom), big(i * 3 + 2, 1)]);
+    expect(effectMoments(full([], { layout: { mode: "fit", keyframes } })).map((m) => m.t)).toEqual([4, 10, 13]);
+  });
+});
+
+describe("effectKind", () => {
+  it("ger sorten ur filnamnet, och null för Robins egna ljud", () => {
+    const names = ["riser-long", "small-deep", "whoosh-soft", "pop-low", "tick", "ding", "thud"].map((n) => effectKind(`_effekter/${n}.wav`));
+    expect(names).toEqual(["Riser", "Hit", "Whoosh", "Pop", "Tick", "Ding", "Thud"]);
+    expect(effectKind("timmy/pop-song.mp3")).toBeNull();
   });
 });
 
@@ -207,8 +346,8 @@ describe("clipEffects", () => {
     const spy = vi.fn(async () => new Response(JSON.stringify(answer), { status: 200 }));
     vi.stubGlobal("fetch", spy);
     const sent = recipe();
-    expect(await clipEffects(7, sent, true)).toEqual(answer);
+    expect(await clipEffects(7, sent, "full", true)).toEqual(answer);
     const [url, init] = spy.mock.calls[0] as unknown as [string, RequestInit];
-    expect([url, init.method, JSON.parse(String(init.body))]).toEqual(["/api/campaign/clips/7/edit/effects", "POST", { recipe: sent, remove: true }]);
+    expect([url, init.method, JSON.parse(String(init.body))]).toEqual(["/api/campaign/clips/7/edit/effects", "POST", { recipe: sent, level: "full", remove: true }]);
   });
 });
