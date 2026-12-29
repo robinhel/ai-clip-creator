@@ -12,10 +12,10 @@ export interface Suggestion {
 }
 
 export const suggestionsApi = {
-  /** Servern räknar om förslaget och sparar det. 409 när det inte finns längre. */
-  use: (id: string, field: Suggestion["field"]) =>
+  /** Servern räknar om förslaget och sparar det. 409 när det inte finns längre eller har andra värden än de som visades. */
+  use: (id: string, { field, changes }: Pick<Suggestion, "field" | "changes">) =>
     generalFetch<{ changed: number; message: string }>(`/campaign/profiles/${encodeURIComponent(id)}/learning/suggestions`, {
       method: "POST",
-      body: JSON.stringify({ field }),
+      body: JSON.stringify({ field, changes }),
     }),
 };

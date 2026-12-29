@@ -9,6 +9,9 @@ import { formatText, notFetched, timesText, trendText } from "./checkText";
 import { useFindLike } from "./hooks";
 import { Alert, CARD, dateText, Empty, FindStatus, Loading, message, num, Section, whenText } from "./shared";
 
+/** Find like this: klippet man klickade på, och hur det går. */
+type Find = { url: string | null; busy: boolean; error: string | null; start: (url: string) => void };
+
 /** Kampanjens konton, och anropen som ändrar dem. */
 function useAccounts(profileId: string) {
   const [data, setData] = useState<AccountList | null>(null);
@@ -63,8 +66,18 @@ function useAccounts(profileId: string) {
  * Hämtar bara när du klickar. */
 export function Accounts({ profileId }: { profileId: string }) {
   const { data, loadError, retry, busy, error, saved, check, remove } = useAccounts(profileId);
-  const find = useFindLike(profileId);
-  const blocked = busy !== null || find.busy !== null;
+  const { busy: finding, error: findError, findLike } = useFindLike(profileId);
+  const [clicked, setClicked] = useState<string | null>(null);
+  const find: Find = {
+    url: clicked,
+    busy: finding !== null,
+    error: findError,
+    start: (url) => {
+      setClicked(url);
+      void findLike(url);
+    },
+  };
+  const blocked = busy !== null || find.busy;
 
   return (
     <Section
@@ -78,9 +91,7 @@ export function Accounts({ profileId }: { profileId: string }) {
         <div className="space-y-4">
           <AddAccount suggestions={data.suggestions} busy={busy} blocked={blocked} onCheck={check} />
           <CheckStatus reading={busy !== null && !busy.startsWith("remove:")} saved={saved} error={error} />
-          {find.error && <Alert>{find.error}</Alert>}
-          {find.busy && <FindStatus />}
-          <AccountCards accounts={data.accounts} busy={busy} blocked={blocked} onCheck={check} onRemove={remove} onFind={find.findLike} />
+          <AccountCards accounts={data.accounts} busy={busy} blocked={blocked} onCheck={check} onRemove={remove} find={find} />
         </div>
       )}
     </Section>
@@ -88,13 +99,13 @@ export function Accounts({ profileId }: { profileId: string }) {
 }
 
 /** Kontona som kort, eller en rad när det inte finns något än. */
-function AccountCards({ accounts, busy, blocked, onCheck, onRemove, onFind }: {
+export function AccountCards({ accounts, busy, blocked, onCheck, onRemove, find }: {
   accounts: Account[];
   busy: string | null;
   blocked: boolean;
   onCheck: (key: string, name: string) => void;
   onRemove: (name: string) => void;
-  onFind: (url: string) => void;
+  find: Find;
 }) {
   if (accounts.length === 0) return <Empty>No accounts yet. Add an account that clips the same streamer.</Empty>;
   return (
@@ -107,7 +118,7 @@ function AccountCards({ accounts, busy, blocked, onCheck, onRemove, onFind }: {
           blocked={blocked}
           onCheck={() => onCheck(`check:${a.handle}`, a.handle)}
           onRemove={() => onRemove(a.handle)}
-          onFind={onFind}
+          find={find}
         />
       ))}
     </ul>
@@ -174,13 +185,13 @@ function AddAccount({ suggestions, busy, blocked, onCheck }: {
 }
 
 /** Ett konto. Ett fel från senaste kontrollen visas ovanför det som var sparat. */
-function AccountCard({ account: a, busy, blocked, onCheck, onRemove, onFind }: {
+function AccountCard({ account: a, busy, blocked, onCheck, onRemove, find }: {
   account: Account;
   busy: string | null;
   blocked: boolean;
   onCheck: () => void;
   onRemove: () => void;
-  onFind: (url: string) => void;
+  find: Find;
 }) {
   const icon = (key: string, Icon: typeof RotateCw) =>
     busy === `${key}:${a.handle}` ? <Loader2 className="animate-spin" aria-hidden /> : <Icon aria-hidden />;
@@ -207,12 +218,12 @@ function AccountCard({ account: a, busy, blocked, onCheck, onRemove, onFind }: {
       {a.error && <Alert>{a.error}</Alert>}
       {a.error && a.posts > 0 && <p className="text-xs text-muted-foreground">The numbers below are from an earlier check.</p>}
       {/* Ett konto som aldrig har gått att läsa har inget mer att visa än felet. */}
-      {(a.posts > 0 || !a.error) && <AccountNumbers account={a} blocked={blocked} onFind={onFind} />}
+      {(a.posts > 0 || !a.error) && <AccountNumbers account={a} blocked={blocked} find={find} />}
     </li>
   );
 }
 
-function AccountNumbers({ account: a, blocked, onFind }: { account: Account; blocked: boolean; onFind: (url: string) => void }) {
+function AccountNumbers({ account: a, blocked, find }: { account: Account; blocked: boolean; find: Find }) {
   return (
     <>
       {a.median != null && (
@@ -243,7 +254,7 @@ function AccountNumbers({ account: a, blocked, onFind }: { account: Account; blo
             ) : (
               <ol className="divide-y divide-line">
                 {a.outliers.map((o) => (
-                  <OutlierRow key={o.url} outlier={o} blocked={blocked} onFind={onFind} />
+                  <OutlierRow key={o.url} outlier={o} blocked={blocked} find={find} />
                 ))}
               </ol>
             )}
@@ -254,7 +265,7 @@ function AccountNumbers({ account: a, blocked, onFind }: { account: Account; blo
   );
 }
 
-function OutlierRow({ outlier: o, blocked, onFind }: { outlier: Outlier; blocked: boolean; onFind: (url: string) => void }) {
+function OutlierRow({ outlier: o, blocked, find }: { outlier: Outlier; blocked: boolean; find: Find }) {
   const title = o.title || "Clip without a title";
   return (
     <li className="flex flex-wrap items-center justify-between gap-2 py-3">
@@ -267,10 +278,16 @@ function OutlierRow({ outlier: o, blocked, onFind }: { outlier: Outlier; blocked
           {o.length_s != null && ` · ${Math.round(o.length_s)} s`} · {dateText(o.posted_at)}
         </p>
       </div>
-      <Button size="sm" variant="outline" aria-label={`Find like this: ${title}`} onClick={() => onFind(o.url)} disabled={blocked}>
+      <Button size="sm" variant="outline" aria-label={`Find like this: ${title}`} onClick={() => find.start(o.url)} disabled={blocked}>
         <Search aria-hidden />
         Find like this
       </Button>
+      {find.url === o.url && (find.busy || find.error) && (
+        <div className="basis-full">
+          {find.busy && <FindStatus />}
+          {find.error && <Alert>{find.error}</Alert>}
+        </div>
+      )}
     </li>
   );
 }

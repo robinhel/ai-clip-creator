@@ -2,6 +2,7 @@ import type { Account, AccountFormat } from "@/lib/kontonApi";
 import type { Suggestion } from "@/lib/suggestionsApi";
 import type { CampaignLearning } from "@/lib/types";
 import { valueText } from "./numbers";
+import { message } from "./shared";
 
 type Checked = Pick<Account, "handle" | "checked_at">;
 type ScoreCheck = NonNullable<CampaignLearning["score_check"]>;
@@ -63,6 +64,12 @@ function formatName({ feature, value }: Pick<AccountFormat, "feature" | "value">
 
 /** Ett format mot kontots normala: "Clips of 20-34 s get 2.1x normal". */
 export const formatText = (f: Pick<AccountFormat, "feature" | "value" | "times">) => `${formatName(f)} get ${timesText(f.times)} normal`;
+
+/** Varför Ångra inte gick. Servern nekar (400) en längd som krockar med den andra längden. */
+export function undoError(key: string, err: unknown): string {
+  const refused = (err as { status?: number } | null)?.status === 400;
+  return refused && key.startsWith("clip.") ? "Undo the other length first, then this one." : message(err);
+}
 
 const onOff = (value: unknown) => (typeof value === "boolean" ? (value ? "on" : "off") : valueText(value));
 

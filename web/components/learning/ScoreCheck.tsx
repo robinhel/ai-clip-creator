@@ -19,7 +19,7 @@ export function ScoreCheck({ check }: { check: Check }) {
             {scoreText(check)}
           </p>
           {!enough && <ProgressBar value={check.n} needed={check.needed} />}
-          {enough && check.p != null && (
+          {enough && check.state !== "no_link" && check.p != null && (
             <p>
               {luckText(check.p)} <span className="text-muted-foreground">· from {clips(check.n)}</span>
             </p>

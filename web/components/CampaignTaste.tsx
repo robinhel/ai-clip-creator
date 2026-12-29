@@ -109,7 +109,7 @@ export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre 
 
       <div className="grid gap-4 lg:grid-cols-2">
         <WhatLearned taste={taste} text={text} base={changes.changes?.base} />
-        <WhatChanged id={id} {...changes} suggestions={learning?.suggestions} reload={reloadChanges} />
+        <WhatChanged key={id} id={id} {...changes} suggestions={learning?.suggestions} reload={reloadChanges} />
       </div>
 
       {learningError && <Alert>How it is going could not be loaded. {learningError}</Alert>}

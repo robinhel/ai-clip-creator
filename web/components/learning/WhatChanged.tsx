@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Loader2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -8,9 +8,11 @@ import { cn } from "@/lib/utils";
 import { type Suggestion, suggestionsApi } from "@/lib/suggestionsApi";
 import type { ProfileChange, ProfileChanges } from "@/lib/types";
 import { changesProgressText } from "@/lib/winners";
-import { suggestionText } from "./checkText";
+import { suggestionText, undoError } from "./checkText";
 import { valueText } from "./numbers";
 import { Alert, CARD, message, ProgressBar, whenText } from "./shared";
+
+type Note = { text: string; bad: boolean };
 
 /** När ändringen gjordes, och om den är ångrad eller ändrad av dig. */
 function changeState(c: ProfileChange): string {
@@ -31,18 +33,19 @@ export function WhatChanged({ id, suggestions = [], changes, error, reload }: {
   reload: () => void;
 }) {
   const [undoing, setUndoing] = useState<number | null>(null);
-  const [notes, setNotes] = useState<Record<number, { text: string; bad: boolean }>>({});
-
-  useEffect(() => setNotes({}), [id]);
+  const [notes, setNotes] = useState<Record<number, Note>>({});
+  /** Svaret på Use this. Försvinner när en ändring ångras. */
+  const [used, setUsed] = useState<Note | null>(null);
 
   async function undo(c: ProfileChange) {
     setUndoing(c.id);
     try {
       const res = await api.campaign.profile.undoChange(id, c.id);
       setNotes((n) => ({ ...n, [c.id]: { text: res.message, bad: false } }));
+      setUsed(null);
       reload();
     } catch (err) {
-      setNotes((n) => ({ ...n, [c.id]: { text: message(err), bad: true } }));
+      setNotes((n) => ({ ...n, [c.id]: { text: undoError(c.key, err), bad: true } }));
     } finally {
       setUndoing(null);
     }
@@ -58,7 +61,7 @@ export function WhatChanged({ id, suggestions = [], changes, error, reload }: {
           </span>
         )}
       </div>
-      <Suggestions key={id} id={id} suggestions={suggestions} reload={reload} />
+      <Suggestions id={id} suggestions={suggestions} note={used} setNote={setUsed} reload={reload} />
       {error && <Alert>The app&apos;s changes could not be loaded. {error}</Alert>}
       {changes && (
         <>
@@ -83,15 +86,20 @@ export function WhatChanged({ id, suggestions = [], changes, error, reload }: {
 }
 
 /** Förslagen, med knappen som använder dem. Svaret står kvar när förslaget är borta. */
-function Suggestions({ id, suggestions, reload }: { id: string; suggestions: Suggestion[]; reload: () => void }) {
+function Suggestions({ id, suggestions, note, setNote, reload }: {
+  id: string;
+  suggestions: Suggestion[];
+  note: Note | null;
+  setNote: (note: Note | null) => void;
+  reload: () => void;
+}) {
   const [using, setUsing] = useState<string | null>(null);
-  const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
 
-  async function use(field: Suggestion["field"]) {
-    setUsing(field);
+  async function use(suggestion: Suggestion) {
+    setUsing(suggestion.field);
     setNote(null);
     try {
-      setNote({ text: (await suggestionsApi.use(id, field)).message, bad: false });
+      setNote({ text: (await suggestionsApi.use(id, suggestion)).message, bad: false });
       reload();
     } catch (err) {
       setNote({ text: message(err), bad: true });
@@ -109,7 +117,7 @@ function Suggestions({ id, suggestions, reload }: { id: string; suggestions: Sug
           <p className="text-xs text-muted-foreground">You set this yourself, so the app only suggests.</p>
           <ul className="divide-y divide-line">
             {suggestions.map((s) => (
-              <SuggestionRow key={s.field} suggestion={s} using={using} onUse={() => use(s.field)} />
+              <SuggestionRow key={s.field} suggestion={s} using={using} onUse={() => use(s)} />
             ))}
           </ul>
         </>
@@ -155,7 +163,7 @@ function Collecting({ measured, needed }: { measured: number; needed: number }) 
 /** En ändring: nyckel, gammalt och nytt värde, varför, tid och Ångra medan den gäller. note är svaret på Ångra. */
 function ChangeRow({ change: c, note, undoing, onUndo }: {
   change: ProfileChange;
-  note?: { text: string; bad: boolean };
+  note?: Note;
   undoing: number | null;
   onUndo: () => void;
 }) {
