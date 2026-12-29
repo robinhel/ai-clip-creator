@@ -263,15 +263,17 @@ def _sounds(r: dict, found: list[dict]) -> list[tuple[str, float]]:
     return sounds
 
 
-def _sfx(sounds: list[tuple[str, float]]) -> list[dict]:
+def _sfx(r: dict, settings: Settings, sounds: list[tuple[str, float]]) -> list[dict]:
+    from . import effektniva  # här: effektniva importerar den här modulen
+
     return [
         {
             "type": "sfx",
             "src": f"{effektljud.FOLDER}/{name}",
             "start": t,
-            "volume": effektljud.VOLUMES[name],
+            "volume": volume,
         }
-        for name, t in sounds
+        for (name, t), volume in zip(sounds, effektniva.volumes(r, settings, sounds))
     ]
 
 
@@ -380,7 +382,7 @@ def add(
 def _place_moments(r: dict, settings: Settings, sounds: bool) -> list[dict]:
     """Lägg in riser, smäll och zoom i r, som ändras. Ger ögonblicken med t och text."""
     found = _moments(r, settings)
-    tracks = _named(r, _sfx(_sounds(r, found))) if sounds else []
+    tracks = _named(r, _sfx(r, settings, _sounds(r, found))) if sounds else []
     if not found or not _fits([*r["tracks"], *tracks]):
         return []
     r["tracks"] += tracks

@@ -801,7 +801,7 @@ def _flash_cut(r: dict, cut: dict) -> None:
 def place(r: dict, settings: Settings, sounds: bool) -> list[dict]:
     """Lägg in effekterna genom hela klippet i r, som ändras. Ger de stora smällarna med t och text."""
     events = choose(r, settings)
-    new = (effekter._sfx(_sounds(r, events)) if sounds else []) + _texts(r, events)
+    new = (effekter._sfx(r, settings, _sounds(r, events)) if sounds else []) + _texts(r, events)
     if keys := _moves(r, events):
         own = r["layout"].get("keyframes") or []
         r["layout"]["keyframes"] = recipe._sorted_keys([*own, *keys])

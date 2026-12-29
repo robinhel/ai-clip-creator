@@ -17,6 +17,7 @@ from . import audio, music_library
 FOLDER = "_effekter"  # ingen kampanj: profile_edit.ID tillåter inget _ först
 LICENSE = "Made by this app's own code. No third-party rights."
 RATE = 48000
+TOP = 0.89  # filens högsta utslag
 # Filen och dess längd i sekunder. Hela millisekunder, så att risern slutar exakt där smällen börjar.
 RISERS = {"riser-short.wav": 0.8, "riser-medium.wav": 1.2, "riser-long.wav": 1.8}
 HITS = {"small-deep.wav": 1.4, "small-punch.wav": 1.0, "small-wide.wav": 1.5}
@@ -172,7 +173,7 @@ def _sound(name: str) -> np.ndarray:
 
 def _save(target: Path) -> None:
     x = _sound(target.name)
-    data = np.round(x / np.abs(x).max() * 0.89 * 32767).astype("<i2").tobytes()
+    data = np.round(x / np.abs(x).max() * TOP * 32767).astype("<i2").tobytes()
     tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
     try:
         with wave.open(str(tmp), "wb") as out:
