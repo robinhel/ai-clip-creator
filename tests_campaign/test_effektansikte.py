@@ -300,7 +300,7 @@ def test_a_hit_inside_a_face_is_the_same_face():
     class Twice:
         def detectMultiScale(self, *args, **kw):
             return [
-                (110, 180, 80, 80),
+                (110, 160, 80, 80),
                 (100, 100, 120, 120),
                 (250, 100, 60, 60),
             ]  # munnen, ansiktet, en till

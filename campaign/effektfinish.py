@@ -43,11 +43,17 @@ def _recipe(clip: dict, cut: Cut | None, src: Path, profile: Profile, settings: 
 
     bare = dataclasses.replace(profile, effects="off", music="off")
     r = recipe.default_recipe(clip, bare, settings, cut)
+    file = os.path.relpath(src, settings.root)
+    many = len(recipe._reframe(profile, settings).webcam_rects or []) > 1
+    if many and r["source"]["kind"] == "vod" and r["layout"]["mode"] in ("stacked", "webcam"):
+        # receptet vet inte vilken av kamerorna klippet skars med: ansiktet söks i råklippet
+        r["source"]["cut_file"] = file
     r, _ = effekter.add(
         r, settings, sounds=profile.music != "forbidden", level=profile.effects_level
     )
     source = r["source"]
-    file, seconds = os.path.relpath(src, settings.root), source["out"] - source["in"]
+    source.pop("cut_file", None)
+    seconds = source["out"] - source["in"]
     r["source"] = {**source, "kind": "raw", "file": file, "in": 0.0, "out": seconds}
     return r
 

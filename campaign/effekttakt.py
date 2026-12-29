@@ -542,15 +542,15 @@ class _Chooser:
             return None
         return None if any(a < at + POP_S and at < b for a, b in self.own_texts) else text
 
-    def _face(self, event: dict) -> Box | None:
-        """Rutan som ansiktet täcker medan eventets ord syns, med zoomen från alla rörelser då."""
+    def _faces(self, event: dict) -> list[Box]:
+        """Rutorna som ansiktena täcker medan eventets ord syns, med zoomen från alla rörelser då."""
         begin, end = event["at"], event["at"] + POP_S
         moving = {id(e): e for e in (*self.events, *self.bigs, event) if "move" in e}.values()
         near = sorted(
             (e for e in moving if e["from"] < end and begin < e["to"]), key=lambda e: e["from"]
         )
         keys = [*(self.r["layout"].get("keyframes") or []), *_moves(self.r, near)]
-        return effektansikte.box(self.r, self.settings, begin, POP_S, keys)
+        return effektansikte.boxes(self.r, self.settings, begin, POP_S, keys)
 
     def _pop(
         self, event: dict, size: float = POP_SIZE, wide: float = POP_WIDTH
@@ -567,8 +567,8 @@ class _Chooser:
         free = [p for p in placed if not any(_meet(_box(p), t) for t in self.taken)]
         if not free:
             return None
-        face = self._face(event)
-        found = next((p for p in free if not face or not _meet(_box(p), face)), None)
+        faces = self._faces(event)
+        found = next((p for p in free if not any(_meet(_box(p), f) for f in faces)), None)
         self.pops += 1 if found else 0
         return found or False
 
