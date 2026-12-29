@@ -31,20 +31,20 @@ describe("drawLayout split", () => {
     expect(ctx.fillRect).toHaveBeenCalledWith(0, 0, 1080, 1920);
     return ctx.drawImage.mock.calls.map((call) => call.slice(1).map((v: number) => Math.round(v * 1e6) / 1e6));
   };
-  it("ritar den förvalda rutan i y 420-960", () => {
-    expect(draw(null)).toEqual([[240, 90, 1440, 720, 0, 420, 1080, 540]]);
+  it("ritar källans mitt i 9:8 över hela övre halvan, från kant till kant", () => {
+    expect(draw(null)).toEqual([[352.5, 0, 1215, 1080, 0, 0, 1080, 960]]);
   });
-  it("ritar receptets ruta i y 420-960", () => {
-    expect(draw([0, 0, 0.5, 4 / 9])).toEqual([[0, 0, 960, 480, 0, 420, 1080, 540]]);
+  it("ritar receptets ruta i övre halvan", () => {
+    expect(draw([0, 0, 0.5, 64 / 81])).toEqual([[0, 0, 960, 853.333333, 0, 0, 1080, 960]]);
   });
-  it("zoomen rör bara klippets bild: källrutan krymper, platsen i 420-960 står still", () => {
-    expect(draw(null, { zoom: 2, x: 0.5, y: 0.5 })).toEqual([[600, 270, 720, 360, 0, 420, 1080, 540]]);
-    expect(draw(null, { zoom: 2, x: 0.25, y: 0.75 })).toEqual([[240, 450, 720, 360, 0, 420, 1080, 540]]);
+  it("zoomen rör bara klippets bild: källrutan krymper, platsen i övre halvan står still", () => {
+    expect(draw(null, { zoom: 2, x: 0.5, y: 0.5 })).toEqual([[656.25, 270, 607.5, 540, 0, 0, 1080, 960]]);
+    expect(draw(null, { zoom: 2, x: 0.25, y: 0.75 })).toEqual([[352.5, 540, 607.5, 540, 0, 0, 1080, 960]]);
   });
-  it("ett färdigt 9:16-klipp i split zoomas också bara i 420-960", () => {
+  it("ett färdigt 9:16-klipp i split zoomas också bara i övre halvan", () => {
     expect(draw(null, { zoom: 2, x: 0.5, y: 0.5 }, "split", true)).toEqual([
       [0, 0, 1080, 1920],
-      [270, 555, 540, 270, 0, 420, 1080, 540],
+      [270, 240, 540, 480, 0, 0, 1080, 960],
     ]);
     expect(draw(null, undefined, "center", true)).toEqual([[0, 0, 1080, 1920]]);
   });

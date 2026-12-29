@@ -25,7 +25,7 @@ describe("withMedia", () => {
   });
 
   it("i split läggs filen mitt i klippets bild, inte på skarven mot bakgrunden", () => {
-    expect(withMedia(recipe([], "split"), image, 2)!.tracks[0]).toMatchObject({ transform: { ...TRANSFORM, y: 0.36 } });
+    expect(withMedia(recipe([], "split"), image, 2)!.tracks[0]).toMatchObject({ transform: { ...TRANSFORM, y: 0.25 } });
   });
 
   it("ger null vid 20 mediaspår", () => {
