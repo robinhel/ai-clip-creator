@@ -302,6 +302,35 @@ def test_the_texts_never_collide(made):
         assert t["end"] > t["start"]
 
 
+def test_the_words_pop_up_far_out_and_just_above_the_subtitles(settings):
+    """Ansiktet är mitt i bilden och störst i den stora zoomen: då når hakan nästan ner till undertexten."""
+    for name in ("insats", "tva-dagar-2", "maybach-bil", "rika", "stranden"):
+        r, _ = effekter.add(_real(name), settings)
+        top = effekttakt._caption_box(r["tracks"][0])[1]
+        for t in _fx_text(r):
+            x0, _, x1, y1 = effekttakt._box(t)
+            left, right = recipe.SAFE["x"]
+            assert min(x0 - left, right - x1) <= 0.005, (name, t["text"])
+            assert x1 <= 0.42 or x0 >= 0.48, (name, t["text"], x0, x1)
+            assert top - y1 <= 0.012, (name, t["text"], top - y1)
+
+
+def _spoken_between(r: dict, a: float, b: float) -> float:
+    """Sekunderna mellan a och b (färdig tid) när någon talar. En lucka på högst 1 s räknas som tal."""
+    words = [w for w in effekter._spoken(r) if a <= w["at"] <= b]
+    return sum(min(1.0, w["at"] - v["at"]) for v, w in zip(words, words[1:]))
+
+
+def test_a_word_stands_out_every_6_s_when_someone_speaks(settings):
+    for name in ("insats", "tva-dagar-2", "maybach-bil", "rika", "stranden", "ett ord i taget"):
+        r = VARIANTS[name]()
+        events = effekttakt.choose(r, settings)
+        shown = [e["at"] for e in events if e.get("pop") or e.get("styles")]
+        times = [effekter._begin(r), *shown, recipe.length(r)]
+        found = [(a, b) for a, b in zip(times, times[1:]) if _spoken_between(r, a, b) > 6.5]
+        assert not found, (name, found)
+
+
 def _frames(r: dict) -> list[dict]:
     """Bildens zoom, x och y i varje bildruta av det färdiga klippet."""
     pieces = recipe.kept_pieces(r)[1:] if r["cold_open"] else recipe.kept_pieces(r)
@@ -332,11 +361,14 @@ def test_the_picture_does_not_jump_at_a_cut(made):
         assert a["x"] == pytest.approx(b["x"], abs=0.01)
 
 
-def test_the_shake_is_short_and_small(settings):
+def test_the_whip_and_the_shake_are_clear_but_calm(settings):
+    """De ska synas, men skakningen är kort. Att bilden räcker till: test_the_picture_never_grows_into_the_headline."""
     r, _ = effekter.add(_real("tva-dagar-2"), settings)
-    x = [v["x"] for v in _frames(r)]
-    assert max(abs(v - 0.5) for v in x) <= 0.05
-    assert effekttakt.SHAKE_S <= 0.3 and effekttakt.SHAKE_X <= 0.015
+    assert 0.055 <= max(abs(v["x"] - 0.5) for v in _frames(r)) <= 0.065
+    for kind, least, most in (("whip", 0.055, 0.065), ("shake", 0.017, 0.02), ("hit", 0.017, 0.02)):
+        side = max(abs(x) for _, _, x, _ in effekttakt._path(kind, 5.0, 9.0, 1.0))
+        assert least <= side <= most, kind
+    assert effekttakt.SHAKE_S <= 0.3
 
 
 def test_the_small_moves_are_smaller_in_zoom(settings):
@@ -373,6 +405,26 @@ def test_the_small_moves_are_smaller_in_zoom(settings):
 )
 def test_the_number_as_figures(said, figure):
     assert effekttakt._figure(said.split()) == figure
+
+
+@pytest.mark.parametrize(
+    ("said", "colour"),
+    [
+        ("now I am only up twenty thousand dollars", effekttakt.YELLOW),
+        ("we only made twenty thousand dollars", effekttakt.YELLOW),
+        ("now I am up twenty thousand dollars", effekttakt.GREEN),
+        ("the only one. I made twenty thousand dollars", effekttakt.GREEN),
+        ("I lost twenty thousand dollars", effekttakt.RED),
+    ],
+)
+def test_the_colour_of_an_amount(settings, said, colour):
+    r = _recipe(_say(said, 1.0), 12.0)
+    r["tracks"][0]["style"] = {**r["tracks"][0].get("style", {}), "active": effekttakt.YELLOW}
+    words = effekter._spoken(r)
+    place = next(p for p in effekttakt._word_places(words) if p["reason"] == "amount")
+    assert place["color"] == colour
+    chooser = effekttakt._Chooser(r, words, effekttakt._word_places(words), [])
+    assert chooser._word_colour(place) == colour  # också när ordet blir stort i undertexten
 
 
 def test_the_amount_pops_up(settings):
