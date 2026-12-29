@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 CHANGE_ALPHA = 0.05  # hårdare än statistik.ALPHA: rundan provar om varje vecka, så falska ändringar samlas
 MIN_CLIPS = 30  # ett mönster kräver så många klipp med måttet (beslut 19)
+ACCOUNT_CLIPS = 6  # ett konto med så många klipp jämförs bara med sig självt
 LENGTH_DIFF_S = 5  # toppens medianlängd måste skilja så mycket från lågas
 LENGTH_SPAN_S = 10  # appens längd blir toppens median plus minus detta
 SHARE_DIFF = 0.20  # cold open och hook-stil: skillnad i andel mellan topp och låg
@@ -42,7 +43,7 @@ TAG_SHARE = 0.30  # en tagg måste finnas i minst så stor del av toppen
 FIELDS = ("length_s", "cold_open", "hook_style", "hashtags")  # måtten; None = okänt för klippet
 TAG = re.compile(r"#(\w+)")
 WORD = re.compile(r"^\w+$")
-SOURCES = ("content_rewards", "apify", "own")  # topp och låg räknas per källa och plattform
+SOURCES = ("content_rewards", "apify", "own")  # topp och låg räknas per källa, plattform och konto
 
 Proposal = tuple[str, object, str]  # nyckel, nytt värde, varför
 
@@ -79,6 +80,7 @@ def _cr_clips(profile: Profile, settings: Settings) -> list[dict]:
             {
                 "source": "content_rewards",
                 "platform": clip.get("platform"),
+                "account": clip.get("creator"),
                 "views_per_day": clip.get("views_per_day"),
                 "length_s": taste.get("length_s"),
                 "cold_open": cold if isinstance(cold, bool) else None,
@@ -104,6 +106,7 @@ def _general(settings: Settings) -> list[dict]:
         {
             "source": "apify",
             "platform": p.get("platform"),
+            "account": p.get("account"),
             "views_per_day": p.get("views_per_day"),
             "length_s": p.get("length_s"),
             "cold_open": None,
@@ -191,16 +194,23 @@ def _thirds(groups: list[list]) -> tuple[list, list]:
     return top, low
 
 
+def _place(clip: dict) -> tuple:
+    return clip["source"], clip.get("platform"), clip.get("account")
+
+
 def _groups(clips: list[dict], field: str) -> list[list[dict]] | None:
-    """Klippen med måttet per källa och plattform, snabbast först, eller None under MIN_CLIPS. Varje grupp delas för
-    sig: längd och fart skiljer mellan TikTok och YouTube, och det är inget mönster. Egna inlägg är en grupp,
-    eftersom kvoten redan jämför med det egna kontot."""
+    """Klippen med måttet per källa och plattform, snabbast först, eller None under MIN_CLIPS. Ett konto med minst
+    ACCOUNT_CLIPS klipp blir en egen grupp. Varje grupp delas för sig: längd och fart skiljer mellan plattformar och
+    konton, och det är inget mönster. Egna inlägg är en grupp, eftersom kvoten redan jämför med det egna kontot."""
     have = [c for c in clips if c[field] is not None]
     if len(have) < MIN_CLIPS:
         return None
+    sizes = Counter(_place(c) for c in have)
     groups: dict[tuple, list[dict]] = {}
     for clip in sorted(have, key=lambda c: (SOURCES.index(c["source"]), -_rank(c))):
-        groups.setdefault((clip["source"], clip.get("platform")), []).append(clip)
+        source, platform, account = place = _place(clip)
+        alone = account and sizes[place] >= ACCOUNT_CLIPS
+        groups.setdefault((source, platform, account if alone else None), []).append(clip)
     return list(groups.values())
 
 
@@ -285,7 +295,7 @@ DIFFS: dict[str, Callable[[list, list], float]] = {
 
 
 def _shuffled(groups: list[list], rng: random.Random) -> tuple[list, list]:
-    """Topp och låg när måtten blandas inom varje källa, alltså när farten inte spelar någon roll."""
+    """Topp och låg när måtten blandas inom varje grupp, alltså när farten inte spelar någon roll."""
     for values in groups:
         rng.shuffle(values)
     return _thirds(groups)
