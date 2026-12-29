@@ -8,8 +8,9 @@ import { MAX_KEYFRAMES, removeKeyframe, setKeyframe, valueAt, type Box, type Eas
 import { cn } from "@/lib/utils";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { useCanvasLoop } from "./drawLayout";
-import { clamp, defaultGame, fitBox, fmtTime, gameAspect, panelAspect, toPixels, withMode, zoomView } from "./editorMath";
+import { clamp, defaultGame, fitBox, fmtTime, gameAspect, panelAspect, toPixels, zoomView } from "./editorMath";
 import { RangeField, SelectField } from "./fields";
+import { withMode, type LayoutContext } from "./layoutChange";
 import type { Apply, Backgrounds } from "./types";
 
 const MODES: { value: Layout["mode"]; label: string }[] = [
@@ -44,10 +45,11 @@ interface Props {
   /** Spelhuvudet i receptets tid, där nya zoom-nyckelbilder hamnar. */
   rel: number;
   backgrounds: Backgrounds;
+  context: LayoutContext;
 }
 
 /** Läget och rutorna på en bild ur källan. Rutorna har panelens form, så att bilden inte dras ut. */
-export function LayoutPanel({ recipe, apply, video, rel, backgrounds }: Props) {
+export function LayoutPanel({ recipe, apply, video, rel, backgrounds, context }: Props) {
   const { layout, source } = recipe;
   const area = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -100,7 +102,7 @@ export function LayoutPanel({ recipe, apply, video, rel, backgrounds }: Props) {
   }
 
   function setMode(mode: Layout["mode"]) {
-    if (mode !== layout.mode) apply(withMode(recipe, mode));
+    if (mode !== layout.mode) apply(withMode(recipe, mode, context));
   }
 
   function setSplit(split: number) {

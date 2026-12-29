@@ -13,13 +13,10 @@ import {
   relToOutput,
   textAnim,
   zoomView,
-  captionHome,
   chosenBackground,
   defaultGame,
   loopDrift,
   loopTime,
-  withLayout as changeLayout,
-  withMode as changeMode,
   fitBox,
   panelAspect,
   outputAt,
@@ -29,6 +26,7 @@ import {
   splitTrack,
   toPixels,
 } from "./editorMath";
+import { captionHome, withLayout as changeLayout, withMode as changeMode } from "./layoutChange";
 
 const words = [
   { start: 0, end: 0.5 },
@@ -348,7 +346,7 @@ describe("delad skärm", () => {
   it("ett stort block flyttas så högt att det går fritt från en hög rubrikruta", () => {
     const start = clip("square", 0.5, null, { style: { font: "Anton", size: 0.1 } });
     const next = withMode(start, "split");
-    expect(y(next) + 0.1).toBeLessThanOrEqual((960 - (3 * 58 + 36) / 2) / 1920);
+    expect(y(next) + 0.1).toBeLessThanOrEqual((960 - 208 / 2) / 1920);
   });
 
   it("utan rubrik räknas bara skarven", () => {

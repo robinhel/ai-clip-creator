@@ -278,6 +278,10 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  // Rubriken som servern ritar: klippets titel när texten är tom, ingen när kampanjen har den avstängd (hook_text).
+  const headline = recipe.tracks.find((tr): tr is TextTrack => tr.type === "text" && tr.role === "headline");
+  const hook = headlineShown ? headline?.text || title : "";
+  const layoutContext = { presets: presets.presets, hook };
   const shown = preview ? withPreset(recipe, preview) : recipe;
   const reds = check.rules.filter((r) => r.level === "red").length;
   const warnings = check.rules.filter((r) => r.level === "yellow").length;
@@ -387,8 +391,8 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
             {tab === "transcript" && <TranscriptPanel recipe={recipe} rel={player.rel} selection={selection} onSelect={setSelection} apply={apply} seekRel={player.seekRel} />}
             {tab === "captions" && <CaptionsPanel id={id} recipe={recipe} presets={presets} selection={selection} apply={apply} onPreview={setPreview} />}
             {tab === "text" && <TextPanel id={id} recipe={recipe} rel={player.rel} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
-            {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} />}
-            {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} backgrounds={backgrounds} />}
+            {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} context={layoutContext} />}
+            {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} backgrounds={backgrounds} context={layoutContext} />}
             {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} onLicense={recheck} />}
             {tab === "media" && <MediaPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
           </div>
@@ -396,7 +400,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
 
         <section className="flex min-h-0 flex-col items-center gap-2" aria-label="Preview">
           <div className="flex min-h-0 w-full flex-1 justify-center gap-3">
-            <Stage id={id} recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} headlineShown={headlineShown} title={title} backgrounds={backgrounds.files ?? []} />
+            <Stage id={id} recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} hook={hook} backgrounds={backgrounds.files ?? []} />
             {frame && (
               <div className="relative aspect-[9/16] h-full max-h-full">
                 {/* eslint-disable-next-line @next/next/no-img-element -- serverns exakta bildruta, en PNG som ändras med tiden. */}

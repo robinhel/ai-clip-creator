@@ -22,6 +22,7 @@ import {
 } from "@/lib/recipe";
 import { drawLayout, useCanvasLoop } from "./drawLayout";
 import { chosenBackground, faceXAt, keyframesOf, loopDrift, loopTime, mediaAt, placeAt, placeOf, relToOutput, snapCenter, textAnim, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, zoomView } from "./editorMath";
+import { SeamHeadline } from "./SeamHeadline";
 import { overlayUrl, type Apply, type Selection, type Zone } from "./types";
 
 // Rubriken som finish ritar den: 64 px i 1920, vit, under övre säkra zonen (ungefär).
@@ -60,16 +61,14 @@ interface Props {
   onSelect: (sel: Selection) => void;
   apply: Apply;
   zone: Zone;
-  /** false: kampanjen ritar ingen rubrik (hook_text). */
-  headlineShown: boolean;
-  /** Klippets titel, som servern ritar när rubriken är tom. */
-  title: string;
+  /** Rubriken som servern ritar. "": ingen. */
+  hook: string;
   /** Biblioteket med bakgrundsvideor, för läget split. */
   backgrounds: BackgroundFile[];
 }
 
 /** Klippet i 9:16: videon beskuren som layouten säger, och lagren ovanpå. */
-export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, zone, headlineShown, title, backgrounds }: Props) {
+export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, zone, hook, backgrounds }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 360, h: 640 });
@@ -117,8 +116,8 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
   }, [face, id, recipe.source.in, recipe.source.out]);
 
   const split = layout.mode === "split";
-  // square och split: rubriken står i det svarta fältet ovanför bilden.
-  const blackTop = split || layout.mode === "square";
+  // square: rubriken står i det svarta fältet ovanför bilden. split: i en vit ruta på skarven (SeamHeadline).
+  const blackTop = layout.mode === "square";
 
   // split: bara klippets bild zoomas (i drawLayout), som på servern. Annars hela bilden.
   const { zoom, x: zoomX, y: zoomY } = zoomView(valueAt(layout.keyframes, NO_ZOOM, rel));
@@ -139,10 +138,8 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
   const page = list[times.findIndex((p) => p.start <= t && t < p.end)];
   const duration = clipDuration(recipe);
   const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text");
-  const headline = texts.find((tr) => tr.role === "headline");
   const campaign = texts.find((tr) => tr.role === "campaign_text");
   const overlay = recipe.tracks.find((tr): tr is ImageTrack => tr.type === "image" && tr.role === "campaign_overlay");
-  const hook = headlineShown ? headline?.text || title : "";
   // Som renderingen: fria textlager syns inte under cold open. Media och zoom ligger på källan, så de syns i hooken också.
   const pieces = useMemo(() => keptPieces(recipe), [recipe]);
   const cold = !!recipe.cold_open;
@@ -237,7 +234,7 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
 
       {split && <BackgroundLayer file={chosenBackground(backgrounds, layout.background)} t={t} playing={!!video.current && !video.current.paused} />}
 
-      {hook && (
+      {hook && !split && (
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 px-[6%] py-[1.2%] text-center leading-tight font-extrabold text-white",
@@ -248,7 +245,7 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
             fontSize: H * HOOK_SIZE,
             fontFamily: "Montserrat",
             ...(layout.mode === "stacked" ? outline(H * 0.003) : {}),
-            // square, split: centred on the black above the picture (0 to SQUARE_TOP 420 of 1920), as finish.py _hook_top
+            // square: centred on the black above the picture (0 to SQUARE_TOP 420 of 1920), as finish.py _hook_top
             ...(blackTop ? { top: 0, height: (H * 420) / 1920, display: "flex", alignItems: "center", justifyContent: "center" } : {}),
           }}
         >
@@ -335,6 +332,8 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         // eslint-disable-next-line @next/next/no-img-element -- kampanjens overlay från servern, ovanpå undertexten som i finish.
         <img src={overlayUrl(overlay.src)} alt="" className="pointer-events-none absolute inset-x-0 top-0 w-full" />
       )}
+
+      {split && <SeamHeadline text={hook} H={H} />}
 
       {safe && (
         <div className="pointer-events-none absolute inset-0" aria-hidden>

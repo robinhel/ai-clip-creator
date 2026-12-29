@@ -2,11 +2,11 @@
 
 import { useEffect, type RefObject } from "react";
 import type { Box, Layout } from "@/lib/recipe";
-import { clamp, coverRect, splitBox } from "./editorMath";
+import { clamp, coverRect } from "./editorMath";
 
 const FULL: Box = [0, 0, 1, 1];
 const NO_ZOOM = { zoom: 1, x: 0.5, y: 0.5 };
-const CLIP_BAND: Box = [0, 420 / 1920, 1, 540 / 1920]; // split: klippets bild i 9:16
+const UPPER_HALF: Box = [0, 0, 1, 0.5]; // split: klippets bild i 9:16
 
 /** Rita rutan rect ur videon in i målet (x, y, w, h), beskuren som cover. zoom (ur zoomView): bara den delen av rutan. */
 function drawCover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, rect: Box, x: number, y: number, w: number, h: number, zoom = NO_ZOOM) {
@@ -16,11 +16,11 @@ function drawCover(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, rect: Box
   ctx.drawImage(v, sx + (zoom.x - half) * sw, sy + (zoom.y - half) * sh, sw / zoom.zoom, sh / zoom.zoom, x, y, w, h);
 }
 
-/** split: spelrutan i klippets bild, zoomad. raw är redan 9:16: hela bilden, och klippets del av den zoomad ovanpå. */
+/** split: spelrutan (utan ruta källans mitt) i övre halvan, zoomad. raw är redan 9:16: hela bilden, och klippets del av den zoomad ovanpå. */
 function drawSplit(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, game: Box | null, raw: boolean, zoom: typeof NO_ZOOM) {
   const { width: W, height: H } = ctx.canvas;
   if (raw) ctx.drawImage(v, 0, 0, W, H);
-  drawCover(ctx, v, raw ? CLIP_BAND : (game ?? splitBox(v.videoWidth, v.videoHeight)), 0, (H * 420) / 1920, W, (H * 540) / 1920, zoom);
+  drawCover(ctx, v, raw ? UPPER_HALF : (game ?? FULL), 0, 0, W, H / 2, zoom);
 }
 
 /** square: kvadratens ruta (x, y, w, h) i canvasen. I 1080x1920 från y 420 till 1500, hela bredden. */
@@ -32,7 +32,7 @@ export function squareRect(W: number, H: number): [number, number, number, numbe
  * center: mitten. zoom: spelrutan över hela bilden. fit: hela bilden med svart ovanför och under.
  * face: full höjd, beskuren runt ansiktets mitt faceX (andel av källans bredd); utan faceX som center.
  * square: en kvadrat ur källans mitt (squareRect), svart ovanför och under.
- * split: spelrutan (2:1) på y 420 till 960, svart ovanför. Bakgrundsvideon ligger som ett eget lager i Stage.
+ * split: spelrutan (9:8) i hela övre halvan. Bakgrundsvideon ligger som ett eget lager i Stage.
  * zoom (ur zoomView) gäller bara split, där bara klippets bild zoomas. I de andra lägena zoomar Stage hela canvasen.
  * raw: råklippet är redan 9:16 och visas helt.
  * shortcut: webcam och zoom ritas enklast möjligt; Exact frame visar serverns bild. */
