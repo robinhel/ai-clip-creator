@@ -6,12 +6,13 @@ kommando ger samma film. Rörelsen räknas i 1080x960 och ritas i vald bredd.
 
 from __future__ import annotations
 
+import copy
 import os
 import subprocess
 import uuid
 from collections.abc import Iterable, Iterator
 from contextlib import suppress
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -60,6 +61,13 @@ PALETTES = (
         (10, 40, 52),
         (14, 26, 60),
         ((0, 229, 255), (92, 255, 170), (214, 255, 92), (255, 150, 84), (255, 96, 178)),
+    ),
+)
+# svart botten, och en färg per ring från den innersta till den yttersta
+RING_PALETTES = (
+    Palette((0, 0, 0), (0, 0, 0), ((255, 92, 30), (255, 158, 40), (255, 206, 64), (255, 246, 160))),
+    Palette(
+        (0, 0, 0), (0, 0, 0), ((255, 40, 130), (176, 72, 255), (64, 140, 255), (120, 255, 236))
     ),
 )
 
@@ -138,24 +146,11 @@ class Canvas:
             SHIFT,
         )
 
-    def arc(self, ring: Ring, width: float, color: np.ndarray) -> None:
-        """En ring med öppning och runda ändar. Som fylld yta, eftersom en tjock linje i många delar blir taggig."""
-        at = ring.angle + np.linspace(ring.gap / 2, 2 * np.pi - ring.gap / 2, 240)
-        way = np.stack([np.cos(at), np.sin(at)], axis=1)
-        inner, outer = (
-            CENTER + way * (ring.radius - width / 2),
-            CENTER + way * (ring.radius + width / 2),
+    def fill(self, shapes: list[np.ndarray], color: np.ndarray) -> None:
+        """Fyllda ytor, eftersom en tjock linje i många delar blir taggig och bara kan ha hela pixlar i bredd."""
+        cv2.fillPoly(
+            self.frame, [self._points(p) for p in shapes], color.tolist(), cv2.LINE_AA, SHIFT
         )
-        shape = self._points(np.vstack([outer, inner[::-1]]))
-        cv2.fillPoly(self.frame, [shape], color.tolist(), cv2.LINE_AA, SHIFT)
-        for end in (0, -1):
-            point = self._points((inner[end] + outer[end]) / 2).tolist()
-            r = round(width / 2 * self.scale * (1 << SHIFT))
-            cv2.circle(self.frame, point, r, color.tolist(), -1, cv2.LINE_AA, SHIFT)
-
-    def toward_back(self, share: float) -> np.ndarray:
-        """Bilden tonad mot tom bakgrund. share 1 är bara bakgrund."""
-        return cv2.addWeighted(self.frame, 1 - share, self.back, share, 0)
 
 
 # ---------- bollar som blir fler ----------
@@ -334,73 +329,71 @@ def balls(
 # ---------- en boll i ringar ----------
 
 
-@dataclass
-class Ring:
-    radius: float
-    angle: float  # öppningens mitt
-    spin: float  # radianer per sekund
-    hue: float
-    gap: float = 0.95  # öppningens bredd i radianer
-    age: float = 0.0  # tid sedan ringen sprack
+RING_CENTER = np.array(
+    [W / 2, H / 2 + 30]
+)  # rubrikens ruta täcker det översta, så mitten ligger lågt
+LAP_S = 30.0  # ett varv: från innersta ringen till fri, och ringarna byggs upp igen
+BREAK_S = 2.25  # en ring går sönder ungefär så ofta
+SLACK_S = 0.75  # och högst så mycket före eller efter sin tid
+BUILD_S = 1.8  # så länge byggs nästa varvs ringar i slutet av varvet
+SHARD_S = 0.9  # så länge syns bitarna av en trasig ring
+LINES = 4  # smala linjer i varje ring, breda nog att överleva TikToks komprimering
+LINE_FILL = 0.72  # så stor del av linjens plats som är färg
 
 
-@dataclass
 class Rings:
-    """En boll med tyngdkraft inne i ringar som snurrar. Når den en öppning spricker ringen, de andra kryper
-    inåt och en ny kommer till ytterst. Platsen räknas från mitten."""
+    """En boll med tyngdkraft inne i ringar som snurrar. Går den ut genom en öppning spricker ringen, och de som
+    är kvar blir tjockare och kryper inåt. Platsen räknas från mitten."""
 
-    rng: np.random.Generator
-    rings: list[Ring] = field(default_factory=list)
-    burst: list[Ring] = field(default_factory=list)
-
-    BALL = 20.0
-    COUNT = 7
-    INNER = 170.0
-    STEP = 44.0
+    BALL = 22.0
+    COUNT = 12
+    INNER = 105.0  # den innersta ringens insida
+    OUTER = 552.0  # den yttersta ringens utsida, strax utanför bilden
     GRAVITY = 520.0
-    ENERGY = 0.5 * 640.0**2  # farten i mitten är 640
     SUBSTEPS = 6
-    BURST_S = 0.6
 
-    def __post_init__(self) -> None:
+    def __init__(self, seed: tuple[int, ...]) -> None:
+        rng = self.rng = np.random.default_rng(seed)
         self.pos = np.zeros(2)
-        self.vel = _turned(np.array([500.0, 0.0]), self.rng.uniform(-2.4, -0.8))
-        self.made = 0
-        for i in range(self.COUNT):
-            self._add(self.INNER + i * self.STEP)
+        self.vel = _turned(np.array([430.0, 0.0]), rng.uniform(-2.4, -0.8))
+        self.broken = 0  # ringarna före den här är trasiga och står kvar där de sprack
+        self.angle = rng.uniform(0, 2 * np.pi, self.COUNT)  # öppningens mitt
+        self.spin = rng.uniform(0.5, 1.3, self.COUNT) * np.where(np.arange(self.COUNT) % 2, -1, 1)
+        self.gap = np.linspace(1.15, 0.8, self.COUNT)  # öppningens bredd i radianer
+        self.inner, self.width = self._goal()
 
-    def _add(self, radius: float) -> None:
-        spin = self.rng.uniform(0.7, 1.3) * (-1 if self.made % 2 else 1)
-        self.rings.append(Ring(radius, self.rng.uniform(0, 2 * np.pi), spin, self.made * 0.09))
-        self.made += 1
+    def _goal(self) -> tuple[np.ndarray, np.ndarray]:
+        """Insida och bredd för ringarna som är kvar. De fyller bilden så länge de räcker."""
+        left = self.COUNT - self.broken
+        first = self.INNER + 17 * self.broken
+        pitch = min(80.0, (self.OUTER - first) / (left - 0.24))
+        return first + pitch * np.arange(left), np.full(left, 0.76 * pitch)
 
     def step(self, dt: float) -> None:
         for _ in range(self.SUBSTEPS):
             self._substep(dt / self.SUBSTEPS)
 
     def _substep(self, dt: float) -> None:
-        for i, ring in enumerate(self.rings):
-            ring.angle += ring.spin * dt
-            ring.radius = max(self.INNER + i * self.STEP, ring.radius - 80 * dt)
-        for ring in self.burst:
-            ring.age += dt
-            ring.radius += 90 * dt
-        self.burst = [r for r in self.burst if r.age < self.BURST_S]
-        self.vel[1] += self.GRAVITY * dt
-        self.pos += self.vel * dt
+        self.pos = self.pos + self.vel * dt
+        if self.broken == self.COUNT:
+            return  # fri: rakt ut ur bilden
+        self.vel = self.vel + np.array([0.0, self.GRAVITY * dt])
+        left = slice(self.broken, None)
+        self.angle[left] += self.spin[left] * dt
+        for now, goal in zip((self.inner, self.width), self._goal(), strict=True):
+            now[left] += (goal - now[left]) * 5 * dt
         self._touch()
 
     def _touch(self) -> None:
-        ring, distance = self.rings[0], float(np.hypot(*self.pos))
-        if distance + self.BALL < ring.radius:
+        i, distance = self.broken, float(np.hypot(*self.pos))
+        if distance + self.BALL < self.inner[i]:
             return
         n = self.pos / distance
-        off = (np.arctan2(n[1], n[0]) - ring.angle + np.pi) % (2 * np.pi) - np.pi
-        if abs(off) < ring.gap / 2 - self.BALL / ring.radius:  # hela bollen går genom öppningen
-            self.burst.append(self.rings.pop(0))
-            self._add(self.rings[-1].radius + self.STEP)
+        off = (np.arctan2(n[1], n[0]) - self.angle[i] + np.pi) % (2 * np.pi) - np.pi
+        if abs(off) < self.gap[i] / 2 - self.BALL / self.inner[i]:  # hela bollen ryms i öppningen
+            self.broken += 1
             return
-        self.pos = n * (ring.radius - self.BALL)
+        self.pos = n * (self.inner[i] - self.BALL)
         if self.vel @ n > 0:
             self.vel = self._bounced(n)
 
@@ -408,34 +401,138 @@ class Rings:
         """Studsen med energin kvar och lite slump. Alltid tydligt inåt, så att bollen aldrig rullar längs ringen."""
         v = _turned(self.vel - 2 * (self.vel @ n) * n, self.rng.uniform(-0.12, 0.12))
         side = np.array([-n[1], n[0]])
-        along = v @ side
         inward = max(-(v @ n), 0.45 * np.hypot(*v))
-        v = side * along - n * inward
-        speed = np.sqrt(max(2 * (self.ENERGY + self.GRAVITY * self.pos[1]), 300.0**2))
+        v = side * (v @ side) - n * inward
+        middle = 520.0 + 25 * self.broken  # farten i mitten, högre när rummet är större
+        speed = np.sqrt(max(middle**2 + 2 * self.GRAVITY * self.pos[1], 300.0**2))
         return v * speed / np.hypot(*v)
+
+
+def ring_lap(*seed: int) -> list[Rings]:
+    """Ett varv, en Rings per bildruta. Slumpen prövas om tills varje ring går sönder i sin tid."""
+    starts = (Rings((*seed, attempt)) for attempt in range(50))
+    lap = next(filter(None, (_escape([start], seed) for start in starts)), None)
+    if lap is None:
+        raise RuntimeError(f"The ball never gets out with seed {seed}.")
+    while len(lap) < round(LAP_S * FPS):
+        lap.append(_next(lap[-1]))
+    return lap
+
+
+def _next(world: Rings) -> Rings:
+    world = copy.deepcopy(world)
+    world.step(1 / FPS)
+    return world
+
+
+def _escape(lap: list[Rings], seed: tuple[int, ...]) -> list[Rings] | None:
+    """Varvet från lap tills bollen är ute, eller None när den inte kommer ut i tid härifrån."""
+    ring = lap[-1].broken
+    if ring == Rings.COUNT:
+        return lap
+    ways = (_way_out(lap, (*seed, ring, attempt)) for attempt in range(40))
+    return next(filter(None, (_escape(way, seed) for way in ways if way)), None)
+
+
+def _way_out(lap: list[Rings], seed: tuple[int, ...]) -> list[Rings] | None:
+    """lap fram till att nästa ring går sönder, eller None när det sker för tidigt, för sent eller två på en gång."""
+    ring = lap[-1].broken
+    due = (ring + 1) * BREAK_S
+    world = copy.deepcopy(lap[-1])
+    world.rng = np.random.default_rng(seed)
+    way = [*lap[:-1], world]
+    while way[-1].broken == ring and len(way) <= (due + SLACK_S) * FPS:
+        way.append(_next(way[-1]))
+    in_time = len(way) > (due - SLACK_S) * FPS
+    return way if in_time and way[-1].broken == ring + 1 else None
+
+
+def _band(inner: float, outer: float, start: float, end: float) -> np.ndarray:
+    """En bit av en ring runt origo, från vinkeln start till end, med raka ändar."""
+    at = np.linspace(start, end, max(2, round((end - start) * 40)))
+    way = np.stack([np.cos(at), np.sin(at)], axis=1)
+    return np.vstack([way * outer, way[::-1] * inner])
+
+
+def _ring_color(canvas: Canvas, i: int) -> np.ndarray:
+    span = (len(canvas.palette.colors) - 1) / len(canvas.palette.colors)
+    return canvas.palette.color(span * i / (Rings.COUNT - 1))
+
+
+def _draw_ring(canvas: Canvas, world: Rings, i: int, share: float = 1.0) -> None:
+    """Ringen som LINES smala band. share är hur stor del som är ritad när ringen byggs upp."""
+    start = world.angle[i] + world.gap[i] / 2
+    end = start + (2 * np.pi - world.gap[i]) * share
+    pitch = world.width[i] / (LINES - 1 + LINE_FILL)
+    inner = world.inner[i] + pitch * np.arange(LINES)
+    bands = [RING_CENTER + _band(r, r + pitch * LINE_FILL, start, end) for r in inner]
+    canvas.fill(bands, _ring_color(canvas, i))
+
+
+def _draw_shards(canvas: Canvas, world: Rings, i: int, age: float) -> None:
+    """Bitarna av en trasig ring: de blixtrar till, slungas ut, faller och krymper bort."""
+    rng, count = np.random.default_rng(i), 16
+    size = (2 * np.pi - world.gap[i]) / count
+    inner, outer = world.inner[i], world.inner[i] + world.width[i]
+    left = 1 - age / SHARD_S
+    color = _ring_color(canvas, i)
+    for n in range(count):
+        at = world.angle[i] + world.gap[i] / 2 + size * (n + 0.5)
+        way = np.array([np.cos(at), np.sin(at)])
+        middle = way * (inner + outer) / 2
+        piece = _band(inner, outer, at - size * 0.46, at + size * 0.46) - middle
+        turn = rng.uniform(-3, 3) * age
+        c, s = np.cos(turn), np.sin(turn)
+        turned = piece * left**0.5 @ np.array([[c, s], [-s, c]])
+        moved = middle + way * rng.uniform(60, 240) * age + np.array([0.0, 450 * age**2])
+        canvas.fill([RING_CENTER + moved + turned], color + (255 - color) * left)
+
+
+WHITE = np.array([255.0, 255.0, 255.0])
+
+
+def _draw_lap(canvas: Canvas, lap: list[Rings], i: int) -> None:
+    world, before = lap[i], lap[max(0, i - 1)]
+    if i:
+        canvas.smear(RING_CENTER + before.pos, RING_CENTER + world.pos, world.BALL, WHITE)
+    canvas.flush()
+    for ring in range(world.broken, world.COUNT):
+        _draw_ring(canvas, world, ring)
+    recent = lap[max(0, i - FPS) : i]
+    for ring in range(recent[0].broken if recent else 0, world.broken):
+        age = sum(w.broken > ring for w in recent) / FPS
+        if age < SHARD_S:
+            _draw_shards(canvas, world, ring, age)
+    canvas.dot(RING_CENTER + world.pos, world.BALL, WHITE)
+
+
+def _draw_build(canvas: Canvas, first: Rings, left: float) -> None:
+    """Nästa varvs ringar växer fram inifrån och ut, left sekunder före varvets första bild first."""
+    world = copy.copy(first)
+    world.angle = first.angle - first.spin * left
+    for ring in range(world.COUNT):
+        share = min(1.0, (BUILD_S - left - 0.1 * ring) / 0.5)
+        if share > 0:
+            _draw_ring(canvas, world, ring, share)
+    if left < 0.6:  # bollen växer fram sist
+        canvas.dot(RING_CENTER, world.BALL * (1 - left / 0.6), WHITE)
 
 
 def rings(
     palette: Palette, seed: int, seconds: float = SECONDS, width: int = W
 ) -> Iterator[np.ndarray]:
-    world, canvas = Rings(np.random.default_rng(seed)), Canvas(palette, width)
-    total, white = round(seconds * FPS), np.array([255.0, 255.0, 255.0])
-    fade = min(FPS // 2, total // 2)  # slutet tonar ut, eftersom ringarna inte står som i början
-    before = world.pos.copy()
-    for i in range(total):
-        color = palette.color(world.rings[0].hue + 0.5)
-        canvas.smear(CENTER + before, CENTER + world.pos, world.BALL, color)
-        canvas.flush()
-        for ring in world.burst:
-            left = 1 - ring.age / world.BURST_S
-            back = canvas.back[0, 0].astype(float)
-            canvas.arc(ring, 1 + 13 * left, back + (white - back) * left**2 * 0.8)
-        for ring in world.rings:
-            canvas.arc(ring, 11, palette.color(ring.hue))
-        canvas.dot(CENTER + world.pos, world.BALL, 0.35 * color + 0.65 * white)
-        yield canvas.toward_back(max(0.0, 1 - (total - i) / fade))
-        before = world.pos.copy()
-        world.step(1 / FPS)
+    """Hela varv går runt utan hopp, eftersom varvet slutar med att nästa varvs ringar byggs upp i farten."""
+    canvas, length = Canvas(palette, width), round(LAP_S * FPS)
+    total = round(seconds * FPS)
+    count = -(-total // length)
+    laps = [ring_lap(seed, n) for n in range(count)]
+    for frame in range(total):
+        n, i = divmod(frame, length)
+        _draw_lap(canvas, laps[n], i)
+        left = (length - i) / FPS
+        if left <= BUILD_S:
+            _draw_build(canvas, laps[(n + 1) % count][0], left)
+        yield canvas.frame
 
 
 # ---------- pendelvåg ----------
@@ -477,8 +574,12 @@ def pendulums(
 
 FILMS = {
     f"{name}-{n + 1}.mp4": (draw, palette, n + 1)
-    for name, draw in (("bouncing-balls", balls), ("rings", rings), ("pendulums", pendulums))
-    for n, palette in enumerate(PALETTES)
+    for name, draw, palettes in (
+        ("bouncing-balls", balls, PALETTES),
+        ("rings", rings, RING_PALETTES),
+        ("pendulums", pendulums, PALETTES),
+    )
+    for n, palette in enumerate(palettes)
 }
 
 
