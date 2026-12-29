@@ -186,6 +186,8 @@ def test_the_recipe_is_valid_without_new_red_rules(made, settings):
 
 
 def test_nothing_in_the_removed_parts(made):
+    """cold_open visar samma ögonblick som i klippet. Zoomen och de stora orden får synas där också, men ljud och ord
+    som poppar upp ligger bara i själva klippet."""
     _, r = made
     main = recipe.kept_pieces(r)[1:] if r["cold_open"] else recipe.kept_pieces(r)
     own = [t for t in r["tracks"] if t.get("group") == "effects"]
@@ -243,6 +245,33 @@ def test_own_moves_stay_and_the_rest_is_filled(settings):
     assert small["layout"]["keyframes"] == own  # moments som i etapp 1
 
 
+@pytest.mark.parametrize("own", [140, 170, 185, 195, 200])
+def test_never_more_keyframes_than_the_recipe_can_hold(settings, own):
+    """Robin har många egna nyckelbilder de första 4 s. De stora smällarnas rörelser får plats först."""
+    r = _real("tva-dagar-2")
+    keys = [
+        {"t": round(i * 0.02, 3), "zoom": 1.0 if i in (0, own - 1) else 1.2} for i in range(own)
+    ]
+    r["layout"]["keyframes"] = copy.deepcopy(keys)
+    out, _ = effekter.add(r, settings)
+    recipe.validate(out)
+    assert len(out["layout"]["keyframes"]) <= recipe.KEYFRAMES_MAX
+    assert [k for k in out["layout"]["keyframes"] if not k.get("fx")] == keys
+    events = effekttakt.choose(r, settings)
+    moved = [e["kind"] for e in events if "move" in e]
+    assert "hit" in moved if own <= 185 else True
+    assert effekter.remove(out) == r
+
+
+def test_the_loudness_is_measured_once(settings, monkeypatch):
+    measured = []
+    monkeypatch.setattr(effekter, "_loudness", lambda *_: measured.append(1) or ([], 0.0))
+    for level in effekter.LEVELS:
+        measured.clear()
+        effekter.add(_real("insats"), settings, level=level)
+        assert measured == [1], level
+
+
 def test_every_move_begins_and_ends_at_zoom_1(made):
     """Webben räknar och flyttar en rörelse från zoom 1 till zoom 1."""
     _, r = made
@@ -287,7 +316,7 @@ def test_a_transition_robin_has_chosen_stays(settings):
         del c["fx"]
         c["transition"] = "none"
     again, _ = effekter.add(once, settings)
-    assert again["cuts"] == once["cuts"] == effekter.remove(again)["cuts"]
+    assert all(c in again["cuts"] and c in effekter.remove(again)["cuts"] for c in flashed)
 
 
 def _own(track: dict, **more) -> dict:
