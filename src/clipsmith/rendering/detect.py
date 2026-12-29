@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 import json
 import logging
 import subprocess  # nosec B403
@@ -200,7 +199,6 @@ def detect_webcam_rect(
 _CHOICE_SAMPLES = 5
 
 
-@functools.cache
 def _cascade() -> Any:  # cv2.CascadeClassifier
     try:
         import cv2  # type: ignore[import-untyped]
@@ -212,12 +210,12 @@ def _cascade() -> Any:  # cv2.CascadeClassifier
     return cascade
 
 
-def _count_faces(crop: Any) -> int:  # crop: a BGR numpy array
+def _count_faces(crop: Any, cascade: Any) -> int:  # crop: a BGR numpy array
     """Faces in one webcam rect, same Haar cascade as detect_webcam_rect."""
     import cv2  # type: ignore[import-untyped]
 
     gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
-    return len(_cascade().detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24)))
+    return len(cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24)))
 
 
 def choose_webcam_rect(
@@ -230,6 +228,7 @@ def choose_webcam_rect(
     import cv2  # type: ignore[import-untyped]
 
     hits = [0] * len(rects)
+    cascade = _cascade()  # once: loading it takes 0.1-0.4 s
     with tempfile.TemporaryDirectory() as tmp:
         for i in range(samples):
             t = start + (i + 0.5) * (end - start) / samples
@@ -240,7 +239,7 @@ def choose_webcam_rect(
                 continue
             for j, (x, y, w, h) in enumerate(rects):
                 crop = frame[y : y + h, x : x + w]
-                if crop.size and _count_faces(crop) > 0:  # empty when the rect is outside a smaller VOD
+                if crop.size and _count_faces(crop, cascade) > 0:  # empty when the rect is outside a smaller VOD
                     hits[j] += 1
     best = max(range(len(rects)), key=lambda j: hits[j])  # ties go to the earlier rect
     if hits[best] == 0:

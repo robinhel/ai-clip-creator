@@ -24,7 +24,7 @@ LEFT = [10, 120, 60, 40]
 RIGHT = [250, 120, 60, 40]
 
 
-def _fake_count(crop) -> int:  # crop: a numpy array
+def _fake_count(crop, cascade) -> int:  # crop: a numpy array
     return int(crop.mean() > 128)
 
 

@@ -190,7 +190,7 @@ def test_ett_tomt_svar_cachas_inte(settings, budget, monkeypatch):
     folder = settings.work_dir / VOD
     folder.mkdir(parents=True)
     monkeypatch.setattr(broll, "_decode", lambda mp4, tmp: ([], [Path("a.jpg")] * 4))
-    monkeypatch.setattr(broll, "_faces_penalty", lambda frame: 0.0)
+    monkeypatch.setattr(broll, "_faces_penalty", lambda frame, cascade: 0.0)
     monkeypatch.setattr(broll, "_ask", lambda brain, model, tiles: {"tiles": []})
 
     assert broll.find(VOD, brain=_brain(settings, budget, _answer()), settings=settings) == []
