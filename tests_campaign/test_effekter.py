@@ -597,5 +597,5 @@ def test_the_clip_opens_when_the_effects_fail(settings, monkeypatch, error):
         raise error("full disk")
 
     monkeypatch.setattr(effekter, "add", broken)
-    profile = SimpleNamespace(effects="auto", music="off")
+    profile = SimpleNamespace(effects="auto", effects_level="full", music="off")
     assert recipe._extras(_money(), profile, settings) == _money()
