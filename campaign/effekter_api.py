@@ -1,8 +1,9 @@
-"""Vägen för editorns flik Effects: lägg in eller ta bort riser, smäll och zoom i receptet, utan att spara."""
+"""Vägen för editorns flik Effects: lägg in eller ta bort effekterna i receptet, utan att spara."""
 
 from __future__ import annotations
 
 import logging
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -31,15 +32,38 @@ NOTHING = (
     "The campaign does not allow music or sound effects, and the layout has your own keyframes, "
     "so nothing was added."
 )
+# Nivån full lägger in det som går, så texterna säger bara vad som fattas.
+NOWHERE = "There was no room for any effect in the clip, so nothing was added."
+NO_SOUND = "The campaign does not allow music or sound effects, so no sounds were added."
+FULL_OF_SOUNDS = (
+    "The clip has too many tracks, so no sounds were added. Remove some sound effects first."
+)
+AROUND_KEYS = "Your own keyframes are kept, and the effects were placed around them."
+ONLY_OWN_KEYS = "Your own keyframes are kept, so no other zoom was added."
 
 
 class EffectsBody(BaseModel):
     recipe: dict
+    level: Literal["full", "moments"] = "full"
     remove: bool = False
 
 
-def _note(r: dict, found: list[dict], profile: Profile, settings: Settings) -> str | None:
-    """Varför något inte lades till. r är receptet innan effekterna lades in."""
+def _full_note(r: dict, new: dict, profile: Profile) -> str | None:
+    """Vad som fattas i nivån full. r är receptet innan effekterna lades in, new efter."""
+    if new == r:
+        return NOWHERE
+    sounds = any(t["type"] == "sfx" and t.get("group") == effekter.GROUP for t in new["tracks"])
+    notes = []
+    if not sounds:
+        notes.append(NO_SOUND if profile.music == "forbidden" else FULL_OF_SOUNDS)
+    if own := r["layout"].get("keyframes"):
+        moved = len(new["layout"]["keyframes"]) > len(own)
+        notes.append(AROUND_KEYS if moved else ONLY_OWN_KEYS)
+    return " ".join(notes) or None
+
+
+def _moments_note(r: dict, found: list[dict], profile: Profile, settings: Settings) -> str | None:
+    """Varför något inte lades till i nivån moments. r är receptet innan effekterna lades in."""
     if not found:
         return FULL if effekter.plan(r, settings) else NO_MOMENT
     silent, own = profile.music == "forbidden", bool(r["layout"].get("keyframes"))
@@ -49,12 +73,13 @@ def _note(r: dict, found: list[dict], profile: Profile, settings: Settings) -> s
 
 
 def _add(
-    r: dict, clip_id: int, profile: Profile, settings: Settings
+    r: dict, clip_id: int, level: str, profile: Profile, settings: Settings
 ) -> tuple[dict, list[dict], str | None]:
     """effekter.add med texten till Robin. Fel ger 400."""
     try:
-        new, found = effekter.add(r, settings, sounds=profile.music != "forbidden")
-        note = _note(r, found, profile, settings)
+        new, found = effekter.add(r, settings, sounds=profile.music != "forbidden", level=level)
+        full = level == "full"
+        note = _full_note(r, new, profile) if full else _moments_note(r, found, profile, settings)
     except (ValueError, RuntimeError) as error:
         raise HTTPException(400, f"The effects could not be added: {error}") from error
     except OSError as error:
@@ -65,7 +90,7 @@ def _add(
 
 @router.post(
     "/clips/{clip_id}/edit/effects",
-    summary="Add or remove riser, hit and zoom in the recipe, without saving it",
+    summary="Add or remove the effects in the recipe, without saving it",
     dependencies=[Depends(verify_api_key)],
 )
 def edit_effects(
@@ -82,7 +107,7 @@ def edit_effects(
     sent, r = r, effekter.remove(r)
     if body.remove:
         return {"recipe": r, "moments": [], "note": None}
-    new, found, note = _add(r, clip_id, profile, settings)
+    new, found, note = _add(r, clip_id, body.level, profile, settings)
     if note and new == r != sent:
         note += REMOVED
     return {"recipe": new, "moments": found, "note": note}
