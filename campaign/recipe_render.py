@@ -20,7 +20,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from clipsmith.rendering import face
-from clipsmith.rendering.clipper import SPLIT_SEAM, SQUARE_TOP, _build_ffmpeg_cmd
+from clipsmith.rendering.clipper import SPLIT_SEAM, _build_ffmpeg_cmd
 from clipsmith.settings import ReframeConfig
 
 from . import editor_media
@@ -169,12 +169,12 @@ def _zoom(layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: 
 def _layout_zoom(
     layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: float
 ) -> str:
-    """Zoomen över hela bilden. I split bara över klippets bild, så att rubrikens svarta fält är orört."""
+    """Zoomen över hela bilden. I split bara över klippets bild, så att bakgrunden är orörd."""
     if layout.get("mode") != "split":
         return _zoom(layout, size, clock, shift)
-    width, height = size[0], SPLIT_SEAM - SQUARE_TOP
+    width, height = size[0], SPLIT_SEAM
     inside = _zoom(layout, (width, height), clock, shift)
-    return f"crop={width}:{height}:0:{SQUARE_TOP},{inside},pad={width}:{size[1]}:0:{SQUARE_TOP}:black"
+    return f"crop={width}:{height}:0:0,{inside},pad={width}:{size[1]}:0:0:black"
 
 
 def _media_input(track: dict, path: Path, skip: float, span: float, fps: float) -> list[str]:

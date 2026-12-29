@@ -8,11 +8,14 @@ rendering (rendering/clipper.py) så att klippet bara kodas en gång.
 from __future__ import annotations
 
 import json
+import math
 import re
 import tempfile
 from collections.abc import Callable
 from functools import cache
+from itertools import combinations
 from pathlib import Path
+from typing import NamedTuple
 
 from clipsmith.rendering.clipper import SPLIT_SEAM, SQUARE_TOP, ZOOM_TOP
 from PIL import Image, ImageDraw, ImageFont, features
@@ -27,9 +30,9 @@ WIDTH, HEIGHT = 1080, 1920
 HOOK_FONT_SIZE = 64
 HOOK_LINE_PX = 960  # bredaste raden, så att texten inte når bildens kanter (1080 px)
 HOOK_MAX_LINES = 3
-HOOK_GAP = 24  # zoom, square och split: luft mellan hookens sista rad och bilden
+HOOK_GAP = 24  # zoom och square: luft mellan hookens sista rad och bilden
 # Bildlägen där bilden står på svart: bildens överkant. Hooken står på det svarta ovanför.
-PICTURE_TOP = {"zoom": ZOOM_TOP, "square": SQUARE_TOP, "split": SQUARE_TOP}
+PICTURE_TOP = {"zoom": ZOOM_TOP, "square": SQUARE_TOP}
 HOOK_LINE = 1.25  # hookens radavstånd som del av storleken
 HOOK_LINE_H = int(HOOK_FONT_SIZE * HOOK_LINE)  # en rad hook, med luft
 HOOK_PAD = 24  # det svarta fältets luft ovanför första raden; under sista raden är luften raden ut
@@ -50,6 +53,15 @@ EMOJI_SIZE = 109  # Noto Color Emoji är en bitmapfont med bara den här storlek
 # (ImageFont.truetype(EMOJI_FONT, 109).getlength("😭")), skalad till HOOK_FONT_SIZE.
 EMOJI_PX = 135.71875 * HOOK_FONT_SIZE / EMOJI_SIZE
 EMOJI_SPLIT = re.compile(f"({EMOJI.pattern})")  # re.split med emojin kvar, varannan del
+# split: rubriken står i en vit ruta mitt på skarven, svart i Poppins. Samma mått och radbrytning som
+# web/components/editor/seamHeadline.ts, räknat i heltal (enheter * storlek), så att båda bryter lika.
+SEAM_FONT = FONTS / "Poppins-Bold.ttf"
+SEAM_UNITS: dict[str, int] = json.loads((FONTS / "widths.json").read_text(encoding="utf-8"))[SEAM_FONT.name]["widths"]
+SEAM_EMOJI = 1245  # en emojis bredd i enheter, 1000 per em (Notos 135,71875 / 109)
+SEAM_LINE = {60: 70, 56: 66, 52: 61, 48: 56}  # storlek till radavstånd, den största som ger två rader gäller
+SEAM_TEXT_PX = 686  # bredaste raden: rutan slutar då vid 907, före TikToks knappar
+SEAM_PAD_X, SEAM_PAD_Y, SEAM_RADIUS = 24, 20, 14
+SEAM_MAX_LINES = 3
 
 
 def _load_widths() -> dict[str, tuple[dict[str, float], float]]:
@@ -141,7 +153,7 @@ def _hook_start(profile: Profile, text_on_top: bool) -> int:
 
 
 def _max_lines(start: int, frame: str) -> int:
-    """I zoom, square och split bara så många rader som ryms mellan start och bilden, minst en."""
+    """I zoom och square bara så många rader som ryms mellan start och bilden, minst en."""
     if frame not in PICTURE_TOP:
         return HOOK_MAX_LINES
     room = PICTURE_TOP[frame] - HOOK_GAP - HOOK_FONT_SIZE - start
@@ -214,14 +226,71 @@ def _hook_lines(
     return _hook_wrap(profile, title, own_font, _max_lines(_hook_start(profile, text_on_top), frame))
 
 
+class SeamText(NamedTuple):
+    """Rubriken i split: storleken, raderna och rutans bredd."""
+
+    size: int
+    lines: list[str]
+    width: int
+
+
+def _seam_units(line: str, font: str | None) -> int:
+    """Radens bredd i tusendelar av storleken. font: en versions egen fontfil, som saknar tabell."""
+    text = EMOJI.sub("", line)
+    if font is None:
+        own = sum(SEAM_UNITS.get(char, max(SEAM_UNITS.values())) for char in text)
+    else:
+        own = math.ceil(ImageFont.truetype(font, 1000).getlength(text))
+    return own + SEAM_EMOJI * len(EMOJI.findall(line))
+
+
+def _even_lines(lines: list[str], fits: Callable[[str], bool], units: Callable[[str], int]) -> list[str]:
+    """Lika många rader, delade så att den bredaste blir så smal som möjligt. Vid lika: flest ord överst."""
+    words = " ".join(lines).split()
+    ways = []
+    for cuts in combinations(range(1, len(words)), len(lines) - 1):
+        way = [" ".join(words[a:b]) for a, b in zip((0, *cuts), (*cuts, len(words)))]
+        if all(map(fits, way)):
+            ways.append((max(map(units, way)), [-cut for cut in cuts], way))
+    return min(ways)[2]
+
+
+def seam_layout(title: str, font: str | None = None) -> SeamText:
+    """Rubriken i rutan på skarven: den största storleken som ger högst två rader, annars tre rader i den minsta.
+    Det som inte ryms kortas med "…". Ett ensamt ord eller en ensam emoji sist jämnas ut."""
+    text = hook_clean(title)
+
+    def units(line: str) -> int:
+        return _seam_units(line, font)
+
+    for size in SEAM_LINE:
+        def fits(line: str, size: int = size) -> bool:
+            return units(line) * size <= SEAM_TEXT_PX * 1000
+
+        lines = _wrap(text, fits, SEAM_MAX_LINES)
+        whole = " ".join(lines) == text  # inget ord är delat eller kortat
+        if whole and len(lines) <= 2:
+            break
+    if whole and len(lines) > 1 and " " not in lines[-1]:
+        lines = _even_lines(lines, fits, units)
+    widest = max(map(units, lines), default=0) * size / 1000
+    return SeamText(size, lines, math.ceil((widest + 2 * SEAM_PAD_X) / 2) * 2)
+
+
+def seam_height(title: str, font: str | None = None) -> int:
+    """Rubrikrutans höjd på skarven. 0 utan text."""
+    size, lines, _ = seam_layout(title, font)
+    return len(lines) * SEAM_LINE[size] + 2 * SEAM_PAD_Y if lines else 0
+
+
 def _hook_top(profile: Profile, text_on_top: bool, lines: int = 1, frame: str = "") -> int:
-    """Hookens första rad. I bildläget zoom står den på det svarta precis ovanför bilden, i square och split mitt i
+    """Hookens första rad. I bildläget zoom står den på det svarta precis ovanför bilden, i square mitt i
     det svarta ovanför bilden, men aldrig i den övre säkra zonen."""
     top = _hook_start(profile, text_on_top)
     block = HOOK_FONT_SIZE + (lines - 1) * HOOK_LINE_H
     if frame == "zoom":
         top = max(top, ZOOM_TOP - HOOK_GAP - block)
-    elif frame in ("square", "split"):
+    elif frame == "square":
         # _max_lines keeps the block small, so centred it always ends HOOK_GAP or more above the picture
         top = max(top, (SQUARE_TOP - block) // 2)
     return top
@@ -241,7 +310,8 @@ def top_text_end(
     ritas uppe. Samma läge som build_filter ritar dem på, så att ett klistermärke kan läggas under. font_file:
     samma som till finish_clip, eftersom en egen font kan ge fler rader."""
     on_top = _text_on_top(profile, _overlay_used(profile, root, overlay) is not None)
-    lines = _hook_lines(profile, title, on_top, frame, font_file is not None)
+    # split: rubriken står på skarven, inte uppe
+    lines = [] if frame == "split" else _hook_lines(profile, title, on_top, frame, font_file is not None)
     if lines:
         return _hook_top(profile, on_top, len(lines), frame) + len(lines) * HOOK_LINE_H
     return _hook_top(profile, on_top) if on_top else 0
@@ -253,20 +323,31 @@ def hook_fits(
 ) -> bool:
     """Texten ryms i bilden utan "…", med samma radbrytning som build_filter och samma argument som top_text_end.
     Mäts också när kampanjen inte visar hooken (hook_text), eftersom den kan slås på."""
+    if frame == "split":
+        return "".join(seam_layout(title, font_file).lines).replace(" ", "") == hook_clean(title).replace(" ", "")
     on_top = _text_on_top(profile, _overlay_used(profile, root, overlay) is not None)
     most = _max_lines(_hook_start(profile, on_top), frame)
     return len(_hook_wrap(profile, title, font_file is not None, most + 1)) <= most
+
+
+def _emoji_image(emoji: str, scale: float) -> tuple[Image.Image, int]:
+    """Emojin i färg, och hur långt över baslinjen bilden börjar. Utan raqm ritar Pillow en ZWJ-sammansättning som
+    flera bilder, så då ritas bara första tecknet."""
+    ascent, descent = _emoji_font().getmetrics()
+    one = Image.new("RGBA", (round(EMOJI_PX * EMOJI_SIZE / HOOK_FONT_SIZE), ascent + descent))
+    glyph = emoji if features.check("raqm") else emoji[0]
+    ImageDraw.Draw(one).text((0, ascent), glyph, font=_emoji_font(), anchor="ls", embedded_color=True)
+    size = (round(one.width * scale), round(one.height * scale))
+    return one.resize(size, Image.Resampling.LANCZOS), round(ascent * scale)
 
 
 def _emoji_png(line: str, font: str, border: bool, path: Path) -> int:
     """Raden med emoji som en genomskinlig PNG (path): texten vit i fonten och storleken drawtext har, med samma
     svarta kant om border, och emojin i färg. Bilden har lika mycket luft på båda sidor om radens bredd, så att
     overlay x=(W-w)/2 centrerar raden som drawtexts x=(w-text_w)/2. Returnerar bildens överkant mätt från drawtexts
-    y, som är textens översta pixel. Utan raqm ritar Pillow en ZWJ-sammansättning som flera bilder, så då ritas
-    bara första tecknet."""
+    y, som är textens översta pixel."""
     text_font = ImageFont.truetype(font, HOOK_FONT_SIZE)
     scale = HOOK_FONT_SIZE / EMOJI_SIZE
-    ascent, descent = _emoji_font().getmetrics()
     parts = EMOJI_SPLIT.split(line)
     width = sum(text_font.getlength(part) for part in parts[::2]) + len(parts[1::2]) * EMOJI_PX
     size = (int(width) + 2 * HOOK_FONT_SIZE, 4 * HOOK_FONT_SIZE)
@@ -284,11 +365,8 @@ def _emoji_png(line: str, font: str, border: bool, path: Path) -> int:
                 top = part_top if top is None else min(top, part_top)
             x += text_font.getlength(part)
             continue
-        one = Image.new("RGBA", (round(EMOJI_PX / scale), ascent + descent))
-        glyph = part if features.check("raqm") else part[0]
-        ImageDraw.Draw(one).text((0, ascent), glyph, font=_emoji_font(), anchor="ls", embedded_color=True)
-        one = one.resize((round(one.width * scale), round(one.height * scale)), Image.Resampling.LANCZOS)
-        image.alpha_composite(one, (round(x), base - round(ascent * scale)))
+        one, above = _emoji_image(part, scale)
+        image.alpha_composite(one, (round(x), base - above))
         x += EMOJI_PX
     image.save(path)
     if top is None:  # raden bara emoji
@@ -296,14 +374,51 @@ def _emoji_png(line: str, font: str, border: bool, path: Path) -> int:
     return -top
 
 
+def _seam_png(title: str, font: str | None, path: Path) -> int:
+    """Rubrikrutan i split som PNG: vit med rundade hörn, svart text och emoji i färg. Returnerar höjden."""
+    size, lines, width = seam_layout(title, font)
+    line_px, height = SEAM_LINE[size], seam_height(title, font)
+    text_font = ImageFont.truetype(font or str(SEAM_FONT), size)
+    ascent, descent = text_font.getmetrics()
+    corners = Image.new("L", (4 * width, 4 * height))  # ritas i 4x, så att hörnen blir mjuka
+    ImageDraw.Draw(corners).rounded_rectangle((0, 0, 4 * width - 1, 4 * height - 1), 4 * SEAM_RADIUS, fill=255)
+    image = Image.new("RGBA", (width, height), "white")
+    draw = ImageDraw.Draw(image)
+    for i, line in enumerate(lines):
+        x = (width - _seam_units(line, font) * size / 1000) / 2
+        base = SEAM_PAD_Y + i * line_px + round((line_px - ascent - descent) / 2 + ascent)  # som line-height i CSS
+        for k, part in enumerate(EMOJI_SPLIT.split(line)):
+            if k % 2:
+                one, above = _emoji_image(part, size / EMOJI_SIZE)
+                image.alpha_composite(one, (round(x), base - above))
+            else:
+                draw.text((x, base), part, "black", text_font, "ls")
+            x += _seam_units(part, font) * size / 1000
+    image.putalpha(corners.resize((width, height), Image.Resampling.LANCZOS))
+    image.save(path)
+    return height
+
+
+def _seam_box(title: str, font: str | None, last: str, hook_dir: Path | None) -> list[str]:
+    """Rubrikrutan mitt på skarven, ovanpå allt annat."""
+    if hook_dir is None:
+        raise ValueError("The headline in split needs hook_dir for its PNG.")
+    png = hook_dir / "seam.png"
+    y = SPLIT_SEAM - _seam_png(title, font, png) // 2
+    return [f"movie=filename='{_esc(str(png))}'[seampng]",
+            f"[{last}][seampng]overlay=x=(W-w)/2:y={y}:format=yuv444[withhook]"]
+
+
 def _hook(
     profile: Profile, title: str, font: str | None, last: str, text_on_top: bool, frame: str = "",
     hook_dir: Path | None = None,
 ) -> list[str]:
     """Titeln vit och centrerad under övre säkra zonen hela klippet, på upp till tre rader (_hook_top). Utom i
-    zoom, square och split, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
-    kamera överst, så där får texten en svart kant i stället för fält.
+    zoom och square, där bakgrunden redan är svart, ligger ett svart fält i full bredd bakom. I stacked ligger streamerns
+    kamera överst, så där får texten en svart kant i stället för fält. I split står den i en ruta på skarven.
     font: stilens font om None."""
+    if frame == "split":
+        return _seam_box(title, font, last, hook_dir)
     lines = _hook_lines(profile, title, text_on_top, frame, font is not None)
     top = _hook_top(profile, text_on_top, len(lines), frame)
     font = font or str(_style_font(profile))

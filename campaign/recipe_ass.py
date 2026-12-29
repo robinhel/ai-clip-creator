@@ -16,9 +16,9 @@ from pathlib import Path
 from clipsmith.rendering.captions import _ass_time
 
 from .finish import FONTS
-from .recipe import ease, kept_pieces, value_at
+from .recipe import caption_track, ease, kept_pieces, value_at
 
-__all__ = ["FONTS", "out_time", "pages", "write_ass"]
+__all__ = ["FONTS", "out_time", "pages", "write_ass", "write_words"]
 
 GAP_S = 0.5  # en lucka så lång börjar en ny sida
 HOLD_S = 0.8  # en sida syns högst så länge efter sista ordet
@@ -377,6 +377,14 @@ def _layer_tags(layer: dict, size: tuple[int, int], v0: Look, v1: Look) -> str:
         f"\\bord{_n(st.get('stroke_width', 0.004) * height)}"
         + _tween(_look_tags(v0, faded), _look_tags(v1, faded))
     )
+
+
+def write_words(words: list[dict], out: Path, font: str | None = None) -> None:
+    """Körningens undertext i split: orden (klippets tider) i editorns förval för läget, så att bilden blir lika."""
+    track = caption_track("split", words)
+    if font:
+        track["style"]["font"] = font
+    write_ass({"tracks": [track]}, words, out, (1080, 1920))
 
 
 def write_ass(

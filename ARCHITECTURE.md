@@ -156,7 +156,7 @@ Svaret sparas i `picks.json`. Det innehåller tider, titel, rubrik, format, poä
 
 `cut_picks` i `campaign/pipeline.py` anropar clipsmiths `cut_all_clips` i `src/clipsmith/rendering/clipper.py`. Den kör ett ffmpeg-anrop per klipp, ett i taget.
 
-Layouten heter reframe-läge. `_video_filter` och `_stacked_filter_complex` i `clipper.py` har lägena `none`, `center`, `webcam`, `stacked`, `fit`, `zoom`, `square` och `split`. `stacked` lägger webbkameran överst och spelet under. `zoom` lägger bilden på svart bakgrund. `split` lägger klippet i övre halvan, och `campaign/finish.py` lägger en tyst bakgrundsvideo i den undre.
+Layouten heter reframe-läge. `_video_filter` och `_stacked_filter_complex` i `clipper.py` har lägena `none`, `center`, `webcam`, `stacked`, `fit`, `zoom`, `square` och `split`. `stacked` lägger webbkameran överst och spelet under. `zoom` lägger bilden på svart bakgrund. `split` lägger klippet i övre halvan. `campaign/finish.py` lägger en tyst bakgrundsvideo i den undre halvan och rubriken i en vit ruta mitt emellan.
 
 Läget `face` finns i `src/clipsmith/config/models.py` men är inte byggt. Koden faller då tillbaka till mittbeskärning.
 

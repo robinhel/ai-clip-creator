@@ -12,10 +12,12 @@ from pathlib import Path
 from . import delad
 from . import recipe as recipes
 from .config import Settings
+from .finish import seam_height
 
 CAPTION_KEYS = ("preset", "words_per_page", "max_lines", "animation", "position", "style")
 LAYOUT_KEYS = ("mode", "webcam", "game", "split", "background")
 NAME_MAX, TEMPLATES_MAX = 60, 200
+TALLEST = "W " * 60  # fyller tre rader i rubrikrutan
 _lock = threading.Lock()  # läs och skriv utan att två anrop blandas
 
 
@@ -81,10 +83,27 @@ def get(template_id: int, settings: Settings) -> dict | None:
     return next((t for t in load(settings) if t["id"] == template_id), None)
 
 
-def _move_captions(recipe: dict, part: dict) -> None:
-    """In i split: undertexten ovanför skarven, om mallen inte har en egen plats."""
-    if recipe["layout"]["mode"] == "split" and "position" not in part.get("captions", {}):
-        delad.captions_above_seam(recipes._captions(recipe) or {"position": {}})
+def _home(captions: dict, layout: dict) -> bool:
+    """Undertexten står orörd i ett av lägets förval."""
+    spots = (recipes.caption_track(layout["mode"], [], layout["split"], style) for style in ("box", "outline"))
+    keys = ("preset", "animation", "words_per_page", "max_lines", "style", "position")
+    return not captions.get("keyframes") and any(all(captions.get(k) == spot[k] for k in keys) for spot in spots)
+
+
+def _move_captions(recipe: dict, old: dict, part: dict) -> None:
+    """Undertexten efter ett byte in i eller ut ur split, som moveCaptions i webben: ett orört förval blir det nya
+    lägets. Robins egen stil behålls, och i split flyttas den bort från rubrikrutan. Mallens egen plats gäller."""
+    captions, layout = recipes._captions(recipe), recipe["layout"]
+    own = part.get("captions", {})
+    if captions is None or "position" in own:
+        return
+    if not own and _home(captions, old):
+        new = recipes.caption_track(layout["mode"], captions["words"], layout["split"])
+        captions.update({k: v for k, v in new.items() if k not in ("id", "enabled")})
+    elif layout["mode"] == "split":
+        # En tom rubrik visar klippets titel, som inte finns här: räkna med den högsta rutan. Utan spår: ingen ruta.
+        title = recipes.headline(recipe, {})
+        delad.captions_off_seam(captions, seam_height(TALLEST if title == "" else title or ""))
 
 
 def apply(template: dict, recipe: dict, settings: Settings) -> dict:
@@ -101,6 +120,6 @@ def apply(template: dict, recipe: dict, settings: Settings) -> dict:
     out = recipes.validate(out)
     if delad.settle(out, recipe, settings):
         delad.move_zoom(out, recipe["layout"])
-        _move_captions(out, part)
+        _move_captions(out, recipe["layout"], part)
     out["version"] = recipe["version"] + 1
     return out

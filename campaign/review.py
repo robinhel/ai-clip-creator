@@ -69,10 +69,10 @@ def _layout(split_ratio: float | None) -> str:
 
 
 BACKGROUND_LAYOUT = (
-    "Layout: the top half of each frame is the clip: a headline on black, and the streamer's video below it. "
+    "Layout: the top half of each frame is the clip, and a headline stands in a white box on the line in the middle. "
     "The bottom half is an unrelated background video that has nothing to do with the streamer. "
     "Judge the facecam only from the top half, and ignore everything in the bottom half. "
-    "Captions low in the streamer's video are fine.\n"
+    "The white box and the big captions low in the streamer's video are meant to be there.\n"
 )
 
 

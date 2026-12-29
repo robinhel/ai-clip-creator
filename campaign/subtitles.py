@@ -50,6 +50,8 @@ def save_words(raw: Path, words: list[dict], caption: CaptionConfig, reframe: Re
             "raw_size": stat.st_size, "raw_mtime_ns": stat.st_mtime_ns}
     if reframe.background:  # split: klippet behåller sin bakgrundsvideo
         data["reframe"]["background"] = reframe.background
+    if reframe.mode == "split" and reframe.gameplay_rect:  # och sin ruta, så att editorn visar samma bild
+        data["reframe"]["gameplay_rect"] = reframe.gameplay_rect
     if hook:
         data["hook"] = hook
     if keep:
@@ -82,7 +84,15 @@ def mask_words(words: list[dict]) -> list[dict]:
 
 def write_ass(data: dict, in_s: float, out_s: float, out: Path) -> None:
     """Undertexten för intervallet in_s–out_s, som clipsmith skriver den. Orden är redan valda och rättade,
-    så inget slängs som påhittat."""
+    så inget slängs som påhittat. split har ett stort ord i taget, som editorns förval. Då gäller bara en versions
+    egen font (own_font), inte kampanjens stil."""
+    if data["reframe"]["mode"] == "split":
+        from .recipe_ass import write_words  # recipe importerar den här modulen
+
+        words = [{"text": str(w["word"]), "start": round(w["start"] - in_s, 3), "end": round(w["end"] - in_s, 3)}
+                 for w in data["words"] if in_s <= w["start"] and w["end"] <= out_s + 0.5]
+        write_words(words, out, data.get("own_font"))
+        return
     # Ett segment per ord, så att clipsmiths reserv utan ordtider aldrig visar hela texten på en gång.
     segments = [Segment(w.start, w.end, w.word, [w]) for w in
                 (Word(float(x["start"]), float(x["end"]), str(x["word"]), 1.0) for x in data["words"])]

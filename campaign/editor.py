@@ -19,7 +19,7 @@ import threading
 from pathlib import Path
 
 from clipsmith.config.loaders import load_config
-from clipsmith.rendering.clipper import _build_ffmpeg_cmd
+from clipsmith.rendering.clipper import _build_ffmpeg_cmd, split_reframe
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
 from . import bakgrunder, drafts
@@ -391,6 +391,8 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
     reframe = config.reframe
     reframe = reframe.model_copy(update={"video_args": mellanfil_args(settings.encoder)})
     data, _ = _words(raw, profile, settings)
+    start = state["start_s"]
+    reframe = split_reframe(reframe, video, start, start + state["duration_s"])
     if reframe.mode == "split":  # klippets egen bakgrund, configens eller nästa i tur; tomt bibliotek ger ValueError
         name = (data or {}).get("reframe", {}).get("background") or reframe.background
         file = bakgrunder.resolve(settings.root, name or bakgrunder.next_file(settings.root))
@@ -400,7 +402,6 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
     done = raw.parent / "klara" / raw.name
     tmp_source, tmp_raw, old_done = _tmp(source, "reframe"), _tmp(raw, "trim"), _tmp(done, "old")
     try:
-        start = state["start_s"]
         run(_build_ffmpeg_cmd(video, start, start + state["duration_s"], None, reframe, tmp_source))
         os.replace(tmp_source, source)
         if meta:  # trimmat: råklippet skärs ur det nya originalet, och metafilen får råklippets nya identitet
