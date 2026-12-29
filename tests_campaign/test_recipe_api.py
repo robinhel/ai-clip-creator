@@ -482,7 +482,51 @@ def test_the_face_is_searched_before_the_lock_and_only_in_the_saved_source(
 
     # rutan finns: nästa sparning söker inte igen
     asked.clear()
-    assert _put(client, clip_id, new).status_code == 200 and asked == []
+    kept = _put(client, clip_id, new)
+    assert kept.status_code == 200 and asked == []
+
+    # redan i split, men rutan har fel form: servern söker på nytt, också det före låset
+    wrong = {**kept.json()["recipe"], "layout": {**new["layout"], "game": [0, 0, 1, 1]}}
+    face._typical.cache_clear()
+    fixed = _put(client, clip_id, wrong)
+    face._typical.cache_clear()
+    assert fixed.json()["recipe"]["layout"]["game"] == new["layout"]["game"]
+    assert [locked for _, locked in asked] == [False]
+
+
+def test_a_save_after_cancel_during_the_face_search_changes_nothing(
+    setup, settings, monkeypatch
+) -> None:
+    client, log, clip_id = setup
+    _vod(settings)
+    r = _open(client, clip_id)["recipe"]
+
+    def cancel(*_, **__):
+        log.update(clip_id, status="renderad")
+        return []
+
+    face._typical.cache_clear()
+    monkeypatch.setattr(face, "_faces", cancel)
+    answer = _put(client, clip_id, {**r, "layout": {**r["layout"], "mode": "split"}})
+    face._typical.cache_clear()
+    assert (answer.status_code, answer.json()["detail"]) == (400, editor_api.NOT_IN_EDITING)
+    assert recipe.load(clip_id, settings) == r
+
+
+@pytest.mark.parametrize(
+    "broken", [{"layout": None}, {"layout": {"mode": "split"}, "source": None}]
+)
+def test_a_template_without_a_layout_skips_a_broken_recipe(setup, settings, broken) -> None:
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    recipe.save({**r, **broken}, settings)
+    part = {"captions": {"words_per_page": 2}}
+    saved = client.post("/campaign/edit/templates", json={"name": "Text", "part": part}).json()
+    answer = client.post(
+        f"/campaign/edit/templates/{saved['id']}/apply", json={"clip_ids": [clip_id]}
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["applied"] == [] and answer.json()["skipped"][0]["clip_id"] == clip_id
 
 
 def test_templates_save_apply_and_delete(setup, settings) -> None:

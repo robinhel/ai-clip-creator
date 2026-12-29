@@ -245,3 +245,8 @@ def test_typical_opens_the_video_once_and_sees_the_same_frames(tmp_path, monkeyp
     assert face.typical(video, 1.0, 5.0) == (median(expected),) * 3
     assert seen == expected and len(set(seen)) > 1
     assert len(opened) == 1
+
+
+def test_every_search_has_its_own_detector() -> None:
+    """Två sökningar samtidigt med samma CascadeClassifier ger fel ansikten."""
+    assert face.detect._cascade() is not face.detect._cascade()
