@@ -1,0 +1,165 @@
+"""Rubriken (texten i bilden) öppnar en fråga som bara klippet svarar på.
+
+Claude ger flera förslag, vilken fråga varje förslag öppnar och var i klippet svaret kommer. Koden tar det första som
+klarar kontrollen. Klarar inget den görs ett nytt försök, högst ett. Fäller det också: den bästa sanna rubriken är
+kvar, med en varning. Används av urvalet, editorns förslag, efterlikna och varianterna.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass
+from functools import partial
+
+from clipsmith.llm.prompts import headline_rules
+
+from .brain import Brain
+from .budget import budget_from_settings
+from .config import Settings
+from .finish import hook_fits
+from .profile import Profile
+from .rubrik import headline_problems
+
+log = logging.getLogger(__name__)
+
+ANSWER_AFTER_S = 1.0  # kommer svaret i första sekunden är frågan för svag
+WORDS_PER_LINE = 10
+MAX_TOKENS = 2000  # Sonnet 5.5 tänker först; svaret är cirka 120 tokens
+WARNING = "The headline may not open a question that the clip answers. Check it, or write your own."
+OPTIONS = {"type": "array", "maxItems": 3, "description": "Three different headlines, the best first.", "items": {
+    "type": "object", "required": ["headline", "question", "answer_s"], "properties": {
+        "headline": {"type": "string", "description": "The short line shown on screen."},
+        "question": {"type": "string", "description": "The question it opens in the viewer's head, at most 10 words."},
+        "answer_s": {"type": "number", "description": "The second where the clip gives the answer, read from the "
+                                                      "times in the transcript."}}}}
+SCHEMA = {"type": "object", "properties": {"headlines": OPTIONS}, "required": ["headlines"]}
+SYSTEM = ("You write the headline: the text shown on a short vertical clip while it plays. Write it in the language "
+          "with code {language}. Give three different headlines, the best first. Follow these rules:\n{rules}")
+
+
+@dataclass
+class Clip:
+    """Det rubriken kontrolleras mot. words: {"start", "text"} i sekunder från klippets början. mode: bildläget.
+    fits: ryms texten i bilden och får den användas? rules: kampanjens egna regler."""
+
+    words: list[dict]
+    length: float
+    mode: str = ""
+    language: str = "en"
+    fits: Callable[[str], bool] = lambda text: True
+    rules: str = ""
+
+    @property
+    def said(self) -> str:
+        return " ".join(w["text"] for w in self.words)
+
+    @property
+    def lines(self) -> str:
+        """Orden som rader med tid, "[3.2] ...", så att Claude kan säga var svaret kommer."""
+        rows = [self.words[i:i + WORDS_PER_LINE] for i in range(0, len(self.words), WORDS_PER_LINE)]
+        return "\n".join(f"[{row[0]['start']:.1f}] {' '.join(w['text'] for w in row)}" for row in rows)
+
+
+def clip_time(t: float, pieces: Iterable[Iterable[float]]) -> float | None:
+    """Källans tid t räknad från klippets början, när klippet är bitarna pieces. None utanför dem."""
+    at = 0.0
+    for a, b in pieces:
+        if a <= t <= b:
+            return round(at + t - a, 3)
+        at += b - a
+    return None
+
+
+def clip_words(words: Iterable[dict], pieces: list) -> list[dict]:
+    """Källans ord ({"start", "word"}) som hörs i klippet, i klippets tid."""
+    placed = ((clip_time(float(w["start"]), pieces), str(w["word"]).strip()) for w in words)
+    return [{"start": start, "text": text} for start, text in placed if start is not None and text]
+
+
+def _options(answer: object) -> list[dict]:
+    """Förslagen ur svaret med rubriken i vanliga blanksteg. Det som inte är ett förslag tas bort."""
+    items = [o for o in answer if isinstance(o, dict)] if isinstance(answer, list) else []
+    return [{**o, "headline": " ".join(str(o.get("headline") or "").split())} for o in items]
+
+
+def _untrue(option: dict, clip: Clip) -> list[str]:
+    """Felen som gör att rubriken aldrig får användas, också när ingen fråga öppnas."""
+    text = option["headline"]
+    found = headline_problems(text, clip.said, (), clip.mode)
+    return found if clip.fits(text) else [*found, "does not fit in the picture or is already used"]
+
+
+def _closed(option: dict, clip: Clip) -> list[str]:
+    """Varför rubriken inte öppnar en fråga som klippet svarar på."""
+    at = option.get("answer_s")
+    if not str(option.get("question") or "").strip():
+        return ["no question"]
+    if isinstance(at, bool) or not isinstance(at, int | float):
+        return ["no time for the answer"]
+    if not ANSWER_AFTER_S < at <= clip.length:  # NaN också
+        return ["the answer is in the first second or outside the clip"]
+    return []
+
+
+def _split(options: list[dict], clip: Clip) -> tuple[list[str], list[str], list[str]]:
+    """Rubrikerna som öppnar en fråga, de som bara är sanna, och en rad per fel till det nya försöket."""
+    good, true, why = [], [], []
+    for option in options:
+        untrue, closed = _untrue(option, clip), _closed(option, clip)
+        if not untrue:
+            (true if closed else good).append(option["headline"])
+        if untrue or closed:
+            why.append(f"- {option['headline']}: {'; '.join([*untrue, *closed])}")
+    return list(dict.fromkeys(good)), list(dict.fromkeys(true)), why
+
+
+def _again(clip: Clip, brain: Brain | None, model: str, why: list[str]) -> list[dict]:
+    """Det enda nya försöket. Ingen Claude eller ett fel (budget, nätverk, trasigt svar) ger inga förslag: klippet görs ändå."""
+    if brain is None or not brain.available:
+        return []
+    system = SYSTEM.format(language=clip.language, rules=headline_rules(clip.mode))
+    if clip.rules.strip():
+        system += f"\nThe campaign's own rules:\n{clip.rules.strip()}"
+    content = (f"The clip is {clip.length:.1f} s. What is said in it, each line with its second in the clip:\n"
+               f"{clip.lines or '(nothing is said)'}\n\nThese headlines were turned down:\n{chr(10).join(why) or '-'}")
+    try:
+        answer = brain.ask(purpose="headline_question", model=model, system=system, content=content, schema=SCHEMA,
+                           max_tokens=MAX_TOKENS, force_tool=False)  # Sonnet 5.5 tar inget tvingat verktyg
+        return _options(answer.get("headlines"))
+    except Exception as error:  # noqa: BLE001
+        log.warning("Inget nytt försök på rubriken: %s", error)
+        return []
+
+
+def headlines(options: object, clip: Clip, brain: Brain | None, model: str) -> tuple[list[str], str]:
+    """(rubrikerna som öppnar en fråga, "") med den bästa först. Klarar ingen kontrollen, inte heller efter det nya
+    försöket: (de sanna rubrikerna, WARNING). Listan kan då vara tom."""
+    good, true, why = _split(_options(options), clip)
+    if not good:
+        good, more, _ = _split(_again(clip, brain, model, why), clip)
+        true += more
+    return (good, "") if good else (true, WARNING)
+
+
+def settle_picks(picks: list, transcript, profile: Profile, settings: Settings, cfg,
+                 stop: Callable[[], None] = lambda: None) -> None:
+    """Väljer rubriken för varje valt klipp i en körning, efter att klippens tider är klara. Gamla svar utan
+    förslag, och kampanjer som inte visar rubriken, lämnas som de är. stop kastar när Robin har avbrutit."""
+    if not profile.hook_text:
+        return
+    brain, mode = Brain(settings, budget_from_settings(settings)), cfg.reframe.mode
+    words = [{"start": w.start, "word": w.word} for seg in transcript.segments for w in seg.words or []]
+    for pick in (result.pick for result in picks if result.pick.headlines):
+        stop()
+        span = [(pick.start_offset_s, pick.end_offset_s)]
+        clip = Clip(words=clip_words(words, span), length=pick.duration_s, mode=mode, language=profile.language,
+                    fits=partial(hook_fits, profile, settings.root, frame=mode), rules=cfg.llm.instructions)
+        options = [{**o, "answer_s": _from_start(o.get("answer_s"), pick.start_offset_s)} for o in pick.headlines]
+        found, pick.headline_warning = headlines(options, clip, brain, cfg.llm.model_anthropic)
+        pick.headline, pick.headlines = found[0] if found else "", []
+
+
+def _from_start(at: object, start: float) -> object:
+    """VOD-sekunden räknad från klippets början. Något som inte är ett tal lämnas till kontrollen."""
+    return at - start if isinstance(at, int | float) and not isinstance(at, bool) else at
