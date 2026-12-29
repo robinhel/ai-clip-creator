@@ -25,12 +25,12 @@ from clipsmith.llm.prompts import build_stream_context
 from clipsmith.models.transcript import Transcript
 from clipsmith.models.twitch import Video
 from clipsmith.pipeline import process_vod, save_picks
-from clipsmith.rendering.clipper import cut_all_clips
+from clipsmith.rendering.clipper import cut_all_clips, split_reframe
 from clipsmith.selection import selector
 from clipsmith.selection.selector import PickResult, select_clips
 from clipsmith.twitch.client import TwitchClient
 
-from . import bakgrunder, berattelse, explain, repliker
+from . import bakgrunder, berattelse, explain, fraga, repliker
 from .brain import Brain
 from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog
@@ -159,7 +159,8 @@ def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_di
         for path, result in zip(paths, picks, strict=True):
             words = pick_words(transcript, result.pick.start_offset_s, result.pick.end_offset_s) \
                 if cfg.caption.enabled else []
-            save_words(path, words, cfg.caption, cfg.reframe, path, hook=hook_span(result.pick))
+            reframe = split_reframe(cfg.reframe, mp4, result.pick.start_offset_s, result.pick.end_offset_s)  # cachad
+            save_words(path, words, cfg.caption, reframe, path, hook=hook_span(result.pick))
     return paths
 
 
@@ -392,6 +393,7 @@ def make_clips(
         context = build_stream_context(
             channel, title, duration, focus=_with_memory(focus, profile, settings), clip_range=(cfg.clip.min_seconds, cfg.clip.max_seconds),
             game=game or "", language=profile.language, formats=profile.formats, mode=cfg.clip.selection_mode,
+            frame=cfg.reframe.mode,
         ) + examples_block(profile, settings)  # sist i det cachade blocket; smaken läses nu, ny om analysen hann klart
         # Filens längd: Claudes slut efter filens slut gav ett för kort klipp. Egen fil: exakt från ffprobe.
         video_end_s = probe(mp4)["duration"] if own else float(meta.get("duration_s") or 0)
@@ -431,6 +433,7 @@ def make_clips(
             finally:
                 selector.WINDOW_PRE_S = window_pre_s
         berattelse.weak_start(picks, profile.cold_open)  # efter kalibreringen, för båda sätten att välja
+        fraga.settle_picks(picks, transcript, profile, settings, cfg, stop)  # rubriken, när klippens tider är klara
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format

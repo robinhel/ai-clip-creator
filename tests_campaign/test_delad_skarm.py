@@ -39,6 +39,7 @@ from clipsmith.rendering.clipper import _build_ffmpeg_cmd
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
 from .conftest import PAKET, needs_ffmpeg, needs_subtitles
+from .test_api import client  # noqa: F401  (fixture)
 
 FPS, LOOP = 30, 60
 WORDS = [{"start": 0.5, "end": 3.5, "word": "MMMMMMMM"}, {"start": 3.6, "end": 4.5, "word": "gggg"}]
@@ -341,7 +342,7 @@ def _bare(mode: str = "split", y: float = 0.395, headline: str | None = None, **
     preset = json.loads(json.dumps(recipe.PRESETS["gul-aktiv"]))
     return {"source": {"in": 0.0, "out": 5.0, "fps": 30}, "cuts": [], "cold_open": None,
             "layout": {"mode": mode, "split": 0.4},
-            "tracks": [{"id": "captions", "type": "captions", "enabled": True, **preset,
+            "tracks": [{"id": "captions", "type": "captions", "enabled": True, "preset": "gul-aktiv", **preset,
                         "position": {"x": 0.5, "y": y}, "words": [{"text": "a", "start": 0, "end": 1}], **captions},
                        *([] if headline is None else [{"id": "h", "type": "text", "role": "headline", "text": headline}])]}
 
@@ -478,17 +479,17 @@ def test_the_campaigns_text_and_overlay_stand_on_the_clip_under_the_box(settings
 
 @pytest.fixture
 def faces(monkeypatch):
-    """Ansiktet vid 0.7 av bredden, och en lista över tiderna det söks på."""
+    """Ett stort ansikte (hela höjden) vid 0.7 av bredden, och en lista över tiderna det söks på."""
     asked: list[tuple[float, float]] = []
 
-    def track(video, start, end, step=0.2):
+    def find(video, start, end, step=0.2):
         asked.append((start, end))
-        return [(start, 0.7 if len(asked) % 3 else 0.1)]  # var tredje är fel: medianen gäller
+        return [(start, (0.7, 0.5, 0.5) if len(asked) % 3 else (0.1, 0.1, 0.1))]  # var tredje är fel: medianen gäller
 
-    face._middle.cache_clear()
-    monkeypatch.setattr(face, "track", track)
+    face._typical.cache_clear()
+    monkeypatch.setattr(face, "_faces", find)
     yield asked
-    face._middle.cache_clear()
+    face._typical.cache_clear()
 
 
 RIGHT, RIGHT_SHARE = [706, 0, 1214, 1080], [0.3677, 0.0, 0.6323, 1.0]  # vid kanten: 0.7 * 1920 + 607 är utanför
@@ -520,7 +521,7 @@ def test_a_run_centres_the_box_on_the_face_and_saves_it(settings, campaign, libr
 def test_the_server_fills_in_the_box_once(settings, profile, library, faces) -> None:
     _split_raw(settings)
     for how in ("put", "template"):
-        face._middle.cache_clear()
+        face._typical.cache_clear()
         saved = _recipe(settings, mode="square")
         first = _change(how, saved, {"mode": "split"}, profile, settings)
         assert first["layout"]["game"] == RIGHT_SHARE
@@ -533,7 +534,7 @@ def test_the_server_fills_in_the_box_once(settings, profile, library, faces) -> 
 
 @needs_ffmpeg
 def test_without_a_face_the_box_is_in_the_middle(settings, profile, library, faces, monkeypatch) -> None:
-    monkeypatch.setattr(face, "track", lambda *a, **k: [])
+    monkeypatch.setattr(face, "_faces", lambda *a, **k: [])
     out = _change("put", _recipe(settings, mode="square"), {"mode": "split"}, profile, settings)
     assert out["layout"]["game"] == MIDDLE_SHARE
 
@@ -580,6 +581,84 @@ def test_a_headline_warning_is_shown_but_stops_nothing(settings, campaign, libra
     assert "The headline gives away the answer." in clip["warnings"] and "gives away" not in str(clip["problems"])
 
 
+def _split_run(settings, monkeypatch, *options: dict, brain=None, **pick) -> dict:
+    """En hel körning i split där Claude, nedladdningen och urvalet är påhittade. Returnerar körningens rad."""
+    from campaign import fraga
+    from clipsmith.db.models import Run
+    from clipsmith.db.session import get_session
+
+    from .test_fas1_ogonblick import VOD, _make_clips_setup, _pick
+    from .test_fraga import FakeBrain
+    from .test_natt_lage import _run as new_run
+
+    cut, done = pipeline.cut_picks, pipeline.finish
+    result = _pick(0.0, 6.0, "One")
+    result.pick.headlines = list(options)
+    for key, value in pick.items():
+        setattr(result.pick, key, value)
+    _make_clips_setup(settings, monkeypatch, [result])
+    monkeypatch.setattr(pipeline, "cut_picks", cut)
+    monkeypatch.setattr(pipeline, "finish", done)
+    monkeypatch.setattr(pipeline, "Brain", lambda *a, **k: FakeBrain(available=False))
+    monkeypatch.setattr(fraga, "Brain", lambda *a, **k: brain or FakeBrain(available=False))
+    config = settings.root / "config.timmy.yaml"
+    config.write_text(re.sub(r"(?m)^  mode: \w+", "  mode: split", config.read_text(encoding="utf-8")), encoding="utf-8")
+    _lavfi(settings.work_dir / VOD / f"{VOD}.mp4", f"color=white:s=1920x1080:r={FPS}", 440, 6)
+    run_id = new_run("pending", VOD)
+    ClipLog(settings.data_dir / "klipp.db").add_run(run_id, VOD, "skiimasktimmy", None)
+    pipeline.run_campaign_vod(run_id, VOD, "skiimasktimmy", None, settings)
+    db = get_session()
+    run = db.get(Run, run_id)
+    state = {"status": run.status.value, "error": run.error}
+    db.close()
+    return state
+
+
+@needs_ffmpeg
+@needs_subtitles
+def test_the_headline_of_the_run_reaches_the_clip(client, settings, library, monkeypatch) -> None:  # noqa: F811
+    good = {"headline": "What he found under the FLOOR 😳", "question": "What was there?", "answer_s": 4.0}
+    early = {"headline": "What he said to his BROTHER 😳", "question": "What did he say?", "answer_s": 0.2}
+    state = _split_run(settings, monkeypatch, early, good)
+    clip, = ClipLog(settings.data_dir / "klipp.db").list()
+    assert state["status"] == "done" and clip["headline"] == good["headline"]
+    assert not [w for w in clip["warnings"] if "open a question" in w]
+
+
+@needs_ffmpeg
+@needs_subtitles
+def test_the_picks_of_an_old_run_still_work(client, settings, library, monkeypatch) -> None:  # noqa: F811
+    """Ett gammalt svar har en rubrik men inga förslag. Rubriken är kvar, också när klippen görs klara igen."""
+    old = "What he found under the FLOOR 😳"
+    assert _split_run(settings, monkeypatch, headline=old)["status"] == "done"
+    log = ClipLog(settings.data_dir / "klipp.db")
+    clip, = log.list()
+    assert clip["headline"] == old
+    folder = Path(clip["file"]).parent.parent
+    picks = json.loads((folder / "picks.json").read_text(encoding="utf-8"))
+    for item in picks:  # som filen såg ut före den här ändringen
+        item["pick"].pop("headline_warning", None), item["pick"].pop("headlines", None)
+    (folder / "picks.json").write_text(json.dumps(picks), encoding="utf-8")
+    log.update(clip["id"], status="underkand")
+    result, = finish_vod(clip["vod_id"], load_profile("skiimasktimmy", settings.profiles_dir), settings, log,
+                         review=False, subdir=folder.name)
+    assert log.get(result["id"])["headline"] == old
+
+
+def test_cancel_stops_before_a_new_try_for_the_headline(client, settings, library, monkeypatch) -> None:  # noqa: F811
+    from campaign import berattelse
+
+    from .test_fraga import FakeBrain
+
+    brain, cut = FakeBrain(), []
+    monkeypatch.setattr(pipeline, "cut_picks", lambda *a, **k: cut.append(1))
+    # Robin trycker på Avbryt precis när valet är klart
+    monkeypatch.setattr(berattelse, "weak_start", lambda *a: pipeline.cancel(max(pipeline._cancel_flags)))
+    state = _split_run(settings, monkeypatch, {"headline": "x", "question": "", "answer_s": 0}, brain=brain)
+    assert state["error"] == pipeline.CANCELLED
+    assert brain.calls == [] and cut == []
+
+
 def test_a_variant_keeps_the_warning_about_its_hook(settings, monkeypatch) -> None:
     from campaign import variant
 
@@ -602,6 +681,29 @@ def test_a_variant_keeps_the_warning_about_its_hook(settings, monkeypatch) -> No
         cut = {"start": 0.0, "end": 9.0, "cuts": [], "hook": "h", "title": "t", **extra}
         monkeypatch.setattr(variant, "suggest_cut", lambda *a, cut=cut, **k: cut)
         assert versions.variant(settings, Log(), 1) == 2 and got[-1] == shown
+
+
+@pytest.mark.parametrize("mode, kept", [("split", True), ("square", False)])
+def test_a_variant_in_split_may_have_a_headline_of_14_words(settings, monkeypatch, mode, kept) -> None:
+    """versions.variant skickar läget vidare, så att hooken får vara en mening bara i split."""
+    from .test_variant import _claude, set_profile
+
+    set_profile(settings, clip={"min_seconds": 3, "max_seconds": 60})
+
+    hook = "Why he told his own dad to go and sell the old car 😳"  # 13 ord och emojin
+    words = [{"start": float(t), "end": t + 0.5, "word": f"w{t}"} for t in range(10)]
+    root = {"id": 1, "title": "t", "reason": "", "start_s": None, "end_s": None, "headline": "h"}
+    ready = {"root": root, "profile": load_profile("skiimasktimmy", settings.profiles_dir), "in_s": 0.0, "out_s": 9.5,
+             "duration_s": 9.5, "data": {"words": words, "reframe": {"mode": mode}}}
+    got = []
+    monkeypatch.setattr(versions, "_ready", lambda *a: ready)
+    monkeypatch.setattr(versions, "hooks_used", lambda *a: [])
+    monkeypatch.setattr(versions, "_render", lambda *a, **k: got.append(k["hook"]) or 2)
+    _claude(monkeypatch, {"start": 1.0, "end": 9.5, "cuts": [], "title": "A title",
+                          "headlines": [{"headline": hook, "question": "Why?", "answer_s": 6.0}]})
+    log = type("Log", (), {"get": lambda *a: root, "family": lambda *a: [1]})()
+    versions.variant(settings, log, 1)
+    assert (got == [hook]) is kept
 
 
 # ---------- K7: turordningen, och klippet behåller sin bakgrund ----------
@@ -847,6 +949,7 @@ def test_a_template_moves_the_subtitles_like_the_editor(settings, profile, turns
     own = place(_saved())  # gul-aktiv på 0.7: Robins egen, och den ligger fritt under rutan
     assert (own["preset"], own["position"]["y"]) == ("gul-aktiv", 0.7)
     hit = _saved()
+    hit["tracks"].append({"id": "h", "type": "text", "role": "headline", "text": ""})
     hit["tracks"][0]["position"]["y"] = 0.5
     hit["tracks"][0]["keyframes"] = [{"t": 0, "y": 0.5}, {"t": 1, "scale": 1}, {"t": 2, "y": 0.2}]
     moved = place(hit)  # rutan med okänd rubrik räknas som den högsta: överkant 0.4458
@@ -869,6 +972,21 @@ def test_a_template_keeps_the_zoom_on_the_same_place(settings, profile, turns, o
     out = _change("template", _saved(**old, keyframes=keys), {"mode": "split", "game": None}, profile, settings)
     assert [(k["x"], k["y"]) for k in out["layout"]["keyframes"]] == [pytest.approx(s, abs=2e-3) for s in spots]  # jämna pixlar
     assert [(k["t"], k["zoom"]) for k in out["layout"]["keyframes"]] == [(k["t"], k["zoom"]) for k in keys]
+
+
+@pytest.mark.parametrize("game", [None, [0.1833, 0.0, 0.6323, 1.0]])
+def test_the_zoom_stays_on_the_same_place_when_the_server_fills_in_the_box(settings, profile, turns, monkeypatch,
+                                                                           game) -> None:
+    """Webben räknar zoompunkterna i mittrutan när rutan är tom. Servern flyttar rutan till ansiktet."""
+    monkeypatch.setattr(face, "typical", lambda *a: (0.6, 0.5, 0.2224))  # rutan blir 80 procent av höjden
+    keys = [{"t": 0.0, "zoom": 2, "x": 0.5, "y": 0.5, "ease": "linear"}]
+    out = _change("put", _saved(), {"mode": "split", "game": game, "keyframes": keys}, profile, settings)
+    x, y, w, h = out["layout"]["game"]
+    key, = out["layout"]["keyframes"]
+    assert (x + key["x"] * w, y + key["y"] * h) == pytest.approx((0.5, 0.5), abs=2e-3)
+    assert (h == 1.0) is (game is not None)  # en egen ruta rörs inte
+    again = _change("put", out, {}, profile, settings)
+    assert again["layout"]["keyframes"] == out["layout"]["keyframes"]
 
 
 def test_a_template_out_of_split_puts_the_zoom_back(settings, profile, turns) -> None:
