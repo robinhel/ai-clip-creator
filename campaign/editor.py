@@ -17,6 +17,7 @@ import re
 import shutil
 import threading
 from pathlib import Path
+from typing import NamedTuple
 
 from clipsmith.config.loaders import load_config
 from clipsmith.rendering.clipper import _build_ffmpeg_cmd
@@ -81,6 +82,22 @@ def edit_meta(raw: Path) -> dict | None:
 def source_path(raw: Path) -> Path:
     """Originalet om klippet har trimmats, annars råklippet."""
     return _original(raw)[0] if edit_meta(raw) else raw
+
+
+class Cut(NamedTuple):
+    """Råklippet och det som recipe.default_recipe bygger receptet av."""
+
+    raw: Path
+    original: Path  # raw, eller originalet när klippet är trimmat
+    words: dict | None  # ordfilen, med originalets tider
+    in_s: float  # var råklippet börjar i originalet
+    start_s: float | None  # var originalet börjar i VOD:en
+
+
+def saved_cut(raw: Path, start_s: float | None) -> Cut:
+    """Det som ligger på disken. start_s är klippets start i klipploggen, för ett klipp som inte är trimmat."""
+    original, meta = source_path(raw), edit_meta(raw) or {}
+    return Cut(raw, original, load_words(raw, original), float(meta.get("in_s", 0.0)), meta.get("start_s", start_s))
 
 
 def limits(profile: Profile) -> tuple[float, float]:
@@ -305,12 +322,13 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
             if trimmed:
                 _trim(source_path(raw), tmp_raw, new_in, new_out, settings.encoder)
             src = tmp_raw if trimmed else raw
-            plan = said = None
+            plan = cut = None
             if data:  # orden har originalets tider: undertexten för in_s–out_s, samma plan som körningen
                 ass = raw.with_name(f".{raw.stem}.edit.ass")  # punkt först, som _tmp
                 said = {**data, "words": new_words}
                 plan = prepare(src, said, new_in, new_out, profile, ass)
-            rendered = finish_with_effects(finish_clip, src, tmp_done, profile, settings, said, new_in, title=look.hook,
+                cut = Cut(src, source_path(raw), said, new_in, state["start_s"])
+            rendered = finish_with_effects(finish_clip, src, tmp_done, profile, settings, clip, cut, title=look.hook,
                                            subtitles=ass, plan=plan, frame=data["reframe"]["mode"] if data else "",
                                            **own, **look.sound(settings))
 

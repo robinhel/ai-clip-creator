@@ -206,7 +206,8 @@ def finish_vod(
                 meta = edit_meta(src)
                 in_s, out_s = (meta["in_s"], meta["out_s"]) if meta else (0.0, probe(src)["duration"])
                 plan = prepare(src, words, in_s, out_s, profile, ass)  # tystnad och ehm bort; samma som redigeraren
-            manifest = finish_with_effects(finish_clip, src, out, profile, settings, words, in_s, title=hook,
+            clip = {**common, "id": 0, "file": str(src)}  # klippet får sitt id först i _save
+            manifest = finish_with_effects(finish_clip, src, out, profile, settings, clip, title=hook,
                                            subtitles=ass, plan=plan, frame=words["reframe"]["mode"] if words else "")
         finally:
             if ass:

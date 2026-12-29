@@ -73,7 +73,7 @@ def _moments_note(r: dict, found: list[dict], profile: Profile, settings: Settin
 
 
 def _add(
-    r: dict, clip_id: int, level: str, profile: Profile, settings: Settings
+    r: dict, level: str, profile: Profile, settings: Settings
 ) -> tuple[dict, list[dict], str | None]:
     """effekter.add med texten till Robin. Fel ger 400."""
     try:
@@ -83,7 +83,7 @@ def _add(
     except (ValueError, RuntimeError) as error:
         raise HTTPException(400, f"The effects could not be added: {error}") from error
     except OSError as error:
-        logger.warning("The effects could not be added to clip %s: %s", clip_id, error)
+        logger.warning("The effects could not be added to clip %s: %s", r["clip_id"], error)
         raise HTTPException(400, NO_FILES) from error
     return new, found, note
 
@@ -107,7 +107,7 @@ def edit_effects(
     sent, r = r, effekter.remove(r)
     if body.remove:
         return {"recipe": r, "moments": [], "note": None}
-    new, found, note = _add(r, clip_id, body.level, profile, settings)
+    new, found, note = _add(r, body.level, profile, settings)
     if note and new == r != sent:
         note += REMOVED
     return {"recipe": new, "moments": found, "note": note}

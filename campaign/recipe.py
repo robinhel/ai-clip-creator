@@ -856,33 +856,40 @@ def raw_words(data: dict | None, in_s: float, duration: float, profile: Profile)
 
 def _extras(r: dict, profile: Profile, settings: Settings) -> dict:
     """Kampanjens effekter och musik. Musiken sist: klippet från körningen har ingen, och smällen skulle annars
-    flyttas till ett taktslag här men inte där. Går effekterna fel öppnas klippet utan dem, som i effektfinish."""
-    if profile.effects == "auto":
+    flyttas till ett taktslag här men inte där. Går effekterna fel öppnas klippet utan dem, och utan ordfil
+    läggs inga in, som i effektfinish."""
+    if profile.effects_level and (_captions(r) or {}).get("enabled"):
         from . import effekter  # här: effekter importerar recipe
 
         try:
-            r, _ = effekter.add(r, settings, sounds=profile.music != "forbidden")
-        except (ValueError, RuntimeError, OSError) as error:  # add ändrar inte r
-            logger.warning("Clip %s opens without riser, hit and zoom: %s", r["clip_id"], error)
+            r, _ = effekter.add(
+                r, settings, sounds=profile.music != "forbidden", level=profile.effects_level
+            )
+        except (
+            Exception
+        ) as error:  # som i effektfinish: klippet ska alltid gå att öppna. add ändrar inte r
+            logger.warning("Clip %s opens without effects: %s", r["clip_id"], error, exc_info=True)
     r["tracks"] += _auto_music(profile, settings)
     return r
 
 
-def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
-    """Receptet ur ett befintligt klipp: samma bitar, ord och texter som dagens finish (beslut B4 för källan)."""
-    raw = editor.raw_path(clip, settings)
-    if raw is None or not raw.is_file():
-        raise ValueError("The raw clip is missing, so the clip cannot be opened in the editor.")
-    data = load_words(raw, editor.source_path(raw))
-    meta = editor.edit_meta(raw) or {}
-    in_s = float(meta.get("in_s", 0.0))
-    start = meta.get("start_s", clip["start_s"])
+def default_recipe(
+    clip: dict, profile: Profile, settings: Settings, cut: editor.Cut | None = None
+) -> dict:
+    """Receptet ur ett befintligt klipp: samma bitar, ord och texter som dagens finish (beslut B4 för källan).
+    cut: råklippet i en redigering som inte är sparad än. Utan cut gäller det som ligger på disken."""
+    if cut is None:
+        raw = editor.raw_path(clip, settings)
+        if raw is None or not raw.is_file():
+            raise ValueError("The raw clip is missing, so the clip cannot be opened in the editor.")
+        cut = editor.saved_cut(raw, clip["start_s"])
+    raw, original, data, in_s, start = cut
     info = probe(raw)
     vod = settings.work_dir / clip["vod_id"] / f"{clip['vod_id']}.mp4"
     if vod.is_file() and start is not None:
         src, begin, kind, offset = vod, float(start) + in_s, "vod", 0.0
     else:
-        src, begin, kind, offset = editor.source_path(raw), in_s, "raw", start
+        src, begin, kind, offset = original, in_s, "raw", start
     src_info = info if src == raw else probe(src)
 
     words = raw_words(data, in_s, info["duration"], profile)
@@ -1095,9 +1102,12 @@ def save(recipe: dict, settings: Settings) -> None:
 
 
 def source_path(recipe: dict, settings: Settings) -> Path | None:
-    """Receptets källfil, bara om den finns och ligger under KLIPP_ROOT."""
+    """Receptets källfil, bara om den finns och ligger under KLIPP_ROOT, work/ eller out/ (de kan vara länkar till
+    en annan disk)."""
     file = (settings.root / recipe["source"]["file"]).resolve()
-    return file if file.is_relative_to(settings.root.resolve()) and file.is_file() else None
+    roots = (settings.root, settings.work_dir, settings.out_dir)
+    inside = any(file.is_relative_to(folder.resolve()) for folder in roots)
+    return file if inside and file.is_file() else None
 
 
 def remove(clip_id: int, settings: Settings) -> None:

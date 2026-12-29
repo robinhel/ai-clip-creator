@@ -1,56 +1,45 @@
-"""Riser, smäll och zoom på nya klipp, när kampanjen har effects: auto.
+"""Effekterna på nya klipp, när kampanjen har effects: auto (hela klippet) eller moments.
 
 finish() ligger runt finish_clip i körningen (workflow.finish_vod) och i den gamla redigeringen (editor.edit_clip).
-Ögonblicken väljs ur ett litet recept i råklippets tid med samma regler som editorn (recipe.default_recipe), så att
-klippet öppnas där med samma effekter på samma plats. Poängklipp, versioner och format går inte hit: det är ett val.
+Med effekter görs klippet ur receptet som editorn skulle öppna det med (recipe.default_recipe), av samma rendering.
+Därför har klippet samma effekter på samma plats som när det öppnas i editorn, och ser likadant ut. Poängklipp,
+versioner och format går inte hit: det är ett val.
 """
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 import os
-import shutil
-import tempfile
 from collections.abc import Callable
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from .audio import mix_tracks
 from .config import Settings
-from .media import probe
 from .profile import Profile
 
+if TYPE_CHECKING:
+    from .editor import Cut
 
-def _recipe(
-    src: Path, words: dict, in_s: float, plan: dict | None, profile: Profile, settings: Settings
-) -> dict:
-    """Det effekter läser av ett recept, med råklippet src som källa. words är ordfilen, med originalets tider."""
-    from . import recipe  # här: recipe importerar editor, som importerar den här modulen
+logger = logging.getLogger(__name__)
 
-    info, shape = probe(src), words["reframe"]
-    cuts, cold_open = recipe.plan_cuts(plan, info["duration"], [])
-    split = shape.get("split_ratio") or recipe._reframe(profile, settings).split_ratio
-    return {
-        "clip_id": 0,
-        "source": {
-            "kind": "raw",
-            "file": os.path.relpath(src, settings.root),
-            "in": 0.0,
-            "out": info["duration"],
-            "fps": info["fps"],
-        },
-        "layout": {
-            "mode": shape["mode"] if shape["mode"] in recipe.LAYOUTS else "center",
-            "split": float(split),
-        },
-        "cuts": recipe.normalize_cuts(cuts, info["duration"]),
-        "cold_open": cold_open,
-        "tracks": [
-            {
-                "id": "captions",
-                "type": "captions",
-                "words": recipe.raw_words(words, in_s, info["duration"], profile),
-            }
-        ],
-    }
+CAMPAIGN_LOOK = {"title", "subtitles", "plan", "frame"}  # det som receptet också har
+
+
+def _recipe(clip: dict, cut: Cut | None, src: Path, profile: Profile, settings: Settings) -> dict:
+    """Editorns recept med effekterna men utan musik (beslut B7). Effekterna väljs ur editorns källa, men bilden tas
+    ur råklippet: det är redan skuret, med webbkameran som valdes för klippet."""
+    from . import effekter, recipe  # här: recipe importerar editor, som importerar den här modulen
+
+    bare = dataclasses.replace(profile, effects="off", music="off")
+    r = recipe.default_recipe(clip, bare, settings, cut)
+    r, _ = effekter.add(
+        r, settings, sounds=profile.music != "forbidden", level=profile.effects_level
+    )
+    source = r["source"]
+    file, seconds = os.path.relpath(src, settings.root), source["out"] - source["in"]
+    r["source"] = {**source, "kind": "raw", "file": file, "in": 0.0, "out": seconds}
+    return r
 
 
 def finish(
@@ -59,37 +48,30 @@ def finish(
     out: Path,
     profile: Profile,
     settings: Settings,
-    words: dict | None,
-    in_s: float,
+    clip: dict,
+    cut: Cut | None = None,
     **kw,
 ) -> dict:
-    """render (finish_clip) med kampanjens effekter. src är råklippet, words ordfilen och in_s var src börjar i
-    originalet. kw går vidare till render som det är. Med effects off, egen fart, eget ljud, utan ord eller utan
-    ögonblick: bara render. Går effekterna fel görs klippet utan dem, med en rad i manifestets notes."""
+    """render (finish_clip) med kampanjens effekter. src är råklippet, clip klippet som det blir i klipploggen och cut
+    det som inte ligger på disken än (editor.Cut). kw går vidare till render som det är. Med effects off, egna val
+    (fart, ljud, utseende), utan undertext ur ordfilen eller utan ögonblick: bara render. Går effekterna fel görs
+    klippet utan dem, med en rad i manifestets notes."""
 
-    def plain(video: Path) -> dict:
-        return render(video, out, profile, settings.root, settings.encoder, **kw)
+    def plain() -> dict:
+        return render(src, out, profile, settings.root, settings.encoder, **kw)
 
-    own_sound = kw.get("speed", 1.0) != 1.0 or kw.get("audio")
-    if any((profile.effects != "auto", own_sound, not words)):
-        return plain(src)
-    from . import effekter, recipe_render  # här: se _recipe
+    if any((not profile.effects_level, not kw.get("subtitles"), set(kw) - CAMPAIGN_LOOK)):
+        return plain()
+    from . import recipe_render  # här: se _recipe
 
     try:
-        r = _recipe(src, words, in_s, kw.get("plan"), profile, settings)
-        r, found = effekter.add(r, settings, sounds=profile.music != "forbidden")
-        if found:
-            # egen mapp: _effects skriver filer bredvid kopian. Punkt först, som editor._tmp.
-            with tempfile.TemporaryDirectory(prefix=".effekter-", dir=src.parent) as tmp:
-                copy = Path(tmp) / "base.mp4"
-                shutil.copyfile(src, copy)
-                recipe_render._effects(r, settings, copy, 0.0)
-                manifest = {**plain(copy), "source": str(src)}
-            tracks = recipe_render._sound(r)
-            if tracks:  # talet behövs bara för att sänka musik, och här finns ingen
-                manifest |= mix_tracks(out, tracks, [], settings.root, profile.lufs)
-            return manifest
-    except (ValueError, RuntimeError, OSError) as error:
-        note = f"The clip was made without riser, hit and zoom: {str(error)[:300]}"
-        return {**plain(src), "notes": [note]}
-    return plain(src)
+        # texten i bilden är redan vald: samma i receptet
+        shown = {**clip, "title": kw["title"], "headline": kw["title"]}
+        r = _recipe(shown, cut, src, profile, settings)
+        if "effects_level" in r:
+            return {**recipe_render.render(r, shown, profile, settings, out), "source": str(src)}
+    except Exception as error:  # ett fel i effekterna ska aldrig kosta klippet
+        logger.warning("The effects failed for %s", src, exc_info=True)
+        note = f"The clip was made without effects: {str(error)[:300]}"
+        return {**plain(), "notes": [note]}
+    return plain()
