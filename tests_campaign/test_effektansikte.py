@@ -86,6 +86,20 @@ def test_a_face_everywhere_gives_big_words_in_the_subtitles(settings, face, name
     recipe.validate(r)
 
 
+def test_how_much_is_two_big_words_in_the_subtitles(settings, face):
+    face((0.02, 0.05, 0.98, 0.7))
+    r = _recipe(_say("so how much money did you make today?", 1.0), 12.0)
+    words = effekter._spoken(r)
+    places = effekttakt._word_places(words)
+    place = next(p for p in places if p["reason"] == "question")
+    event = effekttakt._Chooser(r, settings, words, places, [])._try("pop", place)
+    assert event["kind"] == "word" and "pop" not in event
+    assert [words[i]["text"] for i in range(len(words)) if words[i]["nr"] in event["styles"]] == [
+        "how",
+        "much",
+    ]
+
+
 @pytest.mark.parametrize("name", CLIPS)
 def test_the_words_are_beside_a_face_in_the_middle(settings, face, name):
     face((0.38, 0.25, 0.62, 0.5))

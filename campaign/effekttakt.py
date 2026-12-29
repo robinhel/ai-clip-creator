@@ -14,10 +14,11 @@ import re
 import subprocess
 import zlib
 from collections.abc import Iterator
+from typing import Literal
 
 from PIL import ImageFont
 
-from . import effektegna, effekter, effektljud, recipe, recipe_ass
+from . import effektansikte, effektegna, effekter, effektljud, recipe, recipe_ass
 from .broll import SCENE_THRESHOLD
 from .config import Settings
 from .media import need
@@ -442,8 +443,10 @@ def _keyframes(r: dict, path: list[Move]) -> Iterator[dict]:
 class _Chooser:
     """Väljer sorten på en plats i taget och minns det som redan är lagt."""
 
-    def __init__(self, r: dict, words: list[dict], spoken: list[dict], bigs: list[dict]) -> None:
-        self.r, self.words = r, words
+    def __init__(
+        self, r: dict, settings: Settings, words: list[dict], spoken: list[dict], bigs: list[dict]
+    ) -> None:
+        self.r, self.settings, self.words = r, settings, words
         self.begin, self.total = effekter._begin(r), recipe.length(r)
         self.small = SMALL_IN_ZOOM if r["layout"]["mode"] == "zoom" else 1.0
         self.silent, self.places = _muted(r), spoken
@@ -458,7 +461,9 @@ class _Chooser:
         self.own_moves = _own_moves(r)
         # nyckelbilderna som får plats bredvid Robins: de stora smällarna tar först
         self.key_room = recipe.KEYFRAMES_MAX - len(r["layout"].get("keyframes") or [])
-        self.bigs = [self._big(m, spoken[m["first"]]) for m in bigs]
+        self.bigs: list[dict] = []
+        for m in bigs:
+            self.bigs.append(self._big(m, spoken[m["first"]]))
         self.keys, self.layers = 0, 0  # det som de små har använt av taken
         self.layer_room = recipe.TRACKS_MAX - len(r["tracks"]) - 3 * len(self.bigs)
 
@@ -492,7 +497,10 @@ class _Chooser:
         if cost <= self.key_room and self._free(begin, big["to"]):
             big["move"] = "hit"
             self.key_room -= cost
-        return {**big, "pop": self._pop(place, BIG_POP_SIZE, BIG_POP_WIDTH)}
+        pop = self._pop(big, BIG_POP_SIZE, BIG_POP_WIDTH)
+        if pop is False and (styles := self._big_words(place)):
+            big["styles"] = styles
+        return {**big, "pop": pop or None}
 
     def _cost(self, event: dict) -> int:
         path = _path(event["move"], event["from"], event["to"], self.small)
@@ -534,20 +542,35 @@ class _Chooser:
             return None
         return None if any(a < at + POP_S and at < b for a, b in self.own_texts) else text
 
-    def _pop(self, place: dict, size: float = POP_SIZE, wide: float = POP_WIDTH) -> dict | None:
-        """Textlagret som poppar upp åt sidan, där inget annat står. None utan text, plats eller med en svordom."""
-        text = self._pop_text(place)
+    def _face(self, event: dict) -> Box | None:
+        """Rutan som ansiktet täcker medan eventets ord syns, med zoomen från alla rörelser då."""
+        begin, end = event["at"], event["at"] + POP_S
+        moving = {id(e): e for e in (*self.events, *self.bigs, event) if "move" in e}.values()
+        near = sorted(
+            (e for e in moving if e["from"] < end and begin < e["to"]), key=lambda e: e["from"]
+        )
+        keys = [*(self.r["layout"].get("keyframes") or []), *_moves(self.r, near)]
+        return effektansikte.box(self.r, self.settings, begin, POP_S, keys)
+
+    def _pop(
+        self, event: dict, size: float = POP_SIZE, wide: float = POP_WIDTH
+    ) -> dict | None | Literal[False]:
+        """Textlagret som poppar upp åt sidan, där inget annat står. None utan text, plats eller med en svordom.
+        False när bara ansiktet är i vägen: då kan ordet bli stort i undertexten i stället."""
+        text = self._pop_text(event)
         if not text:
             return None
         size = round(min(size, wide / (_width(text, "Montserrat") * 16 / 9)), 4)
-        look = {"font": "Montserrat", "size": size, "color": place["color"]}
+        look = {"font": "Montserrat", "size": size, "color": event["color"]}
         layer = {"text": text, "style": {**look, "stroke": "#000000", "stroke_width": 0.006}}
-        for spot in self._spots(size, _box(layer)[2] - 0.5):
-            box = _box({**layer, "transform": spot})
-            if not any(_meet(box, t) for t in self.taken):
-                self.pops += 1
-                return {**layer, "transform": spot}
-        return None
+        placed = [{**layer, "transform": s} for s in self._spots(size, _box(layer)[2] - 0.5)]
+        free = [p for p in placed if not any(_meet(_box(p), t) for t in self.taken)]
+        if not free:
+            return None
+        face = self._face(event)
+        found = next((p for p in free if not face or not _meet(_box(p), face)), None)
+        self.pops += 1 if found else 0
+        return found or False
 
     def _spots(self, size: float, half: float) -> list[dict]:
         """Platserna att prova, den bästa först. Varannan text till vänster. half: textens halva bredd."""
@@ -621,12 +644,24 @@ class _Chooser:
             styles = self._big_words(place)
             return {**event, "styles": styles} if styles else None
         room = self._within(self.layers + 2, self.layer_room, place["at"])
-        pop = self._pop(place) if room else None
-        if not pop:
+        return self._try_pop(event) if room else None
+
+    def _try_pop(self, event: dict) -> dict | None:
+        """Ordet poppar upp, en fråga med en zoom när ansiktet tillåter det. Täcker ordet ansiktet på alla platser
+        blir det stort i undertexten i stället."""
+        moved = self._moved(event, "punch") if event["reason"] == "question" else None
+        tries = [moved, event] if moved else [event]
+        for e in tries:
+            pop = self._pop(e)
+            if pop is not False:
+                return {**e, "pop": pop} if pop else None
+        if self.events and self.events[-1]["kind"] == "word":
             return None
-        event["pop"] = pop
-        asks = place["reason"] == "question"
-        return (asks and self._moved(event, "punch")) or event
+        words = event["words"]
+        if event["reason"] == "question":  # how much? är två ord, men platsen har bara det första
+            words = range(words[0], words[0] + len(event["text"].split()))
+        styles = self._big_words({**event, "words": list(words)})
+        return {**tries[0], "kind": "word", "styles": styles} if styles else None
 
     def _kinds(self, place: dict) -> list[str]:
         """Sorterna att prova, den bästa först. Den förra sortens effekt kommer aldrig igen, den före den sist."""
@@ -651,7 +686,7 @@ class _Chooser:
         shown = [e["at"] for e in self.events if e.get("pop") or e.get("styles")]
         shown += [a for a, _ in self.own_texts if a <= low]
         latest = max(shown, default=self.begin) + WORD_APART_S
-        soon = any(b["pop"] and low < b["at"] <= latest for b in self.bigs)
+        soon = any((b["pop"] or "styles" in b) and low < b["at"] <= latest for b in self.bigs)
         return math.inf if soon else latest
 
     def _word_due(self, low: float, high: float, target: float) -> list[tuple[str, dict]]:
@@ -726,7 +761,7 @@ def choose(r: dict, settings: Settings) -> list[dict]:
     words, total = effekter._spoken(r), recipe.length(r)
     spoken, sound = _word_places(words), effekter._loudness(r, settings)
     most = 3 if total >= THREE_BIG_FROM_S else 2
-    chooser = _Chooser(r, words, spoken, effekter._moments(r, settings, sound, most))
+    chooser = _Chooser(r, settings, words, spoken, effekter._moments(r, settings, sound, most))
     chooser.places = _places(r, spoken, _loud(sound), settings)
     last = None
     for big in chooser.bigs:  # fyll på före varje stor smäll, och sist till slutet

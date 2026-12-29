@@ -518,7 +518,7 @@ def test_the_colour_of_an_amount(settings, said, colour):
     words = effekter._spoken(r)
     place = next(p for p in effekttakt._word_places(words) if p["reason"] == "amount")
     assert place["color"] == colour
-    chooser = effekttakt._Chooser(r, words, effekttakt._word_places(words), [])
+    chooser = effekttakt._Chooser(r, settings, words, effekttakt._word_places(words), [])
     assert chooser._word_colour(place) == colour  # också när ordet blir stort i undertexten
 
 
