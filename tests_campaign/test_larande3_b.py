@@ -339,6 +339,36 @@ def test_larande3_a_platform_is_only_compared_with_itself(settings, setup, sourc
     assert larande.run_round(_profile(settings), settings) == []
 
 
+@pytest.mark.parametrize("source", ["apify", "content_rewards"])
+@pytest.mark.parametrize("pattern", [False, True])
+def test_larande3_an_account_is_only_compared_with_itself(
+    settings, setup, source: str, pattern: bool
+) -> None:
+    """Det ena kontot har långa och långsamma klipp, det andra korta och snabba. Bara ett mönster inom kontona
+    räknas."""
+    rows = []
+    for account, speed, length in (("quick", 10_000, 15), ("slow", 10, 45)):
+        for i in range(18):
+            rows.append((account, speed + i, length + (i // 6 * 8 if pattern else i % 3)))
+    if source == "apify":
+        settings.general = [{**_post(speed, length), "account": name} for name, speed, length in rows]
+    else:
+        clips = [{**_cr(speed, length_s=length), "creator": name} for name, speed, length in rows]
+        _save_cr(settings, clips)
+    profile = _profile(settings)
+    found = larande._proposals(profile, settings, larande._clips(profile, settings))
+    assert {key for key, _, _ in found} == (
+        {"clip.min_seconds", "clip.max_seconds"} if pattern else set()
+    )
+
+
+def test_larande3_an_account_needs_6_clips_for_a_group_of_its_own(settings, setup) -> None:
+    names = ["a"] * 6 + ["b"] * 5 + ["c"] * 5 + [None] * 14
+    settings.general = [{**_post(100 + i, 30.0), "account": name} for i, name in enumerate(names)]
+    clips = larande._clips(_profile(settings), settings)
+    assert sorted(len(g) for g in larande._groups(clips, "length_s")) == [6, 24]
+
+
 def test_larande3_the_why_text_says_how_likely_luck_is(settings, setup) -> None:
     settings.general = _posts(top_tags=["bodycam"])
     changes = larande.run_round(_profile(settings), settings)
