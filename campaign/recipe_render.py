@@ -124,12 +124,22 @@ def _expr(keyframes: list[dict], name: str, default: float, var: str, shift: flo
     values = [
         (float(k["t"]) - shift, float(k.get(name, default)), k.get("ease", "linear")) for k in keys
     ]
-    expr = f"{values[-1][1]:g}"
-    for (t0, v0, kind), (t1, v1, _) in reversed(list(zip(values, values[1:]))):
+    # (delens slut, värdet i delen): före den första nyckelbilden, mellan varje par och efter den sista
+    parts = [(values[0][0], f"{values[0][1]:g}")]
+    for (t0, v0, kind), (t1, v1, _) in zip(values, values[1:]):
         u = f"(({var}-{t0:.4f})/{t1 - t0:.4f})"
         curve = EASE_EXPR.get(kind, "{u}").format(u=u)
-        expr = f"if(lt({var},{t1:.4f}),{v0:g}+({v1 - v0:g})*({curve}),{expr})"
-    return f"if(lt({var},{values[0][0]:.4f}),{values[0][1]:g},{expr})"
+        parts.append((t1, f"{v0:g}+({v1 - v0:g})*({curve})"))
+    parts.append((math.inf, f"{values[-1][1]:g}"))
+
+    def tree(part: list[tuple[float, str]]) -> str:
+        """Halvera, i stället för en nivå per nyckelbild: ffmpeg läser högst cirka 100 nivåer."""
+        if len(part) == 1:
+            return part[0][1]
+        half = len(part) // 2
+        return f"if(lt({var},{part[half - 1][0]:.4f}),{tree(part[:half])},{tree(part[half:])})"
+
+    return tree(parts)
 
 
 def _media_file(settings: Settings, src: str) -> Path:

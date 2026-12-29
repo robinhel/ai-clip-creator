@@ -163,7 +163,7 @@ def test_a_version_2_recipe_with_all_new_fields_is_valid() -> None:
         lambda r: r["cuts"].append({"start": 1, "end": 2, "why": "hand", "transition": "wipe"}),
         lambda r: r["tracks"].append(_text(transform={"x": 0.5, "y": 0.5, "opacity": 2})),
         lambda r: r["tracks"].append(_text(keyframes=[{"t": 1, "x": 0.5, "ease": "bounce"}])),
-        lambda r: r["tracks"].append(_text(keyframes=[{"t": 1, "x": 0.5}] * 51)),
+        lambda r: r["tracks"].append(_text(keyframes=[{"t": 1, "x": 0.5}] * 201)),
         lambda r: r["tracks"].append(
             _text(animation={"in": "spin", "out": "none", "duration": 0.3})
         ),
@@ -173,7 +173,7 @@ def test_a_version_2_recipe_with_all_new_fields_is_valid() -> None:
         lambda r: r["tracks"].append({**_music("abc123")}),  # det gamla bibliotekets id
         lambda r: r["tracks"].extend({**_music("t/a.wav"), "id": f"m{i}"} for i in range(4)),
         lambda r: r["tracks"].extend(
-            {"id": f"s{i}", "type": "sfx", "src": "t/a.wav", "start": 1} for i in range(21)
+            {"id": f"s{i}", "type": "sfx", "src": "t/a.wav", "start": 1} for i in range(61)
         ),
         lambda r: r["tracks"].append(
             {

@@ -42,8 +42,8 @@ TEXT_IN = ("none", "fade", "pop", "slide-up", "typewriter")
 TEXT_OUT = ("none", "fade", "pop", "slide-down")
 MEDIA_KINDS = ("image", "video")
 SCHEMA = 2  # sparas av version 2; saknas fältet är receptet version 1
-KEYFRAMES_MAX = 50
-TRACK_LIMITS = {"music": 3, "sfx": 20, "media": 20}
+KEYFRAMES_MAX = 200
+TRACK_LIMITS = {"music": 3, "sfx": 60, "media": 20}
 SONG_ID = re.compile(r"^[A-Za-z0-9_-]{1,60}/(?!\.)[^/\\\x00]{1,200}$")  # "<kampanj>/<fil>" i musik/
 MEDIA_SRC = re.compile(r"^editor_media/\d+/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$")
 # Nyckelbildernas värden och gränser per spår. t och ease kontrolleras för alla.
@@ -63,7 +63,7 @@ CAPTION_KEYS: dict[str, tuple[float, float]] = {
 LAYOUT_KEYS: dict[str, tuple[float, float]] = {"zoom": (1, 4), "x": (0, 1), "y": (0, 1)}
 ANIMATIONS = ("word-highlight", "word-by-word", "karaoke")
 ROLES = ("headline", "campaign_text", "campaign_overlay")
-WORDS_MAX, TRACKS_MAX, CUTS_MAX, TEXT_MAX = 1000, 50, 2000, 200
+WORDS_MAX, TRACKS_MAX, CUTS_MAX, TEXT_MAX = 1000, 120, 2000, 200
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Säker zon per plattform (andelar). Regeln använder snittet av dem.
@@ -176,7 +176,7 @@ def _duration(recipe: dict) -> float:
 
 def normalize_cuts(cuts: list[dict], duration: float | None = None) -> list[dict]:
     """Sortera, klipp till 0..duration, ta bort korta intervall och slå ihop de som överlappar eller rör vid
-    varandra. Ett hopslaget intervall behåller det förstas why och transition."""
+    varandra. Ett hopslaget intervall behåller det förstas why, transition och fx."""
     end_at = math.inf if duration is None else duration
     # transition sorteras inte med: None och text går inte att jämföra
     spans = sorted(
@@ -184,19 +184,22 @@ def normalize_cuts(cuts: list[dict], duration: float | None = None) -> list[dict
             (
                 (max(0.0, float(c["start"])), min(end_at, float(c["end"])), c.get("why", "hand")),
                 c.get("transition"),
+                c.get("fx"),
             )
             for c in cuts
         ),
         key=lambda span: span[0],
     )
     out: list[dict] = []
-    for (start, end, why), transition in spans:
+    for (start, end, why), transition, fx in spans:
         if out and start - out[-1]["end"] <= TOUCH_S:
             out[-1]["end"] = max(out[-1]["end"], end)
         elif end > start:
             out.append({"start": start, "end": end, "why": why})
             if transition is not None:
                 out[-1]["transition"] = transition
+            if fx:
+                out[-1]["fx"] = True
     return [c for c in out if c["end"] - c["start"] >= MIN_CUT_S]
 
 
@@ -241,7 +244,7 @@ def value_at(keyframes: list[dict], base: dict, t: float) -> dict:
     Före första nyckelbilden gäller den första, efter sista den sista. Mellan två: den förstas kurva."""
     keys = _sorted_keys(keyframes)
     out = dict(base)
-    names = {n for k in keys for n in k if n not in ("t", "ease")}
+    names = {n for k in keys for n in k if n not in ("t", "ease", "fx")}
     if not keys:
         return out
     after = next((i for i, k in enumerate(keys) if k["t"] > t), len(keys))
@@ -392,8 +395,11 @@ def _caption_track(t: dict, duration: float) -> None:
                 _num(ws["scale"], "A word's scale", 0.5, 2)
 
 
-def _keyframes(owner: dict, name: str, limits: dict[str, tuple[float, float]]) -> None:
-    """Nyckelbilderna på ett spår eller layouten: kontrollerade, sorterade, den sista med samma t vinner."""
+def _keyframes(
+    owner: dict, name: str, limits: dict[str, tuple[float, float]], marks: tuple[str, ...] = ()
+) -> None:
+    """Nyckelbilderna på ett spår eller layouten: kontrollerade, sorterade, den sista med samma t vinner.
+    marks: fält som får finnas men inte är värden (effekternas fx)."""
     keys = owner.get("keyframes")
     if keys is None:
         return
@@ -403,7 +409,7 @@ def _keyframes(owner: dict, name: str, limits: dict[str, tuple[float, float]]) -
         _num(_dict(k, f"A keyframe in {name}").get("t"), f"A keyframe's time in {name}", 0)
         if k.get("ease", "linear") not in EASES:
             raise ValueError(f"A keyframe's ease must be one of {', '.join(EASES)}.")
-        if unknown := sorted(set(k) - {"t", "ease", *limits}):
+        if unknown := sorted(set(k) - {"t", "ease", *limits, *marks}):
             raise ValueError(
                 f"A keyframe in {name} cannot have {', '.join(map(str, unknown))}. "
                 f"Use t, ease, {', '.join(limits)}."
@@ -411,6 +417,8 @@ def _keyframes(owner: dict, name: str, limits: dict[str, tuple[float, float]]) -
         for key, (lo, hi) in limits.items():
             if key in k:
                 _num(k[key], f"A keyframe's {key} in {name}", lo, hi)
+        if not isinstance(k.get("fx", True), bool):
+            raise ValueError(f"A keyframe's fx in {name} must be true or false.")
     owner["keyframes"] = _sorted_keys(keys)
 
 
@@ -545,7 +553,7 @@ def validate(recipe: dict) -> dict:
     _rect(layout.get("webcam"), "layout.webcam")
     _rect(layout.get("game"), "layout.game")
     _num(layout.get("split"), "layout.split", 0.01, 0.99)
-    _keyframes(layout, "The layout", LAYOUT_KEYS)
+    _keyframes(layout, "The layout", LAYOUT_KEYS, ("fx",))
     duration = _duration(recipe)
     cuts = recipe.get("cuts")
     if not isinstance(cuts, list) or len(cuts) > CUTS_MAX:
