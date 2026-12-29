@@ -55,6 +55,14 @@ def _real(name: str, mode: str | None = None) -> dict:
     return r
 
 
+def _one_word(name: str, size: float = 0.07) -> dict:
+    """Undertexten visar ett ord i taget, stort och vitt, som i delad skärm."""
+    r = _real(name)
+    r["tracks"][0] |= {"animation": "word-by-word", "words_per_page": 1, "max_lines": 1}
+    r["tracks"][0]["style"] |= {"size": size, "active": "#FFFFFF"}
+    return r
+
+
 def _long(seconds: int, **more) -> dict:
     said = "we were talking about houses. but then somebody asked me why? fifty thousand dollars today "
     r = _recipe(_say((said * 40).strip(), step=0.4)[: int(seconds / 0.4)], seconds, **more)
@@ -75,6 +83,7 @@ VARIANTS = {
     "nästan tyst": lambda: _recipe(_say("well this is it", 6.0), 20.0),
     "utan ord": lambda: _recipe([], 20.0),
     "många klippningar": lambda: _long(60, cuts=[(i + 0.3, i + 0.6) for i in range(1, 58)]),
+    "ett ord i taget": lambda: _one_word("tva-dagar-2"),
     "tre minuter": lambda: _long(180),
 }
 
@@ -389,6 +398,23 @@ def test_the_big_words_fit_the_width(made):
     for line in (line for page in pages for line in page):
         if any((w["style"] or {}).get("scale", 1) > 1 for w in line):
             assert effekttakt._line_width(line, track["style"]) <= effekttakt.LINE_MAX + 1e-6
+
+
+@pytest.mark.parametrize(
+    "size", [0.07, 0.15]
+)  # 0.15: ordet fyller redan bredden, då syns bara färgen
+def test_big_words_when_the_subtitles_show_one_word_at_a_time(settings, tmp_path, size):
+    r, _ = effekter.add(_one_word("tva-dagar-2", size), settings)
+    big = [w for w in r["tracks"][0]["words"] if (w.get("style") or {}).get("fx")]
+    assert big and all(w["style"]["color"] != "#FFFFFF" for w in big)
+    assert size > 0.1 or max(w["style"]["scale"] for w in big) >= effekttakt.WORD_SCALE_MIN
+    out = tmp_path / "t.ass"
+    effekttakt.recipe_ass.write_ass(r, recipe.output_words(r), out, (1080, 1920))
+    shown = [line for line in out.read_text("utf-8-sig").splitlines() if ",Text," in line]
+    look, word = big[0]["style"], big[0]["text"].upper()
+    colour = effekttakt.recipe_ass._bgr(look["color"])
+    tag = f"\\1c&H{colour}&\\fscx{round(100 * look['scale'])}"
+    assert any(tag in line and line.endswith("}" + word) for line in shown)
 
 
 def test_a_recipe_without_the_look_of_the_captions(settings):
