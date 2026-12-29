@@ -1,0 +1,374 @@
+"""Effekter genom hela klippet (campaign.effekttakt och effekter.add med level full)."""
+
+from __future__ import annotations
+
+import copy
+import subprocess
+from types import SimpleNamespace
+
+import pytest
+
+from campaign import effekter, effekttakt, effektljud, recipe
+from campaign.config import Settings
+from campaign.recipe_ass import out_time
+from campaign.recipe_render import _sound
+
+from .conftest import needs_ffmpeg
+from .test_effekter import CLIPS, _clip, _money, _recipe, _say
+
+HEADLINES = {
+    "insats": (("MAKE $100K", 0.135), ("OR LOSE $70K?", 0.1856)),
+    "tva-dagar-2": (("+$96K, THEN -$56K", 0.137), ("WOULD YOU PANIC?", 0.194)),
+}
+PROFILE = SimpleNamespace(
+    min_seconds=10,
+    max_seconds=60,
+    text="",
+    music="allowed",
+    hook_text=False,
+    overlay_file=None,
+    overlay_path=lambda _: None,
+)
+
+
+@pytest.fixture(scope="module")
+def settings(tmp_path_factory) -> Settings:
+    return Settings(root=tmp_path_factory.mktemp("takt"))
+
+
+def _real(name: str, mode: str | None = None) -> dict:
+    """Provreceptet: klippets ord och cuts, med rubriken som två fria textlager."""
+    r = _clip(name)
+    r["layout"]["mode"] = mode or r["layout"]["mode"]
+    r["tracks"] += [
+        {
+            "id": f"r{i}",
+            "type": "text",
+            "text": text,
+            "start": 0.0,
+            "end": None,
+            "transform": {"x": 0.5, "y": y},
+            "style": {"font": "Montserrat", "size": 0.055},
+        }
+        for i, (text, y) in enumerate(HEADLINES.get(name, ()))
+    ]
+    return r
+
+
+def _long(seconds: int, **more) -> dict:
+    said = "we were talking about houses. but then somebody asked me why? fifty thousand dollars today "
+    return _recipe(_say((said * 40).strip(), step=0.4)[: int(seconds / 0.4)], seconds, **more)
+
+
+VARIANTS = {
+    "insats": lambda: _real("insats"),
+    "tva-dagar-2": lambda: _real("tva-dagar-2"),
+    "maybach-bil": lambda: _real("maybach-bil"),
+    "rika": lambda: _real("rika"),
+    "stranden": lambda: _real("stranden"),
+    "zoom": lambda: _real("insats", "zoom"),
+    "stacked": lambda: _real("tva-dagar-2", "stacked"),
+    "cold_open": lambda: {**_real("tva-dagar-2"), "cold_open": [18.7, 20.0]},
+    "mute": lambda: {**_real("tva-dagar-2"), "mute": [[9.0, 15.0]]},
+    "nästan tyst": lambda: _recipe(_say("well this is it", 6.0), 20.0),
+    "utan ord": lambda: _recipe([], 20.0),
+    "många klippningar": lambda: _long(60, cuts=[(i + 0.3, i + 0.6) for i in range(1, 58)]),
+    "tre minuter": lambda: _long(180),
+}
+
+
+@pytest.fixture(params=VARIANTS)
+def made(request, settings) -> tuple[dict, dict]:
+    """Receptet före och efter."""
+    before = VARIANTS[request.param]()
+    return before, effekter.add(before, settings)[0]
+
+
+def _fx_text(r: dict) -> list[dict]:
+    return [t for t in r["tracks"] if t["type"] == "text" and t.get("group") == "effects"]
+
+
+def _at(r: dict, t: float) -> float:
+    return out_time(t, recipe.kept_pieces(r), bool(r.get("cold_open")))
+
+
+# ---------- takten ----------
+
+
+def test_something_happens_all_the_time(made):
+    _, r = made
+    found = effekttakt.gaps(r)
+    assert found["longest"] <= 4.0, found
+    assert found["mean"] <= 3.0, found
+    assert found["times"][0] - effekter._begin(r) <= 1.0
+
+
+def test_the_gaps_are_measured_to_the_end_and_without_mute(settings):
+    r = _money()
+    assert effekttakt.gaps(r) == {"times": [], "longest": 30.0, "mean": 30.0}
+    r["layout"]["keyframes"] = [
+        {"t": 5.0, "zoom": 1.0, "fx": True},
+        {"t": 6.0, "zoom": 1.1, "fx": True},
+        {"t": 8.0, "zoom": 1.0, "fx": True},
+    ]
+    assert effekttakt.gaps(r) == {"times": [5.0], "longest": 25.0, "mean": 15.0}
+    r["mute"] = [[10.0, 20.0]]  # där syns en annan bild
+    assert effekttakt.gaps(r)["longest"] == 10.0
+
+
+def test_never_the_same_kind_twice_in_a_row(settings):
+    for name, make in VARIANTS.items():
+        kinds = [e["kind"] for e in effekttakt.choose(make(), settings)]
+        assert all(a != b for a, b in zip(kinds, kinds[1:])), (name, kinds)
+        assert len(set(kinds)) >= min(4, len(kinds)), (name, kinds)
+
+
+def test_the_same_recipe_gives_the_same_answer(settings):
+    for name in ("insats", "tva-dagar-2"):
+        assert effekter.add(_real(name), settings) == effekter.add(_real(name), settings)
+
+
+# ---------- in och ut ----------
+
+
+def test_remove_gives_the_recipe_back(made):
+    before, r = made
+    assert r["effects_level"] == "full"
+    assert effekter.remove(r) == before
+
+
+def test_a_second_press_replaces(settings):
+    once, found = effekter.add(_real("insats"), settings)
+    assert effekter.add(once, settings) == (once, found)
+    small, _ = effekter.add(once, settings, level="moments")
+    assert small == effekter.add(_real("insats"), settings, level="moments")[0]
+    assert small["effects_level"] == "moments"
+    assert effekter.remove(small) == _real("insats")
+
+
+def test_an_unknown_level_is_refused(settings):
+    with pytest.raises(ValueError):
+        effekter.add(_money(), settings, level="loud")
+
+
+def test_the_moments_are_the_big_hits(settings):
+    r, found = effekter.add(_real("insats"), settings)
+    hits = [t["start"] for t in r["tracks"] if "/small-" in str(t.get("src"))]
+    assert found and hits == [m["t"] for m in found]
+    many = effekter.add(_long(60), settings)[1]
+    assert len(many) == 3 and all(b["t"] - a["t"] >= 8 for a, b in zip(many, many[1:]))
+
+
+def test_the_recipe_is_valid_without_new_red_rules(made, settings):
+    before, r = made
+    valid = recipe.validate(r)
+    assert valid["layout"] == r["layout"] and valid["tracks"] == r["tracks"]
+
+    def red(x: dict) -> list[str]:
+        rules = recipe.check(x, {"title": "x"}, PROFILE, settings)["rules"]
+        return [rule["text"] for rule in rules if rule["level"] == "red"]
+
+    assert set(red(r)) <= set(red(before))
+
+
+# ---------- vad som aldrig får hända ----------
+
+
+def test_nothing_in_the_removed_parts(made):
+    _, r = made
+    main = recipe.kept_pieces(r)[1:] if r["cold_open"] else recipe.kept_pieces(r)
+    own = [t for t in r["tracks"] if t.get("group") == "effects"]
+    words = [w for w in r["tracks"][0]["words"] if (w.get("style") or {}).get("fx")]
+    for thing in [*own, *words]:
+        t = thing["start"]
+        assert any(a - 0.05 <= t <= b + 0.05 for a, b in main) and not recipe.muted(r, t)
+
+
+def test_without_music_there_are_no_sounds(settings):
+    r, found = effekter.add(_real("insats"), settings, sounds=False)
+    assert found and not [t for t in r["tracks"] if t["type"] == "sfx"]
+    assert effekttakt.gaps(r)["longest"] <= 4.0 and _fx_text(r)
+
+
+def test_own_things_are_never_touched(settings):
+    r = _real("insats")
+    keys = [{"t": 1.0, "zoom": 1.2, "x": 0.5, "y": 0.5}, {"t": 9.0, "zoom": 1.0}]
+    r["layout"]["keyframes"] = copy.deepcopy(keys)
+    for w in r["tracks"][0]["words"][::2]:
+        w["style"] = {"color": "#112233"}
+    r["cuts"][0]["transition"] = "fade"
+    before = copy.deepcopy(r)
+    out, _ = effekter.add(r, settings)
+    assert r == before and out["layout"]["keyframes"] == keys
+    assert out["cuts"][0] == before["cuts"][0]
+    assert out["tracks"][0]["words"][::2] == before["tracks"][0]["words"][::2]
+    assert effekttakt.gaps(out)["longest"] <= 4.0
+    assert effekter.remove(out) == before
+
+
+def test_the_flashes_are_4_s_apart(made):
+    _, r = made
+    ends = [_at(r, c["end"]) for c in r["cuts"] if c.get("transition") == "flash"]
+    assert all(b - a >= 4 for a, b in zip(ends, ends[1:]))
+
+
+def test_a_flash_keeps_away_from_robins_flash(settings):
+    r = _recipe([], 20.0, cuts=[(5.0, 5.5), (7.0, 7.5), (15.0, 15.5)])
+    r["cuts"][1]["transition"] = "flash"
+    out, _ = effekter.add(r, settings)
+    assert "transition" not in out["cuts"][0]
+
+
+def _boxes(r: dict) -> list[tuple[float, float, tuple[float, float, float, float]]]:
+    """Alla textlager: från, till och rutan."""
+    total = recipe.length(r)
+    return [
+        (_at(r, t["start"]), total if t["end"] is None else _at(r, t["end"]), effekttakt._box(t))
+        for t in r["tracks"]
+        if t["type"] == "text"
+    ]
+
+
+def test_the_texts_never_collide(made):
+    _, r = made
+    boxes, caption = _boxes(r), effekttakt._caption_box(r["tracks"][0])
+    for i, (a, b, box) in enumerate(boxes):
+        for c, d, other in boxes[i + 1 :]:
+            if a < d and c < b:
+                assert not effekttakt._meet(box, other) or not _fx_text(r), (box, other)
+    for t in _fx_text(r):
+        x0, y0, x1, y1 = effekttakt._box(t)
+        assert not effekttakt._meet((x0, y0, x1, y1), caption)
+        assert x0 >= recipe.SAFE["x"][0] and x1 <= recipe.SAFE["x"][1]
+        assert y0 >= recipe.SAFE["y"][0] and y1 <= recipe.SAFE["y"][1]
+        assert t["end"] > t["start"]
+
+
+def _frames(r: dict) -> list[dict]:
+    """Bildens zoom, x och y i varje bildruta av det färdiga klippet."""
+    pieces = recipe.kept_pieces(r)[1:] if r["cold_open"] else recipe.kept_pieces(r)
+    keys, base = r["layout"].get("keyframes") or [], {"zoom": 1.0, "x": 0.5, "y": 0.5}
+    times = [a + i / 30 for a, b in pieces for i in range(round((b - a) * 30))]
+    return [recipe.value_at(keys, base, t) for t in times]
+
+
+def test_the_picture_never_grows_into_the_headline(made):
+    _, r = made
+    anchor = {"square": 420 / 1920, "zoom": 416 / 1920, "stacked": 0.4}.get(
+        r["layout"]["mode"], 0.5
+    )
+    for v in _frames(r):
+        shown = 0.5 + (anchor - v["y"]) * v["zoom"]
+        assert shown == pytest.approx(anchor, abs=0.0025)  # under 5 px av 1920, rubriken har 24
+        assert abs(v["x"] - 0.5) <= (1 - 1 / v["zoom"]) / 2 + 1e-4  # aldrig utanför bilden
+
+
+def test_the_picture_does_not_jump_at_a_cut(made):
+    _, r = made
+    pieces = recipe.kept_pieces(r)[1:] if r["cold_open"] else recipe.kept_pieces(r)
+    keys = r["layout"].get("keyframes") or []
+    base = {"zoom": 1.0, "x": 0.5, "y": 0.5}
+    for (_, end), (start, _) in zip(pieces, pieces[1:]):
+        a, b = recipe.value_at(keys, base, end), recipe.value_at(keys, base, start)
+        assert a["zoom"] == pytest.approx(b["zoom"], abs=0.01)
+        assert a["x"] == pytest.approx(b["x"], abs=0.01)
+
+
+def test_the_shake_is_short_and_small(settings):
+    r, _ = effekter.add(_real("tva-dagar-2"), settings)
+    x = [v["x"] for v in _frames(r)]
+    assert max(abs(v - 0.5) for v in x) <= 0.05
+    assert effekttakt.SHAKE_S <= 0.3 and effekttakt.SHAKE_X <= 0.015
+
+
+def test_the_small_moves_are_smaller_in_zoom(settings):
+    """I läget zoom växer bilden ner mot undertexten på det svarta."""
+    r, found = effekter.add(_real("insats", "zoom"), settings)
+    hits = [_at(r, m["t"]) for m in found]
+    for i, v in enumerate(_frames(r)):
+        if all(not -0.3 <= i / 30 - h <= 1.7 for h in hits):
+            assert v["zoom"] <= 1.05
+
+
+# ---------- innehållet ----------
+
+
+@pytest.mark.parametrize(
+    ("said", "figure"),
+    [
+        ("eighty thousand dollars", "$80K"),
+        ("fifty k", "50K"),
+        ("hundred k", "100K"),
+        ("fifty three thousand dollars", "$53K"),
+        ("Seventy-two thousand dollars", "$72K"),
+        ("six million dollar", "$6M"),
+        ("forty something thousand dollars.", "$40K+"),
+        ("two hundred fifty thousand", "250K"),
+        ("one point five million", None),
+        ("$80,000", "$80K"),
+        ("$2.5m", "$2.5M"),
+        ("ninety percent", "90%"),
+        ("twenty twenty", None),
+        ("five hundred bucks", "$500"),
+        ("fifty euros", "€50"),
+    ],
+)
+def test_the_number_as_figures(said, figure):
+    assert effekttakt._figure(said.split()) == figure
+
+
+def test_the_amount_pops_up(settings):
+    r, _ = effekter.add(_real("insats"), settings)
+    texts = [t["text"] for t in _fx_text(r)]
+    assert any(t.startswith("$") for t in texts), texts
+    r, _ = effekter.add(_real("tva-dagar-2"), settings)
+    assert any("?" in t["text"] for t in _fx_text(r))
+
+
+def test_no_swear_words_pop_up(settings):
+    words = _say("holy shit fuck what the fuck? shit damn fuck this shit now", 0.0, 0.8)
+    r, _ = effekter.add(_recipe(words, 12.0), settings)
+    assert not [t for t in _fx_text(r) if recipe.SWEAR.search(t["text"])]
+
+
+def test_the_big_words_fit_the_width(made):
+    _, r = made
+    track = r["tracks"][0]
+    pages = effekttakt.recipe_ass.pages(
+        recipe.output_words(r), track["words_per_page"], track["max_lines"]
+    )
+    for line in (line for page in pages for line in page):
+        if any((w["style"] or {}).get("scale", 1) > 1 for w in line):
+            assert effekttakt._line_width(line, track["style"]) <= effekttakt.LINE_MAX + 1e-6
+
+
+def test_a_recipe_without_the_look_of_the_captions(settings):
+    """effektfinish gör receptet utan undertextens stil, plats och textlager."""
+    r = _money()
+    r["tracks"] = [{"id": "captions", "type": "captions", "words": r["tracks"][0]["words"]}]
+    out, _ = effekter.add(r, settings)
+    assert effekttakt.gaps(out)["longest"] <= 4.0
+
+
+def test_the_whoosh_peaks_on_the_cut(settings):
+    r = _recipe([], 20.0, cuts=[(5.0, 5.5)])
+    out, _ = effekter.add(r, settings)
+    whoosh = [t for t in _sound(out) if "/whoosh-fast" in t["src"]]
+    peak = effektljud.PEAK["whoosh-fast.wav"]
+    assert any(t["start"] + peak == pytest.approx(5.0, abs=0.04) for t in whoosh)
+
+
+@needs_ffmpeg
+def test_a_picture_cut_in_the_source_is_found(tmp_path):
+    video = tmp_path / "v.mp4"
+    graph = "color=red:s=320x180:d=2:r=30[a];testsrc2=s=320x180:d=2:r=30[b];[a][b]concat"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-filter_complex", graph, "-threads", "4", str(video)], check=True
+    )
+    found = effekttakt._scenes(str(video), 0.5, 4.0, video.stat().st_mtime)
+    assert found == (pytest.approx(1.5, abs=0.05),)
+    assert effekttakt._scenes(str(tmp_path / "saknas.mp4"), 0.0, 1.0, 0.0) == ()
+
+
+def test_all_clips_are_covered():
+    assert set(CLIPS) <= set(VARIANTS)

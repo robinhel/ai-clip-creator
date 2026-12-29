@@ -209,6 +209,10 @@ def _recipe(words: list[dict], duration: float, mode: str = "center", cuts=(), *
     }
 
 
+def _add(r: dict, settings: Settings, sounds: bool = True) -> tuple[dict, list[dict]]:
+    return effekter.add(r, settings, sounds=sounds, level="moments")
+
+
 def _clip(name: str) -> dict:
     duration, mode, cuts, text = CLIPS[name]
     return _recipe(_words(text), duration, mode, cuts)
@@ -308,7 +312,7 @@ def test_what_needs_its_question_mark(settings, said, found):
 def test_no_clear_moment_gives_nothing(settings, text):
     r = _recipe(_say(text, step=1.2), 25.0)
     assert effekter.plan(r, settings) == []
-    assert effekter.add(r, settings) == (r, [])
+    assert _add(r, settings) == (r, [])
 
 
 def test_no_captions_gives_nothing(settings):
@@ -394,7 +398,7 @@ def test_a_weak_second_moment_is_left_out(settings):
     ],
 )
 def test_the_riser_ends_when_the_hit_starts(settings, more):
-    r, found = effekter.add(_money(**more), settings)
+    r, found = _add(_money(**more), settings)
     assert len(found) == 1
     (riser,), (hit,) = _fx(r, "riser"), _fx(r, "small")
     assert riser["start"] + _seconds(riser) == pytest.approx(hit["start"], abs=0.002)
@@ -407,7 +411,7 @@ def test_the_riser_ends_when_the_hit_starts(settings, more):
 def test_the_longest_riser_that_fits(settings):
     def length(start: float, **more) -> list[float]:
         words = _say("fifty thousand dollars", start)
-        r, _ = effekter.add(_recipe(words, 30.0, **more), settings)
+        r, _ = _add(_recipe(words, 30.0, **more), settings)
         return [_seconds(t) for t in _fx(r, "riser")]
 
     assert length(12.0) == [1.8]
@@ -448,7 +452,7 @@ def _zoom(r: dict, t: float) -> dict:
 
 
 def test_the_zoom_is_soft_and_goes_back(settings):
-    r, _ = effekter.add(_money(), settings)
+    r, _ = _add(_money(), settings)
     keys = r["layout"]["keyframes"]
     assert {k["ease"] for k in keys} == {"in-out"}
     assert _zoom(r, 11.5)["zoom"] == 1 and _zoom(r, 14.0)["zoom"] == 1
@@ -457,7 +461,7 @@ def test_the_zoom_is_soft_and_goes_back(settings):
 
 
 def test_the_zoom_is_done_before_a_near_end(settings):
-    r, _ = effekter.add(_money(13.0), settings)
+    r, _ = _add(_money(13.0), settings)
     assert r["layout"]["keyframes"][-1]["t"] <= 13.0 and _zoom(r, 13.0)["zoom"] == 1
 
 
@@ -480,7 +484,7 @@ def test_the_zoom_is_done_before_a_near_end(settings):
 )
 def test_the_zoom_never_jumps(settings, more):
     words = [*_say("we were just talking about lunch"), *_say("omg", 12.0, 0.25)]
-    r, found = effekter.add(_recipe(words, 30.0, **more), settings)
+    r, found = _add(_recipe(words, 30.0, **more), settings)
     keys, pieces = r["layout"]["keyframes"], recipe.kept_pieces(r)
     pieces = pieces[1:] if more.get("cold_open") else pieces
     times = [k["t"] for k in keys]
@@ -497,7 +501,7 @@ def test_the_zoom_never_jumps(settings, more):
     [("stacked", 0.4), ("center", 0.5), ("square", 420 / 1920), ("zoom", 416 / 1920)],
 )
 def test_the_fixed_point_stands_still(settings, mode, anchor):
-    r, _ = effekter.add(_money(mode=mode), settings)
+    r, _ = _add(_money(mode=mode), settings)
     for t in (11.8, 11.9, 12.0, 12.5, 13.2):
         v = _zoom(r, t)
         shown = 0.5 + (anchor - v["y"]) * v["zoom"]  # var punkten hamnar i bilden
@@ -509,7 +513,7 @@ def test_own_keyframes_are_never_touched(settings):
     own = [{"t": 1.0, "ease": "in-out", "zoom": 1.14, "x": 0.5, "y": 0.5}, {"t": 2.0, "zoom": 1.0}]
     r = _money()
     r["layout"]["keyframes"] = copy.deepcopy(own)
-    out, found = effekter.add(r, settings)
+    out, found = _add(r, settings)
     assert out["layout"]["keyframes"] == own and found and _fx(out, "small")
     assert effekter.remove(out) == r
 
@@ -520,8 +524,8 @@ def test_own_keyframes_are_never_touched(settings):
 def test_a_second_press_replaces(settings):
     r = _clip("insats")
     before = copy.deepcopy(r)
-    once, found = effekter.add(r, settings)
-    twice, again = effekter.add(once, settings)
+    once, found = _add(r, settings)
+    twice, again = _add(once, settings)
     assert r == before
     assert twice == once and again == found
     assert effekter.remove(once) == r
@@ -530,7 +534,7 @@ def test_a_second_press_replaces(settings):
 
 def test_remove_after_moves(settings):
     """Webben kan flytta tiderna (in ändras) och Robin kan dra en nyckelbild och lägga egna."""
-    once, _ = effekter.add(_money(), settings)
+    once, _ = _add(_money(), settings)
     for k in once["layout"]["keyframes"]:
         k["t"] = round(k["t"] - 3.217, 3)
     once["layout"]["keyframes"][1]["t"] += 0.05
@@ -541,7 +545,7 @@ def test_remove_after_moves(settings):
 
 
 def test_without_sounds_only_the_zoom(settings):
-    r, found = effekter.add(_money(), settings, sounds=False)
+    r, found = _add(_money(), settings, sounds=False)
     assert found and r["layout"]["keyframes"]
     assert r["tracks"] == _money()["tracks"]
 
@@ -549,7 +553,7 @@ def test_without_sounds_only_the_zoom(settings):
 def test_the_hit_varies_between_clips(settings):
     def hit(amount: str) -> str:
         r = _recipe(_say(f"{amount} thousand dollars", 12.0), 30.0)
-        return _fx(effekter.add(r, settings)[0], "small")[0]["src"]
+        return _fx(_add(r, settings)[0], "small")[0]["src"]
 
     amounts = ("ten", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty")
     assert len({hit(a) for a in amounts}) == 3
@@ -558,27 +562,27 @@ def test_the_hit_varies_between_clips(settings):
 def test_the_clip_id_does_not_change_the_tracks(settings):
     """Automatiken körs innan klippet har fått sitt id. Editorn ska ge samma spår."""
     for name in CLIPS:
-        one, two = (effekter.add({**_clip(name), "clip_id": i}, settings)[0] for i in (1, 2))
+        one, two = (_add({**_clip(name), "clip_id": i}, settings)[0] for i in (1, 2))
         assert one["tracks"] == two["tracks"] and one["layout"] == two["layout"]
 
 
 def test_too_many_tracks_adds_nothing(settings):
     r = _money()
     r["tracks"] += [
-        {"id": f"s{i}", "type": "sfx", "src": "a/b.wav", "start": 1.0} for i in range(19)
+        {"id": f"s{i}", "type": "sfx", "src": "a/b.wav", "start": 1.0} for i in range(59)
     ]
-    assert effekter.add(r, settings) == (r, [])
+    assert _add(r, settings) == (r, [])
 
 
 def test_the_ids_are_free(settings):
     r = _money()
     r["tracks"].append({"id": "fx1", "type": "sfx", "src": "a/b.wav", "start": 1.0})
-    recipe.validate(effekter.add(r, settings)[0])
+    recipe.validate(_add(r, settings)[0])
 
 
 def test_all_real_clips_stay_valid(settings):
     for name in CLIPS:
-        out, found = effekter.add(_clip(name), settings)
+        out, found = _add(_clip(name), settings)
         recipe.validate(out)
         hits = [t["start"] for t in out["tracks"] if "/small-" in str(t.get("src"))]
         assert hits == [m["t"] for m in found]

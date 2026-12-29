@@ -3,6 +3,7 @@ ffmpeg lavfi i tmp_path."""
 
 from __future__ import annotations
 
+import array
 import json
 import subprocess
 import time
@@ -11,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from campaign import finish, recipe_render
+from campaign import finish, recipe, recipe_render
 from campaign.media import probe
 from campaign.profile import Profile
 
@@ -531,3 +532,35 @@ def test_an_uneven_rate_does_not_fill_the_zoom_with_frames(settings, tmp_path, t
     after = _frames(base)
     assert len(after) <= most * 2.25  # 2 s, och den sista bildrutan får stå kvar 0,22 s
     assert all(min(abs(a - t) for a in after) <= 0.5 / 60 + 0.001 for t in before)
+
+
+def _many_keys(n: int = 200) -> list[dict]:
+    eases = ("linear", "in", "out", "in-out")
+    return [
+        {"t": i * 0.02, "zoom": 1 + i % 7 / 20, "x": 0.45 + i % 5 / 50, "ease": eases[i % 4]}
+        for i in range(n)
+    ]
+
+
+def test_ffmpeg_reads_200_keyframes_as_value_at() -> None:
+    """Samma tolk som i zoompan, men svaret går att läsa: uttrycket som ljud."""
+    keys, rate, shift = _many_keys(), 1000, 0.05
+    for name, default in (("zoom", 1), ("x", 0.5)):
+        expr = recipe_render._expr(keys, name, default, "t", shift)
+        raw = subprocess.check_output(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc='{expr}':s={rate}:d=4.2"]
+            + ["-f", "f64le", "-c:a", "pcm_f64le", "-"]
+        )
+        got = array.array("d", raw)
+        assert len(got) == 4200
+        for i, value in enumerate(got):
+            want = recipe.value_at(keys, {name: default}, i / rate + shift)[name]
+            assert value == pytest.approx(want, abs=1e-4), i
+
+
+def test_the_zoom_renders_with_200_keyframes(settings, tmp_path) -> None:
+    video = _video(tmp_path / "v.mp4", "180x320", 4.0)
+    before = len(_frames(video))
+    r = {"tracks": [], "layout": {"keyframes": _many_keys()}}
+    recipe_render._effects(r, settings, video, 0.0)
+    assert len(_frames(video)) == before
