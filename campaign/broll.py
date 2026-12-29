@@ -117,10 +117,12 @@ def find(
 
 def _screen(cuts: list[float], frames: list[Path], talk: list) -> list[_Candidate]:
     """Kandidaterna utan talking head, med ansiktsstraffet draget från förpoängen."""
-    out = []
+    from clipsmith.rendering.detect import _cascade
+
+    out, cascade = [], _cascade()  # en gång: den tar 0,1 till 0,4 s att läsa in
     for cand in _candidates(cuts, len(frames) / FPS):
         frame = frames[_frame_index(cand.t_s, len(frames))]
-        penalty = _faces_penalty(frame)
+        penalty = _faces_penalty(frame, cascade)
         if not _drop(_hist(frame), talk, penalty):
             cand.prescore -= penalty
             out.append(cand)
@@ -240,16 +242,14 @@ def _like_talk(hist: Any, talk: list, threshold: float = SAME_ROOM) -> bool:
     )
 
 
-def _faces_penalty(frame: Path) -> float:
+def _faces_penalty(frame: Path, cascade: Any) -> float:
     import cv2  # type: ignore[import-untyped]
-
-    from clipsmith.rendering.detect import _cascade
 
     image = cv2.imread(str(frame))
     if image is None:
         return 0.0
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    faces = _cascade().detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(20, 20))
+    faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(20, 20))
     return _face_penalty([tuple(f) for f in faces], width=image.shape[1], height=image.shape[0])
 
 

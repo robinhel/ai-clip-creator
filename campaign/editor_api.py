@@ -216,9 +216,7 @@ def put_recipe(clip_id: int, body: RecipeBody, settings: Settings = Depends(get_
     with _recipe_lock:
         if editor.editing == clip_id:  # inuti låset: Klar sparar rendered_version under samma lås
             raise HTTPException(409, "The clip is rendering. Wait until it is done.")
-        saved = recipe.load(clip_id, settings)
-        if saved is None:
-            raise HTTPException(400, NOT_IN_EDITING)
+        clip, saved, profile = _editing(clip_id, settings)  # läs om: Robin kan ha avbrutit under sökningen
         if body.base_version != saved["version"]:
             raise HTTPException(409, "The recipe was changed somewhere else. Load the clip again.")
         try:
@@ -467,10 +465,10 @@ def apply_template(template_id: int, body: ApplyBody, settings: Settings = Depen
     log = _log(settings)
     applied, skipped = [], []
     for clip_id in dict.fromkeys(body.clip_ids):
-        with suppress(HTTPException, ValueError):  # före låset, som i put_recipe. Felen svarar loopen under på
+        # före låset, som i put_recipe. Ett trasigt recept svarar loopen under på
+        with suppress(HTTPException, LookupError, TypeError, ValueError):
             clip, saved, profile = _editing(clip_id, settings)
-            new = {**saved, "layout": edit_templates.new_layout(template, saved)}
-            recipe.find_face(saved, new, clip, profile, settings)
+            recipe.find_face(saved, edit_templates.with_layout(template, saved), clip, profile, settings)
         with _recipe_lock:
             r = recipe.load(clip_id, settings)
             try:

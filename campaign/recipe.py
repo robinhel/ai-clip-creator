@@ -1104,9 +1104,7 @@ def find_face(saved: dict, new: dict, clip: dict, profile: Profile, settings: Se
     """Söker ansiktet när new är split och ska få en ny ruta. Anroparen gör det innan den tar sitt lås: sökningen tar
     sekunder, och sedan har settle_box svaret i cachen. Källan är den sparade. ValueError när new är trasigt."""
     layout = new.get("layout")
-    if not isinstance(layout, dict) or layout.get("mode") != "split":
-        return
-    if saved["layout"]["mode"] != "split" or not layout.get("game"):
+    if isinstance(layout, dict) and layout.get("mode") == "split":
         delad.settle_box(_checked(saved, new, clip, profile, settings), settings)
 
 
