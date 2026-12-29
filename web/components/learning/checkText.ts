@@ -1,6 +1,6 @@
 import type { Account, AccountFormat } from "@/lib/kontonApi";
 import type { Suggestion } from "@/lib/suggestionsApi";
-import type { CampaignLearning } from "@/lib/types";
+import type { CampaignLearning, ProfileChange } from "@/lib/types";
 import { valueText } from "./numbers";
 import { message } from "./shared";
 
@@ -65,10 +65,15 @@ function formatName({ feature, value }: Pick<AccountFormat, "feature" | "value">
 /** Ett format mot kontots normala: "Clips of 20-34 s get 2.1x normal". */
 export const formatText = (f: Pick<AccountFormat, "feature" | "value" | "times">) => `${formatName(f)} get ${timesText(f.times)} normal`;
 
-/** Varför Ångra inte gick. Servern nekar (400) en längd som krockar med den andra längden. */
-export function undoError(key: string, err: unknown): string {
-  const refused = (err as { status?: number } | null)?.status === 400;
-  return refused && key.startsWith("clip.") ? "Undo the other length first, then this one." : message(err);
+const LENGTHS = ["clip.min_seconds", "clip.max_seconds"];
+
+/** Varför Ångra inte gick: serverns text. Krockar kortaste och längsta (_check_lengths i campaign/profiles_api.py) och
+ * den andra längden har en ändring att ångra, säger den det i stället. */
+export function undoError(key: string, changes: Pick<ProfileChange, "key" | "status">[], err: unknown): string {
+  const text = message(err);
+  const clash = text.startsWith("The app's shortest clip must be");
+  const other = changes.some((c) => LENGTHS.includes(c.key) && c.key !== key && c.status === "active");
+  return clash && other ? "Undo the other length first, then this one." : text;
 }
 
 const onOff = (value: unknown) => (typeof value === "boolean" ? (value ? "on" : "off") : valueText(value));

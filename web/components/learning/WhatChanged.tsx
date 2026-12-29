@@ -41,11 +41,11 @@ export function WhatChanged({ id, suggestions = [], changes, error, reload }: {
     setUndoing(c.id);
     try {
       const res = await api.campaign.profile.undoChange(id, c.id);
-      setNotes((n) => ({ ...n, [c.id]: { text: res.message, bad: false } }));
+      setNotes({ [c.id]: { text: res.message, bad: false } }); // råd på andra rader gäller inte längre
       setUsed(null);
       reload();
     } catch (err) {
-      setNotes((n) => ({ ...n, [c.id]: { text: undoError(c.key, err), bad: true } }));
+      setNotes((n) => ({ ...n, [c.id]: { text: undoError(c.key, changes?.changes ?? [], err), bad: true } }));
     } finally {
       setUndoing(null);
     }
