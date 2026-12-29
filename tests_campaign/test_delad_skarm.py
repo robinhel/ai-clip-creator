@@ -1,4 +1,5 @@
-"""Delad skärm (läget split): klippet i 2:1 på svart överst, en tyst bakgrundsvideo på nederhalvan.
+"""Delad skärm (läget split): klippet i 9:8 på övre halvan, en tyst bakgrundsvideo på nederhalvan, rubriken i en
+vit ruta på skarven och ett stort ord i taget ovanför den.
 
 Bakgrunden i testerna är 60 bildrutor där ljusheten är 20 + 3 * bildrutans nummer. Då går det att läsa i det
 färdiga klippet vilken bildruta ur bakgrunden som visas. Allt görs med ffmpeg lavfi i tmp_path."""
@@ -13,6 +14,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
 from campaign import (
     bakgrunder,
@@ -27,11 +29,12 @@ from campaign import (
     versions,
 )
 from campaign.cliplog import ClipLog
-from campaign.finish import HOOK_FONT_SIZE, build_filter, finish_clip, top_text_end
+from campaign.finish import finish_clip, hook_fits, top_text_end
 from campaign.media import probe
 from campaign.profile import load_profile
 from campaign.rules import check_clip
 from campaign.workflow import finish_vod
+from clipsmith.rendering import face
 from clipsmith.rendering.clipper import _build_ffmpeg_cmd
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
@@ -40,6 +43,19 @@ from .conftest import PAKET, needs_ffmpeg, needs_subtitles
 FPS, LOOP = 30, 60
 WORDS = [{"start": 0.5, "end": 3.5, "word": "MMMMMMMM"}, {"start": 3.6, "end": 4.5, "word": "gggg"}]
 EMPTY = "There are no background videos"
+BOXES = [  # rubriken, storleken och raderna i rutan. Samma lista finns i webbens test.
+    ("What he did next 😳", 60, ["What he did next 😳"]),
+    ("What RICH PEOPLE keep asking TJR for 😳", 60, ["What RICH PEOPLE", "keep asking TJR for 😳"]),
+    ("TJR reveals how he got EXTRA TIPS at work 😳", 56, ["TJR reveals how he got", "EXTRA TIPS at work 😳"]),
+    ("TJR reveals the one trick that got him EXTRA TIPS 😳", 48,
+     ["TJR reveals the one trick", "that got him EXTRA TIPS 😳"]),
+    ("What he did after losing EVERYTHING", 60, ["What he did after", "losing EVERYTHING"]),
+    ("TJR reveals how he got EXTRA TIPS when he was working for DOORDASH 😳", 48,
+     ["TJR reveals how he got", "EXTRA TIPS when he was", "working for DOORDASH 😳"]),
+    ("Why RICH PEOPLE will never tell you how they made it 😳", 48,
+     ["Why RICH PEOPLE", "will never tell you", "how they made it 😳"]),
+]
+HEADLINES = (BOXES[0][0], BOXES[1][0], BOXES[5][0])  # en, två och tre rader
 
 
 @pytest.fixture(autouse=True)
@@ -108,8 +124,8 @@ def _rows(graph: str) -> list[int]:
     return [int(y) for y in re.findall(r"drawtext=[^\[]*?:y=(\d+):", graph)]
 
 
-def _split_raw(settings, seconds: float = 6) -> Path:
-    vod = _lavfi(settings.work_dir / "123" / "123.mp4", f"color=white:s=1920x1080:r={FPS}", 440, seconds)
+def _split_raw(settings, seconds: float = 6, colour: str = "white") -> Path:
+    vod = _lavfi(settings.work_dir / "123" / "123.mp4", f"color={colour}:s=1920x1080:r={FPS}", 440, seconds)
     raw = settings.out_dir / "123" / "clip_01_no_way.mp4"
     raw.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(_build_ffmpeg_cmd(vod, 0, seconds, None, ReframeConfig(mode="split"), raw),
@@ -141,8 +157,7 @@ def test_the_background_fills_the_lower_half_without_jumps_and_without_sound(
     done = out["split"]
     info = probe(done)
     assert (info["width"], info["height"]) == (1080, 1920)
-    assert max(_luma(done, "1080:418:0:0")) < 18  # svart 0-420
-    assert min(_luma(done, "1080:4:0:422")) > 225 and min(_luma(done, "1080:4:0:954")) > 225  # klippet 420-960
+    assert min(_luma(done, "1080:956:0:0")) > 225  # klippet 0-960, från kant till kant
     count = len(_luma(out["square"], "2:2:0:0"))
     assert _numbers(done) == [n % LOOP for n in range(count)]  # jämnt över skarvarna, börjar om, samma längd
     assert _luma(done, "1080:2:0:962")[10] == pytest.approx(50, abs=3)  # bakgrunden börjar vid 960
@@ -178,8 +193,8 @@ def _recipe(settings, **layout) -> dict:
         "format": {"width": 1080, "height": 1920, "fps": FPS},
         "layout": {"mode": "split", "webcam": None, "game": None, "split": 0.4, "background": "b.mp4", **layout},
         "cuts": [{"start": 1.0, "end": 2.0, "why": "hand"}], "cold_open": [4.0, 5.0],
-        "tracks": [{"id": "captions", "type": "captions", "enabled": True, "preset": "gul-aktiv",
-                    **json.loads(json.dumps(recipe.PRESETS["gul-aktiv"])), "position": {"x": 0.5, "y": 0.44},
+        "tracks": [{"id": "captions", "type": "captions", "enabled": True, "preset": "ett-ord",
+                    **json.loads(json.dumps(recipe.PRESETS["ett-ord"])), "position": {"x": 0.5, "y": 0.395},
                     "words": [{"text": "hello", "start": 0.2, "end": 0.8}]}],
     }
 
@@ -217,13 +232,12 @@ def test_the_exact_frame_shows_the_same_background_as_the_finished_clip(
 def test_zoom_stays_inside_the_picture_of_the_clip(settings, profile, library, tmp_path) -> None:
     r = _recipe(settings, keyframes=[{"t": 0, "zoom": 2}])
     _lavfi(settings.work_dir / "123" / "123.mp4",  # vit ruta mitt i källans förvalda ruta, resten grått
-           f"color=0x606060:s=1920x1080:r={FPS},drawbox=x=780:y=360:w=360:h=180:color=white:t=fill", 440, 6)
+           f"color=0x606060:s=1920x1080:r={FPS},drawbox=x=810:y=420:w=300:h=240:color=white:t=fill", 440, 6)
     r["tracks"][0]["words"] = []
     png = tmp_path / "zoom.png"
     recipe_render.frame(recipe.validate(r), {"id": 1, "title": ""}, profile, settings, 1.5, png)
-    assert max(_luma(png, "1080:416:0:0")) < 18  # rubrikens svarta fält är orört
-    assert min(_luma(png, "480:240:300:570")) > 225  # mitten av klippets bild, dubbelt så stor
-    assert max(_luma(png, "100:500:0:440")) < 130
+    assert min(_luma(png, "480:380:300:290")) > 225  # mitten av klippets bild, dubbelt så stor
+    assert max(_luma(png, "100:900:0:20")) < 130
     r["layout"]["keyframes"], plain = [], tmp_path / "plain.png"
     recipe_render.frame(recipe.validate(r), {"id": 1, "title": ""}, profile, settings, 1.5, plain)
     lower = "64:64:500:1400"
@@ -235,7 +249,7 @@ def _shown(path: Path) -> dict[float, tuple[float, int]]:
     """Per bildrutas tid: ljusheten i klippets bild och numret på bakgrundens bildruta."""
     times = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "frame=pts_time",
                             "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True).stdout.split()
-    seen = zip(_luma(path, "64:64:500:650"), _numbers(path), strict=True)
+    seen = zip(_luma(path, "64:64:500:450"), _numbers(path), strict=True)
     return dict(zip((round(float(t.strip(",")), 3) for t in times), seen, strict=True))
 
 
@@ -268,41 +282,68 @@ def test_zoom_keeps_every_frame_at_its_time(settings, profile, library, tmp_path
             recipe_render.frame(recipe.validate(r), {"id": 1, "title": ""}, profile, settings, n / FPS, png)
             subprocess.run(["ffmpeg", "-v", "error", "-i", str(done["zoom"]), "-vf", f"select=eq(n\\,{n})",
                             "-frames:v", "1", str(same)], check=True)
-            assert _luma(png, "64:64:500:650") == pytest.approx(_luma(same, "64:64:500:650"), abs=1), n
+            assert _luma(png, "64:64:500:450") == pytest.approx(_luma(same, "64:64:500:450"), abs=1), n
             assert _numbers(png) == _numbers(same), n
 
 
-# ---------- K2: undertexten över skarven ----------
+# ---------- K2: undertexten, ett stort ord i taget ----------
+
+
+def _white(path: Path, box: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """Ramen runt det vita inom box (x0, y0, x1, y1), i hela bildens pixlar."""
+    with Image.open(path) as image:
+        found = image.convert("L").crop(box).point(lambda v: 255 if v > 200 else 0).getbbox()
+    assert found is not None
+    return found[0] + box[0], found[1] + box[1], found[2] + box[0], found[3] + box[1]
+
+
+def _still(video: Path, n: int, png: Path) -> Path:
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(video), "-vf", f"select=eq(n\\,{n})", "-frames:v", "1",
+                    str(png)], check=True)
+    return png
 
 
 @needs_ffmpeg
 @needs_subtitles
 @pytest.mark.parametrize("style", ["box", "outline"])
-def test_the_subtitles_of_a_run_end_above_the_seam(settings, profile, library, tmp_path, style) -> None:
-    raw = _split_raw(settings)
-    words = [{"start": 0.2 + i / 10, "end": 0.3 + i / 10, "word": "gjpqy" * 5} for i in range(5)]
+def test_the_subtitles_of_a_run_are_one_big_word_above_the_box(settings, profile, library, tmp_path, style) -> None:
+    raw = _split_raw(settings, 2, "0x303030")
+    words = [{"start": 0.0, "end": 0.5, "word": "like"}, {"start": 0.5, "end": 1.0, "word": "HHH"}]
     data = {"words": words, "caption": CaptionConfig(enabled=True, style=style).model_dump(),
             "reframe": {"mode": "split", "split_ratio": 0.4}}
-    ass, plain, texted = tmp_path / "t.ass", tmp_path / "plain.mp4", tmp_path / "text.mp4"
+    ass, out = tmp_path / "t.ass", tmp_path / "text.mp4"
     subtitles.write_ass(data, 0.0, 2.0, ass)
-    plan = {"pieces": [(0.0, 1.0)], "cold_open": False, "silence_cut_s": 0, "head_cut_s": 0, "fillers_cut": 0,
-            "cold_open_s": 0}
-    finish_clip(raw, plain, profile, settings.root, plan=plan, frame="split")
-    finish_clip(raw, texted, profile, settings.root, plan=plan, frame="split", subtitles=ass)
-    assert _luma(texted, "1080:300:0:656")[15] < _luma(plain, "1080:300:0:656")[15] - 2  # texten syns i klippet
-    assert _luma(texted, "1080:100:0:960")[15] == pytest.approx(_luma(plain, "1080:100:0:960")[15], abs=0.3)
+    text = ass.read_text(encoding="utf-8-sig")
+    assert "Anton" in text and "LIKE" in text and not any("LIKE" in x and "HHH" in x for x in text.splitlines())
+    finish_clip(raw, out, profile, settings.root, frame="split", subtitles=ass)
+    for n in (5, 20):
+        x0, y0, x1, y1 = _white(_still(out, n, tmp_path / f"{n}.png"), (0, 0, 1080, 960))
+        assert y1 - y0 == pytest.approx(73, abs=2)
+        assert (y0 + y1) / 2 == pytest.approx(0.395 * 1920, abs=12) and (x0 + x1) / 2 == pytest.approx(540, abs=4)
+
+
+def test_the_words_of_a_part_get_times_from_its_start(tmp_path) -> None:
+    words = [{"start": 0.5, "end": 0.9, "word": "before"}, {"start": 2.5, "end": 3.0, "word": "{inside}"},
+             {"start": 9.0, "end": 9.5, "word": "after"}]
+    data = {"words": words, "caption": CaptionConfig(enabled=True).model_dump(),
+            "reframe": {"mode": "split", "split_ratio": 0.4}}
+    subtitles.write_ass(data, 2.0, 5.0, tmp_path / "t.ass")
+    line, *more = [x for x in (tmp_path / "t.ass").read_text(encoding="utf-8-sig").splitlines() if "Dialogue" in x]
+    assert "0:00:00.50" in line and line.endswith("INSIDE")
+    assert all("BEFORE" not in x and "AFTER" not in x for x in more)
 
 
 def _checked(r: dict, profile, settings) -> dict:
     return recipe.check(r, {"id": 1, "title": "t"}, profile, settings)
 
 
-def _bare(mode: str = "split", y: float = 0.44, **captions) -> dict:
+def _bare(mode: str = "split", y: float = 0.395, headline: str | None = None, **captions) -> dict:
     preset = json.loads(json.dumps(recipe.PRESETS["gul-aktiv"]))
     return {"source": {"in": 0.0, "out": 5.0, "fps": 30}, "cuts": [], "cold_open": None,
             "layout": {"mode": mode, "split": 0.4},
             "tracks": [{"id": "captions", "type": "captions", "enabled": True, **preset,
-                        "position": {"x": 0.5, "y": y}, "words": [{"text": "a", "start": 0, "end": 1}], **captions}]}
+                        "position": {"x": 0.5, "y": y}, "words": [{"text": "a", "start": 0, "end": 1}], **captions},
+                       *([] if headline is None else [{"id": "h", "type": "text", "role": "headline", "text": headline}])]}
 
 
 @pytest.mark.parametrize(("body", "red"), [
@@ -315,29 +356,252 @@ def _bare(mode: str = "split", y: float = 0.44, **captions) -> dict:
     (_bare(y=0.5, enabled=False), False),
     (_bare(mode="square", y=0.5), False),
     (_bare(keyframes=[{"t": 0, "y": 0.44, "scale": 1.5}]), True),
+    (_bare(headline=HEADLINES[1], y=0.395), False),  # slutar på 0.45, rutan för två rader börjar på 0.4531
+    (_bare(headline=HEADLINES[1], y=0.4), True),
+    (_bare(headline=HEADLINES[2], y=0.395), True),  # rutan för tre rader börjar på 0.4458
+    (_bare(headline=HEADLINES[2], y=0.39), False),
+    (_bare(headline=HEADLINES[1], y=0.61), False),  # helt under rutan, som slutar på 0.5469
+    (_bare(headline=HEADLINES[1], y=0.6), True),
+    (_bare(headline=HEADLINES[1], y=0.6, enabled=False), False),
+    (_bare(mode="square", headline="He said no way", y=0.5), False),
     (_bare(keyframes=[{"t": 0, "y": 0.3}, {"t": 2, "y": 0.7}]), True),  # åker över skarven
 ])
-def test_subtitles_across_the_seam_are_a_red_rule(settings, profile, body, red) -> None:
-    result = _checked(body, profile, settings)
+def test_subtitles_across_the_seam_or_the_box_are_a_red_rule(settings, profile, body, red) -> None:
+    result = _checked(body, dataclasses.replace(profile, hook_text=True), settings)
     seam = [rule for rule in result["rules"] if rule["id"] == "seam"]
     assert [rule["level"] for rule in seam] == (["red"] if red else [])
     assert result["ok"] is not red
 
 
-# ---------- K3: rubriken på det svarta ----------
+def test_without_a_headline_only_the_seam_counts(settings, profile) -> None:
+    body = _bare(headline=HEADLINES[2], y=0.445)
+    assert _checked(body, profile, settings)["ok"]  # kampanjen visar ingen rubrik
+    assert not _checked(body, dataclasses.replace(profile, hook_text=True), settings)["ok"]
 
 
-@pytest.mark.parametrize(("title", "lines"), [
-    ("No way", 1), ("This boss fight went completely sideways", 2),
-    ("This boss fight went completely sideways for everyone in the whole raid tonight", 3)])
-def test_the_headline_stays_on_the_black(settings, title, lines) -> None:
-    profile = dataclasses.replace(load_profile("skiimasktimmy", settings.profiles_dir), hook_text=True, text="")
-    graph = build_filter(profile, False, True, None, title=title, frame="split")
-    rows = _rows(graph)
-    assert len(rows) == lines and "[hookbar]" not in graph
-    assert rows[0] >= 0 and rows[-1] + HOOK_FONT_SIZE <= 420
-    assert top_text_end(profile, settings.root, title, frame="split") <= 420
-    assert rows == _rows(build_filter(profile, False, True, None, title=title, frame="square"))
+@pytest.mark.parametrize("title", HEADLINES)
+def test_the_default_subtitles_never_touch_the_box(settings, profile, title) -> None:
+    body = _bare(headline=title, preset="ett-ord", **json.loads(json.dumps(recipe.PRESETS["ett-ord"])))
+    assert _checked(body, dataclasses.replace(profile, hook_text=True), settings)["ok"]
+
+
+# ---------- K3: rubriken i en vit ruta på skarven ----------
+
+
+@pytest.fixture
+def titled(profile):
+    return dataclasses.replace(profile, hook_text=True)
+
+
+@pytest.mark.parametrize(("title", "size", "lines"), BOXES)
+def test_the_size_and_the_lines_of_the_headline(title, size, lines) -> None:
+    assert finish.seam_layout(title)[:2] == (size, lines)
+
+
+def test_no_text_gives_no_box() -> None:
+    assert finish.seam_layout("").lines == [] == finish.seam_layout("😳").lines
+    assert finish.seam_height("") == 0
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("title", "height"), list(zip([title for title, *_ in BOXES], (110, 180, 172, 152, 180, 208, 208))))
+def test_the_headline_is_a_white_box_on_the_seam(settings, titled, library, tmp_path, title, height) -> None:
+    titled = dataclasses.replace(titled, hook_style="serif")  # stilen gäller inte i rutan: inga versaler
+    raw, out = _split_raw(settings, 1, "0x303030"), tmp_path / "x.mp4"
+    finish_clip(raw, out, titled, settings.root, frame="split", title=title)
+    png = _still(out, 10, tmp_path / "x.png")
+    x0, y0, x1, y1 = _white(png, (0, 0, 1080, 1920))
+    assert finish.seam_height(title) == height
+    assert (y0, y1) == (pytest.approx(960 - height / 2, abs=1), pytest.approx(960 + height / 2, abs=1))
+    assert x1 - x0 <= 734 and (x0 + x1) / 2 == pytest.approx(540, abs=1)
+    with Image.open(png) as image:
+        inside = image.convert("RGB").crop((x0 + 2, y0 + 18, x1 - 2, y1 - 18))
+        assert image.convert("L").getpixel((x0 + 1, y0 + 1)) < 200  # rundade hörn
+        edge = image.convert("L").crop((x0 + 2, y0 + 18, x0 + 20, y1 - 18))
+        assert min(edge.getdata()) > 200  # luft åt sidan
+        colours = [colour for _, colour in inside.getcolors(1 << 20)]
+    assert min(sum(colour) for colour in colours) < 60  # svart text
+    assert any(max(colour) - min(colour) > 90 for colour in colours) is ("😳" in title)  # emojin i färg
+
+
+def test_the_headline_must_fit_on_three_lines(settings, titled) -> None:
+    long = " ".join(["WWWWWWWW"] * 8)  # 71 tecken, men för breda för tre rader
+    assert hook_fits(titled, settings.root, HEADLINES[2], frame="split")
+    assert not hook_fits(titled, settings.root, long, frame="split")
+    size, lines, _ = finish.seam_layout(long)
+    assert (size, len(lines)) == (48, 3) and lines[-1].endswith("…")
+    red = [x for x in _checked(_bare(y=0.3, headline=long), titled, settings)["rules"] if x["level"] == "red"]
+    assert [x["id"] for x in red] == ["headline"]
+
+
+def test_the_box_is_not_text_at_the_top(settings, titled) -> None:
+    assert top_text_end(titled, settings.root, HEADLINES[1], frame="split") == 0
+    texted = dataclasses.replace(titled, text="twitch.tv/x", text_position="top")
+    assert 0 < top_text_end(texted, settings.root, HEADLINES[1], frame="split") < 400
+
+
+def test_a_sticker_in_the_middle_does_not_cover_the_box(settings, titled, tmp_path) -> None:
+    file = settings.root / "stickers" / "s.png"
+    file.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGBA", (100, 100), "red").save(file)
+    pick = {"file": "s.png", "position": "center", "start_s": 0, "duration_s": 2}
+    placed = versions._sticker(settings, titled, pick, 9.0, HEADLINES[1], None, "split")
+    assert placed["y"] + placed["h"] <= 870  # ovanför rutan
+    old = versions._sticker(settings, titled, pick, 9.0, HEADLINES[1], None, "square")
+    assert old["y"] == 800
+
+
+def test_a_headline_of_a_sentence_is_allowed_only_in_split(settings, titled) -> None:
+    title = "TJR reveals how he got EXTRA TIPS when doing DOORDASH 😳"
+    assert _checked(_bare(y=0.3, headline=title), titled, settings)["ok"]
+    old = _checked(_bare(mode="square", y=0.5, headline=title), titled, settings)
+    assert [x["id"] for x in old["rules"] if x["level"] == "red"] == ["headline"]
+
+
+@needs_ffmpeg
+def test_the_campaigns_text_and_overlay_stand_on_the_clip_under_the_box(settings, titled, library, tmp_path) -> None:
+    overlay = tmp_path / "ov.png"
+    Image.new("RGBA", (1080, 1920), (255, 0, 0, 255)).save(overlay)
+    full = dataclasses.replace(titled, overlay_mode="full")
+    raw, out = _split_raw(settings, 1), tmp_path / "x.mp4"
+    finish_clip(raw, out, full, settings.root, frame="split", title=HEADLINES[1], overlay=overlay)
+    _, y0, _, y1 = _white(_still(out, 5, tmp_path / "o.png"), (0, 0, 1080, 1920))
+    assert (y0, y1) == (pytest.approx(870, abs=1), pytest.approx(1050, abs=1))  # rubriken ligger överst
+    texted = dataclasses.replace(titled, text="twitch.tv/x", text_position="top")
+    finish_clip(raw, out, texted, settings.root, frame="split")
+    with Image.open(_still(out, 5, tmp_path / "t.png")) as image:
+        assert min(image.convert("L").crop((0, 200, 1080, 400)).getdata()) < 60  # svart kant runt vit text på vitt
+
+
+# ---------- den förvalda rutan med ansiktet i mitten ----------
+
+
+@pytest.fixture
+def faces(monkeypatch):
+    """Ansiktet vid 0.7 av bredden, och en lista över tiderna det söks på."""
+    asked: list[tuple[float, float]] = []
+
+    def track(video, start, end, step=0.2):
+        asked.append((start, end))
+        return [(start, 0.7 if len(asked) % 3 else 0.1)]  # var tredje är fel: medianen gäller
+
+    face._middle.cache_clear()
+    monkeypatch.setattr(face, "track", track)
+    yield asked
+    face._middle.cache_clear()
+
+
+RIGHT, RIGHT_SHARE = [706, 0, 1214, 1080], [0.3677, 0.0, 0.6323, 1.0]  # vid kanten: 0.7 * 1920 + 607 är utanför
+MIDDLE_SHARE = [0.1833, 0.0, 0.6323, 1.0]
+
+
+@needs_ffmpeg
+def test_a_run_centres_the_box_on_the_face_and_saves_it(settings, campaign, library, faces) -> None:
+    from types import SimpleNamespace
+
+    from clipsmith.models.transcript import Transcript
+
+    vod = _lavfi(settings.work_dir / "123" / "123.mp4", f"color=white:s=1920x1080:r={FPS}", 440, 6)
+    cfg = pipeline.clipsmith_config(campaign, settings)
+    pick = SimpleNamespace(title_es="x", start_offset_s=0.0, end_offset_s=5.0, payoff_start_s=None, payoff_end_s=None)
+    raw, = pipeline.cut_picks(vod, Transcript("", "", []), [SimpleNamespace(pick=pick, webcam_rect=None)],
+                              settings.out_dir / "123", cfg)
+    once = len(faces)
+    assert 0 < once <= 20 and all(0 <= a == b <= 5 for a, b in faces)
+    assert subtitles.load_words(raw, raw)["reframe"]["gameplay_rect"] == RIGHT
+    layout = recipe.default_recipe(_logged(settings, campaign, raw), campaign, settings)["layout"]
+    assert layout["game"] == RIGHT_SHARE and len(faces) == once  # läses ur ordfilen
+    data = subtitles.load_words(raw, raw)
+    subtitles.save_words(raw, [], CaptionConfig(**data["caption"]), ReframeConfig(**data["reframe"]), raw)
+    assert subtitles.load_words(raw, raw)["reframe"]["gameplay_rect"] == RIGHT  # kvar när orden sparas om
+
+
+@needs_ffmpeg
+def test_the_server_fills_in_the_box_once(settings, profile, library, faces) -> None:
+    _split_raw(settings)
+    for how in ("put", "template"):
+        face._middle.cache_clear()
+        saved = _recipe(settings, mode="square")
+        first = _change(how, saved, {"mode": "split"}, profile, settings)
+        assert first["layout"]["game"] == RIGHT_SHARE
+        once = len(faces)
+        again = _change(how, first, {"mode": "split"}, profile, settings)
+        assert again["layout"]["game"] == first["layout"]["game"] and len(faces) == once
+        assert _change(how, saved, {"mode": "center"}, profile, settings)["layout"]["game"] is None
+        assert len(faces) == once  # andra lägen letar inte
+
+
+@needs_ffmpeg
+def test_without_a_face_the_box_is_in_the_middle(settings, profile, library, faces, monkeypatch) -> None:
+    monkeypatch.setattr(face, "track", lambda *a, **k: [])
+    out = _change("put", _recipe(settings, mode="square"), {"mode": "split"}, profile, settings)
+    assert out["layout"]["game"] == MIDDLE_SHARE
+
+
+# ---------- samma bild i körningen, editorn och en version ----------
+
+
+@needs_ffmpeg
+@needs_subtitles
+def test_the_run_the_editor_and_a_version_give_the_same_picture(settings, campaign, library, tmp_path) -> None:
+    campaign = dataclasses.replace(campaign, hook_text=True)
+    log, results = _run(settings, campaign)
+    title = HEADLINES[1]
+    editor.edit_clip(log.get(results[0]["id"]), campaign, settings, log, title=title, headline=title)
+    clip = log.get(results[0]["id"])
+    ready = versions._ready(settings, log, clip) | {"profile": campaign}
+    version = log.get(versions._render(settings, log, ready, ready["in_s"], ready["out_s"], trim=False, new_start=False))
+    r, made = recipe.default_recipe(clip, campaign, settings), tmp_path / "editor.mp4"
+    recipe_render.render(recipe.validate(r), clip, campaign, settings, made)
+    stills = [_still(Path(f), 40, tmp_path / f"{i}.png") for i, f in enumerate((clip["file"], version["file"], made))]
+    images = [Image.open(png).convert("L") for png in stills]
+    assert _white(stills[0], (173, 1000, 907, 1200))[3] == pytest.approx(1050, abs=1)  # rutan finns
+    assert min(images[0].crop((100, 700, 980, 820)).getdata()) < 60  # och ordets svarta kant
+    for other in images[1:]:
+        for box in ((100, 650, 980, 860), (173, 866, 907, 1054), (300, 1200, 780, 1700)):  # ordet, rutan, bakgrunden
+            a, b = (list(image.crop(box).getdata()) for image in (images[0], other))
+            assert sum(abs(x - y) for x, y in zip(a, b)) / len(a) < 1.5, box
+
+
+# ---------- varningen om rubriken ----------
+
+
+@needs_ffmpeg
+@needs_subtitles
+def test_a_headline_warning_is_shown_but_stops_nothing(settings, campaign, library) -> None:
+    raw = _split_raw(settings)
+    subtitles.save_words(raw, WORDS, CaptionConfig(enabled=True), ReframeConfig(mode="split"), raw)
+    pick = {"title": "One", "start_offset_s": 0.0, "end_offset_s": 6.0, "headline": "He won $70K",
+            "headline_warning": "The headline gives away the answer."}
+    (settings.work_dir / "123" / "picks.json").write_text(json.dumps([{"pick": pick}]), encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    result, = finish_vod("123", campaign, settings, log, review=False)
+    clip = log.get(result["id"])
+    assert "The headline gives away the answer." in clip["warnings"] and "gives away" not in str(clip["problems"])
+
+
+def test_a_variant_keeps_the_warning_about_its_hook(settings, monkeypatch) -> None:
+    from campaign import variant
+
+    root = {"id": 1, "title": "t", "reason": "", "start_s": None, "end_s": None}
+    ready = {"root": root, "profile": None, "in_s": 0.0, "out_s": 9.0, "duration_s": 9.0,
+             "data": {"words": [], "reframe": {"mode": "split"}}}
+
+    class Log:
+        def get(self, clip_id):
+            return root
+
+        def family(self, clip_id):
+            return [1]
+
+    got = []
+    monkeypatch.setattr(versions, "_ready", lambda *a: ready)
+    monkeypatch.setattr(versions, "hooks_used", lambda *a: [])
+    monkeypatch.setattr(versions, "_render", lambda *a, **k: got.append(k["warnings"]) or 2)
+    for extra, shown in (({}, []), ({"hook_warning": "No open question."}, ["No open question."])):
+        cut = {"start": 0.0, "end": 9.0, "cuts": [], "hook": "h", "title": "t", **extra}
+        monkeypatch.setattr(variant, "suggest_cut", lambda *a, cut=cut, **k: cut)
+        assert versions.variant(settings, Log(), 1) == 2 and got[-1] == shown
 
 
 # ---------- K7: turordningen, och klippet behåller sin bakgrund ----------
@@ -393,7 +657,7 @@ def test_clips_in_a_row_get_different_backgrounds_and_keep_them(settings, campai
     r = recipe.default_recipe(log.get(clip["id"]), campaign, settings)
     assert (r["layout"]["mode"], r["layout"]["background"]) == ("split", "b.mp4")
     track = r["tracks"][0]
-    assert (track["preset"], track["position"]["y"]) == ("gul-aktiv", 0.44)
+    assert (track["preset"], track["position"]["y"]) == ("ett-ord", 0.395)
     assert recipe.validate(r) == r
 
 
@@ -448,12 +712,13 @@ def test_a_finished_9_16_clip_is_split_only_when_its_own_word_file_says_so(setti
 
 
 @needs_ffmpeg
-def test_the_recipe_takes_only_a_2_to_1_box_from_the_config(settings, campaign, library) -> None:
+def test_the_recipe_takes_only_a_9_to_8_box_from_the_config(settings, campaign, library) -> None:
     raw = _split_raw(settings)
     clip = _logged(settings, campaign, raw)
     path = settings.root / "config.timmy.yaml"
     text = path.read_text(encoding="utf-8")
-    for rect, game in (("[0, 0, 1080, 1152]", None), ("[0, 0, 960, 480]", [0.0, 0.0, 0.5, 0.4444])):
+    for rect, game in (("[0, 0, 1080, 1152]", MIDDLE_SHARE), ("[0, 0, 960, 480]", MIDDLE_SHARE),
+                       ("[0, 0, 900, 800]", [0.0, 0.0, 0.4688, 0.7407])):
         changed, n = re.subn(r"(?m)^  gameplay_rect:.*$", f"  gameplay_rect: {rect}", text)
         assert n == 1
         path.write_text(changed, encoding="utf-8")
@@ -555,35 +820,54 @@ def test_a_finished_split_clip_can_change_its_background(settings, profile, turn
 @both_ways
 def test_a_box_of_another_shape_is_not_used_in_split(settings, profile, turns, how) -> None:
     tall = _saved("stacked", game=[0.2, 0.0, 0.5, 0.9])
-    assert _change(how, tall, {"mode": "split"}, profile, settings)["layout"]["game"] is None
-    wide = [0.1, 0.1, 0.5, 0.4444]
+    assert _change(how, tall, {"mode": "split"}, profile, settings)["layout"]["game"] == MIDDLE_SHARE
+    old = _change(how, tall, {"mode": "split", "game": [0.1, 0.1, 0.5, 0.4444]}, profile, settings)  # 2:1
+    assert old["layout"]["game"] == MIDDLE_SHARE
+    wide = [0.0, 0.0, 0.4688, 0.7407]
     assert _change(how, tall, {"mode": "split", "game": wide}, profile, settings)["layout"]["game"] == wide
 
 
-def test_a_template_with_split_moves_the_subtitles_above_the_seam(settings, profile, turns) -> None:
-    def place(saved: dict, captions: dict | None = None) -> dict:
-        return _change("template", saved, {"mode": "split"}, profile, settings, captions)["tracks"][0]
+def test_a_template_moves_the_subtitles_like_the_editor(settings, profile, turns) -> None:
+    """Samma regel som moveCaptions i webben: ett orört förval byts, Robins egen stil flyttas bara när den krockar."""
+    def place(saved: dict, mode: str = "split", captions: dict | None = None) -> dict:
+        return _change("template", saved, {"mode": mode}, profile, settings, captions)["tracks"][0]
 
-    assert place(_saved())["position"] == {"x": 0.5, "y": 0.44}
-    keyed = _saved()
-    keyed["tracks"][0]["keyframes"] = [{"t": 0, "y": 0.7}, {"t": 1, "scale": 1}]
-    assert [k.get("y") for k in place(keyed)["keyframes"]] == [0.44, None]
-    assert place(_saved(), {"position": {"x": 0.5, "y": 0.3}})["position"]["y"] == 0.3  # mallens egen plats
-    assert place(_saved("split", background="a.mp4"))["position"]["y"] == 0.7  # var redan split: Robins plats
+    def home(mode: str, preset: str, y: float) -> dict:
+        saved = _saved(mode)
+        saved["tracks"][0] |= {"preset": preset, "position": {"x": 0.5, "y": y}, **json.loads(json.dumps(recipe.PRESETS[preset]))}
+        return saved
+
+    for old in (home("square", "ord-for-ord", 0.5), home("center", "box", 0.75), home("center", "vit-klassisk", 0.75)):
+        new = place(old)
+        assert (new["preset"], new["position"]["y"], new["style"]["font"]) == ("ett-ord", 0.395, "Anton")
+        assert new["words"] == old["tracks"][0]["words"]
+    back = place(home("split", "ett-ord", 0.395), "square")
+    assert (back["preset"], back["position"]["y"]) == ("ord-for-ord", 0.5)
+
+    own = place(_saved())  # gul-aktiv på 0.7: Robins egen, och den ligger fritt under rutan
+    assert (own["preset"], own["position"]["y"]) == ("gul-aktiv", 0.7)
+    hit = _saved()
+    hit["tracks"][0]["position"]["y"] = 0.5
+    hit["tracks"][0]["keyframes"] = [{"t": 0, "y": 0.5}, {"t": 1, "scale": 1}, {"t": 2, "y": 0.2}]
+    moved = place(hit)  # rutan med okänd rubrik räknas som den högsta: överkant 0.4458
+    assert moved["preset"] == "gul-aktiv" and moved["position"]["y"] == 0.39
+    assert [k.get("y") for k in moved["keyframes"]] == [0.39, None, 0.2]
+    assert place(_saved(), captions={"position": {"x": 0.5, "y": 0.5}})["position"]["y"] == 0.5  # mallens egen plats
+    assert place(_saved("split", background="a.mp4"))["position"]["y"] == 0.7  # var redan split
 
 
 @pytest.mark.parametrize(("old", "keys", "spots"), [  # samma tal som editorMath.test.ts
     ({"mode": "square"}, [{"zoom": 2, "x": 0.5, "y": 0.5}, {"zoom": 2, "x": 0.25, "y": 0.5}, {"zoom": 2}],
-     [(0.5, 0.625), (0.3125, 0.625), (0.5, 0.625)]),
-    ({"mode": "center"}, [{"zoom": 2, "y": 0.5}, {"zoom": 2, "y": 0.0}], [(0.5, 0.625), (0.5, 0.0)]),
-    ({"mode": "fit"}, [{"zoom": 2}], [(0.5, 0.625)]),
+     [(0.5, 0.5), (0.2778, 0.5), (0.5, 0.5)]),
+    ({"mode": "center"}, [{"zoom": 2, "y": 0.5}, {"zoom": 2, "y": 0.0}], [(0.5, 0.5), (0.5, 0.0)]),
+    ({"mode": "fit"}, [{"zoom": 2}], [(0.5, 0.5)]),
     ({"mode": "stacked", "game": [0.2, 0.0, 0.6, 1.0], "webcam": [0.4, 0.5, 0.2, 0.2]},
-     [{"zoom": 2, "y": 0.7}, {"zoom": 2, "y": 0.2}], [(0.5, 0.625), (0.5, 0.775)]),
+     [{"zoom": 2, "y": 0.7}, {"zoom": 2, "y": 0.2}], [(0.5, 0.5), (0.5, 0.6)]),
 ])
 def test_a_template_keeps_the_zoom_on_the_same_place(settings, profile, turns, old, keys, spots) -> None:
     keys = [{"t": float(i), **key} for i, key in enumerate(keys)]
     out = _change("template", _saved(**old, keyframes=keys), {"mode": "split", "game": None}, profile, settings)
-    assert [(k["x"], k["y"]) for k in out["layout"]["keyframes"]] == [pytest.approx(s) for s in spots]
+    assert [(k["x"], k["y"]) for k in out["layout"]["keyframes"]] == [pytest.approx(s, abs=2e-3) for s in spots]  # jämna pixlar
     assert [(k["t"], k["zoom"]) for k in out["layout"]["keyframes"]] == [(k["t"], k["zoom"]) for k in keys]
 
 

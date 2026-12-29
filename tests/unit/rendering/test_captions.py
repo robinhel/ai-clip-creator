@@ -377,8 +377,8 @@ def test_square_outline_captions_also_stand_in_the_middle_of_the_square() -> Non
     assert _placement(_cfg(style="outline"), ReframeConfig(mode="square"))[0] == 5
 
 
-def test_split_captions_grow_upwards_from_just_above_the_seam() -> None:
-    # Bottom-aligned, so two lines also end above y 960. The box reaches 12 px below the text.
+def test_split_captions_grow_upwards_from_just_above_the_headline_box() -> None:
+    # The headline box is at most 208 px high around y 960. The caption box reaches 12 px below the text.
     for style in ("box", "outline"):
         align, margin_v = _placement(_cfg(style=style), ReframeConfig(mode="split"))
-        assert align == 2 and 420 < 1920 - margin_v <= 960 - 12
+        assert align == 2 and 700 < 1920 - margin_v <= 960 - 104 - 12
