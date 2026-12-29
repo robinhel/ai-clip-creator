@@ -198,11 +198,12 @@ def _begin(r: dict) -> float:
     return end - start
 
 
-def _strongest(r: dict, settings: Settings, low: float, high: float) -> list[tuple[float, dict]]:
+def _strongest(
+    r: dict, sound: tuple[list[float], float], low: float, high: float
+) -> list[tuple[float, dict]]:
     """Fraserna mellan low och high (färdig tid) med minst FIRST poäng, den starkaste först."""
     total, words = recipe.length(r), _spoken(r)
     phrases = [p for p in _phrases(words) if low <= p["at"] <= high]
-    sound = _loudness(r, settings) if phrases else ([], 0.0)
     scored = [(_score(p, words, total, sound), p) for p in phrases]
     return sorted((s for s in scored if s[0] >= FIRST), key=lambda s: (-s[0], s[1]["at"]))
 
@@ -216,11 +217,14 @@ def _on_beat(r: dict, phrase: dict, grid: list[float]) -> dict:
     return {"t": t, "text": phrase["text"], "at": at, "first": phrase["first"]}
 
 
-def _moments(r: dict, settings: Settings, most: int = 2) -> list[dict]:
-    """Ögonblicken med t, text, at (färdig tid) och first (första ordets plats i _spoken), i tidsordning."""
+def _moments(
+    r: dict, settings: Settings, sound: tuple[list[float], float], most: int = 2
+) -> list[dict]:
+    """Ögonblicken med t, text, at (färdig tid) och first (första ordets plats i _spoken), i tidsordning.
+    sound: _loudness."""
     total = recipe.length(r)
     low, high = _begin(r) + START_S, total - END_S
-    scored = _strongest(r, settings, low, high)
+    scored = _strongest(r, sound, low, high)
     if not scored:
         return []
     grid = [b for b in _beats(r, settings) if low <= b <= high]
@@ -235,7 +239,8 @@ def _moments(r: dict, settings: Settings, most: int = 2) -> list[dict]:
 
 def plan(recipe: dict, settings: Settings) -> list[dict]:
     """Klippets starkaste ögonblick: t (från source.in) och text (orden som sägs). Högst två, i tidsordning."""
-    return [{"t": m["t"], "text": m["text"]} for m in _moments(recipe, settings)]
+    found = _moments(recipe, settings, _loudness(recipe, settings))
+    return [{"t": m["t"], "text": m["text"]} for m in found]
 
 
 # ---------- in i receptet ----------
@@ -264,8 +269,10 @@ def _sounds(r: dict, found: list[dict]) -> list[tuple[str, float]]:
 
 
 def _sfx(r: dict, settings: Settings, sounds: list[tuple[str, float]]) -> list[dict]:
-    from . import effektniva  # här: effektniva importerar den här modulen
+    """Ljuden som spår. Inget där Robin har ett eget effektljud: annars blir hans ändrade ljud två."""
+    from . import effektegna, effektniva  # här: de importerar den här modulen
 
+    sounds = effektegna.without_copies(r, sounds)
     return [
         {
             "type": "sfx",
@@ -381,7 +388,7 @@ def add(
 
 def _place_moments(r: dict, settings: Settings, sounds: bool) -> list[dict]:
     """Lägg in riser, smäll och zoom i r, som ändras. Ger ögonblicken med t och text."""
-    found = _moments(r, settings)
+    found = _moments(r, settings, _loudness(r, settings))
     tracks = _named(r, _sfx(r, settings, _sounds(r, found))) if sounds else []
     if not found or not _fits([*r["tracks"], *tracks]):
         return []

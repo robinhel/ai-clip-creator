@@ -17,7 +17,7 @@ from collections.abc import Iterator
 
 from PIL import ImageFont
 
-from . import effekter, effektljud, recipe, recipe_ass
+from . import effektegna, effekter, effektljud, recipe, recipe_ass
 from .broll import SCENE_THRESHOLD
 from .config import Settings
 from .media import need
@@ -220,9 +220,9 @@ def _picture_cuts(r: dict, settings: Settings) -> list[float]:
     return list(_scenes(str(path), src["in"], src["out"], path.stat().st_mtime))
 
 
-def _loud(r: dict, settings: Settings) -> list[float]:
-    """Ljudets tydliga toppar, från source.in."""
-    peaks, middle = effekter._loudness(r, settings)
+def _loud(sound: tuple[list[float], float]) -> list[float]:
+    """Ljudets tydliga toppar, från source.in. sound: effekter._loudness."""
+    peaks, middle = sound
     return [
         i / 10
         for i, p in enumerate(peaks)
@@ -295,11 +295,11 @@ def _empty(at: float, reason: str) -> dict:
     return {"at": at, "reason": reason, "words": [], "text": None, "color": None}
 
 
-def _places(r: dict, spoken: list[dict], settings: Settings) -> list[dict]:
-    """Alla platser i tidsordning, i det färdiga klippets tid. spoken: _word_places."""
+def _places(r: dict, spoken: list[dict], loud: list[float], settings: Settings) -> list[dict]:
+    """Alla platser i tidsordning, i det färdiga klippets tid. spoken: _word_places, loud: _loud."""
     spans, silent = effekter._spans(r), _muted(r)
     found = spoken + [_empty(at, "cut") for _, _, at in spans[1:]]
-    for reason, times in (("scene", _picture_cuts(r, settings)), ("loud", _loud(r, settings))):
+    for reason, times in (("scene", _picture_cuts(r, settings)), ("loud", loud)):
         found += [_empty(at + t - a, reason) for t in times for a, b, at in spans if a <= t < b]
     kept = [p for p in found if not any(a <= p["at"] < b for a, b in silent)]
     return sorted(kept, key=lambda p: p["at"])
@@ -357,7 +357,7 @@ def _meet(a: Box, b: Box) -> bool:
 
 
 def _taken(r: dict) -> list[Box]:
-    """Rutorna i receptet där inget får poppa upp, räknat för hela klippet."""
+    """Rutorna i receptet där inget får poppa upp. Robins korta texter är med i effektegna.times."""
     roles = {t.get("role") for t in r["tracks"]}
     # shortcut: receptet säger inte var rubriken, kampanjtexten och overlayen står. Därför hålls hela toppen fri, och
     # botten vid kampanjtext eller overlay. En overlay mitt i bilden syns inte här; läs profilen den dagen det behövs.
@@ -365,7 +365,7 @@ def _taken(r: dict) -> list[Box]:
     found = [(0.0, 0.0, 1.0, 0.27)] if fixed else []
     found += [(0.0, 0.72, 1.0, 1.0)] if fixed - {"headline"} else []
     found += [_caption_box(t) for t in r["tracks"] if t.get("type") == "captions"]
-    return found + [_box(t) for t in r["tracks"] if t.get("type") == "text" and not t.get("role")]
+    return found + [_box(t) for t in effektegna.headlines(r)]
 
 
 # ---------- rörelserna ----------
@@ -454,11 +454,12 @@ class _Chooser:
         self.flashes = [t for t, c in self.joints if c.get("transition", "none") != "none"]
         self.taken, self.pops = _taken(r), 0
         self.spot = effekter._spot(r["layout"])
+        self.own_texts = effektegna.times(r)
         self.own_moves = _own_moves(r)
+        # nyckelbilderna som får plats bredvid Robins: de stora smällarna tar först
+        self.key_room = recipe.KEYFRAMES_MAX - len(r["layout"].get("keyframes") or [])
         self.bigs = [self._big(m, spoken[m["first"]]) for m in bigs]
-        big_keys = sum(self._cost(b) for b in self.bigs if "move" in b)
         self.keys, self.layers = 0, 0  # det som de små har använt av taken
-        self.key_room = recipe.KEYFRAMES_MAX - big_keys - len(r["layout"].get("keyframes") or [])
         self.layer_room = recipe.TRACKS_MAX - len(r["tracks"]) - 3 * len(self.bigs)
 
     def _lines(self) -> list[list[dict]]:
@@ -487,8 +488,10 @@ class _Chooser:
         begin = max(self.begin, m["at"] - BIG[1])
         big = {**place, "kind": "hit", "at": m["at"], "t": m["t"], "said": m["text"]}
         big |= {"from": begin, "to": min(self.total, begin + sum(BIG[1:]))}
-        if self._free(begin, big["to"]):
+        cost = self._cost({**big, "move": "hit"})
+        if cost <= self.key_room and self._free(begin, big["to"]):
             big["move"] = "hit"
+            self.key_room -= cost
         return {**big, "pop": self._pop(place, BIG_POP_SIZE, BIG_POP_WIDTH)}
 
     def _cost(self, event: dict) -> int:
@@ -524,10 +527,17 @@ class _Chooser:
         )
         return [y for i in range(80) if (y := top + size / 2 + 0.01 * i) + size / 2 <= bottom]
 
+    def _pop_text(self, place: dict) -> str | None:
+        """Texten att poppa upp. None när den är för lång, är en svordom eller när Robin har en egen text där."""
+        text, at = (place["text"] or "").upper().strip(), place["at"]
+        if len(text) > POP_CHARS or SWEAR.search(text):
+            return None
+        return None if any(a < at + POP_S and at < b for a, b in self.own_texts) else text
+
     def _pop(self, place: dict, size: float = POP_SIZE, wide: float = POP_WIDTH) -> dict | None:
         """Textlagret som poppar upp åt sidan, där inget annat står. None utan text, plats eller med en svordom."""
-        text = (place["text"] or "").upper().strip()
-        if not 0 < len(text) <= POP_CHARS or SWEAR.search(text):
+        text = self._pop_text(place)
+        if not text:
             return None
         size = round(min(size, wide / (_width(text, "Montserrat") * 16 / 9)), 4)
         look = {"font": "Montserrat", "size": size, "color": place["color"]}
@@ -595,7 +605,9 @@ class _Chooser:
         """Klippningen vid at som kan få en blixt."""
         if any(abs(at - f) < apart for f in self.flashes):
             return None
-        return next((c for joint, c in self.joints if joint == at), None)
+        chosen = (c for joint, c in self.joints if joint == at)
+        # har klippningen redan en övergång är den Robins, också none
+        return next((c for c in chosen if "transition" not in c), None)
 
     def _try(self, kind: str, place: dict) -> dict | None:
         """Effekten på platsen, eller None när den inte går där."""
@@ -637,7 +649,8 @@ class _Chooser:
     def _next_word_by(self, low: float) -> float:
         """När nästa ord som sticker ut senast ska komma. Aldrig när en stor smäll med ett ord hinner före."""
         shown = [e["at"] for e in self.events if e.get("pop") or e.get("styles")]
-        latest = (shown[-1] if shown else self.begin) + WORD_APART_S
+        shown += [a for a, _ in self.own_texts if a <= low]
+        latest = max(shown, default=self.begin) + WORD_APART_S
         soon = any(b["pop"] and low < b["at"] <= latest for b in self.bigs)
         return math.inf if soon else latest
 
@@ -711,10 +724,10 @@ def _window(
 def choose(r: dict, settings: Settings) -> list[dict]:
     """Effekterna i tidsordning: at (färdig tid), kind och det place() behöver. r är utan gamla effekter."""
     words, total = effekter._spoken(r), recipe.length(r)
-    spoken = _word_places(words)
+    spoken, sound = _word_places(words), effekter._loudness(r, settings)
     most = 3 if total >= THREE_BIG_FROM_S else 2
-    chooser = _Chooser(r, words, spoken, effekter._moments(r, settings, most))
-    chooser.places = _places(r, spoken, settings)
+    chooser = _Chooser(r, words, spoken, effekter._moments(r, settings, sound, most))
+    chooser.places = _places(r, spoken, _loud(sound), settings)
     last = None
     for big in chooser.bigs:  # fyll på före varje stor smäll, och sist till slutet
         chooser.fill(last, big["at"] - BEFORE_BIG_S, big["at"])
@@ -754,7 +767,8 @@ def _beside(
 ) -> list[tuple[str, float]]:
     """De små ljuden (färdig tid) som får plats, med tider från source.in, högst room och jämnt fördelade. Två
     effektljud ligger aldrig på varandra: summan skulle störa talet."""
-    busy = [(at := _out(r, t), at + effektljud.LENGTHS[name]) for name, t in big]
+    known = [(name, _out(r, t)) for name, t in big] + effektegna.sounds(r)
+    busy = [(at, at + effektljud.LENGTHS.get(name, 0.0)) for name, at in known]
     kept: list[tuple[str, float]] = []
     for i, (name, at) in enumerate(small, 1):
         end, t = at + effektljud.LENGTHS[name], effekter._source_time(r, at)
@@ -834,7 +848,13 @@ def gaps(r: dict) -> dict:
     """times: när något nytt börjar i det färdiga klippet. longest och mean: hålen i sekunder, från klippets början
     (efter en cold_open) till slutet. Det som börjar inom en halv sekund är samma händelse. I mute syns en annan bild: där är inget hål."""
     times: list[float] = []
-    for t in sorted(_out(r, t) for t in _starts(r)):
+    for t in sorted(
+        [
+            *(_out(r, t) for t in _starts(r)),
+            *(a for a, _ in effektegna.times(r)),
+            *(at for _, at in effektegna.sounds(r)),
+        ]
+    ):
         if not times or t - times[-1] >= 0.5:
             times.append(round(t, 3))
     total, at, holes = recipe.length(r), effekter._begin(r), []
