@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from bisect import bisect_left, bisect_right
+from functools import lru_cache
 from pathlib import Path
 from statistics import fmean, median
 from typing import Any
@@ -16,6 +17,7 @@ Points = list[tuple[float, float]]
 
 # Haar på en mindre bild går mycket fortare och hittar samma ansikten.
 _DETECT_WIDTH = 640
+MIDDLE_SAMPLES = 15
 
 
 def _face_x(frame: Any, cascade: Any) -> float | None:
@@ -65,6 +67,23 @@ def track(video: Path, start: float, end: float, step: float = 0.2) -> Points:
     finally:
         cap.release()
     return points
+
+
+def middle(video: Path, start: float, end: float) -> float | None:
+    """Ansiktets mitt x (0-1) mellan start och end: medianen av stickprov. None utan cv2 eller ansikte."""
+    try:
+        mtime = video.stat().st_mtime
+    except OSError:
+        return None
+    return _middle(video, start, end, mtime)
+
+
+@lru_cache(maxsize=64)
+def _middle(video: Path, start: float, end: float, mtime: float) -> float | None:
+    """mtime: en ny fil söks om. Varje stickprov är en egen sökning: snabbare än att läsa hela klippet."""
+    times = [start + (end - start) * (i + 0.5) / MIDDLE_SAMPLES for i in range(MIDDLE_SAMPLES)]
+    found = [x for t in times for _, x in track(video, t, t)]
+    return median(found) if found else None
 
 
 def size(video: Path) -> tuple[int, int] | None:
