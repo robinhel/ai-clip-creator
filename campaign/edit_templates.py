@@ -44,6 +44,11 @@ def _write(templates: list[dict], settings: Settings) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def _split_layout(layout: dict, game: list | None = None, background: str | None = None) -> dict:
+    """I split hör rutan (ansiktet) och bakgrunden till klippet, inte till mallen. Tomma fyller servern i."""
+    return {**layout, "game": game, "background": background} if layout.get("mode") == "split" else layout
+
+
 def _check_part(part: dict) -> dict:
     """Bara undertextens och layoutens kända nycklar. Värdena kontrolleras när mallen läggs på ett recept."""
     if not isinstance(part, dict) or not part or set(part) - {"captions", "layout"}:
@@ -51,7 +56,8 @@ def _check_part(part: dict) -> dict:
     for key, allowed in (("captions", CAPTION_KEYS), ("layout", LAYOUT_KEYS)):
         if key in part and (not isinstance(part[key], dict) or set(part[key]) - set(allowed)):
             raise ValueError(f"The template's {key} can only have {', '.join(allowed)}.")
-    return copy.deepcopy(part)
+    part = copy.deepcopy(part)
+    return {**part, "layout": _split_layout(part["layout"])} if "layout" in part else part
 
 
 def add(name: str, part: dict, settings: Settings) -> dict:
@@ -116,7 +122,9 @@ def apply(template: dict, recipe: dict, settings: Settings) -> dict:
             raise ValueError("The clip has no subtitle track.")
         captions.update(copy.deepcopy(part["captions"]))
     if "layout" in part:
-        out["layout"] = {**out["layout"], **copy.deepcopy(part["layout"])}
+        own = out["layout"]
+        box = own.get("game") if own["mode"] == "split" else None  # en ruta från ett annat läge har en annan form
+        out["layout"] = {**own, **_split_layout(copy.deepcopy(part["layout"]), box, own.get("background"))}
     out = recipes.validate(out)
     if delad.settle(out, recipe, settings):
         delad.move_zoom(out, recipe["layout"])

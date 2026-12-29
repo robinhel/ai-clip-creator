@@ -1100,7 +1100,8 @@ def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Setti
     recipe = validate(new)
     sent = {**recipe["layout"]}
     delad.settle(recipe, saved, settings)
-    if recipe["layout"].get("game") != sent.get("game"):  # servern valde rutan efter ansiktet
+    layout = recipe["layout"]
+    if layout["mode"] == "split" and layout.get("game") != sent.get("game"):  # servern valde rutan efter ansiktet
         delad.move_zoom(recipe, {**sent, "game": None})  # utan ruta räknar webben i mitten
     recipe["cuts"] = normalize_cuts(recipe["cuts"], _duration(recipe))
     recipe["version"] = saved["version"] + 1

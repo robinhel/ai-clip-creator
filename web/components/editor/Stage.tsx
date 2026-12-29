@@ -116,8 +116,6 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
   }, [face, id, recipe.source.in, recipe.source.out]);
 
   const split = layout.mode === "split";
-  // square: rubriken står i det svarta fältet ovanför bilden. split: i en vit ruta på skarven (SeamHeadline).
-  const blackTop = layout.mode === "square";
 
   // split: bara klippets bild zoomas (i drawLayout), som på servern. Annars hela bilden.
   const { zoom, x: zoomX, y: zoomY } = zoomView(valueAt(layout.keyframes, NO_ZOOM, rel));
@@ -240,7 +238,7 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 px-[6%] py-[1.2%] text-center leading-tight font-extrabold text-white",
-            layout.mode !== "stacked" && layout.mode !== "zoom" && !blackTop && "bg-black"
+            layout.mode !== "stacked" && layout.mode !== "zoom" && layout.mode !== "square" && "bg-black"
           )}
           style={{
             top: H * 0.1,
@@ -248,7 +246,7 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
             fontFamily: "Montserrat",
             ...(layout.mode === "stacked" ? outline(H * 0.003) : {}),
             // square: centred on the black above the picture (0 to SQUARE_TOP 420 of 1920), as finish.py _hook_top
-            ...(blackTop ? { top: 0, height: (H * 420) / 1920, display: "flex", alignItems: "center", justifyContent: "center" } : {}),
+            ...(layout.mode === "square" ? { top: 0, height: (H * 420) / 1920, display: "flex", alignItems: "center", justifyContent: "center" } : {}),
           }}
         >
           {hook}

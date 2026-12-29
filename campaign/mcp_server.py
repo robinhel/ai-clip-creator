@@ -280,8 +280,9 @@ def save_recipe(clip_id: int, recipe: dict, base_version: int) -> str:
       linear|in|out|in-out.
     - layout.mode: stacked, center, webcam, fit, zoom, face, square or split. split shows the clip in the upper
       half and a silent background video in the lower half: layout.background is the video's file name from the
-      app's background library (null = the first one), and layout.game is the box [x, y, w, h] of the source to show
-      (9:8 in pixels; null = the server picks the box around the face). In split the headline stands in a white box on
+      app's background library (null = the clip's own, otherwise the next one in turn), and layout.game is the box
+      [x, y, w, h] of the source to show (9:8 in pixels; null = the server picks the box around the face). When you
+      leave split, null or the old box gives the middle of the source. In split the headline stands in a white box on
       the line between the halves (3 to 14 words, at most 75 characters and three lines). Use the captions preset
       "ett-ord" (One word) with position.y 0.395 so that they end above the box, and put media at y 0.25 (the middle
       of the clip's picture). The zoom keyframes on layout move only the clip's picture: x and y are shares of the

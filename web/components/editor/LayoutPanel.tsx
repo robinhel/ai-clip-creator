@@ -102,7 +102,8 @@ export function LayoutPanel({ recipe, apply, video, rel, backgrounds, context }:
   }
 
   function setMode(mode: Layout["mode"]) {
-    if (mode !== layout.mode) apply(withMode(recipe, mode, context));
+    const next = withMode(recipe, mode, context);
+    if (next !== recipe) apply(next);
   }
 
   function setSplit(split: number) {

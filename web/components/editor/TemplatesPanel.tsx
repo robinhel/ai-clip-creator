@@ -7,12 +7,12 @@ import { deleteTemplate, listTemplates, saveTemplate } from "@/lib/api";
 import { captionTrack, type EditTemplate, type Recipe } from "@/lib/recipe";
 import { CheckField, TextField } from "./fields";
 import { withCaptions } from "./CaptionsPanel";
-import { withLayout, type LayoutContext } from "./layoutChange";
+import { templateLayout, withLayout, type LayoutContext } from "./layoutChange";
 import type { Apply } from "./types";
 
 /** Mallen på klippet, som ett steg i historiken. */
 function withTemplate(recipe: Recipe, part: EditTemplate["part"], context: LayoutContext): Recipe {
-  const next = part.layout ? withLayout(recipe, part.layout, context) : recipe;
+  const next = part.layout ? withLayout(recipe, templateLayout(recipe, part.layout), context) : recipe;
   return part.captions ? withCaptions(next, (t) => ({ ...t, ...part.captions })) : next;
 }
 

@@ -1,5 +1,5 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
-import { captionTrack, ease, setKeyframe, valueAt, type BackgroundFile, type Box, type CaptionTrack, type Layout, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
+import { ease, setKeyframe, valueAt, type BackgroundFile, type Box, type Layout, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
 
 type Span = { start: number; end: number };
 type Piece = readonly [number, number];

@@ -1,5 +1,5 @@
 """Byte till och från läget split (delad skärm) i ett recept. Samma regler som withLayout och withMode i
-web/components/editor/editorMath.ts, så att en mall på flera klipp ger samma sak som i editorn.
+web/components/editor/layoutChange.ts, så att en mall på flera klipp ger samma sak som i editorn.
 """
 
 from __future__ import annotations
@@ -24,12 +24,15 @@ def _size(recipe: dict) -> tuple[int, int]:
 def settle(recipe: dict, saved: dict, settings: Settings) -> bool:
     """Läget split i ett ändrat recept, från webben, MCP eller en mall. Ett färdigt 9:16-klipp (raw) är redan
     skuret, så det byter inte till eller från split, och behåller då sin bakgrund.
-    Utan vald bakgrund: klippets gamla, annars nästa i tur. Sant när klippet har bytt till eller från split."""
+    Utan vald bakgrund: klippets gamla, annars nästa i tur. Ut ur split utan en egen ruta: den förvalda i det nya
+    läget, för renderingen drar ut bilden annars. Sant när klippet har bytt till eller från split."""
     layout, old = recipe["layout"], saved["layout"]
     crosses = (layout["mode"] == "split") != (old["mode"] == "split")
     if crosses and recipe["source"]["kind"] == "raw":
         layout["mode"], layout["background"], crosses = old["mode"], old.get("background"), False
     if layout["mode"] != "split":
+        if crosses and layout.get("game") in (None, old.get("game")):
+            layout["game"] = _default_game(layout, _size(recipe))
         return crosses
     settle_box(recipe, settings)
     layout["background"] = (
@@ -52,6 +55,15 @@ def settle_box(recipe: dict, settings: Settings) -> None:
         video = settings.root / source.get("file", "")
         box = split_box(*size, face.typical(video, source["in"], source["out"]))
         layout["game"] = [round(v / size[i % 2], 4) for i, v in enumerate(box)]
+
+
+def _default_game(layout: dict, size: tuple[int, int]) -> list[float]:
+    """Spelrutan när ingen är vald, som defaultGame i webben: mitten av källan i lägets form."""
+    width, height = size
+    aspect = 1080 / HEIGHT if layout["mode"] == "zoom" else 1080 / (HEIGHT * (1 - layout["split"]))
+    w = min(0.6 * width, height * aspect)
+    h = w / aspect
+    return [round(v, 4) for v in ((1 - w / width) / 2, (1 - h / height) / 2, w / width, h / height)]
 
 
 def captions_off_seam(captions: dict, box: int) -> None:

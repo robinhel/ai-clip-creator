@@ -91,10 +91,18 @@ function moveCaptions(recipe: Recipe, old: Layout, { presets, hook }: LayoutCont
   return updateTrack<CaptionTrack>(recipe, cap.id, (tr) => ({ ...tr, position, ...(keyframes && { keyframes }) }));
 }
 
+/** Mallens layout på klippet. I split hör rutan (ansiktet) och bakgrunden till klippet, som i campaign/edit_templates.py:
+ * har klippet inga egna är de null tills servern har svarat. */
+export function templateLayout({ layout: own }: Recipe, layout: Layout): Layout {
+  if (layout.mode !== "split") return layout;
+  return { ...layout, game: own.mode === "split" ? own.game : null, background: own.background };
+}
+
 /** Byt läge. split delar game med de andra lägena men har en annan form: in och ut ger den förvalda rutan i det nya läget.
  * null i split är den förvalda. Ut ur split skrivs rutan ut, för servern drar ut bilden när stacked saknar ruta. */
 export function withMode(recipe: Recipe, mode: Layout["mode"], context: LayoutContext): Recipe {
   const { layout, source } = recipe;
+  if (mode === layout.mode) return recipe;
   const leaves = layout.mode === "split" && mode !== "split";
   const game = mode === "split" ? null : leaves ? defaultGame(mode, layout.split, source.width, source.height) : layout.game;
   return withLayout(recipe, { ...layout, mode, game }, context);
