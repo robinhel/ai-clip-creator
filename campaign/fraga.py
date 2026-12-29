@@ -1,7 +1,7 @@
 """Rubriken (texten i bilden) öppnar en fråga som bara klippet svarar på.
 
-Claude ger flera förslag, vilken fråga varje förslag öppnar och var i klippet svaret kommer. Koden tar det första som
-klarar kontrollen. Klarar inget den görs ett nytt försök, högst ett. Fäller det också: den bästa sanna rubriken är
+Claude ger flera förslag, vilken fråga varje förslag öppnar och svaret som ett citat. Koden letar upp citatet i
+klippet och tar det första förslaget som klarar kontrollen. Klarar inget den görs ett nytt försök, högst ett. Fäller det också: den bästa sanna rubriken är
 kvar, med en varning. Används av urvalet, editorns förslag, efterlikna och varianterna.
 """
 
@@ -24,14 +24,13 @@ from .rubrik import headline_problems
 log = logging.getLogger(__name__)
 
 ANSWER_AFTER_S = 1.0  # kommer svaret i första sekunden är frågan för svag
-WORDS_PER_LINE = 5  # korta rader: Claude svarar med radens början, och den ska ligga nära svaret
 MAX_TOKENS = 2000  # Sonnet 5.5 tänker först; svaret är cirka 120 tokens
 WARNING = "The headline may not open a question that the clip answers. Check it, or write your own."
 OPTIONS = {"type": "array", "maxItems": 3, "description": "Three different headlines, the best first.", "items": {
-    "type": "object", "required": ["question", "answer_s", "headline"], "properties": {
+    "type": "object", "required": ["question", "answer", "headline"], "properties": {
         "question": {"type": "string", "description": "First pick a question the clip answers, at most 10 words."},
-        "answer_s": {"type": "number", "description": "The second where the clip gives the answer, read from the "
-                                                      "times in the transcript."},
+        "answer": {"type": "string", "description": "The words in the clip that give the answer, at most 8, copied "
+                                                    "exactly from the transcript."},
         "headline": {"type": "string", "description": "The short line shown on screen: it opens the question and "
                                                       "hides the answer."}}}}
 SCHEMA = {"type": "object", "properties": {"headlines": OPTIONS}, "required": ["headlines"]}
@@ -54,12 +53,6 @@ class Clip:
     @property
     def said(self) -> str:
         return " ".join(w["text"] for w in self.words)
-
-    @property
-    def lines(self) -> str:
-        """Orden som rader med tid, "[3.2] ...", så att Claude kan säga var svaret kommer."""
-        rows = [self.words[i:i + WORDS_PER_LINE] for i in range(0, len(self.words), WORDS_PER_LINE)]
-        return "\n".join(f"[{row[0]['start']:.1f}] {' '.join(w['text'] for w in row)}" for row in rows)
 
 
 def clip_time(t: float, pieces: Iterable[Iterable[float]]) -> float | None:
@@ -84,6 +77,25 @@ def clean(text: object) -> str:
     return " ".join(w for w in words if not w.startswith(("#", "@")))
 
 
+def _bare(text: object) -> str:
+    """Bara bokstäver och siffror, små: "Seventy-two" och "seventy two" blir samma."""
+    return "".join(c for c in str(text or "").casefold() if c.isalnum())
+
+
+def said_at(quote: object, words: list[dict]) -> float | None:
+    """Sekunden där citatet börjar första gången det sägs, hela ord i följd. None när det inte sägs."""
+    wanted, spoken = _bare(quote), [(w["start"], bare) for w in words if (bare := _bare(w["text"]))]
+    for i, (start, _) in enumerate(spoken):
+        heard = ""
+        for _, word in spoken[i:]:
+            heard += word
+            if heard == wanted:
+                return start
+            if not wanted.startswith(heard):
+                break
+    return None
+
+
 def _options(answer: object) -> list[dict]:
     """Förslagen ur svaret med ren rubrik. Det som inte är ett förslag tas bort."""
     items = [o for o in answer if isinstance(o, dict)] if isinstance(answer, list) else []
@@ -99,11 +111,14 @@ def _untrue(option: dict, clip: Clip) -> list[str]:
 
 def _closed(option: dict, clip: Clip) -> list[str]:
     """Varför rubriken inte öppnar en fråga som klippet svarar på."""
-    at = option.get("answer_s")
     if not str(option.get("question") or "").strip():
         return ["no question"]
+    if not clip.words:  # inget sägs: då finns inget att citera
+        return []
+    old = "answer" not in option  # gamla svar har sekunden i stället för citatet
+    at = option.get("answer_s") if old else said_at(option["answer"], clip.words)
     if isinstance(at, bool) or not isinstance(at, int | float):
-        return ["no time for the answer"]
+        return ["the answer is not said in the clip, word for word"]
     if not ANSWER_AFTER_S < at <= clip.length:  # NaN också
         return ["the answer is in the first second or outside the clip"]
     return []
@@ -128,8 +143,8 @@ def _again(clip: Clip, brain: Brain | None, model: str, why: list[str]) -> list[
     system = SYSTEM.format(language=clip.language, rules=headline_rules(clip.mode))
     if clip.rules.strip():
         system += f"\nThis goes before the rules above:\n{clip.rules.strip()}"
-    content = (f"The clip is {clip.length:.1f} s. What is said in it, each line with its second in the clip:\n"
-               f"{clip.lines or '(nothing is said)'}\n\nThese headlines were turned down:\n{chr(10).join(why) or '-'}")
+    content = (f"The clip is {clip.length:.1f} s. What is said in it, word for word:\n"
+               f"{clip.said or '(nothing is said)'}\n\nThese headlines were turned down:\n{chr(10).join(why) or '-'}")
     try:
         answer = brain.ask(purpose="headline_question", model=model, system=system, content=content, schema=SCHEMA,
                            max_tokens=MAX_TOKENS, force_tool=False)  # Sonnet 5.5 tar inget tvingat verktyg

@@ -86,15 +86,15 @@ Skip: dead air, filler, anything needing prior context.\
 # (campaign.efterlikna.SYSTEM), the new try (campaign.fraga) and the headline test (campaign.rubrik). No curly braces: HOOK_SYSTEM
 # is .format()-ed.
 HEADLINE_RULES = """\
-- 3 to 7 words and at most 40 characters, so it fits in the picture.
-- Open one question in the viewer's head that only the clip answers. It needs no question mark. Promise something concrete from the clip, but never give the answer away. Closed: "she burned the cake". Open: "what she did with the burnt cake".
+- 3 to 7 words and at most 40 characters, so it fits in the picture. Of two equally good headlines, the shorter one comes first.
+- Open one question in the viewer's head that only the clip answers. It needs no question mark. Name a concrete thing from the clip, such as an amount, an object or an event, not general words such as "a person" or "a situation", but never give the answer away. Closed: "she burned the cake". Open: "what she did with the burnt cake".
 - Read the headline alone. If it tells what happened, how it ended or how it turned, it is closed, however surprising it is: leave that part out. Closed: "she led until a tyre burst". Open: "what stopped her one lap from the win".
 - The answer is a line said in the clip, after its first second and not already given there, and it answers the question fully. Promise nothing that does not happen or is not said there.
 - What the headline states must be found in what is said in the clip, between its start and its end: word for word, or clearly reworded with the same meaning. Put no words in anyone's mouth.
 - A line spoken in the clip works when it leaves something open, such as "I know a shortcut, no way". The reaction is the viewer's own, like lol, no way or 💀. It adds no new fact.
 - Show the before state or tease the after state, so the viewer waits for the change.
 - Pick what makes a stranger feel something at once: a laugh, shock, cringe or awe.
-- Do not interpret the picture. Never claim an intent, a feeling or a fact that is not said in the clip. A feeling given to the streamer, such as panic, counts as a claim. No invented facts, numbers or names.
+- Do not interpret the picture. Never claim an intent, a feeling or a fact that is not said in the clip. A feeling given to the streamer, such as panic, counts as a claim. Never state it harder than the clip does: no "only", "never", "always", "best" or the like unless it is said there. No invented facts, numbers or names.
 - If nothing is said in the clip, such as a trailer: write what is at stake, using only the clip title and reason; describe nothing you cannot read.
 - No swear words unless the campaign's rules allow them.
 - Write it like a comment under the clip, in sentence case or lowercase, never a title-case label. Never put the headline in quotation marks.
@@ -107,7 +107,7 @@ HEADLINE_RULES = """\
 # braces here either.
 SPLIT_HEADLINE_RULES = """\
 This clip is shown in split screen. This applies instead of the length and the letter case in the headline rules:
-- One sentence of 3 to 14 words and at most 75 characters, on one or two lines.
+- One sentence on one or two lines. Aim for 4 to 10 words; the limits are 3 to 14 words and 75 characters.
 - One or two words in CAPITALS, the ones that make the viewer curious, and exactly one emoji, last.
 - Example of the form: "She shows what was HIDING under the old floor 😳".
 """
@@ -145,7 +145,7 @@ Respond ONLY with a valid JSON object matching this schema (no markdown, no extr
   "title": <string>,           // 3-7 word title, no hashtags, no spoilers
   "headlines": [               // three different headlines, the best first, see the headline rules below
     {"question": <string>,     // first pick a question the clip answers, at most 10 words
-     "answer_s": <number>,     // VOD seconds where the clip gives the answer
+     "answer": <string>,       // the words in the clip that give the answer, at most 8, copied exactly from the transcript
      "headline": <string>}     // the short line shown on screen: it opens the question and hides the answer
   ],
   "tags": [<string>],          // 5-8 search terms about the creator, the content and the moment: lowercase, 1-3 words each, no #, only what the clip shows

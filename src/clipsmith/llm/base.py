@@ -146,7 +146,7 @@ class ClipPick:
     start_quote: str = ""  # the clip's first words as Claude quoted them (v2); the times are found from them
     end_quote: str = ""
     headline: str = ""  # the short line shown on screen (v2); empty means the title is used
-    # Claude's options, each with question and answer_s in VOD seconds. campaign.fraga picks one and empties it.
+    # Claude's options, each with question and answer, a quote (old answers: answer_s, VOD seconds). campaign.fraga picks one and empties it.
     headlines: list[dict] = field(default_factory=list)
     headline_warning: str = ""  # shown on the clip when no option opened a question
     # search terms for YouTube tags and title hashtags
