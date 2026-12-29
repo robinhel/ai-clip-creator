@@ -14,6 +14,7 @@ import re
 import zlib
 from collections.abc import Iterator
 from statistics import median
+from typing import NamedTuple
 
 from clipsmith.rendering.clipper import SQUARE_TOP, ZOOM_TOP
 
@@ -308,18 +309,31 @@ def _ramp(
             )
 
 
-def _anchor(layout: dict) -> float:
-    """Höjden i bilden som står still när den zoomar."""
-    # stacked: skarven, split från överkanten (clipper._stacked_filter_complex). square och zoom: bildens
-    # överkant, så att den inte växer upp i rubriken på det svarta. Annars mitten, för bilden fyller hela 9:16.
-    anchors = {"stacked": layout["split"], "square": SQUARE_TOP / 1920, "zoom": ZOOM_TOP / 1920}
-    return anchors.get(layout["mode"], 0.5)
+class Spot(NamedTuple):
+    """Var effekterna hör hemma i ett läge, i andelar av bildens höjd."""
+
+    anchor: float = 0.5  # står still när bilden zoomar
+    top: float = 0.0  # ord som poppar upp ligger mellan top och bottom
+    bottom: float = 1.0
+    pop: float = 0.6  # och helst här, mellan ansiktet och undertexten
+
+
+def _spot(layout: dict) -> Spot:
+    """Lägets rad i tabellen. Ett nytt läge är en rad. De andra lägena fyller hela 9:16."""
+    seam, square, zoom = layout["split"], SQUARE_TOP / 1920, ZOOM_TOP / 1920
+    return {
+        # skarven, split från överkanten (clipper._stacked_filter_complex). Orden under kameran, där ansiktet är.
+        "stacked": Spot(seam, seam, 1.0, seam + 0.08),
+        # bildens överkant, så att den inte växer upp i rubriken på det svarta
+        "square": Spot(square, square, square + 1080 / 1920),
+        "zoom": Spot(zoom, zoom, zoom + 1000 / 1920),
+    }.get(layout["mode"], Spot())
 
 
 def _keyframes(r: dict, found: list[dict]) -> list[dict]:
     """Zoomen: in till smällen, håll, mjukt tillbaka. y väljs så att bildens fasta punkt står still.
     Ligger en klippning strax före smällen börjar zoomen efter den, och är framme högst ZOOM_IN_S efter smällen."""
-    anchor, total = _anchor(r["layout"]), recipe.length(r)
+    anchor, total = _spot(r["layout"]).anchor, recipe.length(r)
     points: dict[float, float] = {}
     for m in found:
         at = m["at"]
@@ -385,6 +399,16 @@ def _own_mark(key: dict) -> bool:
     return bool(key.get("fx")) or (key.get("x"), key.get("ease")) == (MARK_X, "in-out")
 
 
+def _unmark(r: dict) -> None:
+    """Ta bort våra stilar på ord och våra övergångar på klippningar."""
+    for word in (w for t in r["tracks"] for w in t.get("words") or []):
+        if (word.get("style") or {}).get("fx"):
+            del word["style"]
+    for cut in (c for c in r["cuts"] if c.get("fx")):
+        del cut["fx"]
+        cut.pop("transition", None)
+
+
 def remove(recipe: dict) -> dict:
     """Receptet utan allt som har effekternas märke."""
     new = copy.deepcopy(recipe)
@@ -396,10 +420,5 @@ def remove(recipe: dict) -> dict:
         new["layout"]["keyframes"] = own
     elif keys:
         del new["layout"]["keyframes"]
-    for word in (w for t in new["tracks"] for w in t.get("words") or []):
-        if (word.get("style") or {}).get("fx"):
-            del word["style"]
-    for cut in new["cuts"]:
-        if cut.pop("fx", None):
-            cut.pop("transition", None)
+    _unmark(new)
     return new
