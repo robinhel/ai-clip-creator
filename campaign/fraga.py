@@ -135,13 +135,13 @@ def _split(options: list[dict], clip: Clip) -> tuple[list[str], list[str], list[
     return list(dict.fromkeys(good)), list(dict.fromkeys(true)), why
 
 
-def own_rules(clip: Clip) -> str:
-    """Klippets egna regler sist i systemtexten. Tomt utan regler."""
-    return f"\nThis goes before the rules above:\n{clip.rules.strip()}" if clip.rules.strip() else ""
+def own_rules(rules: str) -> str:
+    """Klippets eller kampanjens egna regler sist i systemtexten. Tomt utan regler."""
+    return f"\nThis goes before the rules above:\n{rules.strip()}" if rules.strip() else ""
 
 
 def system(clip: Clip) -> str:
-    return SYSTEM.format(language=clip.language, rules=headline_rules(clip.mode)) + own_rules(clip)
+    return SYSTEM.format(language=clip.language, rules=headline_rules(clip.mode)) + own_rules(clip.rules)
 
 
 def campaign_rules(profile: Profile, settings: Settings) -> str:

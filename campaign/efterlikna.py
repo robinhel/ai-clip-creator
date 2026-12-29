@@ -187,7 +187,7 @@ def _mode(profile: Profile, settings: Settings) -> str:
 def _written(brain, profile: Profile, settings: Settings, clip: fraga.Clip, moment: dict) -> tuple[str, str, str] | str:
     """(headline, title, varning) från Haiku, eller skälet när inget av svaret går att använda."""
     taste = load_taste(profile.style, settings.root)
-    system = SYSTEM + headline_rules(clip.mode) + fraga.own_rules(clip) + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
+    system = SYSTEM + headline_rules(clip.mode) + fraga.own_rules(clip.rules) + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
     content = f"Language: {profile.language}\nTranscript of the clip:\n{clip.said}"
     answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content, schema=SCHEMA, max_tokens=600)
     title = str(answer.get("title") or "").strip()

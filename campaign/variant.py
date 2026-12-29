@@ -180,11 +180,13 @@ def suggest_hook(settings: Settings, clip: dict) -> dict:
     taken = f"Hooks already used for this clip:\n{_listed(used := hooks_used(log, root))}"
     frame = clip_frame(settings, root)
     words, length = _heard(settings, root)
+    rules = fraga.campaign_rules(profile, settings)
     fits = partial(hook_fits, profile, settings.root, frame=frame)  # stil, overlay, bildläge
     heard = fraga.Clip(words=words or [], length=length, mode=frame, language=profile.language,
-                       fits=lambda hook: _new_hook(hook, used, fits), rules=taken)
+                       fits=lambda hook: _new_hook(hook, used, fits), rules=f"{rules}\n{taken}")
     answer = _ask(brain, purpose="version_hook", model=settings.review_model,
-                  system=HOOK_SYSTEM.format(language=profile.language, rules=headline_rules(frame)),
+                  system=HOOK_SYSTEM.format(language=profile.language, rules=headline_rules(frame))
+                  + fraga.own_rules(rules),
                   content=f"{_about(root, _game(log, root))}{_said(words, heard.said)}{taken}", schema=fraga.SCHEMA,
                   max_tokens=500)
     found, warning = fraga.headlines(_hooks(answer), heard, brain, settings.review_model)
@@ -272,6 +274,7 @@ def suggest_cut(settings: Settings, profile: Profile, words: list[dict], origina
     fel. hook och title är None när de saknas eller inte går att använda (fits: hook_fits med klippets bildläge, frame)."""
     taken = [original, *siblings]
     hooks = hooks or []
+    rules = fraga.campaign_rules(profile, settings)
     brain = Brain(settings, budget_from_settings(settings))
     answer: dict = {}
     if brain.available:
@@ -280,7 +283,7 @@ def suggest_cut(settings: Settings, profile: Profile, words: list[dict], origina
                    f"Other variants:\n{_listed([f'{a:.2f}-{b:.2f} s' for a, b in siblings])}\n"
                    f"Hooks already used:\n{_listed(hooks)}\nWords with times:\n{listed}")
         system = CUT_SYSTEM.format(new=NEW_START_S, min=profile.min_seconds, max=profile.max_seconds,
-                                   language=profile.language, rules=headline_rules(frame))
+                                   language=profile.language, rules=headline_rules(frame)) + fraga.own_rules(rules)
         try:
             answer = brain.ask(purpose="variant_cut", model=settings.review_model, system=system, content=content,
                                schema=CUT_SCHEMA, max_tokens=800)
@@ -290,7 +293,7 @@ def suggest_cut(settings: Settings, profile: Profile, words: list[dict], origina
     kept = pieces(cut["start"], cut["end"], cut["cuts"], keep) or [[cut["start"], cut["end"]]]
     clip = fraga.Clip(words=fraga.clip_words(words, kept), length=sum(b - a for a, b in kept), mode=frame,
                       language=profile.language, fits=lambda text: bool(fits) and _new_hook(text, hooks, fits),
-                      rules=f"Hooks already used for this clip:\n{_listed(hooks)}")
+                      rules=f"{rules}\nHooks already used for this clip:\n{_listed(hooks)}")
     # utan svar eller utan text i bilden finns inget att fråga om igen
     found, warning = fraga.headlines(_hooks(answer), clip, brain if answer and fits else None,
                                      settings.review_model)

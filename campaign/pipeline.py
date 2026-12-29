@@ -411,11 +411,18 @@ def make_clips(
             # Avbryts körningen ligger de sparade valen kvar: de är riktiga val som Robin kan klippa ändå.
             def save_now(result: PickResult) -> None:
                 # rubriken kontrolleras nu; efter valet är förslagen tomma, så klippet får inget anrop till
-                fraga.settle_picks([result], transcript, profile, settings, cfg, stop)
+                stopped: RunCancelled | None = None
+                try:
+                    fraga.settle_picks([result], transcript, profile, settings, cfg, stop)
+                except RunCancelled as error:  # valet sparas ändå, utan rubriken som inte hann kontrolleras
+                    stopped, pick = error, result.pick
+                    pick.headline, pick.headlines, pick.headline_warning = "", [], fraga.WARNING
                 try:  # ett fel här får inte fälla valet: replace_auto sparar slutlistan ändå
                     store.add(run_id, vod_id, [result], transcript, whys=[why(result)])
                 except Exception:
                     log.exception("Could not save a moment during the choice for run %s", run_id)
+                if stopped:
+                    raise stopped
 
             on_pick = save_now
 
