@@ -64,7 +64,7 @@ import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUploa
 // Videolänk var som helst (valfri-lank).
 import type { LinkInfo } from "./types";
 // Editorn (fas 3).
-import type { EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
+import type { EditingItem, EditTemplate, EffectsLevel, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
 // Ögonblickslistan (fas 1).
 import type { Moment, RunMoments } from "./types";
 // Sökningen och genren (fas 2).
@@ -575,11 +575,11 @@ export const musicFileUrl = (id: string) => `${PROXY}/campaign/music/${musicPath
 export const suggestMusic = (clipId: number) =>
   apiFetch<{ track_id: string; why: string }>(`/campaign/clips/${clipId}/edit/music-suggest`, { method: "POST" });
 
-/** Riser, smäll och zoom i receptet, eller bort med dem. Sparar inget: svaret läggs i historiken. note: text till Robin. */
-export const clipEffects = (clipId: number, recipe: Recipe, remove = false) =>
+/** Effekterna i receptet på nivån level, eller bort med dem. Sparar inget: svaret läggs i historiken. note: text till Robin. */
+export const clipEffects = (clipId: number, recipe: Recipe, level: EffectsLevel, remove = false) =>
   apiFetch<{ recipe: Recipe; moments: { t: number; text: string }[]; note: string | null }>(`/campaign/clips/${clipId}/edit/effects`, {
     method: "POST",
-    body: JSON.stringify({ recipe, remove }),
+    body: JSON.stringify({ recipe, level, remove }),
   });
 
 /** Klippets uppladdade bilder och videor. Servern svarar {"files": [...]}. */

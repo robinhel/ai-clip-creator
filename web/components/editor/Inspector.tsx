@@ -28,6 +28,7 @@ import {
 import { cn } from "@/lib/utils";
 import { WordFields } from "./CaptionsPanel";
 import { clamp, fmtTime, keyframesOf, placeAt, placeOf, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, withKeyframes } from "./editorMath";
+import { ownCut } from "./effects";
 import { ColorField, NumberField, RangeField, SelectField, TextField } from "./fields";
 import type { Apply, Selection } from "./types";
 
@@ -59,7 +60,7 @@ export function Inspector({ recipe, presets, selection, apply, rel }: Props) {
     const cut = recipe.cuts[selection.index];
     if (!cut) return <p className="text-sm text-muted-foreground">Select a cut on the timeline to change its transition.</p>;
     const setTransition = (transition: Transition) =>
-      apply({ ...recipe, cuts: recipe.cuts.map((c, i) => (i === selection.index ? { ...c, transition } : c)) });
+      apply({ ...recipe, cuts: recipe.cuts.map((c, i) => (i === selection.index ? ownCut(c, transition) : c)) });
     return (
       <div className="space-y-3">
         <h3 className="text-sm font-medium">Cut at {fmtTime(cut.start)}</h3>

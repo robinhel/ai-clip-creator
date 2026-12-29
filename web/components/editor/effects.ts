@@ -1,30 +1,76 @@
 // Rena funktioner för fliken Effects. Relativa importer, så att vitest kan köra dem utan alias.
-import { captionTrack, isCut, keptPieces, valueAt, type Layout, type LayoutKeyframe, type Recipe, type RecipeWord, type SfxTrack } from "../../lib/recipe";
+import { captionTrack, isCut, keptPieces, valueAt, type Cut, type EffectsLevel, type Layout, type LayoutKeyframe, type Recipe, type RecipeWord, type SfxTrack, type TextTrack, type Transition, type WordStyle } from "../../lib/recipe";
 import { relToOutput } from "./editorMath";
 
 const NEAR_S = 1; // längre från närmaste ord än så: smällen hör inte till några ord
 const GAP_S = 0.5;
 const WORDS_MAX = 4;
 const EDGE_S = 0.05; // bitarna börjar på hela bildrutor, så ett ljud kan ligga lite utanför sin bit
+const END_S = 0.021; // en halv bildruta: ett ord som stryks börjar där biten före slutar, och där hörs inte ordet
 const OFF_S = 0.1; // så mycket får risern sluta efter att smällen har börjat
 const JUMP = 0.01; // så mycket får zoomen skilja mellan två bitar
+const SAME_S = 0.15; // det som börjar så nära varandra är en effekt
+const SMALL_LOST = 3; // så många små effekter i bortklippta delar innan raden visas
+const MOMENTS_MAX = 3;
 
 /** Risernas längd i sekunder, samma som RISERS i campaign/effektljud.py. */
 const RISERS: Record<string, number> = { "riser-short.wav": 0.8, "riser-medium.wav": 1.2, "riser-long.wav": 1.8 };
 
+const KINDS = { riser: "Riser", small: "Hit", whoosh: "Whoosh", pop: "Pop", tick: "Tick", ding: "Ding", thud: "Thud" } as const;
+export type EffectKind = (typeof KINDS)[keyof typeof KINDS];
+
 const effectTracks = (recipe: Recipe) => recipe.tracks.filter((tr): tr is SfxTrack => tr.type === "sfx" && tr.group === "effects");
 
-/** Riser och smäll ligger i appens egen mapp (FOLDER i campaign/effektljud.py). */
+/** Textlagren som effekterna lade in. */
+export const effectTexts = (recipe: Recipe) => recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text" && tr.group === "effects");
+
+/** Effektljuden ligger i appens egen mapp (FOLDER i campaign/effektljud.py). */
 export const isEffectSound = (id: string) => id.startsWith("_effekter/");
 
-const MARK_X = 0.500001; // märket på effekternas nyckelbilder, samma som i campaign/effekter.py
+/** Effektljudets sort ur filnamnet. null: ett annat ljud. */
+export const effectKind = (id: string): EffectKind | null =>
+  isEffectSound(id) ? (KINDS[id.split("/").at(-1)!.split(/[-.]/)[0] as keyof typeof KINDS] ?? null) : null;
+
+const MARK_X = 0.500001; // märket på nyckelbilder från före fältet fx, samma som i campaign/effekter.py
+
+const isEffectKey = (k: LayoutKeyframe) => !!k.fx || (k.x === MARK_X && k.ease === "in-out");
 
 /** Effekternas egna nyckelbilder. */
-const zoomKeys = (recipe: Recipe) => (recipe.layout?.keyframes ?? []).filter((k) => k.x === MARK_X && k.ease === "in-out");
+const zoomKeys = (recipe: Recipe) => (recipe.layout?.keyframes ?? []).filter(isEffectKey);
 
-/** Nyckelbilderna när Robin har ändrat någon av dem: hela zoomen blir hans egen. Annars kan Remove the effects ta bort
- * en del av den, och klippet blir kvar inzoomat. */
-export const ownZoom = (keyframes: LayoutKeyframe[]) => keyframes.map((k) => (k.x === MARK_X ? { ...k, x: 0.5 } : k));
+/** Bildens rörelser var för sig: från nyckelbilden med zoom 1 där bilden börjar växa, till den där den är hel igen.
+ * Börjar nästa rörelse på samma nyckelbild ligger den i båda. */
+function movements(keyframes: LayoutKeyframe[]): LayoutKeyframe[][] {
+  const keys = keyframes.filter(isEffectKey);
+  const zoom = (i: number) => keys[i]?.zoom ?? 1;
+  const starts = keys.flatMap((_, i) => (!i || (zoom(i) === 1 && zoom(i + 1) > 1) ? [i] : []));
+  return starts.map((start, n) => {
+    const next = starts[n + 1] ?? keys.length;
+    return keys.slice(start, zoom(next - 1) > 1 ? next + 1 : next);
+  });
+}
+
+function unmarked<T extends { fx?: true }>(marked: T): T {
+  const out = { ...marked };
+  delete out.fx;
+  return out;
+}
+
+/** Nyckelbilderna när Robin har ändrat dem från before till after. Det han har rört blir hans eget, och hela rörelsen
+ * runt det. Annars kan Remove the effects ta bort en del av rörelsen, och klippet blir kvar inzoomat. */
+export function ownZoom(before: LayoutKeyframe[], after: LayoutKeyframe[]): LayoutKeyframe[] {
+  const [old, left] = [new Set(before), new Set(after)];
+  const added = after.filter((k) => !old.has(k));
+  const touched = (keys: LayoutKeyframe[]) => keys.some((k) => !left.has(k)) || added.some((k) => keys[0].t <= k.t && k.t <= keys.at(-1)!.t);
+  const own = new Set([...added, ...movements(before).filter(touched).flat()]);
+  return after.map((k) => (own.has(k) ? { ...unmarked(k), ...(k.x === MARK_X && { x: 0.5 }) } : k));
+}
+
+/** Ordet med Robins egen färg eller storlek. */
+export const withWordStyle = (word: RecipeWord, patch: WordStyle): RecipeWord => ({ ...word, style: unmarked({ ...word.style, ...patch }) });
+
+/** Klippningen med övergången som Robin har valt. */
+export const ownCut = (cut: Cut, transition: Transition): Cut => ({ ...unmarked(cut), transition });
 
 /** Layouten som en mall sparar: utan nyckelbilder, som hör till klippets tider. */
 export function templateLayout(layout: Layout): Layout {
@@ -36,37 +82,47 @@ export function templateLayout(layout: Layout): Layout {
 /** Mallens layout på klippet. Klippets nyckelbilder ligger kvar. */
 export const withTemplateLayout = (recipe: Recipe, layout: Layout): Recipe => ({ ...recipe, layout: { ...recipe.layout, ...layout } });
 
-export const hasEffects = (recipe: Recipe) => effectTracks(recipe).length > 0 || zoomKeys(recipe).length > 0;
+const effectWords = (recipe: Recipe) => (captionTrack(recipe)?.words ?? []).filter((w) => w.style?.fx);
+const effectCuts = (recipe: Recipe) => (recipe.cuts ?? []).filter((c) => c.fx);
 
-/** Zoomen in är Robins egen, men ljuden är effekternas: Remove the effects tar bara ljuden. */
-export const hasOwnZoom = (recipe: Recipe) =>
-  effectTracks(recipe).length > 0 && !zoomKeys(recipe).length && !!recipe.layout?.keyframes?.some((k) => (k.zoom ?? 1) > 1);
+/** Tiderna i ordning, utan dem som ligger tätt efter en annan. */
+const apart = (times: number[]) =>
+  [...times].sort((a, b) => a - b).reduce<number[]>((out, t) => (out.length && t - out[out.length - 1] < SAME_S ? out : [...out, t]), []);
 
-/** Zoomarna var för sig. En zoom börjar på nyckelbilden med zoom 1 som följs av inzoomningen. */
-function zoomGroups(recipe: Recipe) {
-  const groups: ReturnType<typeof zoomKeys>[] = [];
-  zoomKeys(recipe).forEach((k, i, all) => {
-    const starts = k.zoom === 1 && (all[i + 1]?.zoom ?? 1) > 1;
-    if (starts || !groups.length) groups.push([]);
-    groups[groups.length - 1].push(k);
-  });
-  return groups;
-}
+/** Hur många effekter som ligger i klippet. Det som börjar samtidigt, som ett ord och dess ljud, är en effekt. */
+export const effectCount = (recipe: Recipe): number =>
+  apart([
+    ...effectTracks(recipe).map((tr) => tr.start),
+    ...effectTexts(recipe).map((tr) => tr.start ?? 0),
+    ...movements(recipe.layout?.keyframes ?? []).map(([first]) => first.t),
+    ...effectWords(recipe).map((w) => w.start),
+    ...effectCuts(recipe).map((c) => c.end),
+  ]).length;
+
+export const hasEffects = (recipe: Recipe) => effectCount(recipe) > 0;
+
+/** Nivån på effekterna i klippet. null: inga effekter. Effekter från före nivåerna är moments. */
+export const levelOf = (recipe: Recipe): EffectsLevel | null => (hasEffects(recipe) ? (recipe.effects_level ?? "moments") : null);
+
+/** Någon inzoomning är Robins egen, bredvid effekterna: Remove the effects lämnar den. */
+export const hasOwnZoom = (recipe: Recipe) => hasEffects(recipe) && !!recipe.layout?.keyframes?.some((k) => !isEffectKey(k) && (k.zoom ?? 1) > 1);
 
 function moveZooms(recipe: Recipe, d: number): Recipe["layout"] {
-  const groups = zoomGroups(recipe);
+  const all = recipe.layout?.keyframes ?? [];
+  const groups = movements(all);
   if (!groups.length) return recipe.layout;
-  const ours = new Set(groups.flat());
-  const moved = groups.filter(([first]) => first.t >= d).flatMap((group) => group.map((k) => ({ ...k, t: k.t - d })));
-  const own = (recipe.layout.keyframes ?? []).filter((k) => !ours.has(k));
-  return { ...recipe.layout, keyframes: [...own, ...moved].sort((a, b) => a.t - b.t) };
+  const stay = new Set(groups.filter(([first]) => first.t >= d).flat());
+  const keyframes = all.flatMap((k) => (stay.has(k) ? [{ ...k, t: k.t - d }] : isEffectKey(k) ? [] : [k]));
+  return { ...recipe.layout, keyframes: keyframes.sort((a, b) => a.t - b.t) };
 }
 
 /** Effekterna när in-punkten flyttas d sekunder, så att de ligger kvar i källan. Servern nekar tider under 0: ett ljud
- * som hamnar före början tas bort, och en zoom tas bort hel. Egna ljud och nyckelbilder rörs inte. */
+ * eller en text som hamnar före början tas bort, och en rörelse tas bort hel. Texterna, orden och klippningarna flyttas av
+ * moveIn. Egna ljud och nyckelbilder rörs inte. */
 export function moveEffects(recipe: Recipe, d: number): Recipe {
-  const sounds = new Map<string, SfxTrack>(effectTracks(recipe).map((tr) => [tr.id, { ...tr, start: tr.start - d }]));
-  const tracks = recipe.tracks.map((tr) => sounds.get(tr.id) ?? tr).filter((tr) => !sounds.has(tr.id) || sounds.get(tr.id)!.start >= 0);
+  const sounds = new Set<unknown>(effectTracks(recipe));
+  const gone = new Set<unknown>([...effectTracks(recipe), ...effectTexts(recipe)].filter((tr) => (tr.start ?? 0) < d));
+  const tracks = recipe.tracks.filter((tr) => !gone.has(tr)).map((tr) => (sounds.has(tr) ? { ...(tr as SfxTrack), start: (tr as SfxTrack).start - d } : tr));
   return { ...recipe, layout: moveZooms(recipe, d), tracks };
 }
 
@@ -83,10 +139,10 @@ const mainPieces = (recipe: Recipe): Pieces => keptPieces(recipe).slice(recipe.c
 const halfHeard = (w: RecipeWord, main: Pieces) =>
   main.reduce((sum, [a, b]) => sum + Math.max(0, Math.min(w.end, b) - Math.max(w.start, a)), 0) >= (w.end - w.start) / 2 - 0.002;
 
-/** Ljudet ligger i en bortklippt del. Smällen ligger där ordet börjar, och den tiden får vara bortklippt när resten av
+/** Effekten ligger i en bortklippt del. Smällen ligger där ordet börjar, och den tiden får vara bortklippt när resten av
  * ordet hörs. */
-function lostSound(recipe: Recipe, main: Pieces, { start }: SfxTrack): boolean {
-  if (main.some(([a, b]) => start >= a - EDGE_S && start <= b + EDGE_S)) return false;
+function isLost(recipe: Recipe, main: Pieces, start: number): boolean {
+  if (main.some(([a, b]) => start >= a - EDGE_S && start < b - END_S)) return false;
   return !(captionTrack(recipe)?.words ?? []).some((w) => Math.abs(w.start - start) < 0.002 && halfHeard(w, main));
 }
 
@@ -112,12 +168,21 @@ function zoomJumps(recipe: Recipe, main: Pieces): boolean {
 }
 
 /** Klippningar som Robin har gjort efteråt har flyttat effekterna. Ett nyss uppdaterat recept ger aldrig true.
+ * En stor smäll eller riser räcker. Av de små krävs SMALL_LOST, för en struken eller två märks inte bland trettio.
+ * Zoomen jämförs bara på nivån moments: på full rör sig bilden med flit över klippningarna.
  * shortcut: ett ord som läggs tillbaka mellan risern och smällen ser ut som ett ljud Robin har dragit, så det ger false;
  * det kräver ett eget fält i receptet. */
 export function effectsMoved(recipe: Recipe): boolean {
   if (!hasEffects(recipe)) return false;
   const main = mainPieces(recipe);
-  return zoomJumps(recipe, main) || effectTracks(recipe).some((tr) => lostSound(recipe, main, tr) || lateRiser(recipe, tr));
+  const lost = (tr: { start?: number }) => isLost(recipe, main, tr.start ?? 0);
+  const isBig = (tr: SfxTrack) => /^(riser|small)-/.test(fileOf(tr));
+  const sounds = effectTracks(recipe);
+  const big = sounds.filter(isBig);
+  if (big.some(lost) || big.some((tr) => lateRiser(recipe, tr))) return true;
+  if (recipe.effects_level !== "full" && zoomJumps(recipe, main)) return true;
+  const small = [...sounds.filter((tr) => !isBig(tr)), ...effectTexts(recipe)].filter(lost);
+  return apart(small.map((tr) => tr.start ?? 0)).length >= SMALL_LOST;
 }
 
 /** Frasen är slut efter ordet: meningen tar slut, eller ett komma som inte hör till ett utrop ("Oh, my God!"). */
@@ -153,13 +218,14 @@ function zoomMoment(recipe: Recipe, begin: number, peak: number): number {
 }
 
 /** Ögonblicken som ligger i receptet, i tidsordning: ett per smäll (small-*.wav). Utan ljud (kampanjen förbjuder
- * musik) ett per zoom, där bilden är inzoomad. t från source.in. */
+ * musik) de största zoomarna, där bilden är inzoomad. t från source.in. */
 export function effectMoments(recipe: Recipe): { id: string; t: number; text: string }[] {
   const hits = hitsOf(recipe).map((tr) => ({ id: tr.id, t: tr.start }));
   const zooms = zoomKeys(recipe).flatMap((k, i, all) =>
-    (k.zoom ?? 1) > 1 && (all[i - 1]?.zoom ?? 1) === 1 ? [{ id: `zoom-${k.t}`, t: zoomMoment(recipe, all[i - 1]?.t ?? k.t, k.t) }] : []
+    (k.zoom ?? 1) > 1 && (all[i - 1]?.zoom ?? 1) === 1 ? [{ id: `zoom-${k.t}`, t: zoomMoment(recipe, all[i - 1]?.t ?? k.t, k.t), zoom: k.zoom! }] : []
   );
-  return (hits.length ? hits : zooms).sort((a, b) => a.t - b.t).map((m) => ({ ...m, text: wordsAt(recipe, m.t) }));
+  const top = zooms.sort((a, b) => b.zoom - a.zoom).slice(0, MOMENTS_MAX);
+  return (hits.length ? hits : top).sort((a, b) => a.t - b.t).map(({ id, t }) => ({ id, t, text: wordsAt(recipe, t) }));
 }
 
 /** Innehållet utan versionen: en autosparning under anropet ändrar bara versionen. */

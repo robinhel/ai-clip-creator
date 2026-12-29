@@ -10,6 +10,8 @@ export interface Cut {
   end: number;
   why: CutWhy;
   transition?: Transition;
+  /** Övergången lades in av effekterna. */
+  fx?: true;
 }
 
 /** Kurvan mellan en nyckelbild och nästa: in = u², out = 1-(1-u)², in-out = 3u²-2u³. */
@@ -31,6 +33,8 @@ export interface LayoutKeyframe {
   x?: number;
   y?: number;
   ease?: Ease;
+  /** Lades in av effekterna. */
+  fx?: true;
 }
 export interface Transform {
   x: number;
@@ -44,6 +48,8 @@ export interface Transform {
 export interface WordStyle {
   color?: string;
   scale?: number;
+  /** Lades in av effekterna. */
+  fx?: true;
 }
 export interface RecipeWord {
   text: string;
@@ -108,6 +114,8 @@ export interface TextTrack {
   style?: { font: string; size: number; color: string; stroke: string };
   keyframes?: Keyframe[];
   animation?: TextAnimation;
+  /** "effects": lades in av effekterna. */
+  group?: string;
 }
 export interface ImageTrack {
   id: string;
@@ -180,6 +188,9 @@ export interface MediaFile {
   url: string;
 }
 
+/** full: effekter genom hela klippet. moments: högst två ögonblick. */
+export type EffectsLevel = "full" | "moments";
+
 export interface Recipe {
   /** 2 när version 2 sparade receptet. Saknas: version 1. */
   schema?: number;
@@ -205,6 +216,8 @@ export interface Recipe {
   tracks: Track[];
   /** Där är källans ljud tyst, [start, end] från source.in. Saknas: inget tyst. */
   mute?: [number, number][];
+  /** Nivån på effekterna som ligger i receptet. Saknas: inga, eller inlagda före nivåerna. */
+  effects_level?: EffectsLevel;
 }
 
 /** En regel i regelpanelen. target: spårets id, "cuts" eller null. */
@@ -448,7 +461,7 @@ export function wordColor(track: CaptionTrack, word: RecipeWord, t: number): str
 
 // --- Nyckelbilder (samma formler som campaign/recipe.py value_at och ease) ---
 
-export const MAX_KEYFRAMES = 50;
+export const MAX_KEYFRAMES = 200;
 const SAME_T = 1e-3;
 
 export function ease(kind: Ease | undefined, u: number): number {
@@ -489,7 +502,7 @@ export function valueAt<B extends object, K extends { t: number; ease?: Ease }>(
   return out as B;
 }
 
-/** Lägg till eller byt nyckelbilden vid kf.t (inom 1 ms). Högst 50: en ny utöver det läggs inte till. */
+/** Lägg till eller byt nyckelbilden vid kf.t (inom 1 ms). Högst MAX_KEYFRAMES: en ny utöver det läggs inte till. */
 export function setKeyframe<K extends { t: number }>(list: readonly K[] | undefined, kf: K): K[] {
   const rest = (list ?? []).filter((k) => Math.abs(k.t - kf.t) >= SAME_T);
   if (rest.length >= MAX_KEYFRAMES) return [...(list ?? [])];

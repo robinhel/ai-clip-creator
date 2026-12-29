@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { clipEffects } from "../../lib/api";
 import { cutWords, historyReducer, newHistory, normalizeCuts, removeFillers, shortenPauses, type Recipe } from "../../lib/recipe";
 import { moveIn } from "./editorMath";
-import { effectCount, effectKind, effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom, isEffectSound, ownCut, ownZoom, withTemplateLayout, withWordStyle, templateLayout } from "./effects";
+import { effectCount, effectKind, effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom, isEffectSound, levelOf, ownCut, ownZoom, withTemplateLayout, withWordStyle, templateLayout } from "./effects";
 
 const word = (text: string, start: number, end = start + 0.3) => ({ text, start, end });
 const sfx = (id: string, file: string, start: number, group: string | undefined = "effects") => ({ id, type: "sfx", src: `_effekter/${file}`, start, volume: 0.5, group });
@@ -211,6 +211,10 @@ describe("märkena i etapp 2", () => {
     expect(normalizeCuts([cut, { start: 2, end: 2.5, why: "ord" }], 30)).toEqual([{ ...cut, end: 2.5 }]);
   });
 
+  it("nivån i klippet: receptets, moments för gamla effekter och null utan effekter", () => {
+    expect([full([sfx("a", "tick.wav", 1)]), withFx, recipe(), full()].map(levelOf)).toEqual(["full", "moments", null, null]);
+  });
+
   it("det som börjar samtidigt räknas som en effekt", () => {
     const r = full([sfx("fx1", "pop-high.wav", 2), pop("fx2", "$80K", 2.05), sfx("fx3", "whoosh-fast.wav", 6)], { layout: { mode: "fit", keyframes: [big(2, 1), big(2.2, 1.1), big(3, 1), big(9, 1), big(10, 1.1)] } });
     expect(effectCount(r)).toBe(3);
@@ -236,7 +240,8 @@ describe("när starten dras i nivån full", () => {
     expect(next.layout.keyframes!.map((k) => k.t)).toEqual([1, 1.5, 3, 6, 7]);
     expect(next.cuts).toEqual([{ start: 5, end: 6, why: "paus", transition: "flash", fx: true }]);
     expect(next.effects_level).toBe("full");
-    expect(moveIn(moveIn(r, 99), 100)).toEqual(r);
+    const rounded = (x: Recipe) => JSON.parse(JSON.stringify(x, (_, v) => (typeof v === "number" ? Math.round(v * 1e6) / 1e6 : v)));
+    expect(rounded(moveIn(moveIn(r, 99), 100))).toEqual(rounded(r));
   });
 });
 

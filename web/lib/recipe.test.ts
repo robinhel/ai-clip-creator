@@ -7,6 +7,7 @@ import {
   historyReducer,
   keptPieces,
   newHistory,
+  MAX_KEYFRAMES,
   normalizeCuts,
   outputWords,
   pages,
@@ -323,8 +324,8 @@ describe("A4: nyckelbilder och kurvor", () => {
     list = setKeyframe(list, { t: 2.0004, x: 0.9 });
     expect(list).toEqual([{ t: 1, x: 0.3 }, { t: 2.0004, x: 0.9 }]);
     expect(removeKeyframe(list, 1)).toEqual([{ t: 2.0004, x: 0.9 }]);
-    const full = Array.from({ length: 50 }, (_, i) => ({ t: i }));
-    expect(setKeyframe(full, { t: 99 })).toHaveLength(50);
+    const full = Array.from({ length: MAX_KEYFRAMES }, (_, i) => ({ t: i }));
+    expect(setKeyframe(full, { t: 999 })).toHaveLength(MAX_KEYFRAMES);
   });
 });
 
