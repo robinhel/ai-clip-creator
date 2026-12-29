@@ -20,7 +20,6 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
-from clipsmith.llm.prompts import headline_rules
 from clipsmith.rendering import face
 
 from . import (
@@ -391,10 +390,10 @@ def suggest_headlines(clip_id: int, settings: Settings = Depends(get_settings)) 
     _, r, profile = _editing(clip_id, settings)
     mode = r["layout"]["mode"]
     clip = fraga.Clip(words=recipe.output_words(r), length=sum(b - a for a, b in recipe.kept_pieces(r)), mode=mode,
-                      language=profile.language, fits=partial(hook_fits, profile, settings.root, frame=mode))
+                      language=profile.language, fits=partial(hook_fits, profile, settings.root, frame=mode),
+                      rules=fraga.campaign_rules(profile, settings))
     answer = _ask(settings, purpose="editor_headlines", model=MODEL, schema=fraga.SCHEMA, max_tokens=500,
-                  system=fraga.SYSTEM.format(language=profile.language, rules=headline_rules(mode)),
-                  content=f"Clip text:\n{clip.said}")
+                  system=fraga.system(clip), content=f"Clip text:\n{clip.said}")
     found, warning = fraga.headlines(answer.get("headlines"), clip, _brain(settings), MODEL)
     return {"suggestions": found[:3], "warning": warning}
 

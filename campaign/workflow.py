@@ -11,7 +11,7 @@ from clipsmith.llm.base import subscores
 from clipsmith.selection.selector import SIGNALS_REASON
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
-from . import bakgrunder
+from . import bakgrunder, fraga
 from .brain import Brain
 from .budget import BudgetExceeded
 from .caption import PLACEHOLDER, build_caption, headline_text
@@ -241,7 +241,9 @@ def finish_vod(
         caption = build_caption(title, profile, game)
         out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
 
-        review_result, notes = None, list(filter(None, [pick.get("headline_warning")]))
+        # split utan rubrik visar titeln, som ingen har kontrollerat: chatten, sökningen och egna ögonblick
+        unchecked = fraga.WARNING if mode == "split" and profile.hook_text and not headline else ""
+        review_result, notes = None, list(filter(None, [pick.get("headline_warning") or unchecked]))
         if review and brain is not None and brain.available:
             try:
                 review_result = review_clip(

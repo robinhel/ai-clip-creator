@@ -115,11 +115,10 @@ def _closed(option: dict, clip: Clip) -> list[str]:
         return ["no question"]
     if not clip.words:  # inget sägs: då finns inget att citera
         return []
-    old = "answer" not in option  # gamla svar har sekunden i stället för citatet
-    at = option.get("answer_s") if old else said_at(option["answer"], clip.words)
-    if isinstance(at, bool) or not isinstance(at, int | float):
+    at = said_at(option.get("answer"), clip.words)
+    if at is None:
         return ["the answer is not said in the clip, word for word"]
-    if not ANSWER_AFTER_S < at <= clip.length:  # NaN också
+    if not ANSWER_AFTER_S < at <= clip.length:
         return ["the answer is in the first second or outside the clip"]
     return []
 
@@ -136,17 +135,33 @@ def _split(options: list[dict], clip: Clip) -> tuple[list[str], list[str], list[
     return list(dict.fromkeys(good)), list(dict.fromkeys(true)), why
 
 
+def own_rules(clip: Clip) -> str:
+    """Klippets egna regler sist i systemtexten. Tomt utan regler."""
+    return f"\nThis goes before the rules above:\n{clip.rules.strip()}" if clip.rules.strip() else ""
+
+
+def system(clip: Clip) -> str:
+    return SYSTEM.format(language=clip.language, rules=headline_rules(clip.mode)) + own_rules(clip)
+
+
+def campaign_rules(profile: Profile, settings: Settings) -> str:
+    """Kampanjens instruktioner till Claude, med dess regler om rubriker. Tomt när kampanjens config saknas."""
+    from .pipeline import clipsmith_config  # här: pipeline importerar fraga
+
+    try:
+        return clipsmith_config(profile, settings).llm.instructions
+    except ValueError:
+        return ""
+
+
 def _again(clip: Clip, brain: Brain | None, model: str, why: list[str]) -> list[dict]:
     """Det enda nya försöket. Ingen Claude eller ett fel (budget, nätverk, trasigt svar) ger inga förslag: klippet görs ändå."""
     if brain is None or not brain.available:
         return []
-    system = SYSTEM.format(language=clip.language, rules=headline_rules(clip.mode))
-    if clip.rules.strip():
-        system += f"\nThis goes before the rules above:\n{clip.rules.strip()}"
     content = (f"The clip is {clip.length:.1f} s. What is said in it, word for word:\n"
                f"{clip.said or '(nothing is said)'}\n\nThese headlines were turned down:\n{chr(10).join(why) or '-'}")
     try:
-        answer = brain.ask(purpose="headline_question", model=model, system=system, content=content, schema=SCHEMA,
+        answer = brain.ask(purpose="headline_question", model=model, system=system(clip), content=content, schema=SCHEMA,
                            max_tokens=MAX_TOKENS, force_tool=False)  # Sonnet 5.5 tar inget tvingat verktyg
         return _options(answer.get("headlines"))
     except Exception as error:  # noqa: BLE001
@@ -177,11 +192,5 @@ def settle_picks(picks: list, transcript, profile: Profile, settings: Settings, 
         span = [(pick.start_offset_s, pick.end_offset_s)]
         clip = Clip(words=clip_words(words, span), length=pick.duration_s, mode=mode, language=profile.language,
                     fits=partial(hook_fits, profile, settings.root, frame=mode), rules=cfg.llm.instructions)
-        options = [{**o, "answer_s": _from_start(o.get("answer_s"), pick.start_offset_s)} for o in pick.headlines]
-        found, pick.headline_warning = headlines(options, clip, brain, cfg.llm.model_anthropic)
+        found, pick.headline_warning = headlines(pick.headlines, clip, brain, cfg.llm.model_anthropic)
         pick.headline, pick.headlines = found[0] if found else "", []
-
-
-def _from_start(at: object, start: float) -> object:
-    """VOD-sekunden räknad från klippets början. Något som inte är ett tal lämnas till kontrollen."""
-    return at - start if isinstance(at, int | float) and not isinstance(at, bool) else at

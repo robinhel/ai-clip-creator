@@ -187,7 +187,7 @@ def _mode(profile: Profile, settings: Settings) -> str:
 def _written(brain, profile: Profile, settings: Settings, clip: fraga.Clip, moment: dict) -> tuple[str, str, str] | str:
     """(headline, title, varning) från Haiku, eller skälet när inget av svaret går att använda."""
     taste = load_taste(profile.style, settings.root)
-    system = SYSTEM + headline_rules(clip.mode) + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
+    system = SYSTEM + headline_rules(clip.mode) + fraga.own_rules(clip) + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
     content = f"Language: {profile.language}\nTranscript of the clip:\n{clip.said}"
     answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content, schema=SCHEMA, max_tokens=600)
     title = str(answer.get("title") or "").strip()
@@ -204,17 +204,16 @@ def _written(brain, profile: Profile, settings: Settings, clip: fraga.Clip, mome
 
 
 def headline(brain, profile: Profile, settings: Settings, transcript: Path, moment: dict,
-             start: float, end: float) -> tuple[str, str, str]:
+             start: float, end: float, mode: str) -> tuple[str, str, str]:
     """(headline, title, varning) från Haiku. Rubriken öppnar en fråga som klippet svarar på (fraga.headlines).
     Klarar inget förslag kontrollen blir det ingen headline, och Haikus titel behålls om den klarar den. Utan
     Claude, vid slut budget, fel eller förebildens titel: en replik ur transkriptet som titel och ingen headline
     (då blir titeln texten i bilden)."""
     spans = moment.get("keep") or [(start, end)]  # bara bitarna, inte den kapade mitten
-    mode = _mode(profile, settings)
     reason = "ingen Claude-nyckel"
     if brain is not None and brain.available:
         clip = fraga.Clip(words=fraga.clip_words(_words(transcript), spans), length=sum(b - a for a, b in spans),
-                          mode=mode, language=profile.language,
+                          mode=mode, language=profile.language, rules=fraga.campaign_rules(profile, settings),
                           fits=lambda text: not _same(text, moment["title"])
                           and hook_fits(profile, settings.root, text, frame=mode))
         try:
@@ -320,10 +319,11 @@ def _make(vod_id: str, profile: Profile, settings: Settings, log: ClipLog, brain
           finish: Finish | None) -> list[dict]:
     """Klipp momenten i todo, kör finish och skriv förebilden i anteckningen. Svarar med finish resultat för
     klippen som gjordes, med momentet under "moment"."""
+    mode = "" if cut else _mode(profile, settings)  # ett format (cut) har sitt eget bildläge och en kort rubrik
     cut = cut or _default_cut(vod_id, profile, settings)  # före Claude: utan bakgrunder i split stoppar det här
     picks = []
     for m, start, end in todo:
-        head, title, warning = headline(brain, profile, settings, transcript, m, start, end)
+        head, title, warning = headline(brain, profile, settings, transcript, m, start, end, mode)
         print(f"   {m['time']}: {head or title}")
         picks.append(PickResult(
             candidate=CandidateMoment(t_center=(start + end) / 2, score=float(m["views"]), sources=["viral"],

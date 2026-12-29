@@ -410,6 +410,8 @@ def make_clips(
 
             # Avbryts körningen ligger de sparade valen kvar: de är riktiga val som Robin kan klippa ändå.
             def save_now(result: PickResult) -> None:
+                # rubriken kontrolleras nu; efter valet är förslagen tomma, så klippet får inget anrop till
+                fraga.settle_picks([result], transcript, profile, settings, cfg, stop)
                 try:  # ett fel här får inte fälla valet: replace_auto sparar slutlistan ändå
                     store.add(run_id, vod_id, [result], transcript, whys=[why(result)])
                 except Exception:
