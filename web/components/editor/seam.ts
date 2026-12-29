@@ -12,6 +12,7 @@ export const SEAM_HEADLINE = { minWords: 3, maxWords: 14, maxChars: 75, lines: 3
 const TEXT_WIDTH = SEAM_BOX.width - 2 * SEAM_BOX.padX;
 const EM = poppins.units_per_em;
 const EMOJI_UNITS = 1245; // Notos bredd, 135,71875 / 109 em
+export const EMOJI_EM = EMOJI_UNITS / EM;
 const MAX_EMOJI = 2;
 // Som EMOJI i campaign/rubrik.py.
 const ONE = "[\\u{1f000}-\\u{1faff}\\u2600-\\u27bf\\u2b00-\\u2bff]";
@@ -28,9 +29,12 @@ function clean(text: string): string {
   return shown.some((part, i) => i % 2 === 0 && part.trim()) ? shown.join("").split(/\s+/).filter(Boolean).join(" ") : "";
 }
 
+/** Raden delad i text och emoji: varannan del, med start i text, är en emoji. */
+export const lineParts = (line: string): string[] => line.split(EMOJI);
+
 /** Radens bredd i typsnittets enheter: heltal utan kerning, så att servern och webben alltid får samma svar. */
 const unitsOf = (line: string): number =>
-  line.split(EMOJI).reduce((sum, part, i) => sum + (i % 2 ? EMOJI_UNITS : [...part].reduce((w, char) => w + (WIDTHS[char] ?? WIDEST), 0)), 0);
+  lineParts(line).reduce((sum, part, i) => sum + (i % 2 ? EMOJI_UNITS : [...part].reduce((w, char) => w + (WIDTHS[char] ?? WIDEST), 0)), 0);
 
 const widest = (lines: string[]) => Math.max(...lines.map(unitsOf));
 

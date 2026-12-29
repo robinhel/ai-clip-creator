@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import poppins from "./poppinsWidths.json";
-import { headlineCount, SEAM_BOX, seamBox, seamSpan } from "./seam";
+import { headlineCount, lineParts, SEAM_BOX, seamBox, seamSpan } from "./seam";
 
 const LONG = "TJR reveals how he got EXTRA TIPS when doing DOORDASH 😳";
 const lines = (text: string) => seamBox(text)?.lines ?? [];
@@ -67,6 +67,12 @@ describe("rubriken på skarven i split", () => {
     expect(headlineCount(`a b ${"i".repeat(71)}`)).toMatchObject({ chars: 75, problem: null });
     expect(headlineCount(`a b ${"i".repeat(72)}`)).toMatchObject({ chars: 76, problem: "Use at most 75 characters." });
     expect(headlineCount("WWWWWWWWWW WWWWWWWWWW WWWWWWWWWW WWWWWWWWWW").problem).toBe("The text does not fit on three lines.");
+  });
+
+  it("delar raden så att varannan del är en emoji, som ritas i Notos bredd", () => {
+    expect(lineParts("What he did next 😳")).toEqual(["What he did next ", "😳", ""]);
+    expect(lineParts("😳 a 🔥b")).toEqual(["", "😳", " a ", "🔥", "b"]);
+    expect(lineParts("no emoji")).toEqual(["no emoji"]);
   });
 
   it("teckenbredderna är samma som servern mäter med", () => {

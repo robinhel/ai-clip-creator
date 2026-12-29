@@ -205,6 +205,8 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
       ref={box}
       data-testid="stage"
       className="relative aspect-[9/16] h-full max-h-full overflow-hidden rounded-lg bg-black select-none"
+      // split: servern ritar Anton som den är, utan den extra fetstil som webbläsaren annars lägger på.
+      style={split ? { fontSynthesis: "none" } : undefined}
       onPointerMove={onMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
