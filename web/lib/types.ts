@@ -1254,8 +1254,8 @@ export interface CampaignSettingsBody {
 
 /** Editorns musik per kampanj (fas 5): av, automatiskt spår eller förbjuden. */
 export type MusicMode = "off" | "auto" | "forbidden";
-/** Riser, smäll och zoom på nya klipp. Saknas: off. */
-export type EffectsMode = "off" | "auto";
+/** Effekter på nya klipp: av, bara de starkaste ögonblicken eller hela klippet (auto). Saknas: off. */
+export type EffectsMode = "off" | "moments" | "auto";
 
 // Läggs ihop med CampaignProfileDetail ovan. Fas 5: bildrutor i urvalet och musiken i editorn.
 export interface CampaignProfileDetail {
