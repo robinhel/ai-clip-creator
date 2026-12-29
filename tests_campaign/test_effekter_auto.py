@@ -139,10 +139,16 @@ def _picture(video: Path, nr: int) -> np.ndarray:
     return np.frombuffer(out.stdout, np.uint8).reshape(480, 270).astype(float)
 
 
+def _sound(video: Path) -> np.ndarray:
+    out = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vn", "-ac", "1", "-ar", "8000", "-f", "s16le",
+                          "-"], capture_output=True, check=True)  # fmt: skip
+    return np.frombuffer(out.stdout, np.int16) / 32768
+
+
 @needs_subtitles
-def test_full_looks_the_same_in_the_file_and_in_the_editor(settings, tmp_path) -> None:
-    """Kravet: den färdiga filen från körningen och editorns bildruta (Exact frame) är samma bild, och effekterna
-    syns i den: den skiljer sig från klippet utan effekter."""
+def test_full_looks_and_sounds_the_same_in_the_file_and_in_the_editor(settings, tmp_path) -> None:
+    """Kravet: den färdiga filen från körningen och editorns bildruta (Exact frame) är samma bild, och ljudet är
+    editorns färdiga ljud. Effekterna syns och hörs: båda skiljer sig från klippet utan effekter."""
     raw, profile = _raw(settings), _profile()
     video = Path(_finish(raw, profile, settings)["file"])
     clip = _clip(raw)
@@ -162,6 +168,12 @@ def test_full_looks_the_same_in_the_file_and_in_the_editor(settings, tmp_path) -
         assert near < 2.0, (start, near, far)
         changed += far > 2 * near + 0.2
     assert changed >= 3
+    recipe_render.render(opened, clip, profile, settings, tmp_path / "editor.mp4")
+    plain = Path(_finish(raw, _profile(effects="off"), settings)["file"])
+    run, editor_made, without = (_sound(v) for v in (video, tmp_path / "editor.mp4", plain))
+    n = min(map(len, (run, editor_made, without)))
+    near, far = (np.abs(run[:n] - x[:n]).mean() for x in (editor_made, without))
+    assert near < 0.1 * far, (near, far)
 
 
 @pytest.mark.parametrize("effects", ["auto", "moments"])
@@ -268,6 +280,22 @@ def test_the_editor_logs_why_the_effects_are_missing(settings, monkeypatch, capl
     assert "disken är full" in caplog.text
 
 
+@pytest.mark.parametrize("error", [IndexError("ett fel"), KeyError("words"), OSError("full")])
+def test_any_error_in_the_effects_still_opens_the_clip(
+    settings, monkeypatch, caplog, error
+) -> None:
+    """Samma fel som effektfinish fångar: klippet från körningen ska alltid gå att öppna. Utan rendering."""
+
+    def broken(*args, **kw):
+        raise error
+
+    monkeypatch.setattr(effekter, "add", broken)
+    r = {"clip_id": 9, "tracks": [{"id": "captions", "type": "captions", "enabled": True}]}
+    with caplog.at_level(logging.WARNING):
+        assert recipe._extras(r, _profile(), settings) == r
+    assert "Clip 9 opens without effects" in caplog.text and str(error) in caplog.text
+
+
 def test_default_recipe_without_effects_or_words_has_none(settings) -> None:
     raw = _raw(settings)
     r = recipe.default_recipe(_clip(raw), _profile(effects="off"), settings)
@@ -326,10 +354,10 @@ def test_without_effects_finish_clip_gets_the_same_call(
 
 @pytest.mark.parametrize("effects", ["off", "moments", "auto"])
 def test_the_run_and_the_old_editor_use_the_campaign_choice(
-    setup,
+    setup,  # noqa: F811
     settings,
     monkeypatch,
-    effects,  # noqa: F811
+    effects,
 ) -> None:
     """finish_vod och edit_clip, renderade på riktigt: med off samma anrop som förut, annars klippets recept, med
     samma effekter som när det öppnas i editorn efteråt."""
@@ -383,11 +411,11 @@ def test_the_run_and_the_old_editor_use_the_campaign_choice(
     ],
 )
 def test_a_failure_makes_the_clip_without_effects_and_warns(
-    setup,
+    setup,  # noqa: F811
     settings,
     monkeypatch,
     where,
-    error,  # noqa: F811
+    error,
 ) -> None:
     _, log, clip_id = setup
     set_profile(settings, effects="auto")
