@@ -10,6 +10,7 @@ import tempfile
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -19,20 +20,30 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
-from clipsmith.llm.prompts import HEADLINE_RULES
+from clipsmith.llm.prompts import headline_rules
 from clipsmith.rendering import face
 
-from . import bakgrunder, edit_templates, editor, editor_media, montage, music_library, rad, recipe, recipe_render
+from . import (
+    bakgrunder,
+    edit_templates,
+    editor,
+    editor_media,
+    fraga,
+    montage,
+    music_library,
+    rad,
+    recipe,
+    recipe_render,
+)
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .cliplog import ClipLog, UploadRunning
 from .config import Settings
-from .finish import hook_clean
+from .finish import hook_clean, hook_fits
 from .media import probe
 from .profile import Profile
 from .repliker import MODEL
-from .rubrik import WRITE_SYSTEM, headline_problems
 from .rules import check_clip
 from .timemap import PAD_S, is_filler
 
@@ -107,8 +118,6 @@ def post_edit(clip_id: int, body: EditBody, request: Request, settings: Settings
 ROUTE_STATUSES = ("renderad", "underkand", "godkand")  # To review och Ready to post
 NOT_IN_EDITING = "The clip is not in Editing."
 _recipe_lock = threading.Lock()  # PUT läser, jämför version och sparar utan att två anrop blandas
-HEADLINES_SCHEMA = {"type": "object", "properties": {"headlines": {"type": "array", "items": {"type": "string"}}},
-                    "required": ["headlines"]}
 KEYWORDS_SCHEMA = {"type": "object", "properties": {"indices": {"type": "array", "items": {"type": "integer"}}},
                    "required": ["indices"]}
 KEYWORDS_SYSTEM = ("You pick the key words of a short clip's subtitles: the few words that carry the punchline or "
@@ -380,12 +389,14 @@ def _ask(settings: Settings, **kwargs: Any) -> dict:
              dependencies=[Depends(verify_api_key)])
 def suggest_headlines(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
     _, r, profile = _editing(clip_id, settings)
-    said = " ".join(w["text"] for w in recipe.output_words(r))
-    system = WRITE_SYSTEM.format(language=profile.language, rules=HEADLINE_RULES, avoid="-")
-    answer = _ask(settings, purpose="editor_headlines", model=MODEL, schema=HEADLINES_SCHEMA, max_tokens=300,
-                  system=system + "\nWrite three different headlines.", content=f"Clip text:\n{said}")
-    texts = [" ".join(str(h).split()) for h in answer.get("headlines") or []]
-    return {"suggestions": [h for h in dict.fromkeys(texts) if h and not headline_problems(h, said, ())][:3]}
+    mode = r["layout"]["mode"]
+    clip = fraga.Clip(words=recipe.output_words(r), length=sum(b - a for a, b in recipe.kept_pieces(r)), mode=mode,
+                      language=profile.language, fits=partial(hook_fits, profile, settings.root, frame=mode))
+    answer = _ask(settings, purpose="editor_headlines", model=MODEL, schema=fraga.SCHEMA, max_tokens=500,
+                  system=fraga.SYSTEM.format(language=profile.language, rules=headline_rules(mode)),
+                  content=f"Clip text:\n{clip.said}")
+    found, warning = fraga.headlines(answer.get("headlines"), clip, _brain(settings), MODEL)
+    return {"suggestions": found[:3], "warning": warning}
 
 
 @router.post("/clips/{clip_id}/edit/keywords", summary="Key words of the subtitles from Claude",
