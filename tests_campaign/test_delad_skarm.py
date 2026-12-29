@@ -89,7 +89,7 @@ def _luma(path: Path, crop: str) -> list[float]:
     w, h = (int(v) for v in crop.split(":")[:2])
     raw = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"format=yuv420p,crop={crop},extractplanes=y",
-         "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+         "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
     size = w * h
     return [sum(raw[i:i + size]) / size for i in range(0, len(raw), size)]
 
@@ -225,6 +225,47 @@ def test_zoom_stays_inside_the_picture_of_the_clip(settings, profile, library, t
     assert min(_luma(png, "480:240:300:570")) > 225  # mitten av klippets bild, dubbelt så stor
     assert max(_luma(png, "100:500:0:440")) < 130
     assert _numbers(png) == [45]  # bakgrunden zoomas inte
+
+
+def _shown(path: Path) -> dict[float, tuple[float, int]]:
+    """Per bildrutas tid: ljusheten i klippets bild och numret på bakgrundens bildruta."""
+    times = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v", "-show_entries", "frame=pts_time",
+                            "-of", "csv=p=0", str(path)], capture_output=True, text=True, check=True).stdout.split()
+    seen = zip(_luma(path, "64:64:500:650"), _numbers(path), strict=True)
+    return dict(zip((round(float(t.strip(",")), 3) for t in times), seen, strict=True))
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("start", "keep"), [(0.5, "1"), (0.503, "not(eq(n,40))")])  # hel, och med en lucka
+def test_zoom_keeps_every_frame_at_its_time(settings, profile, library, tmp_path, start, keep) -> None:
+    r = _recipe(settings)
+    source = settings.work_dir / "123" / "123.mp4"  # bildruta n har ljusheten 20 + 2 * (n % 100)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i",
+         f"nullsrc=s=192x108:r={FPS}:d=6,format=yuv420p,geq=lum='20+mod(2*N,200)':cb=128:cr=128,"
+         f"scale=1920:1080,select='{keep}'", "-fps_mode", "vfr", "-c:v", "libx264", "-threads", "4",
+         "-preset", "ultrafast", "-crf", "4", str(source)], check=True)
+    r["source"]["in"], r["source"]["out"], r["cold_open"] = start, start + 5, None
+    r["tracks"][0]["words"] = []
+    done = {}
+    for name, keys in (("plain", []), ("zoom", [{"t": 0.5, "zoom": 1}, {"t": 3, "zoom": 1.5}])):
+        r["layout"]["keyframes"] = keys
+        done[name] = tmp_path / f"{name}.mp4"
+        recipe_render.render(recipe.validate(r), {"id": 1, "title": ""}, profile, settings, done[name])
+    plain, zoomed = _shown(done["plain"]), _shown(done["zoom"])
+    assert len(plain) >= 118  # 4 s
+    for t, (light, number) in plain.items():
+        near = min(zoomed, key=lambda other: abs(other - t))
+        assert near == pytest.approx(t, abs=0.002)
+        assert zoomed[near] == (pytest.approx(light, abs=1), number), t  # bildrutan bredvid skiljer 2 och 1
+    if keep == "1":  # Exact frame: delens första bildruta ligger en halv bildruta efter noll
+        times = sorted(zoomed)
+        for n in (0, 29, 30, 60, 118):
+            png = tmp_path / f"{n}.png"
+            recipe_render.frame(recipe.validate(r), {"id": 1, "title": ""}, profile, settings, n / FPS, png)
+            light, number = zoomed[times[n]]
+            assert _luma(png, "64:64:500:650") == [pytest.approx(light, abs=1)], n
+            assert _numbers(png) == [number], n
 
 
 # ---------- K2: undertexten över skarven ----------
