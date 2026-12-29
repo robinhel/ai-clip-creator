@@ -57,7 +57,9 @@ def _real(name: str, mode: str | None = None) -> dict:
 
 def _long(seconds: int, **more) -> dict:
     said = "we were talking about houses. but then somebody asked me why? fifty thousand dollars today "
-    return _recipe(_say((said * 40).strip(), step=0.4)[: int(seconds / 0.4)], seconds, **more)
+    r = _recipe(_say((said * 40).strip(), step=0.4)[: int(seconds / 0.4)], seconds, **more)
+    r["source"]["max"] = 200.0
+    return r
 
 
 VARIANTS = {
@@ -179,9 +181,12 @@ def test_nothing_in_the_removed_parts(made):
     main = recipe.kept_pieces(r)[1:] if r["cold_open"] else recipe.kept_pieces(r)
     own = [t for t in r["tracks"] if t.get("group") == "effects"]
     words = [w for w in r["tracks"][0]["words"] if (w.get("style") or {}).get("fx")]
-    for thing in [*own, *words]:
-        t = thing["start"]
-        assert any(a - 0.05 <= t <= b + 0.05 for a, b in main) and not recipe.muted(r, t)
+    for t in own:
+        assert any(a - 0.05 <= t["start"] <= b + 0.05 for a, b in main)
+        assert not recipe.muted(r, t["start"])
+    for w in words:  # ett ord kan börja i klippningen och ändå synas
+        assert any(a < w["end"] and w["start"] < b for a, b in main)
+        assert not recipe.muted(r, w["start"])
 
 
 def test_without_music_there_are_no_sounds(settings):
@@ -194,16 +199,60 @@ def test_own_things_are_never_touched(settings):
     r = _real("insats")
     keys = [{"t": 1.0, "zoom": 1.2, "x": 0.5, "y": 0.5}, {"t": 9.0, "zoom": 1.0}]
     r["layout"]["keyframes"] = copy.deepcopy(keys)
-    for w in r["tracks"][0]["words"][::2]:
+    for w in r["tracks"][0]["words"][::5]:
         w["style"] = {"color": "#112233"}
     r["cuts"][0]["transition"] = "fade"
     before = copy.deepcopy(r)
     out, _ = effekter.add(r, settings)
     assert r == before and out["layout"]["keyframes"] == keys
     assert out["cuts"][0] == before["cuts"][0]
-    assert out["tracks"][0]["words"][::2] == before["tracks"][0]["words"][::2]
+    assert out["tracks"][0]["words"][::5] == before["tracks"][0]["words"][::5]
     assert effekttakt.gaps(out)["longest"] <= 4.0
     assert effekter.remove(out) == before
+
+
+def test_own_moves_stay_and_the_rest_is_filled(settings):
+    """Robin har ändrat en zoom. Den ligger kvar, och våra rörelser läggs runt den, utan att överlappa."""
+    r = _real("tva-dagar-2")
+    own = [
+        {"t": 10.0, "zoom": 1.0, "ease": "out"},
+        {"t": 10.5, "zoom": 1.3, "x": 0.4, "y": 0.5},
+        {"t": 12.0, "zoom": 1.0},
+        {"t": 25.0, "zoom": 1},
+        {"t": 25.5, "zoom": 1.2},
+        {"t": 27.0, "zoom": 1.0},
+    ]
+    r["layout"]["keyframes"] = copy.deepcopy(own)
+    out, _ = effekter.add(r, settings)
+    keys = out["layout"]["keyframes"]
+    assert [k for k in keys if not k.get("fx")] == own
+    ours = [k["t"] for k in keys if k.get("fx")]
+    assert len(ours) > 20 and not [t for t in ours if 9.96 < t < 12.04 or 24.96 < t < 27.04]
+    assert effekttakt.gaps(out)["longest"] <= 4.0
+    assert effekter.remove(out) == r
+    small, _ = effekter.add(r, settings, level="moments")
+    assert small["layout"]["keyframes"] == own  # moments som i etapp 1
+
+
+def test_every_move_begins_and_ends_at_zoom_1(made):
+    """Webben räknar och flyttar en rörelse från zoom 1 till zoom 1."""
+    _, r = made
+    keys = r["layout"].get("keyframes") or []
+    assert not keys or keys[0]["zoom"] == keys[-1]["zoom"] == 1
+    long = [k["t"] for k in keys if k["zoom"] == 1]
+    assert all(
+        b - a < 4.5 or _at(r, b) - _at(r, a) < 4.5
+        for a, b in zip(long, long[1:])
+        if any(a < k["t"] < b for k in keys)
+    )
+
+
+def test_two_effect_sounds_never_overlap(made):
+    """Volymerna är mätta för ett ljud i taget (effektljud.VOLUMES)."""
+    _, r = made
+    sounds = sorted((t for t in _sound(r)), key=lambda t: t["start"])
+    for a, b in zip(sounds, sounds[1:]):
+        assert a["start"] + effektljud.LENGTHS[a["src"].split("/")[1]] <= b["start"] + 0.003
 
 
 def test_the_flashes_are_4_s_apart(made):

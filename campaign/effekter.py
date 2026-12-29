@@ -1,7 +1,9 @@
-"""Riser, smäll och zoom vid klippets starkaste ögonblick, inlagda i receptet som vanliga spår och nyckelbilder.
+"""Effekterna i receptet som vanliga spår och nyckelbilder. Nivån full lägger dem genom hela klippet (effekttakt),
+nivån moments ger riser, smäll och zoom vid klippets starkaste ögonblick.
 
 Ögonblicket väljs med poäng på det som sägs (WEIGHTS), utan anrop till Claude: samma ord och cuts ger samma svar.
-Avstånden räknas i det färdiga klippets tid. Spåren har group "effects", nyckelbilderna känns igen på MARK_X.
+Avstånden räknas i det färdiga klippets tid. Spåren har group "effects", nyckelbilderna fx eller MARK_X, ord och
+klippningar fx.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from .montage import SURE
 from .recipe_ass import out_time
 
 GROUP = "effects"
+LEVELS = ("full", "moments")
 WEIGHTS = {
     "amount": 3.0,  # thousand, million, 50k
     "money": 2.0,  # dollars, $, %
@@ -35,8 +38,6 @@ WEIGHTS = {
 FIRST, SECOND = 2.5, 3.5  # det andra ögonblicket ska vara tydligare än det första
 START_S, END_S, APART_S, TWO_FROM_S = 1.5, 0.8, 8.0, 20.0
 PAUSE_S, TURN_S, BEAT_S = 0.4, 2.0, 0.15
-# Vid de här volymerna ligger ljuden minst 10 dB under talet i 300-4000 Hz (test_effektljud).
-VOLUME = {"riser": 0.2, "small": 0.5}
 ZOOM = 1.14
 ZOOM_IN_S, ZOOM_HOLD_S, ZOOM_OUT_S = 0.25, 0.9, 0.7
 # Mitten i sidled, en tusendels pixel fel: märket på våra nyckelbilder, som inte får ha egna fält. Det följer med
@@ -68,17 +69,18 @@ REACTION = re.compile(
 
 
 def _spoken(r: dict) -> list[dict]:
-    """Orden som hörs i det färdiga klippet: text, t (från source.in), at och end (i det färdiga klippet)."""
+    """Orden som hörs i det färdiga klippet: text, t (från source.in), at och end (i det
+    färdiga klippet), nr (i spåret)."""
     pieces, cold = recipe.kept_pieces(r), bool(r.get("cold_open"))
     main = pieces[1:] if cold else pieces
     track = recipe._captions(r)
     found = []
-    for w in track["words"] if track else []:
+    for nr, w in enumerate(track["words"] if track else []):
         kept, span = sum(recipe._overlap(w, p) for p in main), w["end"] - w["start"]
         if kept < max(span / 2, 0.001) or recipe.muted(r, w["start"]):
             continue
         at, end = (out_time(w[key], pieces, cold) for key in ("start", "end"))
-        found.append({"text": w["text"], "t": w["start"], "at": at, "end": end})
+        found.append({"text": w["text"], "t": w["start"], "at": at, "end": end, "nr": nr})
     return found
 
 
@@ -210,23 +212,24 @@ def _on_beat(r: dict, phrase: dict, grid: list[float]) -> dict:
     beat = min(grid, key=lambda b: abs(b - at), default=math.inf)
     if abs(beat - at) <= BEAT_S and not recipe.muted(r, moved := _source_time(r, beat)):
         t, at = moved, beat
-    return {"t": t, "text": phrase["text"], "at": at}
+    return {"t": t, "text": phrase["text"], "at": at, "first": phrase["first"]}
 
 
-def _moments(r: dict, settings: Settings) -> list[dict]:
-    """Ögonblicken med t, text och at (färdig tid), i tidsordning."""
+def _moments(r: dict, settings: Settings, most: int = 2) -> list[dict]:
+    """Ögonblicken med t, text, at (färdig tid) och first (första ordets plats i _spoken), i tidsordning."""
     total = recipe.length(r)
     low, high = _begin(r) + START_S, total - END_S
     scored = _strongest(r, settings, low, high)
     if not scored:
         return []
     grid = [b for b in _beats(r, settings) if low <= b <= high]
-    first = _on_beat(r, scored[0][1], grid)
-    if total < TWO_FROM_S:
-        return [first]
-    others = (_on_beat(r, p, grid) for score, p in scored[1:] if score >= SECOND)
-    second = next((m for m in others if abs(m["at"] - first["at"]) >= APART_S), None)
-    return sorted([first, second], key=lambda m: m["at"]) if second else [first]
+    found = [_on_beat(r, scored[0][1], grid)]
+    for score, phrase in scored[1:] if total >= TWO_FROM_S else []:
+        m = _on_beat(r, phrase, grid)
+        apart = all(abs(m["at"] - f["at"]) >= APART_S for f in found)
+        if len(found) < most and score >= SECOND and apart:
+            found.append(m)
+    return sorted(found, key=lambda m: m["at"])
 
 
 def plan(recipe: dict, settings: Settings) -> list[dict]:
@@ -247,7 +250,8 @@ def _riser(r: dict, at: float) -> tuple[str, float] | None:
     return None
 
 
-def _tracks(r: dict, found: list[dict]) -> list[dict]:
+def _sounds(r: dict, found: list[dict]) -> list[tuple[str, float]]:
+    """Risern och smällen per ögonblick: filen och starten från source.in."""
     # Orden väljer smällen, inte clip_id: automatiken körs innan klippet har fått sitt id. crc32 är lika varje gång.
     hits, first = list(effektljud.HITS), zlib.crc32(found[0]["text"].encode()) if found else 0
     sounds: list[tuple[str, float]] = []
@@ -255,19 +259,26 @@ def _tracks(r: dict, found: list[dict]) -> list[dict]:
         if riser := _riser(r, m["at"]):
             sounds.append(riser)
         sounds.append((hits[(first + i) % len(hits)], m["t"]))
-    taken = {t["id"] for t in r["tracks"]}
-    ids = (name for n in range(1, 1000) if (name := f"fx{n}") not in taken)
+    return sounds
+
+
+def _sfx(sounds: list[tuple[str, float]]) -> list[dict]:
     return [
         {
-            "id": next(ids),
             "type": "sfx",
             "src": f"{effektljud.FOLDER}/{name}",
             "start": t,
-            "volume": VOLUME[name.split("-")[0]],
-            "group": GROUP,
+            "volume": effektljud.VOLUMES[name],
         }
         for name, t in sounds
     ]
+
+
+def _named(r: dict, tracks: list[dict]) -> list[dict]:
+    """Spåren med lediga id och effekternas group."""
+    taken = {t["id"] for t in r["tracks"]}
+    ids = (name for n in range(1, 1000) if (name := f"fx{n}") not in taken)
+    return [{"id": next(ids), **t, "group": GROUP} for t in tracks]
 
 
 def _spans(r: dict) -> list[tuple[float, float, float]]:
@@ -297,14 +308,18 @@ def _ramp(
             )
 
 
-def _keyframes(r: dict, found: list[dict]) -> list[dict]:
-    """Zoomen: in till smällen, håll, mjukt tillbaka. y väljs så att bildens fasta punkt står still.
-    Ligger en klippning strax före smällen börjar zoomen efter den, och är framme högst ZOOM_IN_S efter smällen."""
-    layout, total = r["layout"], recipe.length(r)
+def _anchor(layout: dict) -> float:
+    """Höjden i bilden som står still när den zoomar."""
     # stacked: skarven, split från överkanten (clipper._stacked_filter_complex). square och zoom: bildens
     # överkant, så att den inte växer upp i rubriken på det svarta. Annars mitten, för bilden fyller hela 9:16.
     anchors = {"stacked": layout["split"], "square": SQUARE_TOP / 1920, "zoom": ZOOM_TOP / 1920}
-    anchor = anchors.get(layout["mode"], 0.5)
+    return anchors.get(layout["mode"], 0.5)
+
+
+def _keyframes(r: dict, found: list[dict]) -> list[dict]:
+    """Zoomen: in till smällen, håll, mjukt tillbaka. y väljs så att bildens fasta punkt står still.
+    Ligger en klippning strax före smällen börjar zoomen efter den, och är framme högst ZOOM_IN_S efter smällen."""
+    anchor, total = _anchor(r["layout"]), recipe.length(r)
     points: dict[float, float] = {}
     for m in found:
         at = m["at"]
@@ -326,20 +341,38 @@ def _keyframes(r: dict, found: list[dict]) -> list[dict]:
     ]
 
 
-def add(recipe: dict, settings: Settings, sounds: bool = True) -> tuple[dict, list[dict]]:
-    """Receptet med riser, smäll och zoom, och ögonblicken. Gamla effekter byts ut. sounds False: bara zoomen.
-    Har layouten egna nyckelbilder läggs ingen zoom. Ryms inte spåren i receptet läggs inget till."""
-    new = remove(recipe)
-    found = _moments(new, settings)
-    tracks = _tracks(new, found) if sounds else []
-    if not found or not _fits([*new["tracks"], *tracks]):
-        return new, []
-    if tracks:
+def add(
+    recipe: dict, settings: Settings, sounds: bool = True, level: str = "full"
+) -> tuple[dict, list[dict]]:
+    """Receptet med effekter, och ögonblicken som får en stor smäll. Gamla effekter byts ut. sounds False: inga ljud.
+    level full: genom hela klippet, runt Robins egna rörelser. moments: bara ögonblicken. Då läggs ingen zoom när
+    layouten har egna nyckelbilder, och inget alls när spåren inte ryms i receptet."""
+    if level not in LEVELS:
+        raise ValueError(f"The level must be one of {', '.join(LEVELS)}.")
+    new, clean = remove(recipe), remove(recipe)
+    if level == "full":
+        from . import effekttakt  # här: effekttakt importerar den här modulen
+
+        found = effekttakt.place(new, settings, sounds)
+    else:
+        found = _place_moments(new, settings, sounds)
+    if new != clean:
+        new["effects_level"] = level
+    if any(t.get("group") == GROUP and t["type"] == "sfx" for t in new["tracks"]):
         effektljud.ensure(settings.root)
-        new["tracks"] += tracks
-    if not new["layout"].get("keyframes"):
-        new["layout"]["keyframes"] = _keyframes(new, found)
-    return new, [{"t": m["t"], "text": m["text"]} for m in found]
+    return new, found
+
+
+def _place_moments(r: dict, settings: Settings, sounds: bool) -> list[dict]:
+    """Lägg in riser, smäll och zoom i r, som ändras. Ger ögonblicken med t och text."""
+    found = _moments(r, settings)
+    tracks = _named(r, _sfx(_sounds(r, found))) if sounds else []
+    if not found or not _fits([*r["tracks"], *tracks]):
+        return []
+    r["tracks"] += tracks
+    if not r["layout"].get("keyframes"):
+        r["layout"]["keyframes"] = _keyframes(r, found)
+    return [{"t": m["t"], "text": m["text"]} for m in found]
 
 
 def _fits(tracks: list[dict]) -> bool:
@@ -347,14 +380,26 @@ def _fits(tracks: list[dict]) -> bool:
     return len(tracks) <= recipe.TRACKS_MAX and sfx <= recipe.TRACK_LIMITS["sfx"]
 
 
+def _own_mark(key: dict) -> bool:
+    """Nyckelbilden är vår: fx, eller etapp 1:s märke."""
+    return bool(key.get("fx")) or (key.get("x"), key.get("ease")) == (MARK_X, "in-out")
+
+
 def remove(recipe: dict) -> dict:
-    """Receptet utan effekternas spår och nyckelbilder."""
+    """Receptet utan allt som har effekternas märke."""
     new = copy.deepcopy(recipe)
+    new.pop("effects_level", None)
     new["tracks"] = [t for t in new["tracks"] if t.get("group") != GROUP]
     keys = new["layout"].get("keyframes") or []
-    own = [k for k in keys if (k.get("x"), k.get("ease")) != (MARK_X, "in-out")]
+    own = [k for k in keys if not _own_mark(k)]
     if own:
         new["layout"]["keyframes"] = own
     elif keys:
         del new["layout"]["keyframes"]
+    for word in (w for t in new["tracks"] for w in t.get("words") or []):
+        if (word.get("style") or {}).get("fx"):
+            del word["style"]
+    for cut in new["cuts"]:
+        if cut.pop("fx", None):
+            cut.pop("transition", None)
     return new
