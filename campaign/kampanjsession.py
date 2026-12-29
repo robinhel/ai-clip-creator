@@ -3,6 +3,9 @@
 Tabellerna campaign_sessions och campaign_session_notes ligger i klipp.db. En öppen session äger sin kampanj
 (ref), sin profil och sina konton: databasen har unika index på dem så länge closed_at är tomt. Ägaren är
 Claude-sessionens id. En session som har varit tyst i SILENT_HOURS timmar får tas över av en annan.
+
+Sessionen föreslår sin kostnadsram (budget_wanted_usd). Ramen budget_usd höjs bara när Robin godkänner förslaget i
+webben (approve_budget).
 """
 
 from __future__ import annotations
@@ -32,7 +35,8 @@ class SessionMissing(Exception):
 
 
 class SessionTaken(Exception):
-    """En annan session har kampanjen, profilen eller kontot, eller sessionen är stängd. Vägarna svarar 409."""
+    """En annan session har kampanjen, profilen eller kontot, sessionen är stängd eller den föreslagna ramen är en
+    annan. Vägarna svarar 409."""
 
 
 def _text(value: str | None, field: str, limit: int, required: bool = False) -> str | None:
@@ -53,7 +57,14 @@ def _one_of(value: str | None, field: str, allowed: tuple[str, ...]) -> str:
 def _budget_usd(value: float | None) -> float:
     if value is None or not 0 <= value <= BUDGET_MAX_USD:  # nan faller också här
         raise ValueError(f"budget_usd must be between 0 and {BUDGET_MAX_USD} dollars.")
-    return value
+    return round(value, 2)  # hela cent, så att Robin godkänner exakt summan han ser
+
+
+def _frame(usd: float, approved: float) -> dict:
+    """En högre ram är bara ett förslag till Robin. Samma eller lägre gäller direkt."""
+    if usd > approved:
+        return {"budget_wanted_usd": usd}
+    return {"budget_usd": usd, "budget_wanted_usd": None}
 
 
 def _checked_note(note: dict | None) -> tuple[str, str | None] | None:
@@ -76,10 +87,17 @@ class Sessions:
                 name TEXT NOT NULL, owner TEXT NOT NULL, profile TEXT COLLATE NOCASE,
                 tiktok TEXT COLLATE NOCASE, youtube TEXT COLLATE NOCASE, instagram TEXT COLLATE NOCASE,
                 step TEXT NOT NULL, next_step TEXT, waiting TEXT, budget_usd REAL NOT NULL DEFAULT 0,
-                created TEXT NOT NULL, seen_at TEXT NOT NULL, closed_at TEXT)""")
+                budget_wanted_usd REAL, created TEXT NOT NULL, seen_at TEXT NOT NULL, closed_at TEXT)""")
             db.execute("""CREATE TABLE IF NOT EXISTS campaign_session_notes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, at TEXT NOT NULL,
                 kind TEXT NOT NULL, text TEXT NOT NULL)""")
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(campaign_sessions)")}
+            if "budget_wanted_usd" not in columns:
+                try:
+                    db.execute("ALTER TABLE campaign_sessions ADD COLUMN budget_wanted_usd REAL")
+                except sqlite3.OperationalError as error:  # en annan tråd hann först
+                    if "duplicate column" not in str(error):
+                        raise
             for column in LOCKED:
                 db.execute(
                     f"CREATE UNIQUE INDEX IF NOT EXISTS campaign_sessions_{column} "
@@ -211,8 +229,11 @@ class Sessions:
         if data.get("closed"):
             fields["closed_at"] = now
         with self._db(write=True) as db:
-            self._check_owner(self._row(db, session_id), owner)
+            row = self._row(db, session_id)
+            self._check_owner(row, owner)
             self._check_locks(db, session_id, fields, connected)
+            if "budget_usd" in fields:
+                fields |= _frame(fields.pop("budget_usd"), row["budget_usd"])
             self._save(db, session_id, fields)
             if note:
                 db.execute(
@@ -220,6 +241,37 @@ class Sessions:
                     (session_id, now, *note),
                 )
         return self.get(session_id)
+
+    def approve_budget(self, session_id: int, usd: float) -> dict:
+        """Robin godkänner ramen som sessionen har föreslagit. usd är summan han såg: har förslaget ändrats sedan
+        dess godkänns inget."""
+        with self._db(write=True) as db:
+            row = self._row(db, session_id)
+            self._check_open(row)
+            wanted = row["budget_wanted_usd"]
+            if wanted is None:
+                raise SessionTaken(
+                    "The campaign session has no cost frame that waits for approval."
+                )
+            if usd != wanted:
+                raise SessionTaken(
+                    f"The session now asks for {wanted:.2f} dollars. Nothing was approved."
+                )
+            self._save(db, session_id, {"budget_usd": wanted, "budget_wanted_usd": None})
+        return self.get(session_id)
+
+    def open_id(self, owner: str) -> int | None:
+        """Ägarens öppna session, för ett anrop utan nummer. None när ägaren inte har någon."""
+        with self._db() as db:
+            rows = db.execute(
+                "SELECT id FROM campaign_sessions WHERE owner = ? AND closed_at IS NULL", (owner,)
+            ).fetchall()
+        if len(rows) > 1:
+            raise SessionTaken(
+                "You have several open campaign sessions. Open the one you work with first "
+                "(open_campaign_session)."
+            )
+        return rows[0]["id"] if rows else None
 
     def enter(self, session_id: int, owner: str) -> float:
         """Ett skrivande anrop från sessionen: kontrollera ägaren, håll sessionen vid liv och ge kostnadsramen."""
@@ -236,9 +288,13 @@ class Sessions:
             (*fields.values(), session_id),
         )
 
-    def _check_owner(self, row: sqlite3.Row, owner: str) -> None:
+    @staticmethod
+    def _check_open(row: sqlite3.Row) -> None:
         if row["closed_at"] is not None:
             raise SessionTaken("The campaign session is closed.")
+
+    def _check_owner(self, row: sqlite3.Row, owner: str) -> None:
+        self._check_open(row)
         if row["owner"] != owner:
             raise SessionTaken(
                 f"This session no longer has the campaign. It is taken by {self._holder(row)}."

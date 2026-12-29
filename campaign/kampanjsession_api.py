@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
@@ -34,6 +34,14 @@ def _owner(x_kampanj_owner: Annotated[str | None, Header()] = None) -> str:
 OwnerDep = Annotated[str, Depends(_owner)]
 
 
+def _only_the_web(request: Request) -> None:
+    """Robin godkänner ramen, aldrig sessionen själv. Skyddar mot misstag: den som utelämnar huvudena kommer förbi."""
+    if "x-kampanj-owner" in request.headers or "x-kampanj-session" in request.headers:
+        raise HTTPException(
+            403, "Only Robin can approve the cost frame, on the start page of the app."
+        )
+
+
 class SessionBody(BaseModel):
     ref: str  # scoutens ref, till exempel "kazlic/clipping"
     title: str
@@ -47,7 +55,8 @@ class NoteBody(BaseModel):
 
 
 class SessionChange(BaseModel):
-    """Bara fälten som skickas ändras. null tömmer profile, kontona, next_step och waiting."""
+    """Bara fälten som skickas ändras. null tömmer profile, kontona, next_step och waiting. En budget_usd över den
+    godkända ramen blir ett förslag (budget_wanted_usd) som Robin godkänner i webben."""
 
     profile: str | None = None
     tiktok: str | None = None
@@ -59,6 +68,10 @@ class SessionChange(BaseModel):
     budget_usd: float | None = None
     note: NoteBody | None = None
     closed: bool | None = None
+
+
+class BudgetBody(BaseModel):
+    usd: float  # summan som Robin såg
 
 
 def _run(call: Callable[..., Any], *args: Any) -> Any:
@@ -105,9 +118,19 @@ def change_session(
     return _run(Sessions(settings).update, session_id, owner, body.model_dump(exclude_unset=True))
 
 
+@router.post(
+    "/sessions/{session_id}/budget",
+    summary="Approve the cost frame that the campaign session proposes; only from the web",
+    dependencies=[Depends(verify_api_key), Depends(_only_the_web)],
+)
+def approve_budget(session_id: int, body: BudgetBody, settings: SettingsDep) -> dict:
+    return _run(Sessions(settings).approve_budget, session_id, body.usd)
+
+
 class SessionGuard:
     """Ett skrivande anrop med huvudet X-Kampanj-Session kommer från en kampanjsession. Bara ägaren till en öppen
-    session släpps igenom, och betalda anrop räknas på sessionens ram, också i BackgroundTasks.
+    session släpps igenom, och betalda anrop räknas på sessionens ram, också i BackgroundTasks. Saknas numret gäller
+    ägarens öppna session: MCP-servern glömmer numret när Claude Code startar om.
 
     Ren ASGI: BaseHTTPMiddleware kör vägen i en annan task, och då är det inte säkert att ramen följer med."""
 
@@ -115,23 +138,29 @@ class SessionGuard:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        marked = Headers(scope=scope).get("x-kampanj-session") if _writes(scope) else None
-        if marked is None:
+        headers = Headers(scope=scope) if _writes(scope) else Headers()
+        marked, owner = headers.get("x-kampanj-session"), headers.get("x-kampanj-owner", "").strip()
+        if marked is None and not owner:
             return await self.app(scope, receive, send)
         try:
-            session_id = int(marked)
-            owner = Headers(scope=scope).get("x-kampanj-owner", "").strip()
             # Middleware har inga Depends, så testernas inställningar slås upp här.
             settings = scope["app"].dependency_overrides.get(get_settings, get_settings)
-            budget_usd = await run_in_threadpool(
-                lambda: Sessions(settings()).enter(session_id, owner)
-            )
+            session = await run_in_threadpool(lambda: _enter(settings(), marked, owner))
         except (ValueError, OverflowError):  # inget nummer, eller större än databasen kan ha
             return await _refuse("The campaign session does not exist.")(scope, receive, send)
         except (SessionMissing, SessionTaken) as error:
             return await _refuse(str(error))(scope, receive, send)
-        with session_scope(session_id, budget_usd):
+        if session is None:  # en vanlig Claude-session använder också MCP-servern
+            return await self.app(scope, receive, send)
+        with session_scope(*session):
             await self.app(scope, receive, send)
+
+
+def _enter(settings: Settings, marked: str | None, owner: str) -> tuple[int, float] | None:
+    """Sessionen som anropet räknas på och dess ram. None när ägaren inte har någon öppen session."""
+    sessions = Sessions(settings)
+    session_id = sessions.open_id(owner) if marked is None else int(marked)
+    return None if session_id is None else (session_id, sessions.enter(session_id, owner))
 
 
 def _writes(scope: Scope) -> bool:
