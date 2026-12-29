@@ -51,9 +51,13 @@ describe("restoreSpan", () => {
     ]);
   });
 
-  it("ett återlagt ord mitt i en klippning med blixt: bara den första halvan har blixten", () => {
+  it("ett återlagt ord mitt i en klippning: övergången ligger kvar vid klippningens slut", () => {
     const flash = { start: 0, end: 2, why: "ord" as const, transition: "flash" as const, fx: true as const };
-    expect(restoreSpan([flash], { start: 0.6, end: 1 })).toEqual([{ ...flash, end: 0.6 }, { start: 1, end: 2, why: "ord" }]);
+    expect(restoreSpan([flash], { start: 0.6, end: 1 })).toEqual([{ start: 0, end: 0.6, why: "ord" }, { ...flash, start: 1 }]);
+    const none = { start: 0, end: 2, why: "hand" as const, transition: "none" as const };
+    expect(restoreSpan([none], { start: 0.6, end: 1 })).toEqual([{ start: 0, end: 0.6, why: "hand" }, { ...none, start: 1 }]);
+    // Bara en halva blir kvar: den behåller övergången.
+    expect(restoreSpan([flash], { start: 1.6, end: 2 })).toEqual([{ ...flash, end: 1.6 }]);
     expect(restoreSpan([flash], { start: 0, end: 0.4 })).toEqual([{ ...flash, start: 0.4 }]);
   });
 });

@@ -12,14 +12,15 @@ export function isCut(word: Span, cuts: Span[]): boolean {
   return len <= 0 ? cuts.some((c) => c.start <= word.start && word.start < c.end) : inside > len / 2;
 }
 
-/** Cuts utan ordets intervall: ordet kommer tillbaka. Ett cut som täcker ordet delas i två, och den första behåller
- * övergången. */
+/** Cuts utan ordets intervall: ordet kommer tillbaka. Ett cut som täcker ordet delas i två. Övergången
+ * hör till cutets slut, så den följer med den andra halvan. */
 export function restoreSpan(cuts: Cut[], span: Span): Cut[] {
   return cuts.flatMap((c) => {
     if (c.end <= span.start || c.start >= span.end) return [c];
     const parts: Cut[] = [];
-    if (c.start < span.start) parts.push({ ...c, end: span.start });
-    if (c.end > span.end) parts.push(parts.length ? { start: span.end, end: c.end, why: c.why } : { ...c, start: span.end });
+    const split = c.end > span.end;
+    if (c.start < span.start) parts.push(split ? { start: c.start, end: span.start, why: c.why } : { ...c, end: span.start });
+    if (split) parts.push({ ...c, start: span.end });
     return parts;
   });
 }
