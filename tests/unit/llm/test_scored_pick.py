@@ -273,3 +273,35 @@ def test_v2_asks_for_tags_after_the_headline() -> None:
 def test_a_comma_in_a_tag_becomes_a_space() -> None:
     pick = ClipPick.from_dict({"include": True, "tags": ["gta, rp", "a,b", ","]})
     assert pick.tags == ["gta rp", "a b"]
+
+
+# ---------- tre förslag på rubrik ----------
+
+
+def test_v2_asks_for_three_headlines_with_their_question_and_answer() -> None:
+    from clipsmith.llm.prompts import SCORED_ANSWER_FORMAT
+
+    for part in ('"headlines"', '"question"', '"answer_s"', "three different headlines"):
+        assert part in SCORED_ANSWER_FORMAT
+
+
+def test_the_first_option_is_the_headline_until_the_campaign_checks_them() -> None:
+    options = [
+        {"headline": "what she did next", "question": "What?", "answer_s": 9},
+        {"headline": "why she ran", "question": "Why?", "answer_s": 9},
+    ]
+    pick = ClipPick.from_dict({"include": True, "headlines": [*options, "x"]})
+    assert pick.headline == "what she did next" and pick.headlines == options
+    assert ClipPick.from_dict(pick.to_dict()).headlines == options
+
+
+@pytest.mark.parametrize("extra", [{}, {"headlines": None}, {"headlines": "x"}, {"headlines": []}])
+def test_an_old_answer_keeps_its_headline(extra: dict) -> None:
+    pick = ClipPick.from_dict({"include": True, "headline": "no way", **extra})
+    assert (pick.headline, pick.headlines, pick.headline_warning) == ("no way", [], "")
+
+
+def test_a_saved_empty_headline_stays_empty() -> None:
+    options = [{"headline": "wait for it"}]
+    assert ClipPick.from_dict({"headline": "", "headlines": options}).headline == ""
+
