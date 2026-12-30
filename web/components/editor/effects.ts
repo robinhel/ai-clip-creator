@@ -175,12 +175,23 @@ function zoomJumps(recipe: Recipe, main: Pieces): boolean {
   return main.slice(1).some(([start], i) => Math.abs(zoom(start) - zoom(main[i][1])) > JUMP);
 }
 
-/** Ett ord som poppar upp står på rubriken eller utanför klippets bild, efter ett byte av läge. Som _taken i
+const hasHeadline = (recipe: Recipe) => recipe.tracks.some((tr) => tr.type === "text" && tr.role === "headline");
+
+/** Bandet där undertexten kan stå, som _caption_box i campaign/effekttakt.py: 0,35 är ordet som kan bli större. */
+function onCaptions(recipe: Recipe, top: number, bottom: number): boolean {
+  const cap = captionTrack(recipe);
+  if (!cap?.enabled) return false;
+  const half = (cap.style.size * (cap.max_lines + 0.35)) / 2;
+  const ys = cap.keyframes?.length ? cap.keyframes.map((k) => k.y ?? cap.position.y) : [cap.position.y];
+  return top < Math.max(...ys) + half && bottom > Math.min(...ys) - half;
+}
+
+/** Ett ord som poppar upp står på rubriken, i split på undertexten, eller utanför klippets bild, efter ett byte av läge. Som _taken i
  * campaign/effekttakt.py. I split står den högsta rubrikrutan på 0,4458-0,5542. */
-function textMisplaced({ layout, tracks }: Recipe, { transform, style }: TextTrack): boolean {
-  const title = tracks.some((tr) => tr.type === "text" && tr.role === "headline");
+function textMisplaced(recipe: Recipe, { transform, style }: TextTrack): boolean {
+  const [layout, title] = [recipe.layout, hasHeadline(recipe)];
   const [y, half] = [transform?.y ?? 0.5, (style?.size ?? 0) * 0.4 - 0.001]; // 0,4 som i _box, och lite för avrundningen
-  if (layout.mode === "split") return y + half > (title ? 0.4458 : 0.5);
+  if (layout.mode === "split") return y + half > (title ? 0.4458 : 0.5) || onCaptions(recipe, y - half, y + half);
   return y - half < Math.max(title ? 0.27 : 0, layout.mode === "stacked" ? layout.split : 0);
 }
 

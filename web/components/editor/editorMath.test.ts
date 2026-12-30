@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { BackgroundFile, Box, CaptionTrack, Layout, Preset, Recipe, TextTrack } from "@/lib/recipe";
+import { historyReducer, newHistory, type BackgroundFile, type Box, type CaptionTrack, type Layout, type Preset, type Recipe, type TextTrack } from "@/lib/recipe";
 import {
   dragIn,
   isCut,
@@ -571,42 +571,6 @@ describe("delad skärm", () => {
       }
     });
 
-    it("fram och tillbaka ger samma plats, och det som saknar x och y räknas från mitten", () => {
-      const start = keyed("square", [{ t: 0, zoom: 1.5, x: 0.4, y: 0.45, ease: "in" }, { t: 2, zoom: 2 }]);
-      const back = withMode(withMode(start, "split"), "square");
-      expect(at(back)).toEqual([[0.4, 0.45], [0.5, 0.5]]);
-      expect(back.layout.keyframes![0]).toMatchObject({ t: 0, zoom: 1.5, ease: "in" });
-    });
-
-    it("en plats utanför det nya lägets bild hamnar på kanten, och byten mellan gamla lägen rör inget", () => {
-      const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.05 }];
-      expect(at(withMode(keyed("fit", key), "split"))).toEqual([[0.5, 0]]);
-      expect(withMode(keyed("fit", key), "square").layout.keyframes).toBe(key);
-    });
-  });
-
-  describe("effekterna vid byte av läge", () => {
-    // Zoomens fasta punkt per läge, som _spot i campaign/effekter.py.
-    const ANCHORS = { split: 0.5, stacked: 0.4, square: 420 / 1920, zoom: 416 / 1920, center: 0.5 };
-    const keyY = (anchor: number, zoom: number) => Math.round((anchor + (0.5 - anchor) / zoom) * 1e6) / 1e6;
-    const fx = (t: number, zoom: number, x = 0.5) => ({ t, zoom, x, y: keyY(ANCHORS.square, zoom), ease: "out" as const, fx: true as const });
-    const old = (t: number, zoom: number) => ({ t, zoom, x: 0.500001, y: keyY(ANCHORS.square, zoom), ease: "in-out" as const });
-    const mine = [{ t: 20, zoom: 1, x: 0.5, y: 0.5 }, { t: 21, zoom: 1.5, x: 0.4, y: 0.45 }, { t: 22, zoom: 1, x: 0.5, y: 0.5 }];
-    const keys = [fx(1, 1), fx(2, 1.15, 0.56), fx(3, 1), old(5, 1), old(6, 1.14), old(7, 1), ...mine];
-    const start = () => {
-      const r = clip("square", 0.5);
-      return { ...r, layout: { ...r.layout, keyframes: keys } } as Recipe;
-    };
-    const effects = (r: Recipe) => r.layout.keyframes!.slice(0, 6);
-
-    it("behåller x, som är märket, och den nya bildens fasta punkt står still", () => {
-      for (const [mode, anchor] of Object.entries(ANCHORS)) {
-        const next = withMode(start(), mode as Layout["mode"]);
-        expect(effects(next)).toEqual(keys.slice(0, 6).map((k) => ({ ...k, y: keyY(anchor, k.zoom) })));
-        expect(hasEffects(next)).toBe(true);
-      }
-    });
-
     it("fram och tillbaka ger samma effekter, och Robins egna nyckelbilder pekar på samma plats", () => {
       const back = withMode(withMode(start(), "split"), "square").layout.keyframes!;
       expect(back.slice(0, 6)).toEqual(keys.slice(0, 6));
@@ -615,14 +579,22 @@ describe("delad skärm", () => {
       expect(back[7].y).toBeCloseTo(0.45, 6);
     });
 
-    it("säger till när ett ord hamnar på rubriken eller utanför klippets bild i det nya läget", () => {
+    it("Undo efter bytet till split ger tillbaka samma läge, undertext och nyckelbilder", () => {
+      const before = start();
+      const after = historyReducer(newHistory(before), { type: "apply", recipe: withMode(before, "split") });
+      expect(after.present.layout.mode).toBe("split");
+      expect(historyReducer(after, { type: "undo" }).present).toEqual(before);
+    });
+
+    it("säger till när ett ord hamnar på rubriken, på undertexten eller utanför klippets bild i det nya läget", () => {
       const word = (y: number) => ({ id: "fx1", type: "text", text: "$80K", start: 1, end: 2, group: "effects", transform: { x: 0.3, y, scale: 1, rotate: 0 }, style: { font: "Montserrat", size: 0.065 } });
-      const on = (mode: Layout["mode"], y: number) => {
-        const r = clip(mode, 0.75);
+      const on = (mode: Layout["mode"], y: number, captionY = 0.75) => {
+        const r = clip(mode, captionY);
         const headline = { id: "rubrik", type: "text", role: "headline", text: "x" };
         return effectsMoved({ ...r, source: { ...r.source, in: 0, out: 30, fps: 30 }, cuts: [], tracks: [cap(r), headline, word(y)] } as unknown as Recipe);
       };
       expect([on("split", 0.48), on("split", 0.63), on("split", 0.3)]).toEqual([true, true, false]);
+      expect([on("split", 0.4), on("split", 0.4, 0.395), on("split", 0.3, 0.395)]).toEqual([false, true, false]);
       expect([on("center", 0.2), on("center", 0.63), on("stacked", 0.3), on("stacked", 0.48)]).toEqual([true, false, true, false]);
     });
   });

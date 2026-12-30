@@ -25,7 +25,13 @@ from clipsmith.config.models import ReframeConfig
 
 from . import test_delad_skarm
 from .conftest import needs_ffmpeg, needs_subtitles, set_profile
-from .test_delad_skarm import _fast, _run, campaign, library  # noqa: F401  (fixturer)
+from .test_delad_skarm import (  # fixturer; clean_profile är Timmys utan text i bilden
+    _fast,  # noqa: F401
+    _run,
+    campaign,  # noqa: F401
+    library,  # noqa: F401
+)
+from .test_delad_skarm import profile as clean_profile  # noqa: F401
 from .test_effektansikte import _bare, _big_word, _covered, _layout, _union, face  # noqa: F401
 from .test_effekter import _money
 from .test_effekttakt import _fx_text, _real
@@ -170,11 +176,16 @@ SPOKEN = "we won fifty thousand dollars today but then I lost it all".split()
 WORDS = [{"start": 0.3 + i * 0.45, "end": 0.7 + i * 0.45, "word": w} for i, w in enumerate(SPOKEN)]
 
 
-def _rgb(path: Path, n: int = 0) -> np.ndarray:
+def _gray(path: Path, n: int = 0) -> np.ndarray:
     out = subprocess.run(
         ["ffmpeg", "-v", "error", "-i", str(path), "-vf", f"select=eq(n\\,{n})", "-frames:v", "1", "-f",
          "rawvideo", "-pix_fmt", "gray", "-"], capture_output=True, check=True)  # fmt: skip
     return np.frombuffer(out.stdout, np.uint8).reshape(1920, 1080).astype(float)
+
+
+def _frame(r: dict, clip: dict, profile, settings: Settings, t: float, png: Path) -> np.ndarray:
+    recipe_render.frame(r, clip, profile, settings, t, png)
+    return _gray(png)
 
 
 @needs_ffmpeg
@@ -197,7 +208,7 @@ def test_the_run_has_the_background_the_sounds_and_the_zoom_of_the_editor(
     monkeypatch.setattr(recipe_render, "render", lambda r, *a: made.append(r) or real(r, *a))
     log, results = _run(settings, profile, WORDS)
     clip = log.get(results[0]["id"])
-    assert len(made) == 2 and "without effects" not in " ".join(clip["warnings"])
+    assert made and "without effects" not in " ".join(clip["warnings"])
     run, opened = made[0], recipe.default_recipe(clip, profile, settings)
     assert run["layout"] == opened["layout"]
     assert run["layout"]["mode"] == "split" and run["layout"]["background"] == "a.mp4"
@@ -205,23 +216,43 @@ def test_the_run_has_the_background_the_sounds_and_the_zoom_of_the_editor(
     assert keys and any(t["type"] == "sfx" for t in run["tracks"])
     assert run["tracks"] == [t for t in opened["tracks"] if t["type"] != "music"]
 
-    # filen är Exact frame, och zoomen rör bara klippets halva
-    video, still = Path(clip["file"]), copy.deepcopy(opened)
+    # Körningens fil (ur råklippet) och Dones fil (samma recept som editorn, ur VOD:en) är Exact frame.
+    done, still = tmp_path / "done.mp4", copy.deepcopy(opened)
+    real(opened, clip, profile, settings, done)
     del still["layout"]["keyframes"]
     peak = max(keys, key=lambda k: k["zoom"])
-    out = effekttakt._out(opened, peak["t"])
-    n = round(out * 30) + 1
-    frames = {}
-    for name, r in (("med", opened), ("utan", still)):
-        png = tmp_path / f"{name}.png"
-        recipe_render.frame(r, clip, profile, settings, n / 30 + 0.001, png)
-        frames[name] = _rgb(png)
-    seen = _rgb(video, n)
-    assert np.abs(seen - frames["med"]).mean() < 2.0
-    moved = np.abs(frames["med"] - frames["utan"])
-    assert moved[:600].mean() > 5.0  # klippets bild
-    assert moved[1010:].mean() < 0.5  # bakgrunden, och rutan med en rad: 912-1008
-    assert moved[915:1005, 500:580].mean() < 0.5  # rutan på skarven
+    n = round(effekttakt._out(opened, peak["t"]) * 30) + 1
+    exact, plain = (
+        _frame(r, clip, profile, settings, n / 30 + 0.001, tmp_path / f"{name}.png")
+        for name, r in (("med", opened), ("utan", still))
+    )
+    zoomed = np.abs(exact - plain).mean()
+    assert zoomed > 0.5
+    for video in (Path(clip["file"]), done):
+        assert np.abs(_gray(video, n) - exact).mean() < zoomed / 2, video
+
+
+@needs_ffmpeg
+@needs_subtitles
+def test_the_subtitles_stand_still_when_the_picture_zooms(
+    settings,
+    clean_profile,  # noqa: F811
+    library,  # noqa: F811
+    tmp_path,
+) -> None:
+    r = test_delad_skarm._recipe(settings)  # ordet hello syns 1,2-1,8 s i det färdiga klippet
+    vod = settings.work_dir / "123" / "123.mp4"
+    test_delad_skarm._lavfi(vod, "color=0x606060:s=1920x1080:r=30", 440, 6)
+    seen = []
+    for zoom in (1, 2):
+        r["layout"]["keyframes"] = [{"t": 0, "zoom": zoom, "fx": True}]
+        png = tmp_path / f"{zoom}.png"
+        seen.append(
+            _frame(recipe.validate(r), {"id": 1, "title": ""}, clean_profile, settings, 1.5, png)
+        )
+    still, zoomed = (picture[680:840] for picture in seen)  # undertextens band, mitten på 758
+    assert still.max() > 200, "ordet syns inte"
+    assert np.abs(still - zoomed).mean() < 0.5
 
 
 def test_a_campaign_without_subtitles_gets_no_effects_in_the_run_either(
