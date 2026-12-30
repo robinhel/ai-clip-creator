@@ -6,6 +6,7 @@ Spärren här är ett extra skydd. Sätt också en utgiftsgräns i Claude Consol
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
@@ -14,6 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
+
+log = logging.getLogger(__name__)
 
 LONG_PROMPT_TOKENS = 100_000  # Haiku 5.5 kostar mer över den här gränsen
 FALLBACK_PRICE = {"input": 8.0, "output": 40.0}  # okänd modell räknas dyrt, inte billigt
@@ -66,9 +69,15 @@ class BudgetExceeded(RuntimeError):
 
 
 class SessionFrameExceeded(BudgetExceeded):
-    """Kampanjsessionens ram är slut, inte godkänd eller går inte att läsa. Ramen höjs i appen, inte i .env."""
+    """Kampanjsessionens ram är slut eller inte godkänd. Ramen höjs i appen, inte i .env."""
 
     advice = "The session proposes a cost frame, and Robin approves it on the card on the app's start page."
+
+
+class SessionFrameUnreadable(SessionFrameExceeded):
+    """Ramen går inte att läsa just nu, till exempel för att databasen är låst. Anropet stoppas ändå."""
+
+    advice = "The call was stopped. Try again in a minute."
 
 
 class Budget:
@@ -231,14 +240,15 @@ class Budget:
         """Ramen som Robin har godkänt, som den är nu. En stängd session har sin kvar, för jobb som redan kör.
         klipp.db ligger bredvid budget.db; kampanjsession.py äger tabellen, men importerar den här modulen."""
         try:
-            with closing(sqlite3.connect(self.db_path.with_name("klipp.db"))) as db:
+            with closing(sqlite3.connect(self.db_path.with_name("klipp.db"), timeout=30)) as db:
                 row = db.execute(
                     "SELECT budget_usd FROM campaign_sessions WHERE id = ?", (session_id,)
                 ).fetchone()
-        except sqlite3.Error:
+        except sqlite3.Error as error:
+            log.warning("Ramen för kampanjsession %s går inte att läsa: %s", session_id, error)
             row = None
         if row is None:
-            raise SessionFrameExceeded("The campaign session's cost frame cannot be read.")
+            raise SessionFrameUnreadable("The campaign session's cost frame cannot be read.")
         return float(row[0])
 
     def check_frame(self, session_id: int) -> None:

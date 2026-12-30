@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from campaign.budget import Budget, BudgetExceeded, session_scope
+from campaign.budget import Budget, BudgetExceeded, SessionFrameExceeded, session_scope
 from campaign.kampanjsession import Sessions
 
 NOW = datetime(2026, 12, 2, 12, 0, tzinfo=UTC)
@@ -75,6 +75,25 @@ def test_a_spent_frame_stops_the_session_but_not_the_others(settings, budget) ->
     budget.check()
     assert budget.left() == pytest.approx(9.5)
     assert budget.session_cost(one) == pytest.approx(0.5) and budget.session_cost(two) == 0
+
+
+def test_a_locked_database_stops_the_call_and_says_try_again(
+    settings, budget, monkeypatch, caplog
+) -> None:
+    one, connect, waits = framed(settings, 5), sqlite3.connect, []
+
+    def locked(path, timeout=5.0, **more):
+        if path.name != "klipp.db":
+            return connect(path, timeout=timeout, **more)
+        waits.append(timeout)
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(sqlite3, "connect", locked)
+    with session_scope(one), pytest.raises(SessionFrameExceeded, match="cannot be read") as stop:
+        budget.check()
+    assert waits == [30]
+    assert "Try again" in stop.value.advice and "approve" not in stop.value.advice.lower()
+    assert "database is locked" in caplog.text
 
 
 def test_the_daily_cap_still_stops_a_session_with_a_frame(settings, budget) -> None:

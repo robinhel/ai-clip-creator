@@ -276,7 +276,8 @@ def test_after_a_restart_a_lost_session_never_makes_paid_calls_free(real_app, mo
     _restart(monkeypatch)
     refused = _call("refresh_scout", {})
     assert refused.is_error and "409" in refused.content[0].text
-    assert "open_campaign_session" in refused.content[0].text
+    assert "Open your campaign again first (open_campaign_session)" in refused.content[0].text
+    assert "start a new Claude session" in refused.content[0].text  # för den som vill göra något annat
     assert not _call("list_campaign_sessions", {}).is_error  # läsa går alltid
     assert not _open("c/d").is_error  # öppna också, och då gäller den nya sessionens ram
     _restart(monkeypatch)

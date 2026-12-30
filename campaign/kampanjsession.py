@@ -277,7 +277,7 @@ class Sessions:
         if known and not rows:
             raise SessionTaken(
                 "Your campaign session is closed or taken over. Open your campaign again first "
-                "(open_campaign_session)."
+                "(open_campaign_session). To do something other than the campaign, start a new Claude session."
             )
         return rows[0]["id"] if rows else None
 
