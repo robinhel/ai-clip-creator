@@ -481,6 +481,26 @@ def test_frame_has_the_picture_of_the_video_on_top(
     assert shown == pytest.approx(want, abs=2.5)
 
 
+def test_frame_has_the_transition_and_the_moving_media_of_the_file(
+    settings, profile, tmp_path
+) -> None:
+    _source_video(settings.root / "raw.mp4", "color=gray:s=1080x1920:r=30")
+    image = settings.data_dir / "editor_media" / "1" / "vit.png"
+    image.parent.mkdir(parents=True)
+    white = ["-f", "lavfi", "-i", "color=white:s=1080x200", "-frames:v", "1"]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *white, str(image)], check=True)
+    r = _cut_recipe("raw.mp4", "raw", 0.0, 30)
+    r["cuts"][0]["transition"] = "fade"
+    moves = [{"t": n / 5, "x": 0.5, "y": 0.05 + 0.1 * (n % 2)} for n in range(16)]
+    src = "editor_media/1/vit.png"
+    track = {"id": "m", "type": "media", "kind": "image", "src": src, "start": 0.0, "end": None}
+    r["tracks"] = [track | {"keyframes": moves}]
+    # mediet på väg över mätrutan, och tonen före och efter skarven (ruta 30)
+    shown, want = _frame_and_file(r, profile, settings, tmp_path, (3, 9, 27, 28, 29, 30, 31, 32))
+    assert len({round(y) for y in want.values()}) > 4  # provar provet: rutorna är olika
+    assert shown == pytest.approx(want, abs=3)
+
+
 def test_peaks_are_between_0_and_1_and_as_many_as_buckets(settings) -> None:
     video = _video(settings.root / "raw.mp4", "320x240", 3)
     peaks = recipe_render.peaks(video, 0.5, 2.5, 50)

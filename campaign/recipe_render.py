@@ -223,22 +223,29 @@ def _media_look(track: dict, path: Path, width: int, value: Callable[..., str]) 
 
 
 def _media_part(
-    track: dict, n: int, path: Path, base: dict, shift: float
+    track: dict, n: int, path: Path, base: dict, shift: float, begin: float
 ) -> tuple[list[str], str, str, tuple[float, float]] | None:
     """Ingången och kedjan för ett mediaspår från ingång n till [m{n}], platsen till overlay och tiden det
-    syns, eller None om det inte syns i filen. shift: filens början i källans tid (från source.in)."""
+    syns, eller None om det inte syns i filen. shift: filens början i källans tid (från source.in).
+    begin: klippets början i filens tid, 0 i render() och före 0 i frame(). En video läses därifrån, så att den
+    visar samma bildruta som i render(): en sökning mitt i skulle börja på en annan."""
+    if track.get("kind") != "video":
+        begin = 0.0
     start, end = float(track["start"]) - shift, track.get("end")
     end = base["duration"] if end is None else float(end) - shift
-    lo, hi = max(0.0, start), min(end, base["duration"])
-    if hi <= lo:
+    lo, hi = max(begin, start), min(end, base["duration"])
+    if hi <= max(0.0, lo):
         return None
     tr, keys = track.get("transform") or {}, track.get("keyframes") or []
 
     def value(name: str, default: float, var: str = "t") -> str:
         return _expr(keys, name, float(tr.get(name, default)), var, shift)
 
+    # shortcut: videon avkodas från början, men bara den sista sekunden före filen skalas. En video med längre
+    # mellan bildrutorna än så saknas i frame(); byt om Exact frame blir för långsam med långa videor.
+    ahead = f"{begin:.6f}/TB,select='gte(t,-1)'" if begin < 0 else ""
     chain = (
-        f"[{n}:v]setpts=PTS-STARTPTS+{lo:.4f}/TB,format=rgba,"
+        f"[{n}:v]setpts=PTS-STARTPTS+{lo - begin:.4f}/TB{ahead},format=rgba,"
         f"scale=w='max(2,{base['width']}*({value('scale', 1)}))':h=-2:eval=frame"
         + _media_look(track, path, base["width"], value)
     )
@@ -259,9 +266,10 @@ def _effects(recipe: dict, settings: Settings, base: Path, shift: float) -> None
     look = _layout_zoom(recipe["layout"], size, _clock(base), shift) if zoom else "null"
     parts = [f"[0:v]{look}[v0]"]
     inputs: list[str] = []
+    begin = min(a for a, _ in kept_pieces(recipe)) - shift if media else 0.0
     last, n = "v0", 0
     for track in media:
-        found = _media_part(track, n + 1, _media_file(settings, track["src"]), info, shift)
+        found = _media_part(track, n + 1, _media_file(settings, track["src"]), info, shift, begin)
         if found is None:
             continue
         n += 1
