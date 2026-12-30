@@ -25,15 +25,16 @@ Reglerna i skillen är kollade 2026-12-28. Kampanjens egen sida går före i fak
 ## B. Välja kampanj
 
 1. Kör `campaign_candidates`. Är `scout_updated_at` äldre än en dag: säg det i stopp 1, och lita mer på kampanjens sida. Kör inte `refresh_scout` före en godkänd ram, för den kan använda AI.
-2. Kör `campaign_brief` på de tre bästa.
+2. Kör `campaign_brief` på de tre som passar appen bäst enligt punkt 5, inte de tre med högst betyg.
 3. Läs varje kampanjs publika sida (`cr_url`) utan inloggning, i en oinloggad webbläsare eller med en webbhämtning. Bara läsa: tryck inte på Join. Skiljer sidan och briefen sig gäller sidan.
 4. Sidan döljer en del regler och material före Join. Hämta det låsta ur `campaign_brief`. Är `rules_complete` false kan regler saknas där också. Skriv upp vad som är låst eller okänt till stopp 1.
 5. Bedöm mer än betyget:
    - Är kampanjen öppen, och räcker budgeten? Jämför sidans budget med `budget_left_usd`, och se i `checked_at` hur gammal siffran är. Lita inte på `drain_days` ensamt. Pausad eller 0 dollar kvar: välj bort.
-   - Går materialet att få tag på, och räcker det till många olika klipp? Se `material`.
+   - Går materialet att få tag på, och räcker det till många olika klipp? Se `material`. Är `kind` files eller unknown är mängden okänd: skriv det i stopp 1.
+   - Tillåter regeln om material i repots CLAUDE.md kampanjens material? Om inte: skriv i stopp 1 att ett ja också kräver att Robin ändrar regeln, och vilken kampanj som är bäst om regeln står kvar. Ändra aldrig regeln själv. Hämta inget sådant material förrän den är ändrad.
    - Passar det appen? Bra: tal, streamer, reaktion. Dåligt: musik och produktbilder.
    - Har andras klipp fått visningar? Se `top_clip_views`.
-   - Går `min_views` att nå? Jämför med `median_views` i svaret från `campaign_candidates`. Är `median_is_default` true är talet bara appens antagande, tills Robin har 20 inlägg med siffror. Se då visningarna på Robins egna senaste inlägg i `list_clips`, och räkna försiktigt.
+   - Går `min_views` att nå? Jämför med `median_views` i svaret från `campaign_candidates`. Är `median_is_default` true är talet bara appens antagande, tills Robin har 20 inlägg med siffror. Se då visningarna på Robins egna senaste inlägg, och räkna försiktigt. Kör `list_clips` med `status` postad, och sedan ett anrop var för inskickad, analytics_inskickad och betald. Kör det aldrig utan filter här, för svaret blir för stort.
    - Kräver reglerna ett eget konto, ett visst namn eller något av kreatören? Är de otydliga är det ett minus.
    - Förbjuder reglerna fansidor eller temasidor? Föreslå då ett personligt konto.
    - Vilka länder ger inte betalt? Kolla det på sidan.
@@ -49,16 +50,17 @@ Föreslå först kostnadsramen, se Ramen nedan. Skriv sedan kort, i den här ord
 2. Två reserver med en rad var.
 3. Regler som påverkar Robin. Ta med att klippen märks som betald reklam. Säg vad som är låst före Join, och att Robin behöver läsa upp det efteråt.
 4. Kontot. Föreslå helst ett ledigt konto som passar. Annars ett nytt, med förslag på namn och bio. Högst ett nytt konto i taget.
-5. Materialet som ska laddas ner: källan och ungefärlig storlek.
+5. Materialet som ska laddas ner: källan och ungefärlig storlek. Är `kind` files eller unknown: skriv att mängden är okänd tills Robin har gått med.
 6. Ramen du föreslår, och vad pengarna går till.
 7. Riskerna, på högst två rader med ⚠️.
 8. Vad ett ja betyder: du får skapa kampanjen i appen och ladda ner materialet. Approve i appen betyder: du får använda ramen. Inget postas.
-9. Robins steg, numrerade:
+9. Robins steg, numrerade. De är blocket "Du behöver göra":
    1. Svara ja eller nej här.
    2. Öppna `http://localhost:3000` och tryck Approve på kortet med ramen.
-   3. Gå med i kampanjen på Content Rewards (Join). Läs upp kravet på kreatören och de andra låsta reglerna här.
+   3. Gå med i kampanjen på Content Rewards (Join). Läs upp kravet på kreatören och de andra låsta reglerna här. Är mängden material okänd: läs också upp filens längd och storlek.
    4. Ladda ner materialet om det kräver inloggning, och skriv var filen ligger.
    5. Skapa kontot om det behövs, och koppla det under Settings i appen. Gör det först när kravet i steg 3 är läst.
+10. Blocket "Läget". Meddelandet slutar med det.
 
 Spara `step` join och `waiting`. Vänta på svaret.
 - Vid ja: fortsätt med D.
