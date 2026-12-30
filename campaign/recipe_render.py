@@ -373,10 +373,12 @@ def _render(
     shift: float = 0.0,
     fades: list[list[tuple[str, str, float]]] | None = None,
     sound: bool = True,
+    effects_at: float | None = None,
 ) -> dict:
     """Rendera bitarna (tider från source.in) till out. shift: första bildrutans tid på det färdiga klippet,
     så att undertexten och bakgrundsvideon (split) följer med när bara en del renderas. fades: övergångarna per bit
-    (_transitions). sound: blanda in receptets musik (inte i frame)."""
+    (_transitions). sound: blanda in receptets musik (inte i frame). effects_at: källans tid för zoomens och
+    mediernas nolla, annars bitarnas början."""
     src = recipe["source"]
     path = _source(recipe, settings)
     first, last = min(a for a, _ in pieces), max(b for _, b in pieces)
@@ -395,7 +397,7 @@ def _render(
             run(_build_ffmpeg_cmd(path, a, b, None, reframe, base, face_points=points))
         else:
             _trim(path, base, a, b, settings.encoder)
-        _effects(recipe, settings, base, first)
+        _effects(recipe, settings, base, first if effects_at is None else effects_at)
         if sound:  # frame() har inget ljud
             _silence(recipe, base, first)
         write_ass(
@@ -469,7 +471,7 @@ def frame(
     pieces, fps = kept_pieces(recipe), recipe["source"]["fps"]
     total = sum(b - a for a, b in pieces)
     t = (
-        math.floor(min(max(0.0, t), total - 1 / fps) * fps + 1e-6) / fps
+        math.floor(min(max(0.0, t), total - 1 / fps) * fps + 1e-3) / fps
     )  # på en hel bildruta, före slutet
     at = 0.0
     for k, (a, b) in enumerate(pieces):
@@ -484,8 +486,8 @@ def frame(
     out_png.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="recipe-frame-") as tmp:
         clip_part = Path(tmp) / "part.mp4"
-        # 1 ms före: -ss med tre decimaler kan annars hoppa över bitens första bildruta. Inte mer: zoomens tider
-        # rundas till hela bildrutor (_zoom), och ska rundas åt samma håll som i render().
+        # 1 ms före: -ss med tre decimaler kan annars hoppa över bitens första bildruta. Inte mer: kodaren rundar
+        # bildernas tider till hela bildrutor, och de ska rundas åt samma håll som i render().
         lo = max(start - before - 0.001, -recipe["source"]["in"])
         hi = min(b, start + FRAME_WINDOW_S)
         try:
@@ -501,6 +503,7 @@ def frame(
                 # Filen börjar med första bildrutan efter lo, så övergångarnas tider räknas därifrån.
                 fades=[_transitions(recipe, k, math.ceil(lo * fps - 1e-6) / fps, hi - lo)],
                 sound=False,
+                effects_at=start - before,  # utan den extra ms, som inte finns i de rundade tiderna
             )
         except ValueError as error:  # en fil saknas: vägen för Exact frame visar bara RuntimeError
             raise RuntimeError(str(error)) from error
@@ -515,7 +518,8 @@ def frame(
                 "-frames:v",
                 "1",
                 "-vf",
-                f"select=eq(n\\,{round(before * fps)}),scale={width}:{height}:flags=lanczos",
+                # reverse: den sista av dem, också när källan tar slut en bildruta före receptet
+                f"select=lte(n\\,{round(before * fps)}),reverse,scale={width}:{height}:flags=lanczos",
                 str(out_png),
             ]
         )
