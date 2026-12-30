@@ -17,6 +17,7 @@ from campaign.media import probe
 from campaign.profile import Profile
 
 from .conftest import make_overlay, needs_ffmpeg, needs_subtitles
+from .test_delad_skarm import _luma, library  # noqa: F401  (library: fixturen med bakgrunden i split)
 
 pytestmark = needs_ffmpeg
 FPS = 30
@@ -326,6 +327,78 @@ def test_frame_is_the_same_picture_as_the_full_render_at_that_time(
     b, _, _ = _rgb(full, t)
     diff = sum(abs(x - y) for x, y in zip(a[::97], b[::97])) / len(a[::97])
     assert diff < 6, diff
+
+
+def _source_video(path: Path, picture: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", picture]
+        + ["-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "4", "-c:v", "libx264"]
+        + ["-threads", "2", "-preset", "ultrafast", "-crf", "4", "-c:a", "aac", str(path)],
+        check=True,
+    )
+
+
+def _frame_and_file(r: dict, profile, settings, tmp_path) -> tuple[dict, dict]:
+    """Ljusheten i Exact frame och i samma bildruta i den färdiga filen: klippets början, strax efter den, mitt
+    i, runt skarven (1 s) och nära slutet."""
+    fps, full, png = r["source"]["fps"], tmp_path / "full.mp4", tmp_path / "f.png"
+    recipe_render.render(r, {"id": 1}, profile, settings, full)
+    want = _luma(full, "1080:64:0:200")
+    shown = {}
+    for n in (0, 1, 2, fps // 2 + 2, fps - 2, fps, fps + 2, 2 * fps - 3):
+        recipe_render.frame(r, {"id": 1}, profile, settings, n / fps, png)
+        shown[n] = _luma(png, "1080:64:0:200")[0]
+    return shown, {n: want[n] for n in shown}
+
+
+def _cut_recipe(file: str, kind: str, in_s: float, fps: int) -> dict:
+    size = (1080, 1920) if kind == "raw" else (1920, 1080)
+    r = _recipe(file, kind=kind, in_s=in_s, out_s=in_s + 3.0, size=size)
+    r["source"]["fps"] = r["format"]["fps"] = fps
+    r["tracks"] = []
+    r["cuts"] = [{"start": 1.0, "end": 1.6, "why": "hand"}]
+    return r
+
+
+@pytest.mark.parametrize("fps", [30, 25])
+@pytest.mark.parametrize("in_s", [0.0, 0.51])  # 0,51 ligger mellan två bildrutor i källan
+@pytest.mark.parametrize(("mode", "kind"), [("center", "raw"), ("split", "vod")])
+def test_frame_has_the_zoom_of_the_finished_file(
+    settings,
+    profile,
+    library,  # noqa: F811
+    tmp_path,
+    mode,
+    kind,
+    in_s,
+    fps,
+) -> None:
+    file, size = ("raw.mp4", "1080x1920") if kind == "raw" else ("work/1/1.mp4", "1920x1080")
+    # en stilla bild som blir ljusare åt höger: ljusheten visar vart panoreringen har kommit
+    ramp = f"color=black:s={size}:r={fps},format=yuv420p,trim=end_frame=1,geq=lum='16+219*X/W':cb=128:cr=128"
+    _source_video(settings.root / file, f"{ramp},loop=-1:1,setpts=N/{fps}/TB")
+    r = _cut_recipe(file, kind, in_s, fps)
+    r["layout"] |= {
+        "mode": mode,
+        # fram och tillbaka på 0,4 s, som en skakning
+        "keyframes": [{"t": n / 5, "zoom": 2, "x": 0.3 + 0.4 * (n % 2)} for n in range(16)],
+    }
+    shown, want = _frame_and_file(r, profile, settings, tmp_path)
+    # en halv bildruta fel är 4,6 i split och 7 i helskärm; PNG:n skiljer upp till 1,5 av sig själv
+    assert shown == pytest.approx(want, abs=3.0)
+
+
+@pytest.mark.parametrize(("in_s", "fps"), [(0.0, 30), (0.51, 30), (0.0, 25), (0.51, 25)])
+def test_frame_has_the_source_picture_of_the_finished_file(
+    settings, profile, tmp_path, in_s, fps
+) -> None:
+    # bildruta n har ljusheten 20 + 6 * (n mod 30)
+    number = f"color=black:s=108x192:r={fps},format=yuv420p,geq=lum='20+6*mod(N,30)':cb=128:cr=128"
+    _source_video(settings.root / "raw.mp4", f"{number},scale=1080:1920")
+    r = _cut_recipe("raw.mp4", "raw", in_s, fps)
+    shown, want = _frame_and_file(r, profile, settings, tmp_path)
+    assert shown == pytest.approx(want, abs=2.5)
 
 
 def test_peaks_are_between_0_and_1_and_as_many_as_buckets(settings) -> None:
