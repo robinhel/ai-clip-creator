@@ -1,4 +1,4 @@
-"""Bakgrundsvideorna för delad skärm: biblioteket (bakgrunder) och filmerna som görs med kod (bakgrundsfilm)."""
+"""Bakgrundsvideorna för delad skärm: biblioteket (bakgrunder) och filmerna som följer med appen (bakgrundsfilm)."""
 
 from __future__ import annotations
 

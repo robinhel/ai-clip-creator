@@ -24,6 +24,7 @@ out/
 work/
 state.json
 *.mp4
+!campaign/backgrounds/*.mp4
 *.m4a
 *.ass
 *.srt
