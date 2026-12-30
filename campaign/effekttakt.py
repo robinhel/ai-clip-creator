@@ -579,7 +579,9 @@ class _Chooser:
         sides = sides[self.pops % 2 :] + sides[: self.pops % 2]
         rows = sorted(self._rows(size), key=lambda y: abs(y - self.spot.pop))
         return [
-            {"x": round(x, 4), "y": round(y, 4), "rotate": turn} for y in rows for x, turn in sides
+            {"x": round(x, 4), "y": round(y, 4), "scale": 1, "rotate": turn}
+            for y in rows
+            for x, turn in sides
         ]
 
     def _word_colour(self, place: dict) -> str:
