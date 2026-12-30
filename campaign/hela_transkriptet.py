@@ -47,7 +47,7 @@ _ANSWER = (
     )
     .replace("The transcript lines show offsets relative to the candidate center.",
              "Each transcript line starts with its VOD second.")
-    .replace("- If include is false, still fill the times and title with a best estimate.\n", "")
+    .replace("- If include is false, still fill the times and title with a best estimate. Leave headlines empty.\n", "")
 )
 
 SCHEMA = {

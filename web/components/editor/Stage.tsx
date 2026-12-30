@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { cn } from "@/lib/utils";
-import { getFaceTrack, mediaUrl } from "@/lib/api";
+import { api, getFaceTrack, mediaUrl } from "@/lib/api";
 import {
   captionTrack,
   clipDuration,
@@ -13,6 +13,7 @@ import {
   SAFE_ZONES,
   valueAt,
   wordColor,
+  type BackgroundFile,
   type CaptionTrack,
   type ImageTrack,
   type MediaTrack,
@@ -20,7 +21,8 @@ import {
   type TextTrack,
 } from "@/lib/recipe";
 import { drawLayout, useCanvasLoop } from "./drawLayout";
-import { faceXAt, keyframesOf, mediaAt, placeAt, placeOf, relToOutput, snapCenter, textAnim, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, zoomView } from "./editorMath";
+import { chosenBackground, faceXAt, keyframesOf, loopDrift, loopTime, mediaAt, placeAt, placeOf, relToOutput, snapCenter, textAnim, TEXT_STYLE, TEXT_TRANSFORM, updateTrack, zoomView } from "./editorMath";
+import { SeamHeadline } from "./SeamHeadline";
 import { overlayUrl, type Apply, type Selection, type Zone } from "./types";
 
 // Rubriken som finish ritar den: 64 px i 1920, vit, under övre säkra zonen (ungefär).
@@ -59,14 +61,14 @@ interface Props {
   onSelect: (sel: Selection) => void;
   apply: Apply;
   zone: Zone;
-  /** false: kampanjen ritar ingen rubrik (hook_text). */
-  headlineShown: boolean;
-  /** Klippets titel, som servern ritar när rubriken är tom. */
-  title: string;
+  /** Rubriken som servern ritar. "": ingen. */
+  hook: string;
+  /** Biblioteket med bakgrundsvideor, för läget split. */
+  backgrounds: BackgroundFile[];
 }
 
 /** Klippet i 9:16: videon beskuren som layouten säger, och lagren ovanpå. */
-export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, zone, headlineShown, title }: Props) {
+export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, zone, hook, backgrounds }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState({ w: 360, h: 640 });
@@ -113,15 +115,19 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
     };
   }, [face, id, recipe.source.in, recipe.source.out]);
 
+  const split = layout.mode === "split";
+
+  // split: bara klippets bild zoomas (i drawLayout), som på servern. Annars hela bilden.
+  const { zoom, x: zoomX, y: zoomY } = zoomView(valueAt(layout.keyframes, NO_ZOOM, rel));
+
   const draw = useCallback(
     (ctx: CanvasRenderingContext2D) => {
       const v = video.current;
-      if (v) drawLayout(ctx, v, layout, raw, face ? faceXAt(points, v.currentTime) : null);
+      if (v) drawLayout(ctx, v, layout, raw, face ? faceXAt(points, v.currentTime) : null, { zoom, x: zoomX, y: zoomY });
     },
-    [video, layout, raw, face, points]
+    [video, layout, raw, face, points, zoom, zoomX, zoomY]
   );
   useCanvasLoop(canvas, draw);
-  const zoom = zoomView(valueAt(layout.keyframes, NO_ZOOM, rel));
 
   const cap = captionTrack(recipe);
   const words = useMemo(() => outputWords(recipe), [recipe]);
@@ -130,10 +136,8 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
   const page = list[times.findIndex((p) => p.start <= t && t < p.end)];
   const duration = clipDuration(recipe);
   const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text");
-  const headline = texts.find((tr) => tr.role === "headline");
   const campaign = texts.find((tr) => tr.role === "campaign_text");
   const overlay = recipe.tracks.find((tr): tr is ImageTrack => tr.type === "image" && tr.role === "campaign_overlay");
-  const hook = headlineShown ? headline?.text || title : "";
   // Som renderingen: fria textlager syns inte under cold open. Media och zoom ligger på källan, så de syns i hooken också.
   const pieces = useMemo(() => keptPieces(recipe), [recipe]);
   const cold = !!recipe.cold_open;
@@ -199,6 +203,8 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
       ref={box}
       data-testid="stage"
       className="relative aspect-[9/16] h-full max-h-full overflow-hidden rounded-lg bg-black select-none"
+      // split: servern ritar Anton som den är, utan den extra fetstil som webbläsaren annars lägger på.
+      style={split ? { fontSynthesis: "none" } : undefined}
       onPointerMove={onMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
@@ -210,7 +216,7 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         height={960}
         className="absolute inset-0 h-full w-full"
         aria-label="Preview of the clip"
-        style={zoom.zoom > 1 ? { transform: `scale(${zoom.zoom}) translate(${(0.5 - zoom.x) * 100}%, ${(0.5 - zoom.y) * 100}%)` } : undefined}
+        style={split ? undefined : { transform: `scale(${zoom}) translate(${(0.5 - zoomX) * 100}%, ${(0.5 - zoomY) * 100}%)` }}
       />
 
       {/* B-roll och bilder: på videon, under texten. */}
@@ -226,7 +232,9 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         />
       ))}
 
-      {hook && (
+      {split && <BackgroundLayer file={chosenBackground(backgrounds, layout.background)} t={t} playing={!!video.current && !video.current.paused} />}
+
+      {hook && !split && (
         <div
           className={cn(
             "pointer-events-none absolute inset-x-0 px-[6%] py-[1.2%] text-center leading-tight font-extrabold text-white",
@@ -325,6 +333,8 @@ export function Stage({ id, recipe, t, rel, video, selection, onSelect, apply, z
         <img src={overlayUrl(overlay.src)} alt="" className="pointer-events-none absolute inset-x-0 top-0 w-full" />
       )}
 
+      {split && <SeamHeadline text={hook} H={H} />}
+
       {safe && (
         <div className="pointer-events-none absolute inset-0" aria-hidden>
           <div className="absolute inset-x-0 top-0 bg-black/35" style={{ height: `${safe.y[0] * 100}%` }} />
@@ -350,6 +360,34 @@ function ScaleHandle({ onPointerDown }: { onPointerDown: (e: React.PointerEvent)
       aria-hidden
       onPointerDown={onPointerDown}
       className="absolute -right-2 -bottom-2 size-3 cursor-nwse-resize rounded-sm border border-white bg-brand"
+    />
+  );
+}
+
+/** split: den tysta bakgrundsvideon i undre halvan. Följer det färdiga klippets tid t, så att den inte hoppar vid klippningar. */
+function BackgroundLayer({ file, t, playing }: { file: BackgroundFile | undefined; t: number; playing: boolean }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const duration = file?.duration_s ?? 0;
+  const at = loopTime(t, duration);
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    if (loopDrift(v.currentTime, at, duration) > MEDIA_DRIFT_S) v.currentTime = at;
+    if (playing && v.paused) v.play().catch(() => {});
+    if (!playing && !v.paused) v.pause();
+  }, [at, playing, duration, file?.file]);
+  if (!file) return null;
+  return (
+    <video
+      key={file.file}
+      ref={ref}
+      src={api.campaign.proxied(file.url)}
+      muted
+      loop
+      playsInline
+      preload="auto"
+      aria-hidden
+      className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 w-full object-cover"
     />
   );
 }

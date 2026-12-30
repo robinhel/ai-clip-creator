@@ -19,10 +19,10 @@ import threading
 from pathlib import Path
 
 from clipsmith.config.loaders import load_config
-from clipsmith.rendering.clipper import _build_ffmpeg_cmd
+from clipsmith.rendering.clipper import _build_ffmpeg_cmd, split_reframe
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
-from . import drafts
+from . import bakgrunder, drafts
 from .caption import build_caption, headline_text
 from .cliplog import ClipLog
 from .config import Settings
@@ -308,8 +308,9 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
             if data:  # orden har originalets tider: undertexten för in_s–out_s, samma plan som körningen
                 ass = raw.with_name(f".{raw.stem}.edit.ass")  # punkt först, som _tmp
                 plan = prepare(src, {**data, "words": new_words}, new_in, new_out, profile, ass)
+            shape = (data or {}).get("reframe", {})
             rendered = finish_clip(src, tmp_done, profile, settings.root, settings.encoder, title=look.hook,
-                                   subtitles=ass, plan=plan, frame=data["reframe"]["mode"] if data else "", **own,
+                                   subtitles=ass, plan=plan, frame=shape.get("mode", ""), background=shape.get("background"), **own,
                                    **look.sound(settings))
 
         # Precis före bytet: klippet kan ha postats under tiden. Sedan tas ett gammalt ja bort, så att
@@ -358,10 +359,19 @@ def edit_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog, *,
 
 
 def _manifest(rendered: dict | None, clip: dict, profile: Profile, settings: Settings) -> dict:
-    """Det check_clip behöver. Utan ny rendering: kampanjens overlay och text. En egen video får vara utan ljud."""
-    shown = rendered or {"overlay_applied": _has_overlay(profile, settings), "text_applied": bool(profile.text)}
-    return {"overlay_applied": shown["overlay_applied"], "text_applied": shown["text_applied"],
+    """Det check_clip behöver. Utan ny rendering: kampanjens overlay och text, och ordfilens bakgrund. En egen video
+    får vara utan ljud."""
+    saved = _saved_background(raw_path(clip, settings))
+    shown = rendered or {"overlay_applied": _has_overlay(profile, settings), "text_applied": bool(profile.text),
+                         "background": saved,
+                         "background_missing": saved if saved and not bakgrunder.path(settings.root, saved) else None}
+    return {"background": shown.get("background"), "background_missing": shown.get("background_missing"), "overlay_applied": shown["overlay_applied"], "text_applied": shown["text_applied"],
             "own_video": clip["vod_id"] == drafts.UPLOAD, **drafts.heard(raw_path(clip, settings))}
+
+
+def _saved_background(raw: Path | None) -> str | None:
+    data = load_words(raw, source_path(raw)) if raw is not None and raw.is_file() else None
+    return data["reframe"].get("background") if data else None
 
 
 def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog) -> None:
@@ -379,14 +389,22 @@ def reframe_clip(clip: dict, profile: Profile, settings: Settings, log: ClipLog)
     state = _state(clip, raw)
     if state["start_s"] is None:
         raise ValueError("The clip lacks its time in the source video, so it cannot be recut.")
-    reframe = load_config(settings.root / (profile.clipsmith_config or "")).reframe
+    config = load_config(settings.root / (profile.clipsmith_config or ""))
+    reframe = config.reframe
     reframe = reframe.model_copy(update={"video_args": mellanfil_args(settings.encoder)})
     data, _ = _words(raw, profile, settings)
+    start = state["start_s"]
+    reframe = split_reframe(reframe, video, start, start + state["duration_s"])
+    if reframe.mode == "split":  # klippets egen bakgrund, configens eller nästa i tur; tomt bibliotek ger ValueError
+        name = (data or {}).get("reframe", {}).get("background") or reframe.background
+        name = name or bakgrunder.next_file(settings.root)
+        bakgrunder.resolve(settings.root, name)
+        reframe = reframe.model_copy(update={"background": name})  # en saknad fil ger en varning i finish
+        data = data or {"words": [], "caption": config.caption.model_dump()}  # bildläget läses ur ordfilen
     meta, source = edit_meta(raw), source_path(raw)
     done = raw.parent / "klara" / raw.name
     tmp_source, tmp_raw, old_done = _tmp(source, "reframe"), _tmp(raw, "trim"), _tmp(done, "old")
     try:
-        start = state["start_s"]
         run(_build_ffmpeg_cmd(video, start, start + state["duration_s"], None, reframe, tmp_source))
         os.replace(tmp_source, source)
         if meta:  # trimmat: råklippet skärs ur det nya originalet, och metafilen får råklippets nya identitet

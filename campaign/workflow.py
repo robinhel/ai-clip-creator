@@ -9,22 +9,26 @@ from pathlib import Path
 
 from clipsmith.llm.base import subscores
 from clipsmith.selection.selector import SIGNALS_REASON
+from clipsmith.settings import CaptionConfig, ReframeConfig
 
+from . import bakgrunder, fraga
 from .brain import Brain
 from .budget import BudgetExceeded
 from .caption import PLACEHOLDER, build_caption, headline_text
 from .cliplog import ClipLog
 from .config import Settings
 from .editor import edit_meta, source_path
-from .finish import finish_clip, hook_clean
+from .finish import finish_clip, hook_clean, hook_fits
 from .media import probe
 from .profile import Profile
 from .review import review_clip, stacked_split
 from .rubrik import headline_problems
 from .rules import check_clip, check_source
-from .subtitles import load_words
+from .subtitles import load_words, save_words
 from .timemap import prepare
 
+NO_WORD_FILE = ("The bottom half is black: the clip has no word file, so the background video could not be added. "
+                "Make the clip in the app instead.")
 FORCED_REASON = "Claude valde inte klippet. Det togs med för att nå min_picks."
 
 
@@ -48,6 +52,7 @@ def load_picks(path: Path) -> list[dict]:
                 "title": pick.get("title") or pick.get("title_es") or "",
                 # kort rad för bilden (val v2); tom i äldre picks
                 "headline": pick.get("headline", ""),
+                "headline_warning": pick.get("headline_warning", ""),  # rubriken öppnar ingen fråga
                 "tags": pick.get("tags") or [],  # Claudes sökord; tom i äldre picks
                 "format": pick.get("format"),
                 "signals": item.get("candidate", {}).get("sources", []),
@@ -117,6 +122,35 @@ def _raw_clips(vod_id: str, settings: Settings, subdir: str | None) -> tuple[Pat
     return clip_dir, files, load_picks(own if own.exists() else settings.work_dir / vod_id / "picks.json")
 
 
+def _pick_background(src: Path, words: dict, settings: Settings) -> None:
+    """split: nästa bakgrund i tur, sparad i ordfilen, så att klippet behåller den när det görs om."""
+    reframe = words["reframe"]
+    if reframe["mode"] != "split" or reframe.get("background"):
+        return
+    reframe["background"] = bakgrunder.next_file(settings.root)
+    save_words(src, words["words"], CaptionConfig(**words["caption"]), ReframeConfig(**reframe), source_path(src),
+               hook=words.get("hook"), keep=words.get("keep"))
+
+
+def _black_half(words: dict | None, profile: Profile, settings: Settings) -> list[str]:
+    """clipsmith run-vod skriver ingen ordfil. Då vet finish inte att klippet är split, och bakgrunden saknas."""
+    return [NO_WORD_FILE] if words is None and bakgrunder.wanted(profile, settings.root) else []
+
+
+def _usable(headline: str, said: str, mode: str, profile: Profile, settings: Settings) -> str:
+    """Rubriken, eller "" när den har fel. I split måste den också rymmas i rutan på skarven."""
+    fits = mode != "split" or hook_fits(profile, settings.root, headline, frame=mode)
+    return headline if fits and not headline_problems(headline, said, (), mode) else ""
+
+
+def _headline_notes(pick: dict, headline: str, mode: str, profile: Profile) -> list[str]:
+    """Varningen om rubriken. split utan rubrik visar titeln, som ingen har kontrollerat: klipp ur chatten,
+    sökningen och egna ögonblick."""
+    unchecked = mode == "split" and profile.hook_text and not headline
+    warning = pick.get("headline_warning") or (fraga.WARNING if unchecked else "")
+    return [warning] if warning else []
+
+
 def finish_vod(
     vod_id: str,
     profile: Profile,
@@ -135,6 +169,11 @@ def finish_vod(
     results: list[dict] = []
     for src in files:
         stop()  # före varje klipp: klara klipp är sparade, och inget nytt klipp eller anrop till Claude börjar
+        # Ordfilen finns bara när appen skar klippet utan undertext. Saknas den, eller hör den till ett annat
+        # råklipp, bränns ingen undertext: den kan redan vara inbränd.
+        words = load_words(src, source_path(src))
+        shape = (words or {}).get("reframe", {})
+        mode = shape.get("mode", "")
         index = int(re.match(r"clip_(\d+)", src.name).group(1))
         pick = picks[index - 1] if 0 < index <= len(picks) else {}
         title = pick.get("title") or title_from_name(src)
@@ -145,15 +184,14 @@ def finish_vod(
         if headline:
             try:
                 # efterliknas bitar (keep, från råklippets start): bara de hörs i klippet, inte den kapade mitten
-                keep = (load_words(src, source_path(src)) or {}).get("keep") if None not in (start, end) else None
+                keep = (words or {}).get("keep") if None not in (start, end) else None
                 spans = [(start + a, start + b) for a, b in keep] if keep else [(start, end)]
                 said = " ".join(_said(transcript, a, b) for a, b in spans) \
                     if None not in (start, end) and transcript.exists() else ""
             except ValueError:  # trasigt transkript: kontrollen görs mot tom text
                 said = ""
             # en rubrik med fel blir ingen: då visas titeln, eller ingen text om titeln är snabblägets platshållare
-            if headline_problems(headline, said, ()):
-                headline = ""
+            headline = _usable(headline, said, mode, profile, settings)
         hook = headline_text({**pick, "headline": headline})  # captionen byggs av title nedan, aldrig av headline
         # rubrik och caption utan platshållaren, men ingen hook-text av talet. efterlikna (källan viral) satte
         # platshållaren för att repliken var förebildens titel: den ska inte tillbaka.
@@ -194,32 +232,31 @@ def finish_vod(
             results.append({"id": clip_id, "file": src.name, "problems": source_problems})
             continue
 
-        # Ordfilen finns bara när appen skar klippet utan undertext. Saknas den, eller hör den till ett annat
-        # råklipp, bränns ingen undertext: den kan redan vara inbränd.
-        words = load_words(src, source_path(src))
         ass: Path | None = None
         try:
             plan = None
             if words:
                 ass = src.with_name(f".{src.stem}.ass")
                 meta = edit_meta(src)
+                _pick_background(src, words, settings)
                 in_s, out_s = (meta["in_s"], meta["out_s"]) if meta else (0.0, probe(src)["duration"])
                 plan = prepare(src, words, in_s, out_s, profile, ass)  # tystnad och ehm bort; samma som redigeraren
             manifest = finish_clip(src, out, profile, settings.root, settings.encoder, title=hook, subtitles=ass,
-                                   plan=plan, frame=words["reframe"]["mode"] if words else "")
+                                   plan=plan, frame=mode, background=shape.get("background"))
         finally:
             if ass:
                 ass.unlink(missing_ok=True)
         caption = build_caption(title, profile, game)
         out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
 
-        review_result, notes = None, []
+        review_result, notes = None, _headline_notes(pick, headline, mode, profile)
         if review and brain is not None and brain.available:
             try:
                 review_result = review_clip(
                     out, profile, brain, settings.review_model,
                     settings.work_dir / vod_id / "rutor",
                     split_ratio=stacked_split(profile, settings.root),
+                    background=bool(manifest.get("background")),
                 )
             except BudgetExceeded as error:
                 notes.append(f"The image review was skipped: {error}")
@@ -229,7 +266,7 @@ def finish_vod(
         problems, warnings = check_clip(
             probe(out), manifest, profile, caption, pick.get("format"), review_result
         )
-        warnings += notes
+        problems, warnings = problems + _black_half(words, profile, settings), warnings + notes
         clip_id = _save(
             log, redo, common, file=str(out), caption=caption, status="underkand" if problems else "renderad",
             problems=problems, warnings=warnings, review=review_result,

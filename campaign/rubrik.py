@@ -26,6 +26,8 @@ from .config import load_settings
 MIN_WORDS = 3
 MAX_WORDS = 7
 MAX_CHARS = 40
+# I delad skärm (split) ligger rubriken på skarven och får vara en hel mening: (ord, tecken).
+SPLIT_MAX = (14, 75)
 MAX_EMOJI = 2
 BAIT = ("wait for it", "watch till the end", "agree or disagree", "part 2", "follow for")
 # "…", “…”, ”…”, „…“ (eller „…”), «…» och ‘…’. ’ inne i ett ord (don’t) avslutar inte ett ‘…’-citat.
@@ -86,11 +88,18 @@ def _has(text: str, phrase: str) -> bool:
     return re.search(rf"(?<!\w){words}(?!\w)", text, re.IGNORECASE) is not None
 
 
-def headline_problems(headline: str, clip_text: str, avoid: Iterable[str] = ()) -> list[str]:
+def limits(mode: str = "") -> tuple[int, int]:
+    """Högst antal ord och tecken i rubriken för bildläget mode."""
+    return SPLIT_MAX if mode == "split" else (MAX_WORDS, MAX_CHARS)
+
+
+def headline_problems(
+    headline: str, clip_text: str, avoid: Iterable[str] = (), mode: str = ""
+) -> list[str]:
     """En kort engelsk text per fel i rubriken. Tom lista = inga fel.
 
     Kontrollen ser exakt det här:
-    - längd: MIN_WORDS–MAX_WORDS ord och högst MAX_CHARS tecken. Emoji och ord utan bokstäver eller siffror är
+    - längd: minst MIN_WORDS ord och högst limits(mode), där mode är bildläget. Emoji och ord utan bokstäver eller siffror är
       inga ord.
     - citat inom citattecken ("…", “…”, ”…”, „…“, «…» eller ‘…’): de ska sägas ordagrant i clip_text, utan
       skiftläge och skiljetecken och som hela ord.
@@ -103,10 +112,11 @@ def headline_problems(headline: str, clip_text: str, avoid: Iterable[str] = ()) 
     klippet (ordagrant eller omskriven med samma betydelse). Det bedömer domaren i --live med truth.
     """
     problems = []
+    max_words, max_chars = limits(mode)
     words = len([w for w in EMOJI.sub(" ", headline).split() if re.search(r"\w", w)])
-    if words > MAX_WORDS or len(headline) > MAX_CHARS:
+    if words > max_words or len(headline) > max_chars:
         problems.append(
-            f"too long: {words} words, {len(headline)} characters (at most {MAX_WORDS} and {MAX_CHARS})"
+            f"too long: {words} words, {len(headline)} characters (at most {max_words} and {max_chars})"
         )
     if words < MIN_WORDS:
         problems.append(f"too short: {words} words (at least {MIN_WORDS})")

@@ -316,7 +316,7 @@ def test_safe_zone_checks_the_text_keyframes(settings, profile) -> None:  # noqa
 # ---------- mallar ----------
 
 
-def test_a_template_keeps_the_new_tracks() -> None:
+def test_a_template_keeps_the_new_tracks(settings) -> None:
     r = _recipe()
     r["layout"]["keyframes"] = [{"t": 1, "zoom": 2}]
     r["tracks"] += [
@@ -336,7 +336,7 @@ def test_a_template_keeps_the_new_tracks() -> None:
             "layout": {"mode": "face"},
         }
     }
-    out = edit_templates.apply(template, r)
+    out = edit_templates.apply(template, r, settings)
     assert out["tracks"][-2:] == r["tracks"][-2:]
     assert out["layout"]["mode"] == "face" and out["layout"]["keyframes"] == [{"t": 1, "zoom": 2}]
 

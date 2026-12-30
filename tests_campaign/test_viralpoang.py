@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
+import random
 import shutil
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
+from functools import partial
+from types import SimpleNamespace
 
 import pytest
 
-from campaign import viralpoang
+from campaign import statistik, viralpoang
 from campaign.brain import Brain
 from campaign.cliplog import ClipLog
 
@@ -151,25 +158,170 @@ def test_run_skips_clips_that_cannot_be_graded(settings, monkeypatch, capsys) ->
     assert log.get(graded)["score"] == 70 and f"#{graded}" not in out
 
 
-def test_spearman_with_known_values() -> None:
-    assert viralpoang.spearman([1, 2, 3, 4], [10, 20, 30, 40]) == pytest.approx(1.0)
-    assert viralpoang.spearman([1, 2, 3, 4], [40, 30, 20, 10]) == pytest.approx(-1.0)
-    # rangerna 1,2,3,4 mot 2,1,4,3: d² = 4, rho = 1 - 6*4/(4*15) = 0.6
-    assert viralpoang.spearman([50, 60, 70, 80], [200, 100, 4000, 3000]) == pytest.approx(0.6)
-    assert viralpoang.spearman([1], [1]) is None
-    assert viralpoang.spearman([5, 5, 5], [1, 2, 3]) is None
+NOW = datetime(2026, 12, 29, tzinfo=UTC)
 
 
-def test_compare_uses_posted_clips_with_a_real_score() -> None:
-    clips = [
-        {"id": 1, "score": 80, "subscores": SUBS, "views": 3000},
-        {"id": 2, "score": 40, "subscores": SUBS, "views": 500},
-        {"id": 3, "score": 0, "subscores": None, "views": 9000},  # inget riktigt betyg
-        {"id": 4, "score": 60, "subscores": SUBS, "views": None},
-    ]  # inte postat
-    rows, rho = viralpoang.compare(clips)
-    assert [c["id"] for c in rows] == [1, 2]
-    assert rho == pytest.approx(1.0)
+def _posted(log: ClipLog, score: int | None, views: int | None, days: float = 10, **clip) -> int:
+    """Ett klipp med ett inlägg som är så många dygn gammalt."""
+    clip_id = _add(log, score=score, **clip)
+    _post(log, clip_id, "tiktok", views, days)
+    return clip_id
+
+
+def _post(log: ClipLog, clip_id: int, platform: str, views: int | None, days: float) -> None:
+    created = (NOW - timedelta(days=days)).isoformat()
+    post_id = log.add_post(clip_id, platform, f"https://x.test/{platform}/{clip_id}", created)
+    if views is not None:
+        log.update_post(post_id, views=views)
+
+
+@pytest.fixture
+def log(settings) -> ClipLog:
+    return ClipLog(settings.data_dir / "klipp.db")
+
+
+def test_check_under_12_clips_says_too_few_and_shows_no_link(log) -> None:
+    for i in range(11):
+        _posted(log, 40 + i, 100 * i)
+    answer = viralpoang.check(log, NOW)
+    assert answer["state"] == "too_few" and (answer["n"], answer["needed"]) == (11, 12)
+    assert answer["rho"] is None and answer["p"] is None and answer["bands"] == []
+    assert len(answer["clips"]) == 11
+    assert answer["clips"][0] == {"clip_id": 11, "title": "Banned", "score": 50, "views": 1000}
+
+
+def test_check_waits_for_posts_under_7_days_or_without_views(log) -> None:
+    old = _posted(log, 50, 100, days=7)
+    _posted(log, 60, 9000, days=6.9)
+    _posted(log, 70, None, days=30)
+    answer = viralpoang.check(log, NOW)
+    assert [c["clip_id"] for c in answer["clips"]] == [old]
+    assert (answer["n"], answer["waiting"], answer["unscored"]) == (1, 2, 0)
+
+
+def test_check_counts_unscored_clips_apart(log) -> None:
+    _posted(log, None, 100)
+    _posted(log, 0, 100)  # 0 utan delpoäng är inget betyg
+    _posted(log, None, 100, days=1)  # varken poäng eller moget: ingenting
+    _add(log, score=80)  # inte postat
+    answer = viralpoang.check(log, NOW)
+    assert (answer["n"], answer["waiting"], answer["unscored"]) == (0, 0, 2)
+
+
+def test_check_counts_a_clip_once_with_its_best_mature_post(log) -> None:
+    clip_id = _posted(log, 50, 100)
+    _post(log, clip_id, "youtube_shorts", 300, 10)
+    _post(log, clip_id, "instagram_reels", 9000, 1)  # för nytt
+    answer = viralpoang.check(log, NOW)
+    assert [c["views"] for c in answer["clips"]] == [300]
+    assert (answer["n"], answer["waiting"]) == (1, 0)
+
+
+def test_check_counts_versions_of_a_clip_as_one_clip(log) -> None:
+    root = _posted(log, 50, 100)
+    best = _posted(log, 50, 900, version_of=root)
+    _posted(log, 50, 9000, days=1, version_of=root)  # för nytt, men familjen räknas redan
+    waiting = _posted(log, 60, 100, days=1)
+    _posted(log, 60, 100, days=1, version_of=waiting)
+    unscored = _posted(log, None, 100)
+    _posted(log, None, 100, version_of=unscored)
+    answer = viralpoang.check(log, NOW)
+    assert [(c["clip_id"], c["views"]) for c in answer["clips"]] == [(best, 900)]
+    assert (answer["n"], answer["waiting"], answer["unscored"]) == (1, 1, 1)
+
+
+def test_check_with_versions_and_no_link_is_wrong_in_about_10_percent(monkeypatch) -> None:
+    """Versioner har samma poäng och liknande visningar. Som egna klipp gav de ett samband i 4 av 10 fall."""
+    monkeypatch.setattr(viralpoang, "spearman_p", partial(statistik.spearman_p, rounds=200))
+    rng, rounds, wrong = random.Random(5), 300, 0
+    for _ in range(rounds):
+        clips, posts = [], []
+        for family in range(12):
+            root, score, normal = family * 10 + 1, rng.randint(30, 90), rng.gauss(6, 1.5)
+            for clip_id in range(root, root + rng.randint(1, 6)):
+                version_of = root if clip_id > root else None
+                clips.append({"id": clip_id, "title": "x", "score": score, "subscores": SUBS,
+                              "version_of": version_of})  # fmt: skip
+                created = (NOW - timedelta(days=rng.uniform(8, 60))).isoformat()
+                views = int(100 * 2 ** (normal + rng.gauss(0, 0.5)))
+                posts.append({"clip_id": clip_id, "views": views, "created": created})
+        log = SimpleNamespace(list=lambda c=clips: c, posts=lambda p=posts: p)
+        wrong += viralpoang.check(log, NOW)["state"] != "no_link"
+    assert wrong / rounds <= 0.14  # 10 % och lite marginal för slumpen i provet
+
+
+# visningarnas ordning när poängen stiger, och svaret
+@pytest.mark.parametrize(
+    ("order", "state"),
+    [
+        (range(12), "works"),
+        (range(11, -1, -1), "backwards"),
+        ([5, 9, 0, 11, 3, 7, 1, 10, 4, 8, 2, 6], "no_link"),
+    ],
+)
+def test_check_tells_a_link_from_noise_the_same_way_every_time(log, order, state) -> None:
+    days = [20, 11, 17, 8, 14, 19, 9, 16, 12, 18, 10, 15]  # datumen följer inte poängen
+    for i, place in enumerate(order):
+        _posted(log, 40 + i, 300 * place, days=days[i])
+    answer = viralpoang.check(log, NOW)
+    assert answer["state"] == state
+    assert (answer["p"] <= 0.10) == (state != "no_link")
+    assert viralpoang.check(log, NOW) == answer
+
+
+def test_check_removes_the_post_date_from_the_link(log) -> None:
+    """Både poängen och visningarna stiger med datumet. Då är det datumet som syns, inte poängen."""
+    for i in range(14):
+        _posted(log, 40 + i, 300 * i, days=40 - i)
+    assert viralpoang.check(log, NOW)["state"] == "no_link"
+
+
+def test_check_with_the_same_score_on_every_clip_finds_no_link(log) -> None:
+    for i in range(12):
+        _posted(log, 50, 100 * i, days=8 + i)
+    answer = viralpoang.check(log, NOW)
+    assert (answer["state"], answer["rho"], answer["p"]) == ("no_link", None, None)
+
+
+def test_check_bands_are_three_equal_groups_lowest_score_first(log) -> None:
+    for i in range(12):
+        _posted(log, 40 + i, 1000 + 200 * i, days=8 + i % 5)
+    bands = viralpoang.check(log, NOW)["bands"]
+    assert bands[0] == {
+        "score_min": 40,
+        "score_max": 43,
+        "count": 4,
+        "median_views": 1300,
+        "reached": 0,
+    }
+    assert [(b["score_min"], b["count"], b["reached"]) for b in bands] == [
+        (40, 4, 0),
+        (44, 4, 3),
+        (48, 4, 4),
+    ]
+
+
+def test_jamfor_writes_the_same_answer_in_swedish(log, capsys) -> None:
+    clip_id = _posted(log, 55, 2890, days=60)
+    assert viralpoang._compare(log) == 0
+    out = capsys.readouterr().out
+    assert f"#{clip_id}  poäng  55  visningar 2890" in out
+    assert "För få klipp: 1 av 12." in out
+
+
+def test_jamfor_works_in_a_new_process(settings, log) -> None:
+    """Cirkelimporter syns bara när modulen startas först, utan andra importer."""
+    for i in range(12):
+        _posted(log, 40 + i, 300 * i, days=30 + i % 5)
+    result = subprocess.run(
+        [sys.executable, "-m", "campaign.viralpoang", "--jamfor"],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env={**os.environ, "KLIPP_ROOT": str(settings.root)},
+    )
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert "Poäng 40-43: 4 klipp" in result.stdout
 
 
 def test_api_sends_score_why(client, settings) -> None:  # noqa: F811  fixturen från test_api

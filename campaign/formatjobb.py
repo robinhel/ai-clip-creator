@@ -181,7 +181,7 @@ def _finish_one(src: Path, pick: dict, mall: Mall, job: Run) -> dict:
     caption = build_caption(title, job.profile, job.game)
     out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
     problems, warnings = check_clip(probe(out), manifest, job.profile, caption, pick.get("format"), None)
-    warnings += manifest["warnings"]
+    warnings += [*manifest["warnings"], *filter(None, [pick.get("headline_warning")])]  # tom när rubriken är bra
     clip_id = job.log.add(**_log_fields(pick, title, mall, job), file=str(out), caption=caption,
                           status="underkand" if problems else "renderad", problems=problems, warnings=warnings,
                           review=None)

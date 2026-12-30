@@ -69,12 +69,16 @@ def _claude_hook(monkeypatch, *hooks):
 
     from .conftest import FakeClient
 
-    fake = FakeClient({"hook": hooks[0]})
+    def options(hook):
+        found = hook if isinstance(hook, list) else [(hook, "What happens?", "wow")]
+        return {"headlines": [dict(zip(("headline", "question", "answer"), o, strict=True)) for o in found]}
+
+    fake = FakeClient(options(hooks[0]))
     answers = iter(hooks)
     real = fake.messages.create
 
     def create(**kwargs):
-        fake.messages.answer = {"hook": next(answers, hooks[-1])}
+        fake.messages.answer = options(next(answers, hooks[-1]))
         return real(**kwargs)
 
     fake.messages.create = create
@@ -101,8 +105,20 @@ def test_a_suggested_hook_differs_from_the_used_ones_and_fits(vclip, settings, m
     assert HEADLINE_RULES in str(fake.messages.calls[0]["system"])  # samma regler som rubriken i urvalet
 
 
+@needs_ffmpeg
+def test_the_campaigns_rules_follow_with_both_questions(vclip, monkeypatch) -> None:  # noqa: F811
+    from campaign import variant
+
+    client, _, clip_id = vclip
+    monkeypatch.setattr(variant.fraga, "campaign_rules", lambda *a: "Say Bodycam.")
+    fake = _claude_hook(monkeypatch, "No way", "Nobody saw that coming")
+    assert _suggest(client, clip_id).status_code == 200
+    assert len(fake.messages.calls) == 2
+    assert all("Say Bodycam." in str(call["system"]) and "No way" in str(call) for call in fake.messages.calls)
+
+
 def test_the_hook_prompt_has_the_headline_rules_and_the_language() -> None:
-    text = HOOK_SYSTEM.format(language="sv")
+    text = HOOK_SYSTEM.format(language="sv", rules=HEADLINE_RULES)
     assert HEADLINE_RULES in text and "code sv" in text
     assert "60 characters" not in text and "already used" in text
 
@@ -180,4 +196,17 @@ def test_a_suggested_hook_that_breaks_the_headline_rules_is_tried_again_then_400
     fake = _claude_hook(monkeypatch, "Wait for it, bro")
     answer = _suggest(client, clip_id)
     assert answer.status_code == 400 and "Try again" in answer.json()["detail"], answer.text
+    assert len(fake.messages.calls) == 2
+
+
+@needs_ffmpeg
+def test_a_hook_without_an_open_question_gives_one_new_try_then_a_warning(vclip, monkeypatch) -> None:  # noqa: F811
+    client, _, clip_id = vclip
+    closed = [("Bro said no wei", "", "wow")]
+    fake = _claude_hook(monkeypatch, closed, [("What bro said next", "What did he say?", "wow")])
+    assert _suggest(client, clip_id).json() == {"hook": "What bro said next"} and len(fake.messages.calls) == 2
+    assert "No way" in str(fake.messages.calls[1]["system"])  # hookarna som finns följer med i det nya försöket
+    fake = _claude_hook(monkeypatch, closed)
+    answer = _suggest(client, clip_id).json()
+    assert answer["hook"] == "Bro said no wei" and "open a question" in answer["warning"]
     assert len(fake.messages.calls) == 2

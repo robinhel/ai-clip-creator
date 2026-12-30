@@ -44,3 +44,5 @@ profiles/.*.yaml.bak
 # Musik till egna videor: bara instruktionen checkas in
 musik/*
 !musik/LAS-MIG.md
+# Bakgrundsvideor för delad skärm, när work/ inte är en länk till SSD:n
+bakgrunder/

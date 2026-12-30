@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from statistics import median
 
 from clipsmith.llm.base import ARC_TYPES, STORY_PARTS, SUBSCORES as PARTS, subscores, total
 from clipsmith.llm.prompts import STORY_GRADES
@@ -28,12 +30,16 @@ from .cliplog import ClipLog
 from .config import Settings, load_settings
 from .profile import load_profile
 from .smak import load_taste
+from .statistik import ALPHA, MATURE_DAYS, percent, spearman_p
 
 MODEL = "claude-haiku-5-5"  # samma Haiku som viral_analys.py och repliker.py
 NAMES = {"hook": "hook", "engagement": "engagemang", "value": "värde", "shareability": "delbarhet",
          "narrative": "berättelse"}
 NEUTER = {"engagement", "value"}  # ett engagemang, ett värde: starkt, svagt
 STRONG, WEAK = 18, 12  # delpoäng från 18 är stark, till och med 12 svag
+# samma mål som metrics.VIRAL_VIEWS, som ger cirkelimport när modulen startas först
+GOAL_VIEWS = 2000
+CHECK_MIN = 12  # så många mogna klipp behövs innan check säger något om sambandet
 VIRAL_MIN_S, VIRAL_MAX_S = 16, 32  # de flesta virala klipp är 16-32 s (smak/gta.md)
 
 SYSTEM = """\
@@ -178,42 +184,98 @@ def grade(clip: dict, brain: Brain, settings: Settings) -> dict:
     return {"score": total(grades), "subscores": grades}
 
 
-def _ranks(values: list[float]) -> list[float]:
-    """Rang 1..n, med medelrang för lika värden."""
-    order = sorted(range(len(values)), key=lambda i: values[i])
-    ranks = [0.0] * len(values)
-    i = 0
-    while i < len(order):
-        j = i
-        while j + 1 < len(order) and values[order[j + 1]] == values[order[i]]:
-            j += 1
-        for k in range(i, j + 1):
-            ranks[order[k]] = (i + j) / 2 + 1
-        i = j + 1
-    return ranks
+def _bands(rows: list[dict]) -> list[dict]:
+    """Klippen i tre lika stora grupper efter poäng, lägst först."""
+    rows = sorted(rows, key=lambda r: r["score"])
+    edges = [round(len(rows) * k / 3) for k in range(4)]
+    bands = []
+    for start, end in zip(edges, edges[1:], strict=False):
+        views = [r["views"] for r in rows[start:end]]
+        bands.append(
+            {
+                "score_min": rows[start]["score"],
+                "score_max": rows[end - 1]["score"],
+                "count": len(views),
+                "median_views": round(median(views)),
+                "reached": sum(v >= GOAL_VIEWS for v in views),
+            }
+        )
+    return bands
 
 
-def spearman(xs: list[float], ys: list[float]) -> float | None:
-    """Spearmans rangkorrelation, -1 till 1. None med färre än två par eller när alla värden är lika."""
-    if len(xs) != len(ys) or len(xs) < 2:
-        return None
-    rx, ry = _ranks(xs), _ranks(ys)
-    mx, my = sum(rx) / len(rx), sum(ry) / len(ry)
-    cov = sum((a - mx) * (b - my) for a, b in zip(rx, ry, strict=True))
-    vx = sum((a - mx) ** 2 for a in rx)
-    vy = sum((b - my) ** 2 for b in ry)
-    if not vx or not vy:
-        return None
-    return cov / (vx * vy) ** 0.5
+def _state(link: tuple[float, float] | None) -> str:
+    if link is None or link[1] > ALPHA:
+        return "no_link"
+    return "works" if link[0] > 0 else "backwards"
 
 
-def compare(clips: list[dict]) -> tuple[list[dict], float | None]:
-    """Postade klipp med poäng och visningar, bäst poäng först, och Spearman mellan poäng och visningar."""
-    rows = sorted(
-        (c for c in clips if c.get("views") is not None and not needs_grade(c)),
-        key=lambda c: -c["score"],
-    )
-    return rows, spearman([c["score"] for c in rows], [c["views"] for c in rows])
+def _link(rows: list[dict], dates: list[float]) -> dict:
+    """Svaret om sambandet mellan poäng och visningar, med datumet borträknat."""
+    link = spearman_p([r["score"] for r in rows], [r["views"] for r in rows], dates)
+    rho, p = link or (None, None)
+    return {"state": _state(link), "rho": rho, "p": p, "bands": _bands(rows)}
+
+
+def _best_posts(posts: list[dict], limit: datetime) -> dict[int, tuple[int, float]]:
+    """Per klipp: visningarna för inlägget med flest, och när det kom ut. Bara inlägg från limit eller tidigare."""
+    from .visningar import _created
+
+    best: dict[int, tuple[int, float]] = {}
+    for post in posts:
+        created = _created(post)
+        if post["views"] is None or not created:
+            continue
+        if created <= limit:
+            found = (post["views"], created.timestamp())
+            best[post["clip_id"]] = max(found, best.get(post["clip_id"], found))
+    return best
+
+
+def _family(clip: dict) -> int:
+    """Originalets id. version_of pekar alltid på originalet, aldrig på en annan version (versions._root)."""
+    return clip["version_of"] or clip["id"]
+
+
+def _rows(clips: list[dict], best: dict[int, tuple[int, float]]) -> list[dict]:
+    """En rad per familj, för klippet med flest visningar, högst poäng först."""
+    mature = sorted((c for c in clips if c["id"] in best), key=lambda c: best[c["id"]])
+    top = {_family(c): c for c in mature}  # den sista, med flest visningar, blir kvar
+    return [
+        {"clip_id": c["id"], "title": c["title"], "score": c["score"], "views": best[c["id"]][0]}
+        for c in sorted(top.values(), key=lambda c: -c["score"])
+    ]
+
+
+def _families(clips: list[dict]) -> set[int]:
+    return {_family(c) for c in clips}
+
+
+def check(log: ClipLog, now: datetime | None = None) -> dict:
+    """Stämmer poängen med visningarna? Alla kampanjer ihop. Ett klipp och dess versioner har samma poäng och
+    räknas därför som ett, med det mogna inlägget som har flest visningar. Samband, p och grupper finns bara
+    från CHECK_MIN klipp. Datumet räknas bort, så att ett konto som växer inte ser ut som en poäng som stämmer."""
+    posts = log.posts()
+    # shortcut: åldern räknas till nu, inte till mätningen. visningar.py sparar bara ökande siffror, så senaste
+    # mätningen vore för tidig för ett klipp som stannat av. Byt när varje mätning sparas med sin tid.
+    best = _best_posts(posts, (now or datetime.now(UTC)) - timedelta(days=MATURE_DAYS))
+    posted = {post["clip_id"] for post in posts}
+    clips = [c for c in log.list() if c["id"] in posted]
+    scored = [c for c in clips if not needs_grade(c)]
+    rows = _rows(scored, best)
+    answer = {
+        "state": "too_few",
+        "n": len(rows),
+        "needed": CHECK_MIN,
+        "waiting": len(_families(scored)) - len(rows),
+        "unscored": len(_families([c for c in clips if c["id"] in best]) - _families(scored)),
+        "rho": None,
+        "p": None,
+        "bands": [],
+        "clips": rows,
+    }
+    if len(rows) < CHECK_MIN:
+        return answer
+    return {**answer, **_link(rows, [best[r["clip_id"]][1] for r in rows])}
 
 
 def _run(log: ClipLog, settings: Settings, dry_run: bool) -> int:
@@ -253,18 +315,31 @@ def _run(log: ClipLog, settings: Settings, dry_run: bool) -> int:
     return 0
 
 
+ANSWERS = {
+    "works": "Poängen stämmer: högre poäng ger fler visningar.",
+    "backwards": "Poängen är baklänges: högre poäng ger färre visningar.",
+    "no_link": "Inget samband: poängen säger inget om visningarna.",
+}
+
+
 def _compare(log: ClipLog) -> int:
-    rows, rho = compare(log.list())
-    if not rows:
-        print("Inga postade klipp med både poäng och visningar.")
-        return 0
-    for c in rows:
-        print(f"#{c['id']}  poäng {c['score']:>3}  visningar {c['views']}")
-    print(
-        f"Spearman: {rho:.2f} ({len(rows)} klipp)"
-        if rho is not None
-        else f"Spearman: går inte att räkna ({len(rows)} klipp)"
-    )
+    """Skriver svaret från check på enkel svenska."""
+    answer = check(log)
+    for c in answer["clips"]:
+        print(f"#{c['clip_id']}  poäng {c['score']:>3}  visningar {c['views']}")
+    for b in answer["bands"]:
+        print(
+            f"Poäng {b['score_min']}-{b['score_max']}: {b['count']} klipp, "
+            f"i mitten {b['median_views']} visningar, {b['reached']} nådde målet."
+        )
+    if answer["state"] == "too_few":
+        print(f"För få klipp: {answer['n']} av {answer['needed']}.")
+    else:
+        print(ANSWERS[answer["state"]])
+    if answer["p"] is not None:
+        print(f"Samband {answer['rho']:.2f} (-1 till 1). Risk för slump: {percent(answer['p'])}.")
+    print(f"Väntar på visningar eller 7 dagar: {answer['waiting']}.")
+    print(f"Utan poäng: {answer['unscored']}.")
     return 0
 
 

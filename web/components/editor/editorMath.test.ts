@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Recipe, TextTrack } from "@/lib/recipe";
+import type { BackgroundFile, Box, CaptionTrack, Layout, Preset, Recipe, TextTrack } from "@/lib/recipe";
 import {
   isCut,
   locate,
@@ -13,6 +13,10 @@ import {
   relToOutput,
   textAnim,
   zoomView,
+  chosenBackground,
+  defaultGame,
+  loopDrift,
+  loopTime,
   fitBox,
   panelAspect,
   outputAt,
@@ -22,6 +26,7 @@ import {
   splitTrack,
   toPixels,
 } from "./editorMath";
+import { captionHome, templateLayout, withLayout as changeLayout, withMode as changeMode } from "./layoutChange";
 
 const words = [
   { start: 0, end: 0.5 },
@@ -278,5 +283,237 @@ describe("placeAt", () => {
     expect(added.tracks[0].keyframes).toEqual([{ t: 1, x: 0.2 }, { t: 3, x: 0.2, y: 0.9, scale: 2 }]);
     const plain = placeAt(recipe, "t2", { x: 0.1 }, 3) as unknown as { tracks: { transform?: unknown }[] };
     expect(plain.tracks[1].transform).toMatchObject({ x: 0.1 });
+  });
+});
+
+describe("delad skärm", () => {
+  const preset = (id: string, size: number, words_per_page: number, max_lines: number) =>
+    ({ id, name: id, animation: "word-by-word", words_per_page, max_lines, style: { font: "Anton", size } }) as Preset;
+  const presets = [preset("box", 0.0375, 3, 2), preset("vit-klassisk", 0.0375, 5, 2), preset("ord-for-ord", 0.065, 3, 1), preset("ett-ord", 0.06, 1, 1)];
+  const HOOK = "TJR reveals how he got EXTRA TIPS when doing DOORDASH 😳";
+  const withMode = (r: Recipe, mode: Layout["mode"], hook = HOOK) => changeMode(r, mode, { presets, hook });
+  const withLayout = (r: Recipe, layout: Layout) => changeLayout(r, layout, { presets, hook: HOOK });
+
+  const caption = (id: string, y: number, patch: object = {}) => {
+    const { name: _name, id: _id, ...look } = presets.find((p) => p.id === id)!;
+    return { id: "captions", type: "captions", enabled: true, preset: id, ...look, position: { x: 0.5, y }, words: [], ...patch };
+  };
+  const clip = (mode: Layout["mode"], y: number, game: Box | null = null, patch: object = {}, id = "box") =>
+    ({
+      source: { width: 1920, height: 1080 },
+      layout: { mode, webcam: null, game, split: 0.4 },
+      tracks: [caption(id, y, patch)],
+    }) as unknown as Recipe;
+  const cap = (r: Recipe) => r.tracks[0] as CaptionTrack;
+  const y = (r: Recipe) => cap(r).position.y;
+  const spot = (r: Recipe) => [cap(r).preset, cap(r).words_per_page, y(r)];
+  const shape = ([, , w, h]: Box) => (w * 1920) / (h * 1080);
+  // Egen storlek: samma mall, men Robin har ändrat stilen.
+  const own = { style: { font: "Anton", size: 0.05 } };
+
+  it("förvald ruta är källans hela höjd i 9:8 i mitten, och hela bredden när källan är smalare", () => {
+    const pixels = (w: number, h: number) => defaultGame("split", 0.4, w, h).map((v, i) => Math.round(v * (i % 2 ? h : w) * 100) / 100);
+    expect(pixels(1920, 1080)).toEqual([352.5, 0, 1215, 1080]);
+    expect(pixels(900, 1000)).toEqual([0, 100, 900, 800]);
+  });
+
+  it("byte till split ger ett ord i taget på 0.395 när undertexten står i förvalet för det gamla läget", () => {
+    for (const start of [
+      clip("stacked", 0.6),
+      clip("stacked", 0.75, null, {}, "vit-klassisk"),
+      clip("center", 0.75),
+      clip("square", 0.5, null, {}, "ord-for-ord"),
+    ])
+      expect(spot(withMode(start, "split"))).toEqual(["ett-ord", 1, 0.395]);
+  });
+
+  it("orden, deras färger och av eller på följer med när mallen byts", () => {
+    const words = [{ text: "like", start: 0, end: 1, style: { color: "#FF0000" } }];
+    const next = cap(withMode(clip("stacked", 0.6, null, { words, enabled: false }), "split"));
+    expect([next.words, next.enabled, next.preset]).toEqual([words, false, "ett-ord"]);
+  });
+
+  it("en egen stil behålls, och bara höjden flyttas när blocket krockar med rubrikrutan", () => {
+    const start = clip("square", 0.5, null, own, "ord-for-ord");
+    const next = withMode(start, "split");
+    expect([cap(next).preset, cap(next).style, y(next)]).toEqual(["ord-for-ord", own.style, 0.395]);
+    // Mallens stil på en egen plats är också Robins val: ovanför eller helt under rutan står den kvar.
+    expect(spot(withMode(clip("stacked", 0.3), "split"))).toEqual(["box", 3, 0.3]);
+    expect(spot(withMode(clip("stacked", 0.7), "split"))).toEqual(["box", 3, 0.7]);
+    expect(spot(withMode(clip("square", 0.44), "split"))).toEqual(["box", 3, 0.395]);
+  });
+
+  it("ett stort block flyttas så högt att det går fritt från en hög rubrikruta", () => {
+    const start = clip("square", 0.5, null, { style: { font: "Anton", size: 0.1 } });
+    const next = withMode(start, "split");
+    expect(y(next) + 0.1).toBeLessThanOrEqual((960 - 208 / 2) / 1920);
+  });
+
+  it("utan rubrik räknas bara skarven", () => {
+    expect(y(withMode(clip("stacked", 0.45), "split", ""))).toBe(0.45);
+    expect(y(withMode(clip("stacked", 0.45), "split"))).toBe(0.395);
+    expect(y(withMode(clip("stacked", 0.48), "split", ""))).toBe(0.395);
+  });
+
+  it("nyckelbilder som krockar flyttas, andra står kvar, och stilen är Robins egen", () => {
+    const next = withMode(clip("square", 0.5, null, { keyframes: [{ t: 0, y: 0.52 }, { t: 1, y: 0.2 }, { t: 2, scale: 1 }] }, "ord-for-ord"), "split");
+    expect(cap(next).keyframes).toEqual([{ t: 0, y: 0.395 }, { t: 1, y: 0.2 }, { t: 2, scale: 1 }]);
+    expect(cap(next).preset).toBe("ord-for-ord");
+  });
+
+  it("en förstorad nyckelbild flyttas helt ovanför rutan, också när den vanliga storleken går fri", () => {
+    const start = clip("square", 0.3, null, { ...own, keyframes: [{ t: 0, y: 0.4 }, { t: 1, y: 0.4, scale: 3 }] }, "ett-ord");
+    const next = cap(withMode(start, "split"));
+    expect(next.keyframes![0].y).toBe(0.4);
+    expect(next.keyframes![1].y! + (3 * 0.05) / 2).toBeLessThanOrEqual((960 - 208 / 2) / 1920);
+  });
+
+  it("ett klick på läget som redan är valt ändrar inget, så att en dragen ruta är kvar", () => {
+    const start = clip("split", 0.395, [0.3, 0.3, 0.2, 0.3]);
+    expect(withMode(start, "split")).toBe(start);
+  });
+
+  it("en mall i split har varken ruta eller bakgrund: klippets egna behålls, annars fyller servern i dem", () => {
+    const old: Layout = { mode: "split", webcam: null, game: [0, 0, 0.5, 0.7], split: 0.4, background: "z.mp4" };
+    const use = (r: Recipe) => withLayout(r, templateLayout(r, old)).layout;
+    const other = use(clip("stacked", 0.6, [0.1, 0.1, 0.4, 0.7]));
+    expect([other.mode, other.game, other.background ?? null]).toEqual(["split", null, null]);
+    const mine = clip("split", 0.395, [0.3, 0.3, 0.2, 0.3]);
+    mine.layout.background = "b.mp4";
+    expect([use(mine).game, use(mine).background]).toEqual([[0.3, 0.3, 0.2, 0.3], "b.mp4"]);
+    const stacked: Layout = { ...old, mode: "stacked" };
+    expect(templateLayout(mine, stacked)).toBe(stacked);
+  });
+
+  it("byte från split ger lägets förval bara när undertexten står i splits förval", () => {
+    const split = clip("split", 0.395, null, {}, "ett-ord");
+    expect(spot(withMode(split, "square"))).toEqual(["ord-for-ord", 3, 0.5]);
+    expect(spot(withMode(split, "stacked"))).toEqual(["box", 3, 0.6]);
+    expect(spot(withMode(split, "fit"))).toEqual(["box", 3, 0.75]);
+    expect(spot(withMode(clip("split", 0.3, null, {}, "ett-ord"), "square"))).toEqual(["ett-ord", 1, 0.3]);
+    expect(cap(withMode(clip("split", 0.395, null, own, "ett-ord"), "square")).style).toEqual(own.style);
+  });
+
+  it("utan mallen ett-ord på servern flyttas bara höjden", () => {
+    const next = changeMode(clip("square", 0.5, null, {}, "ord-for-ord"), "split", { presets: presets.slice(0, 3), hook: HOOK });
+    expect(spot(next)).toEqual(["ord-for-ord", 3, 0.395]);
+  });
+
+  it("förvalet per läge är samma som _caption_spot på servern", () => {
+    const home = (mode: Layout["mode"]) => captionHome({ mode, webcam: null, game: null, split: 0.4 });
+    expect(home("split")).toEqual([["ett-ord", 0.395]]);
+    expect(home("square")).toEqual([["ord-for-ord", 0.5]]);
+    expect(home("stacked")).toEqual([["box", 0.6], ["vit-klassisk", 0.75]]);
+    expect(home("center")).toEqual([["box", 0.75], ["vit-klassisk", 0.75]]);
+  });
+
+  it("in i split ger den förvalda rutan (null), ut ur split den förvalda rutan i det nya lägets form", () => {
+    const start = clip("stacked", 0.6, [0.1, 0.1, 0.4, 0.7]);
+    const split = withMode(start, "split");
+    expect(split.layout.game).toBeNull();
+    expect(withMode(clip("stacked", 0.6), "split").layout.game).toBeNull();
+    // Aldrig null på vägen ut: servern drar ut bilden när stacked saknar ruta.
+    expect(shape(withMode(split, "stacked").layout.game!)).toBeCloseTo(panelAspect("game", 0.4), 6);
+    expect(shape(withMode(split, "zoom").layout.game!)).toBeCloseTo(9 / 16, 6);
+    expect(start.layout.game).toEqual([0.1, 0.1, 0.4, 0.7]);
+  });
+
+  it("rutan krymper inte när läget byts fram och tillbaka, och en dragen ruta i split följer inte med ut", () => {
+    let now = withMode(clip("split", 0.395, [0.3, 0.3, 0.2, 0.1]), "stacked");
+    const first = now.layout.game;
+    for (let i = 0; i < 3; i++) {
+      now = withMode(now, "split");
+      expect(now.layout.game).toBeNull();
+      now = withMode(now, "stacked");
+      expect(now.layout.game).toEqual(first);
+    }
+  });
+
+  it("en vald bakgrund följer med när läget byts fram och tillbaka", () => {
+    const start = clip("split", 0.395);
+    start.layout.background = "b.mp4";
+    expect(withMode(withMode(start, "square"), "split").layout.background).toBe("b.mp4");
+  });
+
+  it("en mall utan bakgrund tar inte bort klippets bakgrund, en mall med egen byter den", () => {
+    const start = clip("split", 0.395);
+    start.layout.background = "b.mp4";
+    const template: Layout = { mode: "split", webcam: null, game: null, split: 0.4 };
+    expect(withLayout(start, { ...template, background: null }).layout.background).toBe("b.mp4");
+    expect(withLayout(start, { ...template, background: "c.mp4" }).layout.background).toBe("c.mp4");
+  });
+
+  it("ett färdigt 9:16-klipp byter inte läge in i eller ut ur split med en mall", () => {
+    const raw = (mode: Layout["mode"], y: number) => {
+      const r = clip(mode, y);
+      return { ...r, source: { ...r.source, kind: "raw" } } as Recipe;
+    };
+    const to = (mode: Layout["mode"]): Layout => ({ mode, webcam: null, game: null, split: 0.4 });
+    const into = withLayout(raw("center", 0.75), to("split"));
+    expect([into.layout.mode, y(into)]).toEqual(["center", 0.75]);
+    const out = withLayout(raw("split", 0.395), to("stacked"));
+    expect([out.layout.mode, y(out)]).toEqual(["split", 0.395]);
+    expect(withLayout(raw("center", 0.75), to("square")).layout.mode).toBe("square");
+    // Bakgrunden i en mall för ett annat läge är en rest och byter inte klippets val.
+    const chosen = raw("split", 0.395);
+    chosen.layout.background = "b.mp4";
+    expect(withLayout(chosen, { ...to("square"), background: "c.mp4" }).layout.background).toBe("b.mp4");
+  });
+
+  describe("zoomens nyckelbilder vid byte av läge", () => {
+    const keyed = (mode: Layout["mode"], keyframes: Layout["keyframes"], game: Box | null = null) => {
+      const r = clip(mode, 0.3, game);
+      return { ...r, layout: { ...r.layout, keyframes } };
+    };
+    const at = (r: Recipe) => r.layout.keyframes!.map((k) => [k.x, k.y].map((v) => Math.round(v! * 1e4) / 1e4));
+
+    it("pekar på samma plats i källan: källans mitt är mitten av den förvalda rutan i split", () => {
+      const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.5 }];
+      for (const mode of ["center", "face", "square", "fit"] as const) expect(at(withMode(keyed(mode, key), "split"))).toEqual([[0.5, 0.5]]);
+      // square: x 0.25 är källans px 420 + 270 = 690, och rutan börjar på 352,5 och är 1215 bred.
+      expect(at(withMode(keyed("square", [{ t: 0, zoom: 2, x: 0.25, y: 0.5 }]), "split"))).toEqual([[0.2778, 0.5]]);
+    });
+
+    it("stacked och webcam: under kameran räknas spelrutan, ovanför kamerarutan", () => {
+      const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.7 }, { t: 1, zoom: 2, x: 0.5, y: 0.2 }];
+      const start = keyed("stacked", key, [0.2, 0, 0.6, 1]);
+      start.layout.webcam = [0.4, 0.5, 0.2, 0.2];
+      // Spelrutans mitt är källans (0.5, 0.5), kamerarutans mitt är (0.5, 0.6), och rutan i split har hela höjden.
+      expect(at(withMode(start, "split"))).toEqual([[0.5, 0.5], [0.5, 0.6]]);
+    });
+
+    it("fram och tillbaka ger samma plats, och det som saknar x och y räknas från mitten", () => {
+      const start = keyed("square", [{ t: 0, zoom: 1.5, x: 0.4, y: 0.45, ease: "in" }, { t: 2, zoom: 2 }]);
+      const back = withMode(withMode(start, "split"), "square");
+      expect(at(back)).toEqual([[0.4, 0.45], [0.5, 0.5]]);
+      expect(back.layout.keyframes![0]).toMatchObject({ t: 0, zoom: 1.5, ease: "in" });
+    });
+
+    it("en plats utanför det nya lägets bild hamnar på kanten, och byten mellan gamla lägen rör inget", () => {
+      const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.05 }];
+      expect(at(withMode(keyed("fit", key), "split"))).toEqual([[0.5, 0]]);
+      expect(withMode(keyed("fit", key), "square").layout.keyframes).toBe(key);
+    });
+  });
+
+  it("byte mellan två gamla lägen ändrar bara läget", () => {
+    const start = clip("stacked", 0.6, [0.2, 0, 0.5, 0.95]);
+    expect(withMode(start, "zoom")).toEqual({ ...start, layout: { ...start.layout, mode: "zoom" } });
+  });
+
+  it("bakgrunden går på klippets tid, börjar om och hoppar inte vid varvet", () => {
+    expect(loopTime(3, 10)).toBe(3);
+    expect(loopTime(23, 10)).toBe(3);
+    expect(loopTime(3, 0)).toBe(0);
+    expect(loopDrift(9.95, 0.05, 10)).toBeCloseTo(0.1, 6);
+    expect(loopDrift(2, 7, 10)).toBe(5);
+  });
+
+  it("vald bakgrund, annars den första i biblioteket", () => {
+    const files = [{ file: "a.mp4" }, { file: "b.mp4" }] as BackgroundFile[];
+    expect(chosenBackground(files, "b.mp4")?.file).toBe("b.mp4");
+    expect(chosenBackground(files, null)?.file).toBe("a.mp4");
+    expect(chosenBackground(files, "borta.mp4")?.file).toBe("a.mp4");
+    expect(chosenBackground([], null)).toBeUndefined();
   });
 });

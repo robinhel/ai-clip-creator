@@ -27,6 +27,7 @@ import type {
   AccountPlatform,
   CampaignProfileDetail,
   CampaignSettingsBody,
+  ClipLayoutMode,
   ConnectedAccounts,
   Genre,
   GenreStatus,
@@ -42,6 +43,18 @@ const ACCOUNT_PLATFORMS: { id: AccountPlatform; label: string; kind: string }[] 
   { id: "tiktok", label: "TikTok", kind: "accounts" },
   { id: "youtube_shorts", label: "YouTube Shorts", kind: "channels" },
 ];
+
+const CLIP_LAYOUTS: { value: ClipLayoutMode; label: string }[] = [
+  { value: "stacked", label: "Camera on top" },
+  { value: "zoom", label: "Zoom" },
+  { value: "square", label: "Square 1:1" },
+  { value: "fit", label: "Whole frame" },
+  { value: "center", label: "Center" },
+  { value: "split", label: "Split screen" },
+];
+
+/** saved: serverns bildläge. now: det valda. */
+type LayoutChoice = { saved: string; now: string };
 
 /** Formulärets värden som text, så att Robin kan skriva fritt. Tal tolkas först när han sparar. */
 function initial(p: CampaignProfileDetail) {
@@ -103,10 +116,26 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
     setSaved(false);
   };
 
+  // Bildläget ligger i kampanjens config och har en egen väg i API:t. saved är serverns läge, null tills det är hämtat.
+  const [layout, setLayout] = useState<LayoutChoice | null>(null);
+  const [layoutError, setLayoutError] = useState(false);
+  useEffect(() => {
+    let live = true;
+    setLayout(null);
+    setLayoutError(false);
+    api.campaign.profile
+      .reframe(profile.name)
+      .then((r) => live && setLayout({ saved: r.mode, now: r.mode }))
+      .catch(() => live && setLayoutError(true));
+    return () => {
+      live = false;
+    };
+  }, [profile.name]);
+
   // Ny profil från servern (efter Spara eller YAML): börja om från den.
   useEffect(() => setValues(start), [start]);
 
-  const dirty = JSON.stringify(v) !== JSON.stringify(start);
+  const dirty = JSON.stringify(v) !== JSON.stringify(start) || layout?.now !== layout?.saved;
   useEffect(() => {
     onDirty?.(dirty);
     return () => onDirty?.(false);
@@ -189,6 +218,11 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
       accounts: v.accounts,
     };
     try {
+      // Bara ett ändrat läge sparas, så att none, webcam och face står kvar. Före inställningarna, vars svar har kampanjens problem.
+      if (layout && layout.now !== layout.saved) {
+        const { mode } = await api.campaign.profile.saveClipLayout(profile.name, layout.now as ClipLayoutMode);
+        setLayout({ saved: mode, now: mode });
+      }
       onSaved(await api.campaign.saveSettings(profile.name, body));
       setSaved(true);
       setSubmitted(false);
@@ -351,6 +385,15 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
       </Section>
 
       <Section title="Editing" id="redigering">
+        <ClipLayoutField
+          layout={layout}
+          failed={layoutError}
+          allowed={profile.material?.allowed}
+          onChange={(now) => {
+            setLayout((prev) => prev && { ...prev, now });
+            setSaved(false);
+          }}
+        />
         <div className="grid gap-4 sm:grid-cols-3">
           <Field label="Frames" hint="Frames per moment sent to Claude, costs more. 0 to 8." error={shown("frames")}>
             <input value={v.frames} onChange={(e) => set("frames", e.target.value)} onBlur={leave("frames")} aria-invalid={!!shown("frames") || undefined} inputMode="numeric" className={cn(field, "w-20 tabular-nums")} />
@@ -453,6 +496,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
             disabled={!dirty || busy}
             onClick={() => {
               setValues(start);
+              setLayout((prev) => prev && { ...prev, now: prev.saved });
               setSubmitted(false);
               setTouched(new Set());
               setError(null);
@@ -463,6 +507,41 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
         </div>
       </div>
     </form>
+  );
+}
+
+/** Bildläget för nya klipp, med en varning när delad skärm är vald. layout är null tills läget är hämtat. */
+function ClipLayoutField({ layout, failed, allowed, onChange }: {
+  layout: LayoutChoice | null;
+  failed: boolean;
+  /** Kampanjens text om tillåtet material. */
+  allowed?: string | null;
+  onChange: (mode: string) => void;
+}) {
+  return (
+    <>
+      <Field label="Clip layout" hint="Applies to new clips." error={failed ? "Could not load the clip layout." : null} className="sm:max-w-60">
+        <select value={layout?.now ?? ""} disabled={!layout} onChange={(e) => onChange(e.target.value)} className={field}>
+          {!layout && <option value="">{failed ? "Unknown" : "Loading…"}</option>}
+          {CLIP_LAYOUTS.map((m) => (
+            <option key={m.value} value={m.value}>{m.label}</option>
+          ))}
+          {/* Ett läge i filen som listan inte har (none, webcam, face) visas som det är. */}
+          {layout && !CLIP_LAYOUTS.some((m) => m.value === layout.saved) && <option value={layout.saved}>{layout.saved}</option>}
+        </select>
+      </Field>
+      {layout?.now === "split" && (
+        <div role="status" className="space-y-1 rounded-lg border border-[#5a4416] bg-[#1b160b] px-3 py-2 text-sm text-warn">
+          {allowed && (
+            <p>
+              The campaign only allows this material: {allowed} The background video is not from there. Check with the campaign before you
+              post.
+            </p>
+          )}
+          <p>TikTok may count split screen as low quality in Creator Rewards.</p>
+        </div>
+      )}
+    </>
   );
 }
 

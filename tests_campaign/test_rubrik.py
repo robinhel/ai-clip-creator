@@ -318,3 +318,26 @@ def test_a_swear_word_is_a_problem(headline: str) -> None:
 )
 def test_a_word_that_only_contains_a_swear_word_is_fine(headline: str) -> None:
     assert rubrik.headline_problems(headline, "") == []
+
+
+@pytest.mark.parametrize(
+    "headline,split_ok",
+    [
+        ("TJR reveals how he got EXTRA TIPS when doing DOORDASH 😳", True),  # 10 ord, 55 tecken
+        ("a " * 13 + "b", True),  # 14 ord
+        ("a " * 14 + "b", False),  # 15 ord
+        ("aaa bbb " + "c" * 67, True),  # 75 tecken
+        ("aaa bbb " + "c" * 68, False),  # 76 tecken
+        ("lost it", False),  # under 3 ord
+    ],
+)
+def test_split_har_egna_granser(headline, split_ok):
+    assert (rubrik.headline_problems(headline, "", mode="split") == []) is split_ok
+    for mode in ("", "square", "stacked"):  # alla andra lägen: 7 ord och 40 tecken som förut
+        assert rubrik.headline_problems(headline, "", mode=mode) == rubrik.headline_problems(headline, "") != []
+
+
+def test_split_har_kvar_ovriga_regler():
+    assert rubrik.headline_problems('said "never" wait for it #wow', "x", mode="split") == rubrik.headline_problems(
+        'said "never" wait for it #wow', "x"
+    )

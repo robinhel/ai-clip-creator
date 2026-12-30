@@ -25,6 +25,8 @@ from campaign.profile import load_profile
 from campaign.workflow import finish_vod
 
 from clipsmith.models.transcript import Segment, Transcript, Word
+from clipsmith.rendering import face
+from clipsmith.rendering.clipper import split_box
 from clipsmith.settings import CaptionConfig, ReframeConfig
 
 from .conftest import PAKET, make_clip, make_overlay, needs_ffmpeg
@@ -439,6 +441,94 @@ def test_deleting_the_clip_removes_its_recipe(setup, settings) -> None:
 # ---------- mallar, förval och Claude ----------
 
 
+@pytest.mark.parametrize("how", ["put", "template"])
+def test_the_face_is_searched_before_the_lock_and_only_in_the_saved_source(
+    setup, settings, monkeypatch, how
+) -> None:
+    """Sökningen tar många sekunder, och låset delas av alla klipp."""
+    client, _, clip_id = setup
+    _vod(settings)
+    r = _open(client, clip_id)["recipe"]
+    asked = []
+
+    def find(video, *spans, **_):
+        asked.append((video, editor_api._recipe_lock.locked()))
+        return [(0.0, (0.7, 0.5, 0.5))]
+
+    face._typical.cache_clear()
+    monkeypatch.setattr(face, "_faces", find)
+    own = settings.root / "own.mp4"
+    shutil.copy(settings.work_dir / "123" / "123.mp4", own)
+    if how == "put":
+        source = {**r["source"], "file": str(own)}
+        answer = _put(
+            client, clip_id, {**r, "source": source, "layout": {**r["layout"], "mode": "split"}}
+        )
+    else:
+        part = {"layout": {"mode": "split"}}
+        saved = client.post("/campaign/edit/templates", json={"name": "Split", "part": part}).json()
+        answer = client.post(
+            f"/campaign/edit/templates/{saved['id']}/apply", json={"clip_ids": [clip_id]}
+        )
+    face._typical.cache_clear()
+    assert answer.status_code == 200, answer.text
+    assert {(video.resolve(), locked) for video, locked in asked} == {
+        ((settings.work_dir / "123" / "123.mp4").resolve(), False)
+    }
+    new = recipe.load(clip_id, settings)
+    box = split_box(320, 180, (0.7, 0.5, 0.5))
+    assert new["layout"]["mode"] == "split" and new["source"]["file"] == r["source"]["file"]
+    assert new["layout"]["game"] == [round(v / (320, 180)[i % 2], 4) for i, v in enumerate(box)]
+
+    # rutan finns: nästa sparning söker inte igen
+    asked.clear()
+    kept = _put(client, clip_id, new)
+    assert kept.status_code == 200 and asked == []
+
+    # redan i split, men rutan har fel form: servern söker på nytt, också det före låset
+    wrong = {**kept.json()["recipe"], "layout": {**new["layout"], "game": [0, 0, 1, 1]}}
+    face._typical.cache_clear()
+    fixed = _put(client, clip_id, wrong)
+    face._typical.cache_clear()
+    assert fixed.json()["recipe"]["layout"]["game"] == new["layout"]["game"]
+    assert [locked for _, locked in asked] == [False]
+
+
+def test_a_save_after_cancel_during_the_face_search_changes_nothing(
+    setup, settings, monkeypatch
+) -> None:
+    client, log, clip_id = setup
+    _vod(settings)
+    r = _open(client, clip_id)["recipe"]
+
+    def cancel(*_, **__):
+        log.update(clip_id, status="renderad")
+        return []
+
+    face._typical.cache_clear()
+    monkeypatch.setattr(face, "_faces", cancel)
+    answer = _put(client, clip_id, {**r, "layout": {**r["layout"], "mode": "split"}})
+    face._typical.cache_clear()
+    assert (answer.status_code, answer.json()["detail"]) == (400, editor_api.NOT_IN_EDITING)
+    assert recipe.load(clip_id, settings) == r
+
+
+@pytest.mark.parametrize(
+    "broken", [{"layout": None}, {"layout": {"mode": "split"}, "source": None}]
+)
+def test_a_template_without_a_layout_skips_a_broken_recipe(setup, settings, broken) -> None:
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    recipe.save({**r, **broken}, settings)
+    part = {"captions": {"words_per_page": 2}}
+    saved = client.post("/campaign/edit/templates", json={"name": "Text", "part": part}).json()
+    answer = client.post(
+        f"/campaign/edit/templates/{saved['id']}/apply", json={"clip_ids": [clip_id]}
+    )
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["applied"] == [] and answer.json()["skipped"][0]["clip_id"] == clip_id
+
+
 def test_templates_save_apply_and_delete(setup, settings) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)
@@ -516,13 +606,43 @@ class FakeBrain:
 def test_headline_suggestions_are_checked(setup, monkeypatch) -> None:
     client, _, clip_id = setup
     _open(client, clip_id)
-    brain = FakeBrain(
-        {"headlines": ["He did not see that coming", "wait for it guys", "Bro said no way"]}
-    )
+    texts = ["He did not see that coming", "wait for it guys", "Bro said no way", "He said it all"]
+    options = [{"headline": t, "question": "What?", "answer": "wow"} for t in texts]
+    options[3]["question"] = ""  # öppnar ingen fråga
+    brain = FakeBrain({"headlines": options})
     monkeypatch.setattr(editor_api, "_brain", lambda settings: brain)
     response = client.post(f"/campaign/clips/{clip_id}/edit/headlines")
     assert response.status_code == 200, response.text
     assert response.json()["suggestions"] == ["He did not see that coming", "Bro said no way"]
+    assert response.json()["warning"] == "" and len(brain.calls) == 1
+    brain.answer = {"headlines": options[3:]}
+    response = client.post(f"/campaign/clips/{clip_id}/edit/headlines")
+    assert response.json()["suggestions"] == ["He said it all"]
+    assert "open a question" in response.json()["warning"] and len(brain.calls) == 3
+
+
+def test_headline_suggestions_in_split_may_be_a_sentence_and_follow_the_campaign(
+    setup, settings, monkeypatch
+) -> None:
+    client, _, clip_id = setup
+    r = _open(client, clip_id)["recipe"]
+    config = settings.root / "config.timmy.yaml"
+    config.write_text(
+        config.read_text(encoding="utf-8").replace(
+            "\nllm:\n", "\nllm:\n  instructions: Say Bodycam.\n"
+        ),
+        encoding="utf-8",
+    )
+    assert "Say Bodycam." in config.read_text(encoding="utf-8")
+    text = "What he saw in the DARK behind the old house 😳"  # 9 ord och emojin
+    brain = FakeBrain({"headlines": [{"headline": text, "question": "What?", "answer": "wow"}]})
+    monkeypatch.setattr(editor_api, "_brain", lambda settings: brain)
+    for mode, found in (("split", [text]), ("square", [])):
+        recipe.save({**r, "layout": {**r["layout"], "mode": mode}}, settings)
+        answer = client.post(f"/campaign/clips/{clip_id}/edit/headlines")
+        assert answer.status_code == 200 and answer.json()["suggestions"] == found
+    # första anropet i split, sedan det första och det nya försöket i square
+    assert len(brain.calls) == 3 and all("Say Bodycam." in call["system"] for call in brain.calls)
 
 
 def test_keywords_are_word_indices(setup, monkeypatch) -> None:

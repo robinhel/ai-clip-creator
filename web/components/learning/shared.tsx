@@ -58,6 +58,26 @@ export function Empty({ children }: { children: ReactNode }) {
   return <p className="text-sm text-muted-foreground">{children}</p>;
 }
 
+/** Hur långt det är kvar tills något räcker. Texten bredvid säger samma sak. */
+export function ProgressBar({ value, needed }: { value: number; needed: number }) {
+  const pct = needed > 0 ? Math.min(100, (value / needed) * 100) : 0;
+  return (
+    <div className="mt-2 h-2 overflow-hidden rounded-full bg-line" aria-hidden>
+      <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
+    </div>
+  );
+}
+
+/** Medan Find like this startar sökningen. */
+export function FindStatus() {
+  return (
+    <p role="status" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+      <Loader2 className="size-4 animate-spin" aria-hidden /> Getting the model clip and searching… This can take a few
+      minutes.
+    </p>
+  );
+}
+
 /** Ett fel från ett anrop. */
 export function Alert({ children }: { children: ReactNode }) {
   return (

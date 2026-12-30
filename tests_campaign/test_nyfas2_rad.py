@@ -143,3 +143,14 @@ def test_put_gives_the_same_advice_as_get(setup, settings, monkeypatch) -> None:
     assert response.status_code == 200, response.text
     assert response.json()["advice"] == [rad.WEAK_ARC]
     assert client.get(f"/campaign/clips/{clip_id}/edit").json()["advice"] == [rad.WEAK_ARC]
+
+
+def test_a_sentence_is_not_too_long_in_split(settings) -> None:
+    sentence = "She shows what was HIDING under the old floor 😳"
+    r = _recipe(headline=sentence)
+    assert any("headline" in a for a in rad.advice(_clip(), r, PROFILE, settings))
+    r["layout"] = {"mode": "split"}
+    assert rad.advice(_clip(), r, PROFILE, settings) == []
+    r = _recipe(headline="a " * 15)
+    r["layout"] = {"mode": "split"}
+    assert any("14 words and 75 characters" in a for a in rad.advice(_clip(), r, PROFILE, settings))
