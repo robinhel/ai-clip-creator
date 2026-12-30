@@ -451,6 +451,36 @@ def test_frame_has_the_media_of_the_finished_file(
     assert shown == pytest.approx(want, abs=3)
 
 
+@pytest.mark.parametrize(
+    ("fps", "media_fps", "start", "cuts"),
+    [
+        (30, 30, 0.0, []),
+        (30, 30, 0.5, []),
+        (25, 25, 0.0, []),
+        (25, 25, 0.5, []),
+        (30, 25, 0.0, []),
+        # början är borttagen, så videon börjar före filens första bildruta; en skarv till på 1 s i filen
+        (30, 25, 0.0, [(0.0, 0.35), (1.35, 1.7)]),
+    ],
+)
+def test_frame_has_the_picture_of_the_video_on_top(
+    settings, profile, tmp_path, fps, media_fps, start, cuts
+) -> None:
+    _source_video(settings.root / "raw.mp4", f"color=black:s=1080x1920:r={fps}")
+    _numbered(settings.data_dir / "editor_media" / "1" / "v.mp4", media_fps)
+    r = _recipe("raw.mp4", out_s=3.0)
+    r["source"]["fps"] = r["format"]["fps"] = fps
+    r["cuts"] = [{"start": a, "end": b, "why": "hand"} for a, b in cuts]
+    src = "editor_media/1/v.mp4"
+    r["tracks"] = [
+        {"id": "m", "type": "media", "kind": "video", "src": src, "start": start, "end": 2.5}
+    ]
+    # början, mediets första rutor, mitt i, runt skarven och efter mediets slut
+    numbers = (0, 1, 5, 8, 15, 16, fps - 1, fps, fps + 1, 40, 2 * fps + 20)
+    shown, want = _frame_and_file(r, profile, settings, tmp_path, numbers)
+    assert shown == pytest.approx(want, abs=2.5)
+
+
 def test_peaks_are_between_0_and_1_and_as_many_as_buckets(settings) -> None:
     video = _video(settings.root / "raw.mp4", "320x240", 3)
     peaks = recipe_render.peaks(video, 0.5, 2.5, 50)
