@@ -474,25 +474,21 @@ def campaign_draft(url: str) -> str:
 
 
 def _session(answer: str) -> str:
-    """En session ur appens svar, utan ägarens id. Är den vår och öppen räknas kostnaden på den från och med nu,
+    """En session ur appens svar. Är den vår och öppen räknas kostnaden på den från och med nu,
     också efter en omstart av servern. Är den stängd, eller har någon annan tagit över den, ligger numret kvar, så
     att appen nekar betalda anrop i stället för att de går utan ram."""
     global _session_id
     session = json.loads(answer)
-    mine = session.pop("owner", None) == _owner()
-    if mine and not session.get("closed_at"):
+    if session.get("mine") and not session.get("closed_at"):
         _session_id = session["id"]
-    return json.dumps(session, ensure_ascii=False)
+    return answer
 
 
 @server.tool(annotations=READ)
 def list_campaign_sessions() -> str:
     """The campaign sessions, so that you see which campaigns and accounts are taken, and the latest lessons from
-    all of them. free: the campaign can be opened now."""
-    answer = json.loads(_send("GET", SESSIONS))
-    for session in answer["sessions"]:
-        session.pop("owner", None)
-    return json.dumps(answer, ensure_ascii=False)
+    all of them. free: the campaign can be opened now. mine: it is this Claude session's."""
+    return _send("GET", SESSIONS)
 
 
 @server.tool(annotations=WRITE)

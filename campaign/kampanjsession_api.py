@@ -24,14 +24,26 @@ router = APIRouter(prefix="/campaign", tags=["campaign"])
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
-def _owner(x_kampanj_owner: Annotated[str | None, Header()] = None) -> str:
-    owner = (x_kampanj_owner or "").strip()
-    if not owner:
+def _asker(x_kampanj_owner: Annotated[str | None, Header()] = None) -> str:
+    """Den som anropar. Tom för webben."""
+    return (x_kampanj_owner or "").strip()
+
+
+AskerDep = Annotated[str, Depends(_asker)]
+
+
+def _owner(asker: AskerDep) -> str:
+    if not asker:
         raise HTTPException(400, "The header X-Kampanj-Owner is missing.")
-    return owner
+    return asker
 
 
 OwnerDep = Annotated[str, Depends(_owner)]
+
+
+def _shown(session: dict, asker: str) -> dict:
+    """Sessionen utan ägarens id, eftersom den som har det kan skriva som sessionen. mine: den är anroparens."""
+    return {k: v for k, v in session.items() if k != "owner"} | {"mine": session["owner"] == asker}
 
 
 def _only_the_web(request: Request) -> None:
@@ -86,8 +98,9 @@ def _run(call: Callable[..., Any], *args: Any) -> Any:
 
 
 @router.get("/sessions", summary="All campaign sessions and the latest lessons")
-def list_sessions(settings: SettingsDep) -> dict:
-    return Sessions(settings).list()
+def list_sessions(asker: AskerDep, settings: SettingsDep) -> dict:
+    found = Sessions(settings).list()
+    return found | {"sessions": [_shown(session, asker) for session in found["sessions"]]}
 
 
 @router.post(
@@ -97,14 +110,15 @@ def list_sessions(settings: SettingsDep) -> dict:
     dependencies=[Depends(verify_api_key)],
 )
 def open_session(body: SessionBody, owner: OwnerDep, settings: SettingsDep) -> dict:
-    return _run(Sessions(settings).open, body.ref, body.title, body.name, owner, body.take_over)
+    session = _run(Sessions(settings).open, body.ref, body.title, body.name, owner, body.take_over)
+    return _shown(session, owner)
 
 
 @router.get(
     "/sessions/{session_id}", summary="A campaign session with notes, cost, clips and posts"
 )
-def get_session(session_id: int, settings: SettingsDep) -> dict:
-    return _run(Sessions(settings).get, session_id)
+def get_session(session_id: int, asker: AskerDep, settings: SettingsDep) -> dict:
+    return _shown(_run(Sessions(settings).get, session_id), asker)
 
 
 @router.patch(
@@ -115,7 +129,8 @@ def get_session(session_id: int, settings: SettingsDep) -> dict:
 def change_session(
     session_id: int, body: SessionChange, owner: OwnerDep, settings: SettingsDep
 ) -> dict:
-    return _run(Sessions(settings).update, session_id, owner, body.model_dump(exclude_unset=True))
+    changes = body.model_dump(exclude_unset=True)
+    return _shown(_run(Sessions(settings).update, session_id, owner, changes), owner)
 
 
 @router.post(
@@ -124,7 +139,7 @@ def change_session(
     dependencies=[Depends(verify_api_key), Depends(_only_the_web)],
 )
 def approve_budget(session_id: int, body: BudgetBody, settings: SettingsDep) -> dict:
-    return _run(Sessions(settings).approve_budget, session_id, body.usd)
+    return _shown(_run(Sessions(settings).approve_budget, session_id, body.usd), "")
 
 
 class SessionGuard:
