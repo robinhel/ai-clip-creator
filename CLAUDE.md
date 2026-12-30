@@ -189,7 +189,7 @@ uppgiften kräver det, så att `git pull upstream` fortsätter fungera.
 - Använd inte `cloud:`-delen i clipsmiths `config.yaml` eller `clipsmith cloud`.
   Originalets config har en incheckad inloggningsuppgift där. Ta bort den delen i forken.
 - Ett klipp får inte postas utan att regelkontrollen är grön och Robin har sagt ja.
-- Använd bara material från streamerns egna Twitch-streams, enligt kampanjprofilen.
+- Använd bara material som kampanjen tillåter. Har kampanjen en Twitch-kanal: bara streamerns egna streams.
 
 ### Kampanjsession
 
