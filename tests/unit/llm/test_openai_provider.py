@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
@@ -16,7 +15,7 @@ pytestmark = pytest.mark.unit
 
 def test_the_answer_has_room_for_three_headlines(monkeypatch) -> None:
     client = MagicMock()
-    monkeypatch.setitem(sys.modules, "openai", SimpleNamespace(OpenAI=lambda **k: client))
+    monkeypatch.setattr("openai.OpenAI", lambda **k: client)
     message = SimpleNamespace(content='{"include": false}')
     client.chat.completions.create.return_value = SimpleNamespace(
         choices=[SimpleNamespace(message=message)], usage=None
