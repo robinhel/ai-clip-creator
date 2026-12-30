@@ -1,17 +1,19 @@
-"""Bakgrundsfilmer ritade med kod, för läget split: bollar som blir fler, en boll i ringar och en pendelvåg.
+"""Bakgrundsfilmer för läget split: bollar som blir fler, en boll i ringar, en pendelvåg och en bil.
 
-python -m campaign backgrounds gör filmerna i FILMS som saknas i biblioteket (bakgrunder.folder). Fast frö: samma
-kommando ger samma film. Rörelsen räknas i 1080x960 och ritas i vald bredd.
+python -m campaign backgrounds lägger in filmerna som saknas i biblioteket (bakgrunder.folder). Filmerna i FILMS
+ritas med kod. Fast frö: samma kommando ger samma film. Rörelsen räknas i 1080x960 och ritas i vald bredd. Bilen
+(CAR) är en färdig film som kopieras.
 """
 
 from __future__ import annotations
 
 import copy
 import os
+import shutil
 import subprocess
 import uuid
 from collections.abc import Iterable, Iterator
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -582,18 +584,32 @@ FILMS = {
     for n, palette in enumerate(palettes)
 }
 
+# gjord i Blender, källan är /Volumes/SSD/klipp.noindex/delad-skarm-bil/bil.py
+CAR = Path(__file__).parent / "backgrounds" / "car-1.mp4"
+
+
+@contextmanager
+def _new_file(target: Path) -> Iterator[Path]:
+    """En tmp-fil som blir target när allt gick bra. En fil som redan finns skrivs aldrig över."""
+    tmp = target.with_name(f".film-{uuid.uuid4().hex}.mp4")  # punkt först: listas inte
+    try:
+        yield tmp
+        with suppress(FileExistsError):
+            os.link(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+
 
 def write_film(target: Path, frames: Iterable[np.ndarray], width: int) -> None:
     """Skriv bildrutorna till en tyst h264-film, via en tmp-fil. En fil som redan finns skrivs aldrig över."""
-    tmp = target.with_name(f".film-{uuid.uuid4().hex}.mp4")  # punkt först: listas inte
-    cmd = [
-        need("ffmpeg"), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
-        "-s", f"{width}x{round(H * width / W)}", "-r", str(FPS), "-i", "-", "-an",
-        "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709",
-        "-color_trc", "bt709", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
-        "-threads", "4", "-movflags", "+faststart", str(tmp),
-    ]  # fmt: skip
-    try:
+    with _new_file(target) as tmp:
+        cmd = [
+            need("ffmpeg"), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
+            "-s", f"{width}x{round(H * width / W)}", "-r", str(FPS), "-i", "-", "-an",
+            "-vf", "scale=out_color_matrix=bt709:out_range=tv", "-colorspace", "bt709", "-color_primaries", "bt709",
+            "-color_trc", "bt709", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-threads", "4", "-movflags", "+faststart", str(tmp),
+        ]  # fmt: skip
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE) as process:
             assert process.stdin is not None and process.stderr is not None
             try:
@@ -608,14 +624,10 @@ def write_film(target: Path, frames: Iterable[np.ndarray], width: int) -> None:
             error = process.stderr.read().decode(errors="replace")
         if process.returncode != 0:
             raise RuntimeError(f"ffmpeg failed:\n{error[-1500:]}")
-        with suppress(FileExistsError):
-            os.link(tmp, target)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def make_missing(root: Path, seconds: float = SECONDS, width: int = W) -> list[Path]:
-    """Gör filmerna i FILMS som saknas i biblioteket. Filer som finns rörs inte."""
+    """Rita filmerna i FILMS och kopiera in bilen, om de saknas i biblioteket. Filer som finns rörs inte."""
     base = bakgrunder.ensure_folder(root)
     made = []
     for name, (draw, palette, seed) in FILMS.items():
@@ -625,4 +637,9 @@ def make_missing(root: Path, seconds: float = SECONDS, width: int = W) -> list[P
         print(f"Making {name} ...", flush=True)
         write_film(target, draw(palette, seed, seconds, width), width)
         made.append(target)
+    car = base / CAR.name
+    if not car.exists():
+        with _new_file(car) as tmp:
+            shutil.copyfile(CAR, tmp)
+        made.append(car)
     return made

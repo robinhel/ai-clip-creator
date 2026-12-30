@@ -1,4 +1,4 @@
-"""Bakgrundsvideorna för delad skärm: biblioteket (bakgrunder) och filmerna som görs med kod (bakgrundsfilm)."""
+"""Bakgrundsvideorna för delad skärm: biblioteket (bakgrunder) och filmerna som följer med appen (bakgrundsfilm)."""
 
 from __future__ import annotations
 
@@ -232,14 +232,14 @@ def test_the_same_seed_gives_the_same_pictures(kind: str) -> None:
     assert not np.array_equal(films[0][0], films[0][-1])
 
 
-def test_make_missing_makes_six_silent_films_and_leaves_what_is_there(tmp_path: Path) -> None:
+def test_make_missing_makes_the_silent_films_and_leaves_what_is_there(tmp_path: Path) -> None:
     base = tmp_path / "bakgrunder"
     base.mkdir()
     (base / "rings-1.mp4").write_bytes(b"Robins egen fil")
     made = bakgrundsfilm.make_missing(tmp_path, seconds=0.5, width=216)
-    assert len(made) == 5 and len(bakgrundsfilm.FILMS) == 6
+    assert len(made) == 6 and len(bakgrundsfilm.FILMS) == 6  # fem ritade och bilen
     assert (base / "rings-1.mp4").read_bytes() == b"Robins egen fil"
-    assert sorted(os.listdir(base)) == sorted(bakgrundsfilm.FILMS)
+    assert sorted(os.listdir(base)) == sorted([*bakgrundsfilm.FILMS, "car-1.mp4"])
     info = probe(made[0])
     assert (info["width"], info["height"], info["fps"], info["has_audio"]) == (
         216,
@@ -249,6 +249,33 @@ def test_make_missing_makes_six_silent_films_and_leaves_what_is_there(tmp_path: 
     )
     assert info["duration"] == pytest.approx(0.5, abs=0.02)
     assert bakgrundsfilm.make_missing(tmp_path, seconds=0.5, width=216) == []
+
+
+def test_make_missing_adds_the_car_and_leaves_a_car_that_is_there(
+    tmp_path: Path, monkeypatch
+) -> None:
+    monkeypatch.setattr(bakgrundsfilm, "FILMS", {})
+    car = tmp_path / "bakgrunder" / "car-1.mp4"
+    assert bakgrundsfilm.make_missing(tmp_path) == [car]
+    info = probe(car)
+    assert (info["width"], info["height"], info["has_audio"]) == (1080, 960, False)
+    assert info["duration"] == pytest.approx(10, abs=0.02)
+    assert [f["file"] for f in bakgrunder.listing(tmp_path)] == ["car-1.mp4"]
+    car.write_bytes(b"Robins egen fil")
+    assert bakgrundsfilm.make_missing(tmp_path) == []
+    assert car.read_bytes() == b"Robins egen fil"
+
+
+def test_an_interrupted_copy_leaves_no_file(tmp_path: Path, monkeypatch) -> None:
+    def half(_source, target):
+        Path(target).write_bytes(b"halv")
+        raise OSError("disken är full")
+
+    monkeypatch.setattr(bakgrundsfilm, "FILMS", {})
+    monkeypatch.setattr("shutil.copyfile", half)
+    with pytest.raises(OSError, match="disken är full"):
+        bakgrundsfilm.make_missing(tmp_path)
+    assert os.listdir(tmp_path / "bakgrunder") == []
 
 
 def test_a_failed_film_leaves_no_file(tmp_path: Path) -> None:
