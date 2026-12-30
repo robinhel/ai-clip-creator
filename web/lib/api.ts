@@ -64,6 +64,8 @@ import type { FreedSpace } from "./types";
 import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUpload } from "./types";
 // Videolänk var som helst (valfri-lank).
 import type { LinkInfo } from "./types";
+// Kampanjsessionerna och deras kostnadsram.
+import type { CampaignSession } from "./types";
 // Editorn (fas 3).
 import type { BackgroundFile, EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
 // Ögonblickslistan (fas 1).
@@ -138,6 +140,10 @@ export const api = {
     get: (id: number) => apiFetch<Run>(`/runs/${id}`),
   },
   campaign: {
+    sessions: () => apiFetch<{ sessions: CampaignSession[] }>("/campaign/sessions"),
+    /** Godkänn den föreslagna kostnadsramen. 409 när sessionen har ändrat förslaget eller är stängd. */
+    approveBudget: (sessionId: number, usd: number) =>
+      apiFetch<CampaignSession>(`/campaign/sessions/${sessionId}/budget`, { method: "POST", body: JSON.stringify({ usd }) }),
     /** Ny fas 4: egna inlägg som gick minst dubbelt så fort som kampanjens median, nyast först. Utan profile: alla. */
     fastWinners: (profile?: string) =>
       apiFetch<FastWinner[]>(`/campaign/fast-winners${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`),

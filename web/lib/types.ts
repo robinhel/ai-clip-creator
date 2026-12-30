@@ -1642,6 +1642,20 @@ export interface BookRecipe {
   cost_usd: number;
 }
 
+/** En Claude Code-session som sköter en kampanj, ur GET /campaign/sessions. Bara fälten som webben använder. */
+export interface CampaignSession {
+  id: number;
+  /** Kampanjens namn. */
+  title: string;
+  /** Claude-sessionens namn. */
+  name: string;
+  /** Den godkända ramen för betalda API-anrop. */
+  budget_usd: number;
+  /** Ramen som sessionen föreslår och som väntar på Approve. */
+  budget_wanted_usd: number | null;
+  closed_at: string | null;
+}
+
 /** GET /campaign/receptbok. */
 export interface BookList {
   running: boolean;

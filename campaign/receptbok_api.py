@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from clipsmith.api.deps import verify_api_key
 
 from . import api, receptbok, viral
-from .api import SSD_MISSING, _profile, _profile_names, get_settings, router
+from .api import PAID, SSD_MISSING, _profile, _profile_names, get_settings, router
 from .config import Settings
 from .drafts import VIDEO_TYPES
 from .profile import GENRES, Profile
@@ -108,7 +108,7 @@ def _run(work: Callable[[], None]) -> None:
     "/receptbok",
     status_code=202,
     summary="Analyse 1 to 5 reference clips from links",
-    dependencies=KEY,
+    dependencies=PAID,
 )
 def analyse_links(
     body: Analyse, tasks: BackgroundTasks, settings: Settings = Depends(get_settings)
