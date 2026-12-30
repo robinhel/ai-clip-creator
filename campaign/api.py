@@ -27,7 +27,7 @@ from clipsmith.db.models import Run, RunStatus
 from clipsmith.models.chat import ChatLog
 
 from . import cleanup, editor, estimate, link, montage, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
-from .budget import BudgetExceeded, budget_from_settings
+from .budget import BudgetExceeded, SessionFrameExceeded, budget_from_settings, current_session
 from .caption import PROBLEM_STARTS, check_caption
 from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, UPLOADS, ClipLog,
                       UploadRunning, card_runs, check_reject_reason, own_file)
@@ -83,6 +83,22 @@ def _link_problem(link: str, platform: str | None) -> str | None:
 
 def get_settings() -> Settings:
     return load_settings()
+
+
+def needs_frame(settings: Settings = Depends(get_settings)) -> None:
+    """För vägar som MCP-verktygen märkta "Costs money" använder: en kampanjsession utan godkänd ram, eller med slut
+    ram, nekas direkt i stället för att jobbet dör i bakgrunden. Gäller också när Claude går på abonnemanget (K13).
+    Webben och vanliga Claude-sessioner har ingen ram."""
+    session = current_session.get()
+    if session is None:
+        return
+    try:
+        budget_from_settings(settings).check_frame(session)
+    except SessionFrameExceeded as error:
+        raise HTTPException(400, f"{error} {error.advice}") from error
+
+
+PAID = [Depends(verify_api_key), Depends(needs_frame)]
 
 
 def _log(settings: Settings) -> ClipLog:
@@ -410,7 +426,7 @@ class CampaignRunCreate(BaseModel):
 
 
 @router.post("/runs", status_code=201, summary="Start a project for a campaign",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def create_run(
     body: CampaignRunCreate,
     request: Request,
@@ -624,7 +640,7 @@ def _copy_with_room(src: Path, settings: Settings, free_gb: float) -> str:
 
 
 @router.post("/runs/local", status_code=201, summary="Start a project from an mp4 file on this computer",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def create_local_run(
     body: LocalRunCreate,
     request: Request,
@@ -652,7 +668,7 @@ def create_local_run(
 
 
 @router.post("/runs/{run_id}/retry", status_code=201, summary="Run a failed project again",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def retry_run(
     run_id: int,
     request: Request,
@@ -809,7 +825,7 @@ def delete_run_vod(run_id: int, request: Request, db: Session = Depends(get_db),
 
 
 @router.post("/runs/{run_id}/finish", status_code=202, summary="Make the clips campaign-ready again",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def refinish_run(
     run_id: int,
     request: Request,
@@ -837,7 +853,7 @@ def refinish_run(
 
 
 @router.post("/runs/{run_id}/short-clips", status_code=202, summary="Make short point clips with a montage",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def make_short_clips(
     run_id: int,
     request: Request,

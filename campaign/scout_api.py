@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from clipsmith.api.deps import verify_api_key
 
 from . import creator, organizer, preferences, scout_brief
-from .api import get_settings
+from .api import PAID, get_settings
 from .config import Settings
 from .scout import Scout
 
@@ -24,7 +24,7 @@ def scout_overview(settings: Settings = Depends(get_settings)) -> dict:
     "/scout/refresh",
     status_code=202,
     summary="Kontrollera nu",
-    dependencies=[Depends(verify_api_key)],
+    dependencies=PAID,
 )
 def scout_refresh(tasks: BackgroundTasks, settings: Settings = Depends(get_settings)) -> dict:
     scout = Scout(settings)

@@ -435,9 +435,11 @@ def list_scout() -> str:
     return _send("GET", "/campaign/scout")
 
 
-@server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True))
+@server.tool(annotations=PAID)
 def refresh_scout() -> str:
-    """Check now: fetch new campaigns from ClippingAlpha right away (counts against the daily limit)."""
+    """Costs money (Claude may assess one creator). Ask Robin first.
+    A budget Robin has approved in the app for your open campaign session (budget_usd above 0) counts as his yes.
+    Check now: fetch new campaigns from ClippingAlpha right away (counts against the daily limit)."""
     return _send("POST", "/campaign/scout/refresh")
 
 
