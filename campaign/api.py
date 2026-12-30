@@ -615,7 +615,7 @@ def own_file_facts(src: Path, profile: Profile) -> dict:
 class LocalRunCreate(BaseModel):
     profile: str
     path: str = Field(max_length=2000)  # hela sökvägen till en mp4 på datorn där servern kör
-    game: str | None = None
+    game: str | None = Field(default=None, max_length=300)
     focus: str = Field(default="", max_length=300)
     min_s: int | None = None
     max_s: int | None = None
