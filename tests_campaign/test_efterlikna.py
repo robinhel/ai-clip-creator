@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 import yaml
 
-from clipsmith.llm.prompts import HEADLINE_RULES
+from clipsmith.llm.prompts import HEADLINE_RULES, SPLIT_HEADLINE_RULES
 
 from campaign import efterlikna
 from campaign.budget import BudgetExceeded
 from campaign.cliplog import ClipLog
 from campaign.profile import load_profile
 from campaign.workflow import load_picks
+
+from .conftest import PAKET
 
 VOD = "2925991945"
 
@@ -22,6 +25,9 @@ class FakeBrain:
     available = True
 
     def __init__(self, answer: dict | None = None, error: Exception | None = None):
+        if answer and "headline" in answer:  # ett förslag som öppnar en fråga, med ett svar som sägs i momentet
+            option = {"headline": answer["headline"], "question": "What happens?", "answer": "ord305"}
+            answer = {"headlines": [option], **{k: v for k, v in answer.items() if k != "headline"}}
         self.answer, self.error, self.calls = answer, error, []
 
     def ask(self, **kwargs) -> dict:
@@ -212,13 +218,67 @@ def test_a_headline_with_a_quote_that_is_not_said_in_the_clip_is_not_used(settin
     assert (log.list()[0]["headline"], log.list()[0]["title"]) == ("", "her own good title")
 
 
+def _shown(settings) -> None:
+    """Kampanjen visar rubriken i bilden. Timmys profil gör det inte."""
+    from .test_ny_version import _hook_on
+
+    _hook_on(settings)
+
+
+def _headlines(*options: tuple) -> FakeBrain:
+    keys = ("headline", "question", "answer")
+    return FakeBrain({"headlines": [dict(zip(keys, o, strict=True)) for o in options], "title": "her own good title"})
+
+
+def test_the_headline_that_opens_a_question_is_used(settings, vod) -> None:
+    _shown(settings)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = _headlines(("she said it all", "", "ord305"), ("why she said it", "Why?", "ord300 ord301"),
+                       ("what she said next", "What?", "ord305 ord306"))
+    run(settings, brain, log, max_n=1)
+    assert log.list()[0]["headline"] == "what she said next"
+    assert [c["purpose"] for c in brain.calls] == ["efterlikna", "viralpoang"]
+
+
+def test_no_open_question_gives_one_new_try_and_then_a_warning_in_the_picks(settings, vod) -> None:
+    _shown(settings)
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = _headlines(("she said it all", "", "ord305"))
+    run(settings, brain, log, max_n=1)
+    assert log.list()[0]["headline"] == "she said it all"
+    assert [c["purpose"] for c in brain.calls] == ["efterlikna", "headline_question", "viralpoang"]
+    (picks,) = (settings.out_dir / VOD).rglob("picks.json")
+    assert "open a question" in json.loads(picks.read_text(encoding="utf-8"))[0]["pick"]["headline_warning"]
+
+
+@pytest.mark.parametrize("in_a_format", [True, False])
+def test_the_campaigns_layout_and_rules_reach_haiku_but_a_format_has_its_own_layout(settings, vod, monkeypatch,
+                                                                                   in_a_format) -> None:
+    """Ett format skär klippet i sitt eget bildläge och kapar en lång rubrik. Då gäller de korta reglerna."""
+    _shown(settings)
+    config = (PAKET / "config.timmy.yaml").read_text(encoding="utf-8")
+    config = re.sub(r"(?m)^  mode: \w+", "  mode: split", config).replace("\nllm:\n", "\nllm:\n  instructions: Say Bodycam.\n")
+    (settings.root / "config.timmy.yaml").write_text(config, encoding="utf-8")
+    log = ClipLog(settings.data_dir / "klipp.db")
+    brain = _headlines(("What she said to her BROTHER in the old car 😳", "What?", "ord305"),
+                       ("what she said next", "What?", "ord305"))
+    cut, finish = fake_steps(settings, log)
+    if not in_a_format:
+        monkeypatch.setattr(efterlikna, "_default_cut", lambda *a: cut)
+    efterlikna.run(VOD, load_profile("skiimasktimmy", settings.profiles_dir), settings, log=log, brain=brain,
+                   cut=cut if in_a_format else None, finish=finish, max_n=1)
+    system = brain.calls[0]["system"]
+    assert (SPLIT_HEADLINE_RULES in system) is not in_a_format and "Say Bodycam." in system
+    assert (log.list()[0]["headline"] == "what she said next") is in_a_format
+
+
 def test_a_title_with_problems_is_not_used_either(settings, vod, capsys) -> None:
     log = ClipLog(settings.data_dir / "klipp.db")
     run(settings, FakeBrain({"headline": 'she said "ord900 ord901" twice', "title": 'he said "ord902" again'}),
         log, max_n=1)
     assert (log.list()[0]["headline"], log.list()[0]["title"][:6]) == ("", "Ord300")  # reserven: repliken
     out = capsys.readouterr().out
-    assert "the quote is not said in the clip" in out and "förebildens titel" not in out
+    assert "klarade rubrikkontrollen" in out and "förebildens titel" not in out
 
 
 def test_without_budget_a_line_from_the_transcript_is_the_headline(settings, vod) -> None:

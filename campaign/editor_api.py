@@ -10,7 +10,8 @@ import shutil
 import tempfile
 import threading
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
+from functools import partial
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import quote
@@ -20,20 +21,30 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
-from clipsmith.llm.prompts import HEADLINE_RULES
 from clipsmith.rendering import face
 
-from . import edit_templates, editor, editor_media, effektljud, montage, music_library, rad, recipe, recipe_render
+from . import (
+    bakgrunder,
+    edit_templates,
+    editor,
+    editor_media,
+    effektljud,
+    fraga,
+    montage,
+    music_library,
+    rad,
+    recipe,
+    recipe_render,
+)
 from .api import _get, _log, _profile, _public, _refuse_approval, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .cliplog import ClipLog, UploadRunning
 from .config import Settings
-from .finish import hook_clean
+from .finish import hook_clean, hook_fits
 from .media import probe
 from .profile import Profile
 from .repliker import MODEL
-from .rubrik import WRITE_SYSTEM, headline_problems
 from .rules import check_clip
 from .timemap import PAD_S, is_filler
 
@@ -109,8 +120,6 @@ def post_edit(clip_id: int, body: EditBody, request: Request, settings: Settings
 ROUTE_STATUSES = ("renderad", "underkand", "godkand")  # To review och Ready to post
 NOT_IN_EDITING = "The clip is not in Editing."
 _recipe_lock = threading.Lock()  # PUT läser, jämför version och sparar utan att två anrop blandas
-HEADLINES_SCHEMA = {"type": "object", "properties": {"headlines": {"type": "array", "items": {"type": "string"}}},
-                    "required": ["headlines"]}
 KEYWORDS_SCHEMA = {"type": "object", "properties": {"indices": {"type": "array", "items": {"type": "integer"}}},
                    "required": ["indices"]}
 KEYWORDS_SYSTEM = ("You pick the key words of a short clip's subtitles: the few words that carry the punchline or "
@@ -204,13 +213,13 @@ class RecipeBody(BaseModel):
 
 @router.put("/clips/{clip_id}/edit", summary="Save the clip's recipe", dependencies=[Depends(verify_api_key)])
 def put_recipe(clip_id: int, body: RecipeBody, settings: Settings = Depends(get_settings)) -> dict:
-    clip, _, profile = _editing(clip_id, settings)
+    clip, saved, profile = _editing(clip_id, settings)
+    with suppress(ValueError):  # före låset, som alla klipp delar. Ett trasigt recept ger sitt fel i update
+        recipe.find_face(saved, body.recipe, clip, profile, settings)
     with _recipe_lock:
         if editor.editing == clip_id:  # inuti låset: Klar sparar rendered_version under samma lås
             raise HTTPException(409, "The clip is rendering. Wait until it is done.")
-        saved = recipe.load(clip_id, settings)
-        if saved is None:
-            raise HTTPException(400, NOT_IN_EDITING)
+        clip, saved, profile = _editing(clip_id, settings)  # läs om: Robin kan ha avbrutit under sökningen
         if body.base_version != saved["version"]:
             raise HTTPException(409, "The recipe was changed somewhere else. Load the clip again.")
         try:
@@ -382,12 +391,14 @@ def _ask(settings: Settings, **kwargs: Any) -> dict:
              dependencies=[Depends(verify_api_key)])
 def suggest_headlines(clip_id: int, settings: Settings = Depends(get_settings)) -> dict:
     _, r, profile = _editing(clip_id, settings)
-    said = " ".join(w["text"] for w in recipe.output_words(r))
-    system = WRITE_SYSTEM.format(language=profile.language, rules=HEADLINE_RULES, avoid="-")
-    answer = _ask(settings, purpose="editor_headlines", model=MODEL, schema=HEADLINES_SCHEMA, max_tokens=300,
-                  system=system + "\nWrite three different headlines.", content=f"Clip text:\n{said}")
-    texts = [" ".join(str(h).split()) for h in answer.get("headlines") or []]
-    return {"suggestions": [h for h in dict.fromkeys(texts) if h and not headline_problems(h, said, ())][:3]}
+    mode = r["layout"]["mode"]
+    clip = fraga.Clip(words=recipe.output_words(r), length=sum(b - a for a, b in recipe.kept_pieces(r)), mode=mode,
+                      language=profile.language, fits=partial(hook_fits, profile, settings.root, frame=mode),
+                      rules=fraga.campaign_rules(profile, settings))
+    answer = _ask(settings, purpose="editor_headlines", model=MODEL, schema=fraga.SCHEMA, max_tokens=500,
+                  system=fraga.system(clip), content=f"Clip text:\n{clip.said}")
+    found, warning = fraga.headlines(answer.get("headlines"), clip, _brain(settings), MODEL)
+    return {"suggestions": found[:3], "warning": warning}
 
 
 @router.post("/clips/{clip_id}/edit/keywords", summary="Key words of the subtitles from Claude",
@@ -456,8 +467,12 @@ def apply_template(template_id: int, body: ApplyBody, settings: Settings = Depen
         raise HTTPException(404, "The template does not exist.")
     log = _log(settings)
     applied, skipped = [], []
-    with _recipe_lock:
-        for clip_id in dict.fromkeys(body.clip_ids):
+    for clip_id in dict.fromkeys(body.clip_ids):
+        # före låset, som i put_recipe. Ett trasigt recept svarar loopen under på
+        with suppress(HTTPException, LookupError, TypeError, ValueError):
+            clip, saved, profile = _editing(clip_id, settings)
+            recipe.find_face(saved, edit_templates.with_layout(template, saved), clip, profile, settings)
+        with _recipe_lock:
             r = recipe.load(clip_id, settings)
             try:
                 in_editing = log.get(clip_id)["status"] == "redigeras"
@@ -468,7 +483,7 @@ def apply_template(template_id: int, body: ApplyBody, settings: Settings = Depen
                                 else "The clip is rendering."})
                 continue
             try:
-                recipe.save(edit_templates.apply(template, r), settings)
+                recipe.save(edit_templates.apply(template, r, settings), settings)
                 applied.append(clip_id)
             except ValueError as error:
                 skipped.append({"clip_id": clip_id, "reason": str(error)})
@@ -610,6 +625,27 @@ def get_media(clip_id: int, file: str, settings: Settings = Depends(get_settings
     path = editor_media.path(settings, clip_id, file)
     if path is None:
         raise HTTPException(404, "The file does not exist.")
+    return FileResponse(path)
+
+
+@router.get("/backgrounds", summary="The background videos for the split layout")
+def list_backgrounds(settings: Settings = Depends(get_settings)) -> list[dict]:
+    return bakgrunder.listing(settings.root)
+
+
+@router.post("/backgrounds", summary="Add a background video to the library", dependencies=[Depends(verify_api_key)])
+def upload_background(file: UploadFile = File(...), settings: Settings = Depends(get_settings)) -> dict:
+    try:
+        return bakgrunder.save(settings.root, file.file, file.filename or "")
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+
+
+@router.get("/backgrounds/{file}/file", summary="A background video (with Range support)")
+def get_background(file: str, settings: Settings = Depends(get_settings)) -> FileResponse:
+    path = bakgrunder.path(settings.root, file)
+    if path is None:
+        raise HTTPException(404, "The background video does not exist.")
     return FileResponse(path)
 
 

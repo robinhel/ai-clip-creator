@@ -1,5 +1,5 @@
 // Rena hjälpfunktioner för editorn. Tider är sekunder, positioner andelar 0-1, som i receptet.
-import { ease, setKeyframe, valueAt, type Box, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
+import { ease, setKeyframe, valueAt, type BackgroundFile, type Box, type Layout, type MediaTrack, type Cut, type Keyframe, type Recipe, type RecipeWord, type TextTrack, type Track } from "../../lib/recipe";
 import { moveEffects, ownTrack } from "./effects";
 
 type Span = { start: number; end: number };
@@ -265,7 +265,7 @@ export function textAnim(anim: Anim | undefined, rel: number, start: number, end
 export const mediaAt = (tracks: Track[], rel: number, duration: number) =>
   tracks.filter((tr): tr is MediaTrack => tr.type === "media" && tr.start <= rel && rel < (tr.end ?? duration));
 
-const round3 = (t: number) => Math.round(t * 1000) / 1000;
+export const round3 = (t: number) => Math.round(t * 1000) / 1000;
 
 /** Nyckelbilderna för ett spår som kan ha dem (undertext, fri text, media). */
 export function keyframesOf(track: Track | undefined): Keyframe[] | undefined {
@@ -294,3 +294,26 @@ export function placeAt(recipe: Recipe, id: string, next: { x?: number; y?: numb
   const keyed = withKeyframes(recipe, id, setKeyframe(list, kf));
   return caption && next.scale !== undefined ? place(keyed, id, { scale: next.scale }) : keyed;
 }
+
+// --- Läget split: klippet i 0-960 av 1920, bakgrundsvideon i 960-1920, rubriken i en ruta på skarven ---
+
+/** Spelrutans form (bredd/höjd i pixlar) i läget. */
+export const gameAspect = (mode: Layout["mode"], split: number) =>
+  mode === "split" ? 1080 / 960 : mode === "zoom" ? 1080 / 1920 : panelAspect("game", split);
+
+/** Spelrutan när ingen är vald: mitten av källan i lägets form. I split så stor som ryms. */
+export const defaultGame = (mode: Layout["mode"], split: number, srcW: number, srcH: number): Box =>
+  fitBox(mode === "split" ? [0, 0, 1, 1] : [0.2, 0, 0.6, 1], gameAspect(mode, split), srcW, srcH);
+
+/** Bakgrundens tid vid klippets färdiga tid t: den börjar om när den tar slut. */
+export const loopTime = (t: number, duration: number) => (duration > 0 ? t % duration : 0);
+
+/** Hur långt isär två tider i en loop är. Över varvet räknas den korta vägen, så att videon inte hoppar där. */
+export function loopDrift(a: number, b: number, duration: number): number {
+  const d = Math.abs(a - b);
+  return Math.min(d, Math.abs(duration - d));
+}
+
+/** Den valda bakgrunden, eller den första när ingen är vald eller filen är borta. Som servern. */
+export const chosenBackground = (files: BackgroundFile[], name: string | null | undefined): BackgroundFile | undefined =>
+  files.find((f) => f.file === name) ?? files[0];

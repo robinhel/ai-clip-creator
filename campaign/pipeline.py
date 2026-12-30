@@ -25,12 +25,12 @@ from clipsmith.llm.prompts import build_stream_context
 from clipsmith.models.transcript import Transcript
 from clipsmith.models.twitch import Video
 from clipsmith.pipeline import process_vod, save_picks
-from clipsmith.rendering.clipper import cut_all_clips
+from clipsmith.rendering.clipper import cut_all_clips, split_reframe
 from clipsmith.selection import selector
 from clipsmith.selection.selector import PickResult, select_clips
 from clipsmith.twitch.client import TwitchClient
 
-from . import berattelse, explain, repliker
+from . import bakgrunder, berattelse, explain, fraga, repliker
 from .brain import Brain
 from .budget import budget_from_settings, run_scope
 from .cliplog import ClipLog
@@ -147,8 +147,9 @@ def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_di
               encoder: str = "libx264") -> list[Path]:
     """Skär klippen. Undertexten bränns in i finish, så att Robin kan rätta orden i redigeraren (ordfilen per
     klipp). Utan omformatering (mode none) skär clipsmith utan undertext med -c copy, och då glider orden:
-    där bränner clipsmith in undertexten som förut. Råklippet är en mellanfil: nästan förlustfritt med encoder."""
-    words_file = cfg.caption.enabled and cfg.reframe.mode != "none"
+    där bränner clipsmith in undertexten som förut. split får alltid en ordfil, utan ord när kampanjen inte har
+    undertext: finish läser bildläget där och lägger bakgrunden. Råklippet är en mellanfil: nästan förlustfritt med encoder."""
+    words_file = cfg.reframe.mode == "split" or (cfg.caption.enabled and cfg.reframe.mode != "none")
     update = {"reframe": cfg.reframe.model_copy(update={"video_args": mellanfil_args(encoder)})}
     if words_file:
         update["caption"] = cfg.caption.model_copy(update={"enabled": False})
@@ -156,8 +157,10 @@ def cut_picks(mp4: Path, transcript: Transcript, picks: list[PickResult], run_di
     paths = cut_all_clips(mp4, transcript, picks, run_dir, cut_cfg)  # väljer webbkamera per klipp
     if words_file:
         for path, result in zip(paths, picks, strict=True):
-            words = pick_words(transcript, result.pick.start_offset_s, result.pick.end_offset_s)
-            save_words(path, words, cfg.caption, cfg.reframe, path, hook=hook_span(result.pick))
+            words = pick_words(transcript, result.pick.start_offset_s, result.pick.end_offset_s) \
+                if cfg.caption.enabled else []
+            reframe = split_reframe(cfg.reframe, mp4, result.pick.start_offset_s, result.pick.end_offset_s)  # cachad
+            save_words(path, words, cfg.caption, reframe, path, hook=hook_span(result.pick))
     return paths
 
 
@@ -263,6 +266,7 @@ def make_clips(
         emit(stage, pct, message)
 
     cfg = clipsmith_config(profile, settings)
+    bakgrunder.require(profile, settings.root)
     if min_s or max_s:  # körningens längd i en kopia, kampanjens fil ändras inte
         clip = cfg.clip.model_copy(update={"min_seconds": min_s or cfg.clip.min_seconds,
                                            "max_seconds": max_s or cfg.clip.max_seconds})
@@ -389,6 +393,7 @@ def make_clips(
         context = build_stream_context(
             channel, title, duration, focus=_with_memory(focus, profile, settings), clip_range=(cfg.clip.min_seconds, cfg.clip.max_seconds),
             game=game or "", language=profile.language, formats=profile.formats, mode=cfg.clip.selection_mode,
+            frame=cfg.reframe.mode,
         ) + examples_block(profile, settings)  # sist i det cachade blocket; smaken läses nu, ny om analysen hann klart
         # Filens längd: Claudes slut efter filens slut gav ett för kort klipp. Egen fil: exakt från ffprobe.
         video_end_s = probe(mp4)["duration"] if own else float(meta.get("duration_s") or 0)
@@ -405,10 +410,19 @@ def make_clips(
 
             # Avbryts körningen ligger de sparade valen kvar: de är riktiga val som Robin kan klippa ändå.
             def save_now(result: PickResult) -> None:
+                # rubriken kontrolleras nu; efter valet är förslagen tomma, så klippet får inget anrop till
+                stopped: RunCancelled | None = None
+                try:
+                    fraga.settle_picks([result], transcript, profile, settings, cfg, stop)
+                except RunCancelled as error:  # valet sparas ändå, utan rubriken som inte hann kontrolleras
+                    stopped, pick = error, result.pick
+                    pick.headline, pick.headlines, pick.headline_warning = "", [], fraga.WARNING
                 try:  # ett fel här får inte fälla valet: replace_auto sparar slutlistan ändå
                     store.add(run_id, vod_id, [result], transcript, whys=[why(result)])
                 except Exception:
                     log.exception("Could not save a moment during the choice for run %s", run_id)
+                if stopped:
+                    raise stopped
 
             on_pick = save_now
 
@@ -428,6 +442,7 @@ def make_clips(
             finally:
                 selector.WINDOW_PRE_S = window_pre_s
         berattelse.weak_start(picks, profile.cold_open)  # efter kalibreringen, för båda sätten att välja
+        fraga.settle_picks(picks, transcript, profile, settings, cfg, stop)  # rubriken, när klippens tider är klara
         for result in picks:
             if result.pick.format not in profile.format_ids:
                 result.pick.format = None  # ett id som kampanjen inte har blir inget format

@@ -431,7 +431,7 @@ def test_the_run_and_the_old_editor_use_the_campaign_choice(
     if effects == "off":
         for args, kw in calls:
             assert args[2:] == (profile, settings.root, settings.encoder)
-            assert set(kw) == {"title", "subtitles", "plan", "frame"}
+            assert set(kw) == {"title", "subtitles", "plan", "frame", "background"}
         assert calls[0][0][0] == raw and calls[1][0][0] == editor._tmp(raw, "trim")
     else:
         assert "insane" in [w["text"] for t in seen[1]["tracks"] for w in t.get("words", [])]

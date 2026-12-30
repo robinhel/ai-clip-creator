@@ -25,6 +25,7 @@ from pydantic import BaseModel, Field
 
 from clipsmith.api.deps import verify_api_key
 
+from . import konton_api
 from .api import _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
@@ -33,6 +34,7 @@ from .profile import Profile
 from .vinnare import traits as winner_traits  # överst: test_viral_api byter ut viral, som samling behöver
 
 router = APIRouter()
+router.include_router(konton_api.router)
 log = logging.getLogger(__name__)
 JOBS: dict[str, dict] = {}  # kampanjens namn -> {"running": bool, "error": str | None}
 _jobs_lock = threading.Lock()
@@ -52,6 +54,11 @@ class ViralLink(BaseModel):
     url: str = Field(min_length=1, max_length=2000)
     views: int | None = Field(default=None, ge=0)
     genre: Genre | Literal[""] | None = None  # viral-grunden; None ger kampanjens genre, "" ingen genre
+
+
+class UseSuggestion(BaseModel):
+    field: Literal["length", "cold_open", "hook_style"]
+    changes: list[dict]  # ändringarna som knappen visade: {key, old_value, new_value}
 
 
 class LinkGenre(BaseModel):
@@ -141,7 +148,7 @@ def get_taste(profile_id: str, settings: Settings = Depends(get_settings)) -> di
 @router.get("/profiles/{profile_id}/learning",
             summary="What the app has learned: examples, yes per week, reject reasons and views")
 def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) -> dict:
-    from . import metrics, taste
+    from . import larande, metrics, taste, viralpoang
     from .cliplog import ClipLog
 
     profile = _load(profile_id, settings)
@@ -156,7 +163,25 @@ def get_learning(profile_id: str, settings: Settings = Depends(get_settings)) ->
         "recreated": metrics.recreated(clips),
         "own_winners": log.fast_winners(profile.name),
         "winner_traits": winner_traits(log, profile.name),
+        "score_check": viralpoang.check(log),  # alla kampanjer ihop
+        "suggestions": larande.suggestions(profile, settings),
     }
+
+
+@router.post("/profiles/{profile_id}/learning/suggestions", summary="Use a suggestion for a setting you set yourself",
+             dependencies=[Depends(verify_api_key)])
+def use_suggestion(profile_id: str, body: UseSuggestion, settings: Settings = Depends(get_settings)) -> dict:
+    from . import larande
+
+    profile = _load(profile_id, settings)
+    try:
+        changed = larande.use(profile, body.field, body.changes, settings)
+    except LookupError as error:
+        raise HTTPException(409, str(error)) from error
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    by_itself = "From now on the app can change this by itself. " if larande.owned(profile, body.field, settings) else ""
+    return {"changed": changed, "message": f"Saved. {by_itself}You can undo it below."}
 
 
 @router.post("/profiles/{profile_id}/viral/collect", summary="Fetch the campaign's viral clips and find the outliers",

@@ -1014,6 +1014,23 @@ def put_reframe(profile_id: str, body: ReframeBody, settings: Settings = Depends
     return _reframe(path, _local_mp4(profile_id, settings, None))
 
 
+class ClipLayoutBody(BaseModel):
+    mode: Literal["stacked", "zoom", "square", "fit", "center", "split"]
+
+
+@router.put("/profiles/{profile_id}/clip-layout", summary="Choose the layout of new clips; the boxes are kept",
+            dependencies=[Depends(verify_api_key)])
+def put_clip_layout(profile_id: str, body: ClipLayoutBody, settings: Settings = Depends(get_settings)) -> dict:
+    path = _config_path(_load(profile_id, settings), settings)
+    try:
+        with _write_lock:
+            text = edit.set_keys(path.read_bytes().decode("utf-8"), "reframe", {"mode": body.mode})
+            edit.write_atomic(path, text.encode("utf-8"), check=_check_config({"mode": body.mode}))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return _reframe(path, _local_mp4(profile_id, settings, None))
+
+
 # ---------- bild från VOD:en ----------
 
 

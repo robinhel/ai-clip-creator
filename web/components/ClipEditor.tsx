@@ -285,7 +285,7 @@ function Editor({ clip, info, open, onOpenChange, onSaved }: Omit<Props, "info">
                 className="h-9 w-full rounded-lg border border-line bg-background px-2.5 text-sm outline-none placeholder:text-muted-foreground focus:border-brand"
               />
               <span className="block text-xs text-muted-foreground">
-                If the campaign does not require its own text, this text shows at the top of the frame for the whole clip. Empty field: the title shows there.
+                If the campaign does not require its own text, this text shows at the top of the frame, or in the white box in split screen, for the whole clip. Empty field: the title shows there.
               </span>
             </label>
             <label className="block space-y-1">

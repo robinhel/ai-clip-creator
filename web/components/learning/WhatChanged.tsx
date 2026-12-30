@@ -1,14 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Loader2, Undo2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { type Suggestion, suggestionsApi } from "@/lib/suggestionsApi";
 import type { ProfileChange, ProfileChanges } from "@/lib/types";
 import { changesProgressText } from "@/lib/winners";
+import { suggestionText, undoError } from "./checkText";
 import { valueText } from "./numbers";
-import { Alert, CARD, message, whenText } from "./shared";
+import { Alert, CARD, message, ProgressBar, whenText } from "./shared";
+
+type Note = { text: string; bad: boolean };
 
 /** När ändringen gjordes, och om den är ångrad eller ändrad av dig. */
 function changeState(c: ProfileChange): string {
@@ -19,27 +23,29 @@ function changeState(c: ProfileChange): string {
   return made;
 }
 
-/** Inställningar som appen själv ändrade, med Ångra. Utan ändringar: en stapel för hur många klipp som är mätta
- * av de som behövs. reload läser listan igen efter Ångra. */
-export function WhatChanged({ id, changes, error, reload }: {
+/** Förslagen för det du har satt själv, och inställningar som appen själv ändrade, med Ångra. Utan ändringar: en stapel
+ * för hur många klipp som är mätta av de som behövs. reload läser förslagen och listan igen. */
+export function WhatChanged({ id, suggestions = [], changes, error, reload }: {
   id: string;
+  suggestions?: Suggestion[];
   changes: ProfileChanges | null;
   error: string | null;
   reload: () => void;
 }) {
   const [undoing, setUndoing] = useState<number | null>(null);
-  const [notes, setNotes] = useState<Record<number, { text: string; bad: boolean }>>({});
-
-  useEffect(() => setNotes({}), [id]);
+  const [notes, setNotes] = useState<Record<number, Note>>({});
+  /** Svaret på Use this. Försvinner när en ändring ångras. */
+  const [used, setUsed] = useState<Note | null>(null);
 
   async function undo(c: ProfileChange) {
     setUndoing(c.id);
     try {
       const res = await api.campaign.profile.undoChange(id, c.id);
-      setNotes((n) => ({ ...n, [c.id]: { text: res.message, bad: false } }));
+      setNotes({ [c.id]: { text: res.message, bad: false } }); // råd på andra rader gäller inte längre
+      setUsed(null);
       reload();
     } catch (err) {
-      setNotes((n) => ({ ...n, [c.id]: { text: message(err), bad: true } }));
+      setNotes((n) => ({ ...n, [c.id]: { text: undoError(c.key, changes?.changes ?? [], err), bad: true } }));
     } finally {
       setUndoing(null);
     }
@@ -55,15 +61,17 @@ export function WhatChanged({ id, changes, error, reload }: {
           </span>
         )}
       </div>
+      <Suggestions id={id} suggestions={suggestions} note={used} setNote={setUsed} reload={reload} />
       {error && <Alert>The app&apos;s changes could not be loaded. {error}</Alert>}
       {changes && (
         <>
           <p className="mb-2 text-xs text-muted-foreground">
-            The app changes a setting when {changes.progress.needed} measured clips show the same pattern. You can undo
-            each change.
+            The app looks for a pattern in {changes.progress.needed} or more measured clips. The pattern must not look like
+            luck. Then the app changes the setting, but only if you have not set it yourself. It can also add hashtags to
+            yours. You can undo each change.
           </p>
           {changes.changes.length === 0 ? (
-            <Collecting {...changes.progress} />
+            suggestions.length === 0 && <Collecting {...changes.progress} />
           ) : (
             <ol className="divide-y divide-line">
               {changes.changes.map((c) => (
@@ -77,15 +85,77 @@ export function WhatChanged({ id, changes, error, reload }: {
   );
 }
 
+/** Förslagen, med knappen som använder dem. Svaret står kvar när förslaget är borta. */
+function Suggestions({ id, suggestions, note, setNote, reload }: {
+  id: string;
+  suggestions: Suggestion[];
+  note: Note | null;
+  setNote: (note: Note | null) => void;
+  reload: () => void;
+}) {
+  const [using, setUsing] = useState<string | null>(null);
+
+  async function use(suggestion: Suggestion) {
+    setUsing(suggestion.field);
+    setNote(null);
+    try {
+      setNote({ text: (await suggestionsApi.use(id, suggestion)).message, bad: false });
+      reload();
+    } catch (err) {
+      setNote({ text: message(err), bad: true });
+    } finally {
+      setUsing(null);
+    }
+  }
+
+  if (suggestions.length === 0 && !note) return null;
+  return (
+    <div className="mb-4 border-b border-line pb-3 text-sm">
+      {suggestions.length > 0 && (
+        <>
+          <h3 className="font-medium">Suggestions</h3>
+          <p className="text-xs text-muted-foreground">You set this yourself, so the app only suggests.</p>
+          <ul className="divide-y divide-line">
+            {suggestions.map((s) => (
+              <SuggestionRow key={s.field} suggestion={s} using={using} onUse={() => use(s)} />
+            ))}
+          </ul>
+        </>
+      )}
+      {note && (
+        <p role={note.bad ? "alert" : "status"} className={note.bad ? "text-xs text-bad" : "text-xs"}>
+          {note.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function SuggestionRow({ suggestion: s, using, onUse }: { suggestion: Suggestion; using: string | null; onUse: () => void }) {
+  const { label, from, to } = suggestionText(s);
+  return (
+    <li data-suggestion={s.field} className="flex items-start justify-between gap-3 py-3">
+      <div className="min-w-0 space-y-1">
+        <p>
+          <span className="font-medium">{label}:</span> {from} &rarr; <span className="font-semibold">{to}</span>
+        </p>
+        <p className="text-xs">Why: {s.why}</p>
+        <p className="text-xs text-muted-foreground">Based on {s.clips} clips</p>
+      </div>
+      <Button size="sm" onClick={onUse} disabled={using !== null} aria-label={`Use this: ${label} ${to}`}>
+        {using === s.field && <Loader2 className="animate-spin" aria-hidden />}
+        Use this
+      </Button>
+    </li>
+  );
+}
+
 /** Inga ändringar ännu: hur många klipp som är mätta, som text och stapel. */
 function Collecting({ measured, needed }: { measured: number; needed: number }) {
-  const pct = needed > 0 ? Math.min(100, (measured / needed) * 100) : 0;
   return (
     <div className="text-sm">
       <p>{changesProgressText(measured, needed)}</p>
-      <div className="mt-2 h-2 overflow-hidden rounded-full bg-line" aria-hidden>
-        <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
-      </div>
+      <ProgressBar value={measured} needed={needed} />
     </div>
   );
 }
@@ -93,7 +163,7 @@ function Collecting({ measured, needed }: { measured: number; needed: number }) 
 /** En ändring: nyckel, gammalt och nytt värde, varför, tid och Ångra medan den gäller. note är svaret på Ångra. */
 function ChangeRow({ change: c, note, undoing, onUndo }: {
   change: ProfileChange;
-  note?: { text: string; bad: boolean };
+  note?: Note;
   undoing: number | null;
   onUndo: () => void;
 }) {

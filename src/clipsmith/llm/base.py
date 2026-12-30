@@ -112,6 +112,16 @@ def _tags(value: object) -> list[str]:
     return tags[:MAX_TAGS]
 
 
+def _options(value: object) -> list[dict]:
+    return [item for item in value if isinstance(item, dict)] if isinstance(value, list) else []
+
+
+def _headline(d: Mapping) -> str:
+    """The saved or old headline, otherwise the first option: Claude's best, until campaign.fraga checks it."""
+    options = _options(d.get("headlines"))
+    return str(d.get("headline", options[0].get("headline") if options else "") or "")
+
+
 def _seconds(value: object) -> float | None:
     return None if value is None else float(value)  # type: ignore[arg-type]
 
@@ -136,6 +146,9 @@ class ClipPick:
     start_quote: str = ""  # the clip's first words as Claude quoted them (v2); the times are found from them
     end_quote: str = ""
     headline: str = ""  # the short line shown on screen (v2); empty means the title is used
+    # Claude's options, each with question and answer, a quote. campaign.fraga picks one and empties it.
+    headlines: list[dict] = field(default_factory=list)
+    headline_warning: str = ""  # shown on the clip when no option opened a question
     # search terms for YouTube tags and title hashtags
     tags: list[str] = field(default_factory=list)
     story: int | None = None  # 0-25 each (nya fas 2). None when the answer had none.
@@ -184,7 +197,9 @@ class ClipPick:
             payoff_end_s=_seconds(d.get("payoff_end_s")),
             start_quote=str(d.get("start_quote") or ""),
             end_quote=str(d.get("end_quote") or ""),
-            headline=str(d.get("headline") or ""),
+            headline=_headline(d),
+            headlines=_options(d.get("headlines")),
+            headline_warning=str(d.get("headline_warning") or ""),
             tags=_tags(d.get("tags")),
             hook=grades["hook"],
             engagement=grades["engagement"],

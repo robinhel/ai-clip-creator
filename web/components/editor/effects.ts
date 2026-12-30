@@ -84,14 +84,11 @@ export function ownTrack<T extends Track>(before: T, after: T): T {
 export const ownCut = (cut: Cut, transition: Transition): Cut => ({ ...unmarked(cut), transition });
 
 /** Layouten som en mall sparar: utan nyckelbilder, som hör till klippets tider. */
-export function templateLayout(layout: Layout): Layout {
+export function layoutToSave(layout: Layout): Layout {
   const out = { ...layout };
   delete out.keyframes;
   return out;
 }
-
-/** Mallens layout på klippet. Klippets nyckelbilder ligger kvar. */
-export const withTemplateLayout = (recipe: Recipe, layout: Layout): Recipe => ({ ...recipe, layout: { ...recipe.layout, ...layout } });
 
 const effectWords = (recipe: Recipe) => (captionTrack(recipe)?.words ?? []).filter((w) => w.style?.fx);
 const effectCuts = (recipe: Recipe) => (recipe.cuts ?? []).filter((c) => c.fx);

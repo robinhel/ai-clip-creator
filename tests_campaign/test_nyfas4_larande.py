@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from campaign import api, dagsplan, editor_api, larande, profiles_api, samling, scout  # noqa: F401
 from campaign.cliplog import ClipLog
 from campaign.profile import load_profile
+from campaign.profile_changes import ProfileChanges
 
 from .conftest import PAKET
 
@@ -173,6 +174,8 @@ def _own_posts(log: ClipLog, n: int = 10) -> None:
 
 def test_thirty_own_posts_where_the_winners_are_short_give_a_shorter_length(settings, setup):
     _own_posts(_log(settings))
+    for key, value in (("clip.min_seconds", 15), ("clip.max_seconds", 45)):  # appen satte längden
+        ProfileChanges(settings.data_dir / "klipp.db").add(P, key, 1, value, "earlier round")
 
     changes = larande.run_round(load_profile(P, settings.profiles_dir), settings)
 

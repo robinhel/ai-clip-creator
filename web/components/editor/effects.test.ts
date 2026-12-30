@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { clipEffects } from "../../lib/api";
 import { cutWords, historyReducer, newHistory, normalizeCuts, removeFillers, shortenPauses, type Recipe, type SfxTrack, type TextTrack } from "../../lib/recipe";
 import { dragIn, moveIn, placeAt, splitTrack, updateTrack } from "./editorMath";
-import { effectCount, effectKind, effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom, isEffectSound, levelOf, ownCut, ownZoom, withKeyword, withTemplateLayout, withWordStyle, templateLayout } from "./effects";
+import { effectCount, effectKind, effectMoments, effectsMoved, effectStep, hasEffects, hasOwnZoom, isEffectSound, levelOf, ownCut, ownZoom, withKeyword, withWordStyle, layoutToSave } from "./effects";
+import { templateLayout } from "./layoutChange";
 
 const word = (text: string, start: number, end = start + 0.3) => ({ text, start, end });
 const sfx = (id: string, file: string, start: number, group: string | undefined = "effects") => ({ id, type: "sfx", src: `_effekter/${file}`, start, volume: 0.5, group });
@@ -343,12 +344,12 @@ describe("layouten i en mall", () => {
   const layout = { mode: "stacked" as const, webcam: box, game: null, split: 0.4 };
 
   it("sparas utan nyckelbilder, som servern nekar", () => {
-    expect(templateLayout({ ...layout, keyframes })).toEqual(layout);
+    expect(layoutToSave({ ...layout, keyframes })).toEqual(layout);
   });
 
   it("behåller klippets nyckelbilder när mallen används", () => {
     const zoomed = recipe([], { layout: { mode: "fit", webcam: null, game: null, split: 0.3, keyframes } });
-    expect(withTemplateLayout(zoomed, layout).layout).toEqual({ ...layout, keyframes });
+    expect(templateLayout(zoomed, layout)).toEqual({ ...layout, keyframes });
   });
 });
 

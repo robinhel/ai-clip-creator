@@ -48,7 +48,8 @@ export function withMedia(recipe: Recipe, file: MediaFile, t: number): Recipe | 
     src: file.src,
     start,
     end: Math.min(end, start + length),
-    transform: { x: 0.5, y: 0.5, scale: 1, rotate: 0, opacity: 1 },
+    // split: mitt i klippets bild (0-960 av 1920). Mitten av bilden är skarven, och bakgrunden ligger överst.
+    transform: { x: 0.5, y: recipe.layout.mode === "split" ? 0.25 : 0.5, scale: 1, rotate: 0, opacity: 1 },
   };
   return { ...recipe, tracks: [...recipe.tracks, track] };
 }

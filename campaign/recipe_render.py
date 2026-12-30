@@ -21,7 +21,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from clipsmith.rendering import face
-from clipsmith.rendering.clipper import _build_ffmpeg_cmd
+from clipsmith.rendering.clipper import SPLIT_SEAM, _build_ffmpeg_cmd
 from clipsmith.settings import ReframeConfig
 
 from . import editor_media
@@ -181,6 +181,17 @@ def _zoom(layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: 
     return f"fps={rate},scale=iw*2:ih*2:flags=bicubic,{pan},setpts=PTS+round({first:.6f}/TB)"
 
 
+def _layout_zoom(
+    layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: float
+) -> str:
+    """Zoomen över hela bilden. I split bara över klippets bild, så att bakgrunden är orörd."""
+    if layout.get("mode") != "split":
+        return _zoom(layout, size, clock, shift)
+    width, height = size[0], SPLIT_SEAM
+    inside = _zoom(layout, (width, height), clock, shift)
+    return f"crop={width}:{height}:0:0,{inside},pad={width}:{size[1]}:0:0:black"
+
+
 def _media_input(track: dict, path: Path, skip: float, span: float, fps: float) -> list[str]:
     """Mediaspårets ingång: en video spelas tyst från sin början (skip in om filen börjar senare), en bild
     upprepas."""
@@ -245,7 +256,8 @@ def _effects(recipe: dict, settings: Settings, base: Path, shift: float) -> None
         return
     info = probe(base)
     size = (info["width"], info["height"])
-    parts = [f"[0:v]{_zoom(recipe['layout'], size, _clock(base), shift) if zoom else 'null'}[v0]"]
+    look = _layout_zoom(recipe["layout"], size, _clock(base), shift) if zoom else "null"
+    parts = [f"[0:v]{look}[v0]"]
     inputs: list[str] = []
     last, n = "v0", 0
     for track in media:
@@ -362,8 +374,8 @@ def _render(
     fades: list[list[tuple[str, str, float]]] | None = None,
     sound: bool = True,
 ) -> dict:
-    """Rendera bitarna (tider från source.in) till out. shift: bitarnas början på det färdiga klippets
-    tidslinje, så att undertexten följer med när bara en del renderas. fades: övergångarna per bit
+    """Rendera bitarna (tider från source.in) till out. shift: första bildrutans tid på det färdiga klippet,
+    så att undertexten och bakgrundsvideon (split) följer med när bara en del renderas. fades: övergångarna per bit
     (_transitions). sound: blanda in receptets musik (inte i frame)."""
     src = recipe["source"]
     path = _source(recipe, settings)
@@ -391,7 +403,6 @@ def _render(
             output_words(recipe),
             ass,
             (recipe["format"]["width"], recipe["format"]["height"]),
-            shift,
         )
         moved = [(round(x - first, 6), round(y - first, 6)) for x, y in pieces]
         cuts = recipe["cuts"]
@@ -421,6 +432,9 @@ def _render(
             subtitles=ass,
             plan=plan,
             frame=recipe["layout"]["mode"],
+            background=recipe["layout"].get("background"),
+            background_at=shift,
+            subtitles_at=shift,
         )
         tracks = _sound(recipe) if sound else []
         if tracks:
@@ -472,19 +486,22 @@ def frame(
         # En halv bildruta extra före: -ss med tre decimaler kan annars hoppa över bitens första bildruta.
         lo = max(start - before - 0.5 / fps, -recipe["source"]["in"])
         hi = min(b, start + FRAME_WINDOW_S)
-        _render(
-            recipe,
-            clip,
-            profile,
-            settings,
-            clip_part,
-            [(lo, hi)],
-            False,
-            shift=t - before,
-            # Filen börjar med första bildrutan efter lo, så övergångarnas tider räknas därifrån.
-            fades=[_transitions(recipe, k, math.ceil(lo * fps - 1e-6) / fps, hi - lo)],
-            sound=False,
-        )
+        try:
+            _render(
+                recipe,
+                clip,
+                profile,
+                settings,
+                clip_part,
+                [(lo, hi)],
+                False,
+                shift=t - round(before * fps) / fps,  # den första bildrutan, som är hel
+                # Filen börjar med första bildrutan efter lo, så övergångarnas tider räknas därifrån.
+                fades=[_transitions(recipe, k, math.ceil(lo * fps - 1e-6) / fps, hi - lo)],
+                sound=False,
+            )
+        except ValueError as error:  # en fil saknas: vägen för Exact frame visar bara RuntimeError
+            raise RuntimeError(str(error)) from error
         run(
             [
                 need("ffmpeg"),

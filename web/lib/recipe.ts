@@ -61,10 +61,12 @@ export interface RecipeWord {
 /** [x, y, w, h] som andelar av källbilden. */
 export type Box = [number, number, number, number];
 export interface Layout {
-  mode: "stacked" | "center" | "webcam" | "fit" | "zoom" | "face" | "square";
+  mode: "stacked" | "center" | "webcam" | "fit" | "zoom" | "face" | "square" | "split";
   webcam: Box | null;
   game: Box | null;
   split: number;
+  /** split: filen i biblioteket som går i undre halvan. null eller saknas: den första. */
+  background?: string | null;
   keyframes?: LayoutKeyframe[];
 }
 
@@ -191,6 +193,14 @@ export interface MediaFile {
 /** full: effekter genom hela klippet. moments: högst två ögonblick. */
 export type EffectsLevel = "full" | "moments";
 
+/** En bakgrundsvideo i biblioteket (GET /campaign/backgrounds), för läget split. */
+export interface BackgroundFile {
+  file: string;
+  title: string;
+  duration_s: number;
+  url: string;
+}
+
 export interface Recipe {
   /** 2 när version 2 sparade receptet. Saknas: version 1. */
   schema?: number;
@@ -220,10 +230,10 @@ export interface Recipe {
   effects_level?: EffectsLevel;
 }
 
-/** En regel i regelpanelen. target: spårets id, "cuts" eller null. */
+/** En regel i regelpanelen. target: spårets id, "cuts" eller null. yellow är en varning och stoppar inte Done. */
 export interface Rule {
   id: string;
-  level: "red" | "green";
+  level: "red" | "yellow" | "green";
   text: string;
   target: string | null;
 }

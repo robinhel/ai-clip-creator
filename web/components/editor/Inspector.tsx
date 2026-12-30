@@ -263,27 +263,28 @@ export function AdvicePanel({ advice }: { advice: string[] }) {
   );
 }
 
-/** Regelpanelen: rött eller grönt. Klick på en röd regel markerar det den gäller. */
+/** Regelpanelen: rött, gult (varning) eller grönt. Klick på en röd eller gul regel markerar det den gäller. */
 export function RulesPanel({ check, onPick }: { check: RuleCheck; onPick: (rule: Rule) => void }) {
   return (
     <ul className="space-y-1" aria-label="Rules">
       {check.rules.map((rule, i) => {
         const red = rule.level === "red";
-        const Icon = red ? XCircle : CheckCircle2;
+        const yellow = rule.level === "yellow";
+        const Icon = red ? XCircle : yellow ? AlertTriangle : CheckCircle2;
         return (
           <li key={`${rule.id}-${i}`}>
             <button
               type="button"
-              disabled={!red || !rule.target}
+              disabled={rule.level === "green" || !rule.target}
               onClick={() => onPick(rule)}
               className={cn(
                 "flex w-full items-start gap-2 rounded-lg px-2 py-1.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-brand",
-                red ? "bg-[#2a1212] text-[#fca5a5] enabled:hover:bg-[#3a1818]" : "text-muted-foreground"
+                red ? "bg-[#2a1212] text-[#fca5a5] enabled:hover:bg-[#3a1818]" : yellow ? "bg-[#1b160b] text-warn" : "text-muted-foreground"
               )}
             >
-              <Icon className={cn("mt-0.5 size-4 shrink-0", red ? "text-bad" : "text-good")} aria-hidden />
+              <Icon className={cn("mt-0.5 size-4 shrink-0", red ? "text-bad" : yellow ? "text-warn" : "text-good")} aria-hidden />
               <span>
-                <span className="sr-only">{red ? "Red: " : "Green: "}</span>
+                <span className="sr-only">{red ? "Red: " : yellow ? "Warning: " : "Green: "}</span>
                 {rule.text}
               </span>
             </button>

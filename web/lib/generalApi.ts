@@ -26,7 +26,7 @@ function errorMessage(status: number, detail: unknown): string {
   return typeof first === "string" ? first : `The server answered with error ${status}. Try again.`;
 }
 
-async function generalFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function generalFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (DEMO) return demoFetch<T>(path, init);
   const res = await fetch(`/api${path}`, {
     ...init,

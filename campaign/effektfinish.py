@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-CAMPAIGN_LOOK = {"title", "subtitles", "plan", "frame"}  # det som receptet också har
+CAMPAIGN_LOOK = {"title", "subtitles", "plan", "frame", "background"}  # det som receptet också har
 # Förvalen i drafts.EditLook, som en egen video alltid skickar med. Allt annat är ett eget val.
 NO_CHOICE = {"look": "", "speed": 1.0, "overlay": None, "font_file": None, "sticker": None}
 
@@ -43,6 +43,8 @@ def _recipe(clip: dict, cut: Cut | None, src: Path, profile: Profile, settings: 
 
     bare = dataclasses.replace(profile, effects="off", music="off")
     r = recipe.default_recipe(clip, bare, settings, cut)
+    if not r["tracks"][0].get("enabled", True):  # split utan undertext: inga effekter, som i editorn
+        return r
     file = os.path.relpath(src, settings.root)
     many = len(recipe._reframe(profile, settings).webcam_rects or []) > 1
     if many and r["source"]["kind"] == "vod" and r["layout"]["mode"] in ("stacked", "webcam"):
