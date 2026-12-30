@@ -7,10 +7,10 @@ from __future__ import annotations
 
 import json
 import re
-import sqlite3
 
 from . import organizer, preferences
 from .config import Settings
+from .kampanjsession import Sessions
 from .scout import Scout, _now, _view
 from .scout_score import country_rates, facts, pay_number
 
@@ -18,14 +18,6 @@ RULES_MAX = 12  # ClippingAlpha ger aldrig fler regler än så, så en full list
 WEAKEST = 3
 FILES = re.compile(r"\b(footage|folders?|files?|content bank|google drive|dropbox|material|assets?|provided)\b",
                    re.IGNORECASE)
-
-
-def _sessions(scout: Scout) -> list[sqlite3.Row]:
-    """Kampanjsessionerna (campaign/kampanjsession.py äger tabellen). Saknas tabellen är inget taget."""
-    with scout._db() as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'campaign_sessions'").fetchone():
-            return []
-        return db.execute("SELECT ref, name, closed_at FROM campaign_sessions").fetchall()
 
 
 def _profiles(settings: Settings) -> dict[str, str]:
@@ -116,7 +108,7 @@ def candidates(settings: Settings, limit: int) -> dict:
     """De bästa kampanjerna som går att börja med nu, och hur många som togs bort per orsak."""
     scout = Scout(settings)
     overview, profiles = scout.overview(), _profiles(settings)
-    taken = {row["ref"] for row in _sessions(scout) if row["closed_at"] is None}
+    taken = {row["ref"] for row in Sessions(settings).list()["sessions"] if row["closed_at"] is None}
     with scout._db() as db:
         rows = {row["ref"]: row for row in db.execute("SELECT ref, data, updated FROM scout_campaigns")}
     removed = {"not_live": 0, "not_open_to_join": 0, "taken": 0}
@@ -155,9 +147,9 @@ def _payment(data: dict, f: dict, view: dict, country: str) -> dict:
             "rounds": next((join["payoutRounds"] for join in joins if join.get("payoutRounds")), None)}
 
 
-def _taken(scout: Scout, ref: str) -> dict:
+def _taken(settings: Settings, ref: str) -> dict:
     """Vem som har kampanjen nu, och hur många sessioner som är klara med den."""
-    sessions = [row for row in _sessions(scout) if row["ref"] == ref]
+    sessions = [row for row in Sessions(settings).list()["sessions"] if row["ref"] == ref]
     return {"taken_by": next((row["name"] for row in sessions if row["closed_at"] is None), None),
             "earlier_sessions": sum(row["closed_at"] is not None for row in sessions)}
 
@@ -183,5 +175,5 @@ def brief(settings: Settings, ref: str) -> dict | None:
         "parts": view["parts"], "join_url": view["join_url"],
         "when_checked": {"search": row["updated"], "details": data.get("detail_at"),
                          "clips": data.get("clip_views_at")},
-        **_taken(scout, ref),
+        **_taken(settings, ref),
     }
