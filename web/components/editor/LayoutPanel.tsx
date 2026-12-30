@@ -6,10 +6,12 @@ import { Button } from "@/components/ui/button";
 import { api, listEditing } from "@/lib/api";
 import { MAX_KEYFRAMES, removeKeyframe, setKeyframe, valueAt, type Box, type Ease, type Layout, type LayoutKeyframe, type Recipe } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
+import { BackgroundPicker } from "./BackgroundPicker";
 import { useCanvasLoop } from "./drawLayout";
-import { clamp, fitBox, fmtTime, panelAspect, toPixels, zoomView } from "./editorMath";
+import { clamp, defaultGame, fitBox, fmtTime, gameAspect, panelAspect, toPixels, zoomView } from "./editorMath";
 import { RangeField, SelectField } from "./fields";
-import type { Apply } from "./types";
+import { withMode, type LayoutContext } from "./layoutChange";
+import type { Apply, Backgrounds } from "./types";
 
 const MODES: { value: Layout["mode"]; label: string }[] = [
   { value: "stacked", label: "Camera on top" },
@@ -19,6 +21,7 @@ const MODES: { value: Layout["mode"]; label: string }[] = [
   { value: "zoom", label: "Zoom" },
   { value: "face", label: "Follow face" },
   { value: "square", label: "Square 1:1" },
+  { value: "split", label: "Split screen" },
 ];
 
 const EASES: { value: Ease; label: string }[] = [
@@ -33,7 +36,7 @@ const round3 = (v: number) => Math.round(v * 1000) / 1000;
 type Kind = "webcam" | "game";
 type Drag = { kind: Kind; op: "move" | "resize"; px: number; py: number; start: Box; key: string };
 
-const DEFAULTS: Record<Kind, Box> = { webcam: [0.72, 0.68, 0.24, 0.3], game: [0.2, 0, 0.6, 1] };
+const DEFAULT_WEBCAM: Box = [0.72, 0.68, 0.24, 0.3];
 
 interface Props {
   recipe: Recipe;
@@ -41,10 +44,12 @@ interface Props {
   video: RefObject<HTMLVideoElement | null>;
   /** Spelhuvudet i receptets tid, där nya zoom-nyckelbilder hamnar. */
   rel: number;
+  backgrounds: Backgrounds;
+  context: LayoutContext;
 }
 
 /** Läget och rutorna på en bild ur källan. Rutorna har panelens form, så att bilden inte dras ut. */
-export function LayoutPanel({ recipe, apply, video, rel }: Props) {
+export function LayoutPanel({ recipe, apply, video, rel, backgrounds, context }: Props) {
   const { layout, source } = recipe;
   const area = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -52,9 +57,13 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
   const drags = useRef(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
-  const boxes = layout.mode === "stacked" || layout.mode === "webcam" ? (["webcam", "game"] as const) : layout.mode === "zoom" ? (["game"] as const) : [];
-  const aspect = (kind: Kind) => (layout.mode === "zoom" ? 1080 / 1920 : panelAspect(kind, layout.split));
-  const boxOf = (kind: Kind): Box => (kind === "webcam" ? layout.webcam : layout.game) ?? fitBox(DEFAULTS[kind], aspect(kind), source.width, source.height);
+  const split = layout.mode === "split";
+  const boxes = layout.mode === "stacked" || layout.mode === "webcam" ? (["webcam", "game"] as const) : layout.mode === "zoom" || split ? (["game"] as const) : [];
+  const aspect = (kind: Kind) => (kind === "game" ? gameAspect(layout.mode, layout.split) : panelAspect(kind, layout.split));
+  const boxOf = (kind: Kind): Box =>
+    kind === "game"
+      ? (layout.game ?? defaultGame(layout.mode, layout.split, source.width, source.height))
+      : (layout.webcam ?? fitBox(DEFAULT_WEBCAM, aspect(kind), source.width, source.height));
   const withBox = (kind: Kind, box: Box): Recipe => ({ ...recipe, layout: { ...layout, [kind]: box } });
   const raw = source.kind === "raw";
 
@@ -93,7 +102,8 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
   }
 
   function setMode(mode: Layout["mode"]) {
-    apply({ ...recipe, layout: { ...layout, mode } });
+    const next = withMode(recipe, mode, context);
+    if (next !== recipe) apply(next);
   }
 
   function setSplit(split: number) {
@@ -125,7 +135,12 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
   }
 
   if (raw) {
-    return <p className="text-sm text-muted-foreground">This clip is already 9:16, so the layout cannot be changed for it.</p>;
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-muted-foreground">This clip is already 9:16, so the layout cannot be changed for it.</p>
+        {split && <BackgroundPicker recipe={recipe} apply={apply} backgrounds={backgrounds} />}
+      </div>
+    );
   }
 
   return (
@@ -156,7 +171,7 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
               key={kind}
               role="button"
               tabIndex={0}
-              aria-label={kind === "webcam" ? "Camera box. Drag to move." : "Game box. Drag to move."}
+              aria-label={kind === "webcam" ? "Camera box. Drag to move." : `${split ? "Clip" : "Game"} box. Drag to move.`}
               onPointerDown={(e) => down(e, kind, "move")}
               className={cn(
                 "absolute cursor-move border-2 outline-none focus-visible:ring-2 focus-visible:ring-white",
@@ -164,7 +179,7 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
               )}
               style={{ left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%` }}
             >
-              <span className="absolute top-0.5 left-1 text-[10px] text-white">{kind === "webcam" ? "Camera" : "Game"}</span>
+              <span className="absolute top-0.5 left-1 text-[10px] text-white">{kind === "webcam" ? "Camera" : split ? "Clip" : "Game"}</span>
               <span
                 aria-hidden
                 onPointerDown={(e) => down(e, kind, "resize")}
@@ -175,6 +190,7 @@ export function LayoutPanel({ recipe, apply, video, rel }: Props) {
         })}
       </div>
       <p className="text-xs text-muted-foreground">The frame shows the video where the playhead is. Drag a box, or its corner to resize.</p>
+      {split && <BackgroundPicker recipe={recipe} apply={apply} backgrounds={backgrounds} />}
       {layout.mode === "face" && (
         <p className="text-xs text-muted-foreground">The crop follows the face it finds. With no face it stays in the center.</p>
       )}

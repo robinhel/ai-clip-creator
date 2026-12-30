@@ -1047,6 +1047,9 @@ export interface FormatChoice {
 /** [x, y, bredd, höjd] i källbildens pixlar (1920x1080). */
 export type Rect = [number, number, number, number];
 
+/** Lägena som går att välja för en kampanj (PUT clip-layout). */
+export type ClipLayoutMode = "stacked" | "zoom" | "square" | "fit" | "center" | "split";
+
 export interface ReframeInfo {
   mode: string;
   split_ratio: number;

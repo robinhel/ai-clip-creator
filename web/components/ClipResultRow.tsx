@@ -763,7 +763,7 @@ export function ClipResultRow({ clip, number, formats, runId, source, active = f
               onChange={setHeadline}
               disabled={busy}
               placeholder="Same as the title"
-              hint="If the campaign does not require its own text, this text shows at the top of the frame for the whole clip. Empty field: the title shows there."
+              hint="If the campaign does not require its own text, this text shows at the top of the frame, or in the white box in split screen, for the whole clip. Empty field: the title shows there."
             />
             <TextField
               id={`rubrik-${clip.id}`}

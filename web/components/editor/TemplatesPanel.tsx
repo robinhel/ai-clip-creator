@@ -7,16 +7,17 @@ import { deleteTemplate, listTemplates, saveTemplate } from "@/lib/api";
 import { captionTrack, type EditTemplate, type Recipe } from "@/lib/recipe";
 import { CheckField, TextField } from "./fields";
 import { withCaptions } from "./CaptionsPanel";
+import { templateLayout, withLayout, type LayoutContext } from "./layoutChange";
 import type { Apply } from "./types";
 
 /** Mallen på klippet, som ett steg i historiken. */
-function withTemplate(recipe: Recipe, part: EditTemplate["part"]): Recipe {
-  const next = part.layout ? { ...recipe, layout: part.layout } : recipe;
+function withTemplate(recipe: Recipe, part: EditTemplate["part"], context: LayoutContext): Recipe {
+  const next = part.layout ? withLayout(recipe, templateLayout(recipe, part.layout), context) : recipe;
   return part.captions ? withCaptions(next, (t) => ({ ...t, ...part.captions })) : next;
 }
 
 /** Spara undertextens stil och layouten som en mall, använd en mall på klippet, ta bort en mall. */
-export function TemplatesPanel({ recipe, apply }: { recipe: Recipe; apply: Apply }) {
+export function TemplatesPanel({ recipe, apply, context }: { recipe: Recipe; apply: Apply; context: LayoutContext }) {
   const [list, setList] = useState<EditTemplate[] | null>(null);
   const [name, setName] = useState("");
   const [parts, setParts] = useState({ captions: true, layout: true });
@@ -86,7 +87,7 @@ export function TemplatesPanel({ recipe, apply }: { recipe: Recipe; apply: Apply
               <span className="ml-1 text-xs text-muted-foreground">{[t.part.captions && "captions", t.part.layout && "layout"].filter(Boolean).join(" + ")}</span>
             </span>
             <span className="flex shrink-0 gap-1">
-              <Button variant="outline" size="sm" onClick={() => apply(withTemplate(recipe, t.part))}>
+              <Button variant="outline" size="sm" onClick={() => apply(withTemplate(recipe, t.part, context))}>
                 Use
               </Button>
               <Button

@@ -8,6 +8,7 @@ import { captionTrack, type Animation, type CaptionStyle, type CaptionTrack, typ
 import { cn } from "@/lib/utils";
 import { updateTrack } from "./editorMath";
 import { CheckField, ColorField, NumberField, RangeField, SelectField, TextField } from "./fields";
+import { presetLook } from "./layoutChange";
 import type { Apply, Selection } from "./types";
 
 const ANIMATIONS: { value: Animation; label: string }[] = [
@@ -22,7 +23,7 @@ export const withCaptions = (recipe: Recipe, fn: (t: CaptionTrack) => CaptionTra
 
 /** Mallen på undertexten. Platsen ligger kvar. */
 export const withPreset = (recipe: Recipe, p: Preset) =>
-  withCaptions(recipe, (t) => ({ ...t, preset: p.id, animation: p.animation, words_per_page: p.words_per_page, max_lines: p.max_lines, style: p.style }));
+  withCaptions(recipe, (t) => ({ ...t, ...presetLook(p) }));
 
 interface Props {
   id: number;

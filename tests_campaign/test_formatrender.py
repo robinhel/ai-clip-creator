@@ -12,7 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from campaign import formatjobb, formatrender
+from campaign import formatjobb, formatrender, fraga
 from campaign.cliplog import ClipLog
 from campaign.config import Settings
 from campaign.efterlikna import own_span
@@ -701,6 +701,7 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
     assert re.match(r"clip_(\d+)", result["file"]).group(1) == "01"  # så hittar efterlikna.run förebilden
     assert result["problems"] == []
     assert not any("layout" in warning for warning in result["warnings"])  # råklippet och mallen är båda stacked
+    assert not {"", fraga.WARNING} & set(result["warnings"])  # valet har ingen varning om rubriken
     clip = log.get(result["id"])
     out = raw.parent / "klara" / raw.name
     assert (clip["status"], clip["file"]) == ("renderad", str(out))
@@ -716,7 +717,9 @@ def test_make_finish_renders_checks_and_logs_the_clips_of_efterlikna(settings: S
 @needs_ffmpeg
 def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged(settings: Settings, tall: Path) -> None:
     profile = _timmy(settings)
-    _efterlikna(settings, tall, [_pick(600.0, "Moment 0:10:00")], "stacked")
+    pick = _pick(600.0, "Moment 0:10:00")
+    pick.pick.headline_warning = fraga.WARNING  # inget rubrikförslag klarade kontrollen: titeln blir texten i bilden
+    _efterlikna(settings, tall, [pick], "stacked")
     said = {"segments": [{"start": 600.0, "end": 603.0, "text": "that title", "words": [
         {"word": "that", "start": 600.5, "end": 601.0, "probability": 1.0},
         {"word": "title", "start": 601.0, "end": 601.5, "probability": 1.0}]}]}
@@ -731,6 +734,7 @@ def test_make_finish_keeps_the_placeholder_title_and_skips_a_clip_that_is_logged
     assert result["title"] == "Moment 0:10:00"
     assert any("placeholder" in problem for problem in result["problems"])
     assert log.get(result["id"])["status"] == "underkand"
+    assert fraga.WARNING in result["warnings"] and fraga.WARNING in log.get(result["id"])["warnings"]
     assert any("layout" in warning for warning in result["warnings"])  # råklippet är stacked, mallen zoom
     assert finish(SUBDIR) == [{"file": "clip_01_no_way.mp4", "skipped": "already in the clip log"}]
 
@@ -930,12 +934,13 @@ def test_efterlikna_run_makes_a_clip_in_the_format_with_make_cut_and_make_finish
     from campaign import efterlikna
 
     profile = _timmy(settings)
-    work = _work(settings, vod)
+    work = _work(settings, vod, said=5.0)  # svaret på rubrikens fråga sägs 1,5 s in i klippet
     (work / "viral").mkdir()
     model = "https://www.tiktok.com/@x/video/1"  # bara länken till förebilden: ingen video hämtas
     moment = {"time": "0:00:04", "start": 4.0, "end": 9.0, "note": f"Their title (9000 visningar) {model}"}
     (work / "viral" / "facit.yaml").write_text(json.dumps({"vod": "123", "moments": [moment]}), encoding="utf-8")
-    brain = SimpleNamespace(available=True, ask=lambda **_: {"headline": "He never saw it", "title": "No way he did"})
+    option = {"headline": "He never saw it", "question": "Did he see it?", "answer": "no way"}
+    brain = SimpleNamespace(available=True, ask=lambda **_: {"headlines": [option], "title": "No way he did"})
     log = ClipLog(settings.data_dir / "klipp.db")
     mall = _mall(layout="stacked")
     run = formatjobb.Run("123", profile, settings, log)

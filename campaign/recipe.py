@@ -17,14 +17,17 @@ from pathlib import Path
 
 from clipsmith.config.loaders import load_config
 from clipsmith.models.transcript import Transcript
+from clipsmith.rendering.clipper import split_rect
 from clipsmith.settings import ReframeConfig
 
-from . import editor, music_library
+from . import bakgrunder, delad, editor, music_library
 from .caption import headline_text
 from .config import Settings
+from .finish import hook_fits, seam_height
 from .media import probe
 from .profile import Profile
 from .rubrik import SWEAR, headline_problems
+from .rules import material_warning
 from .subtitles import WORD_CHARS, load_words, mask_words, pick_words
 from .timemap import _frame, first_sound, is_filler, plan, silences
 
@@ -32,7 +35,9 @@ MIN_CUT_S = 0.02  # kortare intervall tas bort
 TOUCH_S = 0.001  # intervall närmare än så slås ihop
 SAME_WORD_S = 0.05  # ett ord med samma tid i källan behåller sin ändrade text och stil
 WHYS = ("ord", "utfyllnad", "paus", "tystnad", "hand")
-LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face", "square")
+LAYOUTS = ("stacked", "center", "webcam", "fit", "zoom", "face", "square", "split")
+SEAM = 0.5  # split: klippet slutar och bakgrundsvideon börjar, andel av höjden
+FILE_NAME = re.compile(r"(?!\.)[^/\\\x00-\x1f]{1,200}")  # bakgrundsvideons filnamn, utan sökväg
 EASES = ("linear", "in", "out", "in-out")
 TRANSITIONS = ("none", "fade", "flash")
 TEXT_IN = ("none", "fade", "pop", "slide-up", "typewriter")
@@ -147,6 +152,14 @@ PRESETS = {
         "max_lines": 1,
         "style": _style(size=0.065, active="#FFFFFF"),
     },
+    "ett-ord": {  # split: versalerna är 73 px höga på 1920, kanten 12 px
+        "animation": "word-by-word",
+        "words_per_page": 1,
+        "max_lines": 1,
+        "style": _style(
+            font="Anton", size=0.0766, active="#FFFFFF", stroke_width=0.00625, shadow=False
+        ),
+    },
 }
 PRESET_NAMES = {
     "box": "Box",
@@ -154,6 +167,7 @@ PRESET_NAMES = {
     "vit-klassisk": "White classic",
     "karaoke": "Karaoke",
     "ord-for-ord": "Word by word",
+    "ett-ord": "One word",
 }
 
 
@@ -542,6 +556,9 @@ def validate(recipe: dict) -> dict:
     _rect(layout.get("webcam"), "layout.webcam")
     _rect(layout.get("game"), "layout.game")
     _num(layout.get("split"), "layout.split", 0.01, 0.99)
+    background = layout.get("background")
+    if background is not None and not (isinstance(background, str) and FILE_NAME.fullmatch(background)):
+        raise ValueError("layout.background must be a file name without a folder, or null.")
     _keyframes(layout, "The layout", LAYOUT_KEYS)
     duration = _duration(recipe)
     cuts = recipe.get("cuts")
@@ -614,6 +631,32 @@ def _text_outside(t: dict) -> bool:
     return any(_outside(s["x"], s["y"]) for s in spots)
 
 
+def _on_seam(captions: dict, box: float) -> bool:
+    """Undertextens block (rader * storlek), med sina nyckelbilder, ligger på rubrikrutan (höjden box) eller på
+    båda sidor om skarven."""
+    base = {"y": captions["position"]["y"], "scale": 1}
+    spots = [{**base, **k} for k in captions.get("keyframes") or []] or [base]
+    half = captions["max_lines"] * captions["style"]["size"] / 2
+    top = min(s["y"] - half * s["scale"] for s in spots)
+    bottom = max(s["y"] + half * s["scale"] for s in spots)
+    return top < SEAM + box / 2 - 1e-6 and bottom > SEAM - box / 2 + 1e-6
+
+
+def _split_rules(recipe: dict, clip: dict, profile: Profile) -> tuple[list[dict], list[dict]]:
+    """Reglerna i läget split: rött för undertext på rubrikrutan eller över skarven, gult för kampanjens regel om
+    material."""
+    if recipe["layout"]["mode"] != "split":
+        return [], []
+    captions, material = _captions(recipe), material_warning(profile)
+    shown = captions and captions.get("enabled", True) and captions["words"]
+    title = headline(recipe, clip) if headline_shown(profile) else None
+    box = seam_height(title or "") / delad.HEIGHT
+    text = "The subtitles touch the headline or the line between the clip and the background video."
+    red = [_rule("seam", text, captions["id"])] if shown and _on_seam(captions, box) else []
+    yellow = [{**_rule("background_material", material, None), "level": "yellow"}] if material else []
+    return red, yellow
+
+
 def _sound_rules(recipe: dict, profile: Profile, settings: Settings) -> list[dict]:
     """Reglerna music, music_license och media för de nya spåren."""
     red: list[dict] = []
@@ -646,7 +689,7 @@ def headline(recipe: dict, clip: dict) -> str | None:
 
 
 def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
-    """Regelpanelen: rött per fel, grönt för varje regel utan fel."""
+    """Regelpanelen: rött per fel, gult för det Robin själv avgör, grönt för varje regel utan fel."""
     red: list[dict] = []
     seconds = length(recipe)
     if not profile.min_seconds <= seconds <= profile.max_seconds:
@@ -662,9 +705,11 @@ def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dic
     head, text = roles.get("headline"), headline(recipe, clip)
     if head is not None and text is not None and headline_shown(profile):
         said = " ".join(w["text"] for w in output_words(recipe))
-        red += [
-            _rule("headline", problem, head["id"]) for problem in headline_problems(text, said, ())
-        ]
+        mode = recipe["layout"]["mode"]
+        problems = headline_problems(text, said, (), mode)
+        if mode == "split" and not hook_fits(profile, settings.root, text, frame=mode):
+            problems.append("too long: the text does not fit on three lines")
+        red += [_rule("headline", problem, head["id"]) for problem in problems]
     for t in recipe["tracks"]:
         if t.get("type") == "text" and t.get("role") in (None, "headline"):
             for match in SWEAR.finditer(t["text"]):
@@ -707,13 +752,15 @@ def check(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> dic
                 )
             )
     red += _sound_rules(recipe, profile, settings)
+    seam, yellow = _split_rules(recipe, clip, profile)
+    red += seam
     bad = {r["id"] for r in red}
     green = [
         {"id": key, "level": "green", "text": text, "target": None}
         for key, text in GREEN.items()
         if key not in bad
     ]
-    return {"ok": not red, "rules": red + green}
+    return {"ok": not red, "rules": red + yellow + green}
 
 
 # ---------- förvalt recept ----------
@@ -808,12 +855,64 @@ def _auto_music(profile: Profile, settings: Settings) -> list[dict]:
 
 
 def _caption_spot(mode: str, split: float, style: str) -> tuple[str, float]:
-    """Undertextens preset och höjd: ord för ord mitt i kvadraten, box på skarven som clipsmith."""
+    """Undertextens preset och höjd: ord för ord mitt i kvadraten, i split ett ord i taget ovanför
+    rubrikrutan, box på skarven som clipsmith."""
+    if mode == "split":
+        return "ett-ord", delad.CAPTION_Y
     if mode == "square":
         return "ord-for-ord", 0.5
     if style != "box":
         return "vit-klassisk", 0.75
     return "box", round(1 - split, 3) if mode == "stacked" else 0.75
+
+
+def caption_track(mode: str, words: list[dict], split: float = 0.4, style: str = "box") -> dict:
+    """Undertextens spår i ett nytt recept: lägets preset på sin plats."""
+    preset, y = _caption_spot(mode, split, style)
+    return {
+        "id": "captions",
+        "type": "captions",
+        "enabled": True,
+        "preset": preset,
+        **copy.deepcopy(PRESETS[preset]),
+        "position": {"x": 0.5, "y": y},
+        "words": words,
+    }
+
+
+def _first_mode(own: str | None, campaign: str, on_vod: bool) -> str:
+    """Ordfilens läge, annars kampanjens. Ett färdigt 9:16-klipp utan eget läge är inte skuret för split:
+    bakgrunden skulle täcka halva."""
+    mode = own or campaign
+    cut_for_split = on_vod or own == "split"
+    return mode if mode in LAYOUTS and (mode != "split" or cut_for_split) else "center"
+
+
+def _first_layout(
+    data: dict | None, reframe: ReframeConfig, src_info: dict, on_vod: bool, settings: Settings
+) -> dict:
+    """Layouten i ett nytt recept: ordfilens läge, annars configens. Rutorna gäller bara en källa som inte är
+    skuren (on_vod)."""
+    shape = (data or {}).get("reframe") or {}
+    mode = _first_mode(shape.get("mode"), reframe.mode, on_vod)
+    layout = {
+        "mode": mode,
+        "webcam": None,
+        "game": None,
+        "split": float(shape.get("split_ratio") or reframe.split_ratio),
+        "background": None,
+    }
+    if on_vod:
+        game = reframe.gameplay_rect
+        if mode == "split":  # rutan klippet skars med, annars configens om den är 9:8; annars settle_box
+            game = split_rect(shape.get("gameplay_rect")) or split_rect(game)
+        size = (src_info["width"], src_info["height"])
+        layout |= {"webcam": _share(reframe.webcam_rect, *size), "game": _share(game, *size)}
+    if mode == "split":
+        layout["background"] = (
+            shape.get("background") or reframe.background or bakgrunder.next_file(settings.root)
+        )
+    return layout
 
 
 def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
@@ -844,25 +943,14 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
         ]
     cuts, cold_open = _plan_cuts(raw, words, data, in_s, profile)
 
-    reframe = _reframe(profile, settings)
-    shape = (data or {}).get("reframe") or {}
-    mode = shape.get("mode") or reframe.mode
-    split = float(shape.get("split_ratio") or reframe.split_ratio)
-    mode = mode if mode in LAYOUTS else "center"
-    on_vod = kind == "vod"
-    style = ((data or {}).get("caption") or {}).get("style", "box")
-    preset, y = _caption_spot(mode, split, style)
+    caption = (data or {}).get("caption") or {}
+    layout = _first_layout(data, _reframe(profile, settings), src_info, kind == "vod", settings)
+    captions = caption_track(
+        layout["mode"], words, layout["split"], caption.get("style", "box")
+    ) | {"enabled": data is not None and caption.get("enabled", True)}
 
     tracks: list[dict] = [
-        {
-            "id": "captions",
-            "type": "captions",
-            "enabled": data is not None,
-            "preset": preset,
-            **copy.deepcopy(PRESETS[preset]),
-            "position": {"x": 0.5, "y": y},
-            "words": words,
-        },
+        captions,
         {"id": "rubrik", "type": "text", "role": "headline", "text": headline_text(clip)},
     ]
     if profile.text:
@@ -879,7 +967,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
             }
         )
     tracks += _auto_music(profile, settings)
-    return {
+    recipe = {
         "version": 1,
         "rendered_version": None,
         "clip_id": clip["id"],
@@ -896,20 +984,13 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
             "fps": src_info["fps"],
         },
         "format": {"width": 1080, "height": 1920, "fps": int(round(info["fps"])) or 30},
-        "layout": {
-            "mode": mode,
-            "webcam": _share(reframe.webcam_rect, src_info["width"], src_info["height"])
-            if on_vod
-            else None,
-            "game": _share(reframe.gameplay_rect, src_info["width"], src_info["height"])
-            if on_vod
-            else None,
-            "split": split,
-        },
+        "layout": layout,
         "cuts": normalize_cuts(cuts, info["duration"]),
         "cold_open": cold_open,
         "tracks": tracks,
     }
+    delad.settle_box(recipe, settings)
+    return recipe
 
 
 # ---------- PUT ----------
@@ -991,9 +1072,9 @@ def _trim(recipe: dict, clip: dict, profile: Profile, settings: Settings) -> Non
             t["start"] = 0.0
 
 
-def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
-    """Ett nytt recept från webben, normaliserat och med nästa version. Källans fil, gränser och storlek,
-    formatet, klippets id, rendered_version och overlayns bild tas från det sparade receptet."""
+def _checked(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
+    """Ett nytt recept från webben, kontrollerat (validate). Källans fil, gränser och storlek, formatet, klippets
+    id, rendered_version och overlayns bild tas från det sparade receptet."""
     new = copy.deepcopy(_dict(new, "The recipe"))
     source = _dict(new.get("source"), "source")
     new["source"] = {**saved["source"], "in": source.get("in"), "out": source.get("out")}
@@ -1016,7 +1097,25 @@ def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Setti
             _trim(new, clip, profile, settings)
         except (TypeError, KeyError, AttributeError, IndexError, ValueError):
             pass  # trasigt recept: validate säger vad som är fel
-    recipe = validate(new)
+    return validate(new)
+
+
+def find_face(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> None:
+    """Söker ansiktet när new är split och ska få en ny ruta. Anroparen gör det innan den tar sitt lås: sökningen tar
+    sekunder, och sedan har settle_box svaret i cachen. Källan är den sparade. ValueError när new är trasigt."""
+    layout = new.get("layout")
+    if isinstance(layout, dict) and layout.get("mode") == "split":
+        delad.settle_box(_checked(saved, new, clip, profile, settings), settings)
+
+
+def update(saved: dict, new: dict, clip: dict, profile: Profile, settings: Settings) -> dict:
+    """Ett nytt recept från webben, normaliserat och med nästa version (se _checked)."""
+    recipe = _checked(saved, new, clip, profile, settings)
+    sent = {**recipe["layout"]}
+    delad.settle(recipe, saved, settings)
+    layout = recipe["layout"]
+    if layout["mode"] == "split" and layout.get("game") != sent.get("game"):  # servern valde rutan efter ansiktet
+        delad.move_zoom(recipe, {**sent, "game": None})  # utan ruta räknar webben i mitten
     recipe["cuts"] = normalize_cuts(recipe["cuts"], _duration(recipe))
     recipe["version"] = saved["version"] + 1
     return recipe

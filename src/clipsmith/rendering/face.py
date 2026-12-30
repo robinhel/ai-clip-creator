@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from bisect import bisect_left, bisect_right
+from functools import lru_cache
 from pathlib import Path
 from statistics import fmean, median
 from typing import Any
@@ -13,13 +14,15 @@ from . import detect
 log = logging.getLogger(__name__)
 
 Points = list[tuple[float, float]]
+Face = tuple[float, float, float]  # ansiktsrutans mitt x, mitt y och höjd, 0-1 av bilden
 
 # Haar på en mindre bild går mycket fortare och hittar samma ansikten.
 _DETECT_WIDTH = 640
+SAMPLES = 15  # färre flyttar rutan mer än 0,01 av bilden på fyra av fem uppmätta klipp
 
 
-def _face_x(frame: Any, cascade: Any) -> float | None:
-    """Mitten x (0-1) av det största ansiktet i en BGR-bild, eller None."""
+def _face(frame: Any, cascade: Any) -> Face | None:
+    """Det största ansiktet i en BGR-bild, eller None."""
     import cv2  # type: ignore[import-untyped]
 
     h, w = frame.shape[:2]
@@ -30,12 +33,21 @@ def _face_x(frame: Any, cascade: Any) -> float | None:
     faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
     if len(faces) == 0:
         return None
-    x, _, fw, _ = max(faces, key=lambda f: int(f[2]) * int(f[3]))
-    return float((x + fw / 2) / w)
+    x, y, fw, fh = max(faces, key=lambda f: int(f[2]) * int(f[3]))
+    h = frame.shape[0]
+    return float((x + fw / 2) / w), float((y + fh / 2) / h), float(fh / h)
 
 
 def track(video: Path, start: float, end: float, step: float = 0.2) -> Points:
     """(källans tid, ansiktets mitt x 0-1) var step sekund. Tom lista utan cv2 eller ansikte."""
+    return [(t, x) for t, (x, _, _) in _faces(video, [(start, end)], step)]
+
+
+def _faces(
+    video: Path, spans: list[tuple[float, float]], step: float = 0.2
+) -> list[tuple[float, Face]]:
+    """(källans tid, ansiktet) var step sekund i varje bit (start, slut). Tom lista utan cv2 eller ansikte.
+    Videon öppnas en gång."""
     try:
         import cv2  # type: ignore[import-untyped]
 
@@ -44,27 +56,44 @@ def track(video: Path, start: float, end: float, step: float = 0.2) -> Points:
         log.info("face: ingen ansiktsföljning (%s)", exc)
         return []
     cap = cv2.VideoCapture(str(video))
-    points: Points = []
+    points: list[tuple[float, Face]] = []
     try:
         if not cap.isOpened():
             return []
-        # En sökning, sedan läses rutorna i följd: snabbare än en sökning per stickprov.
-        cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
-        due = start
-        while due <= end + 1e-6 and cap.grab():
-            t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
-            if t + 1e-3 < due:
-                continue
-            ok, frame = cap.retrieve()
-            if not ok:
-                break
-            x = _face_x(frame, cascade)
-            if x is not None:
-                points.append((round(due, 3), x))
-            due += step
+        # En sökning per bit, sedan läses rutorna i följd: snabbare än en sökning per stickprov.
+        for start, end in spans:
+            cap.set(cv2.CAP_PROP_POS_MSEC, start * 1000)
+            due = start
+            while due <= end + 1e-6 and cap.grab():
+                t = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000
+                if t + 1e-3 < due:
+                    continue
+                ok, frame = cap.retrieve()
+                if not ok:
+                    break
+                found = _face(frame, cascade)
+                if found is not None:
+                    points.append((round(due, 3), found))
+                due += step
     finally:
         cap.release()
     return points
+
+
+def typical(video: Path, start: float, end: float) -> Face | None:
+    """Ansiktets plats och storlek mellan start och end: medianen av stickprov. None utan cv2 eller ansikte."""
+    return _typical(video, start, end, video.stat().st_mtime) if video.is_file() else None
+
+
+@lru_cache(maxsize=64)
+def _typical(video: Path, start: float, end: float, mtime: float) -> Face | None:
+    """mtime: en ny fil söks om. Varje stickprov är en egen sökning: snabbare än att läsa hela klippet."""
+    times = [start + (end - start) * (i + 0.5) / SAMPLES for i in range(SAMPLES)]
+    found = [face for _, face in _faces(video, [(t, t) for t in times])]
+    if not found:
+        return None
+    x, y, height = zip(*found)
+    return median(x), median(y), median(height)
 
 
 def size(video: Path) -> tuple[int, int] | None:

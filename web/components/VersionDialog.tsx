@@ -5,6 +5,7 @@ import { CheckCircle2, Copy, Loader2, Lock, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { AccountList, pickAccount, useClipAccounts } from "@/components/ClipAccounts";
+import { Problems } from "@/components/LiveWatch";
 import { api } from "@/lib/api";
 import { seconds } from "@/lib/uploads";
 import { allows, cn } from "@/lib/utils";
@@ -153,11 +154,13 @@ function useSuggestHook(clipId: number, scope: string, onHook: (hook: string) =>
   const round = useRef(0);
   const [asking, setAsking] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warned, setWarned] = useState<{ hook: string; warning?: string } | null>(null);
 
   useEffect(() => {
     round.current += 1;
     setAsking(false);
     setError(null);
+    setWarned(null);
   }, [clipId, scope]);
 
   async function suggest() {
@@ -165,8 +168,10 @@ function useSuggestHook(clipId: number, scope: string, onHook: (hook: string) =>
     setAsking(true);
     setError(null);
     try {
-      const { hook } = await api.campaign.clips.suggestVersionHook(clipId);
-      if (mine === round.current) onHook(hook);
+      const answer = await api.campaign.clips.suggestVersionHook(clipId);
+      if (mine !== round.current) return;
+      onHook(answer.hook);
+      setWarned(answer);
     } catch (err) {
       if (mine === round.current) setError(err instanceof Error ? err.message : "Could not suggest a hook");
     } finally {
@@ -174,7 +179,10 @@ function useSuggestHook(clipId: number, scope: string, onHook: (hook: string) =>
     }
   }
 
-  return { asking, error, suggest };
+  /** Varningen gäller bara den föreslagna hooken, inte en som Robin har skrivit om. */
+  const warningFor = (hook: string) => (warned?.hook === hook && warned.warning) || null;
+
+  return { asking, error, warningFor, suggest };
 }
 
 /** Fältet Hook med Föreslå. */
@@ -659,14 +667,17 @@ function VersionDialog({ clip, start, onClose }: {
                 {opts?.allowed && (
                   <>
                     {opts.hook_text && (
-                      <HookField
-                        value={hook}
-                        onChange={setHook}
-                        busy={busy}
-                        asking={suggester.asking}
-                        error={suggester.error}
-                        onSuggest={suggester.suggest}
-                      />
+                      <div>
+                        <HookField
+                          value={hook}
+                          onChange={setHook}
+                          busy={busy}
+                          asking={suggester.asking}
+                          error={suggester.error}
+                          onSuggest={suggester.suggest}
+                        />
+                        <Problems warning={suggester.warningFor(hook)} error={null} />
+                      </div>
                     )}
 
                     <div className="grid gap-4 sm:grid-cols-2">
