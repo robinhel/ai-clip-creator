@@ -590,6 +590,7 @@ def test_general_posts_give_the_contracts_fields(settings) -> None:
     assert set(short) == {
         "url",
         "platform",
+        "account",
         "views",
         "views_per_day",
         "length_s",
@@ -701,7 +702,7 @@ def test_old_rows_without_hashtags_are_unknown_not_empty(settings) -> None:
         NOW,
     )
     [row] = samling.general_posts(settings)
-    assert row["hashtags"] is None
+    assert row["hashtags"] is None and row["account"] == ""
 
 
 def test_refresh_general_runs_at_most_once_in_six_days(settings) -> None:

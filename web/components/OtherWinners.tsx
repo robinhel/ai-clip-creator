@@ -1,14 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
-import { ExternalLink, Loader2, Search } from "lucide-react";
+import { ExternalLink, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { hasCampaign } from "@/lib/campaignName";
 import { generalApi } from "@/lib/generalApi";
 import type { OtherWinner } from "@/lib/types";
-import { Section } from "@/components/learning/shared";
+import { useFindLike } from "@/components/learning/hooks";
+import { FindStatus, Section } from "@/components/learning/shared";
 
 const views = new Intl.NumberFormat("en-US", { notation: "compact" });
 const SHOWN = 10;
@@ -20,28 +20,16 @@ const byViews = (list: OtherWinner[]) => [...list].sort((a, b) => (b.views ?? -1
  * och öppnar chatten med sökningen. I General: de allmänna toppklippen, flest visningar först, och chatten i General. */
 export function OtherWinners({ profileId }: { profileId: string }) {
   const general = !hasCampaign(profileId);
-  const router = useRouter();
   const [winners, setWinners] = useState<OtherWinner[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const { busy, error: findError, findLike } = useFindLike(profileId);
+  const error = findError ?? loadError;
 
   useEffect(() => {
     (general ? generalApi.winners().then(byViews) : api.campaign.profile.winners(profileId))
       .then(setWinners)
-      .catch((err) => setError(err instanceof Error ? err.message : "Could not load other winners."));
+      .catch((err) => setLoadError(err instanceof Error ? err.message : "Could not load other winners."));
   }, [profileId]);
-
-  async function findLike(url: string) {
-    setBusy(url);
-    setError(null);
-    try {
-      const chat = await api.campaign.chats.create(profileId, "", url);
-      router.push(general ? `/create?chatt=${chat.id}` : `/campaigns/${profileId}?tab=skapa&chatt=${chat.id}`);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "The search could not start.");
-      setBusy(null);
-    }
-  }
 
   return (
     <Section
@@ -58,12 +46,7 @@ export function OtherWinners({ profileId }: { profileId: string }) {
           {error}
         </p>
       )}
-      {busy && (
-        <p role="status" className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" aria-hidden /> Getting the model clip and searching… This can take
-          a few minutes.
-        </p>
-      )}
+      {busy && <FindStatus />}
       {winners && <WinnerList winners={winners} busy={busy !== null} onFind={findLike} />}
     </Section>
   );

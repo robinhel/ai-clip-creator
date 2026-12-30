@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { FormatTable } from "@/components/FormatTable";
 import { OtherWinners } from "@/components/OtherWinners";
+import { Accounts } from "@/components/learning/Accounts";
 import { Examples } from "@/components/learning/Examples";
 import { HowItIsGoing } from "@/components/learning/HowItIsGoing";
 import { useChanges, useLearning, useTaste } from "@/components/learning/hooks";
@@ -13,6 +14,7 @@ import { LearningLoop } from "@/components/learning/LearningLoop";
 import { OwnWinners } from "@/components/learning/OwnWinners";
 import { Recreate } from "@/components/learning/Recreate";
 import { Alert, type Busy, JobStatus, Loading, message, whenText } from "@/components/learning/shared";
+import { ScoreCheck } from "@/components/learning/ScoreCheck";
 import { TopClips } from "@/components/learning/TopClips";
 import { ViralClips } from "@/components/learning/ViralClips";
 import { WhatChanged } from "@/components/learning/WhatChanged";
@@ -39,8 +41,13 @@ function tasteStatus(data: TasteData, error: ActError | null) {
 export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre | null }) {
   const { data, setData, loadError, retry } = useTaste(id);
   const tasteUpdated = data ? (data.taste?.updated ?? "") : null;
-  const { learning, error: learningError } = useLearning(id, tasteUpdated);
+  const { learning, error: learningError, reload: reloadLearning } = useLearning(id, tasteUpdated);
   const changes = useChanges(id, tasteUpdated);
+  /** Ångra och ett använt förslag ändrar båda listorna. */
+  const reloadChanges = () => {
+    changes.reload();
+    reloadLearning();
+  };
   const [error, setError] = useState<ActError | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
   const [recreating, setRecreating] = useState<string | null>(null);
@@ -102,13 +109,14 @@ export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre 
 
       <div className="grid gap-4 lg:grid-cols-2">
         <WhatLearned taste={taste} text={text} base={changes.changes?.base} />
-        <WhatChanged id={id} {...changes} />
+        <WhatChanged key={id} id={id} {...changes} suggestions={learning?.suggestions} reload={reloadChanges} />
       </div>
 
       {learningError && <Alert>How it is going could not be loaded. {learningError}</Alert>}
       {learning && (
         <>
           <HowItIsGoing learning={learning} />
+          {learning.score_check && <ScoreCheck check={learning.score_check} />}
           <TopClips views={learning.views} />
           {learning.own_winners && <OwnWinners winners={learning.own_winners} />}
           {learning.winner_traits && <WinnerTraits traits={learning.winner_traits} />}
@@ -139,6 +147,7 @@ export function CampaignTaste({ id, genre = null }: { id: string; genre?: Genre 
         error={efterliknaError(error)}
         onStart={(body) => act("efterlikna", () => api.campaign.profile.efterlikna(id, body))}
       />
+      <Accounts key={id} profileId={id} />
       <OtherWinners profileId={id} />
     </div>
   );
