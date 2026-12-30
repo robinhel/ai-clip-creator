@@ -478,13 +478,15 @@ def frame(
         at += b - a
     start = a + t - at
     # Biten börjar en stund före t: vid källans sista bildruta ger en bit som börjar på t ingen bild alls.
-    before = min(start - a, FRAME_WINDOW_S / 2)
+    # Hela bildrutor (vid 25 fps är halva fönstret 2,5): annars väljs fel bildruta nedan.
+    before = min(start - a, round(FRAME_WINDOW_S / 2 * fps) / fps)
     width, height = size or (recipe["format"]["width"], recipe["format"]["height"])
     out_png.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="recipe-frame-") as tmp:
         clip_part = Path(tmp) / "part.mp4"
-        # En halv bildruta extra före: -ss med tre decimaler kan annars hoppa över bitens första bildruta.
-        lo = max(start - before - 0.5 / fps, -recipe["source"]["in"])
+        # 1 ms före: -ss med tre decimaler kan annars hoppa över bitens första bildruta. Inte mer: zoomens tider
+        # rundas till hela bildrutor (_zoom), och ska rundas åt samma håll som i render().
+        lo = max(start - before - 0.001, -recipe["source"]["in"])
         hi = min(b, start + FRAME_WINDOW_S)
         try:
             _render(
