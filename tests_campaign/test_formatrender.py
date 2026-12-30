@@ -930,12 +930,13 @@ def test_efterlikna_run_makes_a_clip_in_the_format_with_make_cut_and_make_finish
     from campaign import efterlikna
 
     profile = _timmy(settings)
-    work = _work(settings, vod)
+    work = _work(settings, vod, said=5.0)  # svaret på rubrikens fråga sägs 1,5 s in i klippet
     (work / "viral").mkdir()
     model = "https://www.tiktok.com/@x/video/1"  # bara länken till förebilden: ingen video hämtas
     moment = {"time": "0:00:04", "start": 4.0, "end": 9.0, "note": f"Their title (9000 visningar) {model}"}
     (work / "viral" / "facit.yaml").write_text(json.dumps({"vod": "123", "moments": [moment]}), encoding="utf-8")
-    brain = SimpleNamespace(available=True, ask=lambda **_: {"headline": "He never saw it", "title": "No way he did"})
+    option = {"headline": "He never saw it", "question": "Did he see it?", "answer": "no way"}
+    brain = SimpleNamespace(available=True, ask=lambda **_: {"headlines": [option], "title": "No way he did"})
     log = ClipLog(settings.data_dir / "klipp.db")
     mall = _mall(layout="stacked")
     run = formatjobb.Run("123", profile, settings, log)
