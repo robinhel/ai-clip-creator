@@ -37,6 +37,7 @@ from .test_effekter import _money
 from .test_effekttakt import _fx_text, _real
 
 P = "skiimasktimmy"
+HEADLINE = "Would you bet fifty thousand dollars on this?"
 CLIPS = ("insats", "tva-dagar-2")
 HALF = (0.0, 0.0, 1.0, 0.5)
 SEAM_BOX = (0.0, 0.4458, 1.0, 0.5542)  # den högsta rubrikrutan: tre rader
@@ -199,17 +200,21 @@ def test_the_run_has_the_background_the_sounds_and_the_zoom_of_the_editor(
 ) -> None:
     set_profile(settings, effects="auto", music="off")
     profile = load_profile(P, settings.profiles_dir)
-    lavfi = test_delad_skarm._lavfi  # ett mönster i stället för en färg, så att zoomen syns
-    monkeypatch.setattr(
-        test_delad_skarm, "_lavfi", lambda path, _, *a: lavfi(path, "testsrc2=s=1920x1080:r=30", *a)
-    )
+    lavfi = test_delad_skarm._lavfi  # ett rutnät i stället för en färg, så att zoomen syns
+    grid = "color=white:s=1920x1080:r=30,drawgrid=w=90:h=90:t=20:color=black"
+    monkeypatch.setattr(test_delad_skarm, "_lavfi", lambda path, _, *a: lavfi(path, grid, *a))
+    # råklippet i _split_raw är skuret i mitten: ett falskt ansikte i rutnätet skulle flytta receptets ruta
+    monkeypatch.setattr("clipsmith.rendering.face.typical", lambda *a: None)
     made: list[dict] = []
     real = recipe_render.render
     monkeypatch.setattr(recipe_render, "render", lambda r, *a: made.append(r) or real(r, *a))
-    log, results = _run(settings, profile, WORDS)
+    pick = {"title": "A big win", "headline": HEADLINE, "start_offset_s": 0.0, "end_offset_s": 6.0}
+    log, results = _run(settings, profile, WORDS, [{"pick": pick}])
     clip = log.get(results[0]["id"])
     assert made and "without effects" not in " ".join(clip["warnings"])
     run, opened = made[0], recipe.default_recipe(clip, profile, settings)
+    assert opened["source"]["kind"] == "vod"
+    assert next(t["text"] for t in run["tracks"] if t.get("role") == "headline") == HEADLINE
     assert run["layout"] == opened["layout"]
     assert run["layout"]["mode"] == "split" and run["layout"]["background"] == "a.mp4"
     keys = run["layout"]["keyframes"]

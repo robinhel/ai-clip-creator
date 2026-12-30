@@ -777,14 +777,14 @@ def campaign(settings):
     return load_profile("skiimasktimmy", settings.profiles_dir)
 
 
-def _run(settings, campaign, words=WORDS) -> tuple[ClipLog, list[dict]]:
-    """Två råklipp ur en körning, gjorda färdiga."""
+def _run(settings, campaign, words=WORDS, picks=None) -> tuple[ClipLog, list[dict]]:
+    """Två råklipp ur en körning, gjorda färdiga. picks: valen i appens format, annars får klippen varken titel eller tider."""
     first = _split_raw(settings)
     second = first.with_name("clip_02_again.mp4")
     shutil.copy2(first, second)
     for raw in (first, second):
         subtitles.save_words(raw, words, CaptionConfig(enabled=True), ReframeConfig(mode="split"), raw)
-    (settings.work_dir / "123" / "picks.json").write_text(json.dumps([
+    (settings.work_dir / "123" / "picks.json").write_text(json.dumps(picks or [
         {"title": "One", "start": 0.0, "end": 6.0}, {"title": "Two", "start": 100.0, "end": 106.0}]),
         encoding="utf-8")
     log = ClipLog(settings.data_dir / "klipp.db")
