@@ -85,11 +85,7 @@ def experience(settings: Settings) -> dict[str, dict]:
         for row in db.execute("SELECT brand, banned, rejected FROM scout_organizers"):
             entry = found.setdefault(row["brand"], _empty())
             entry["rejected"], entry["banned"] = row["rejected"], bool(row["banned"])
-    return {
-        brand: e
-        for brand, e in found.items()
-        if e["banned"] or e["paid"] or e["rejected"] or e["unpaid"]
-    }
+    return {brand: e for brand, e in found.items() if any(e.values())}
 
 
 def save(
