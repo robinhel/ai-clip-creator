@@ -339,7 +339,6 @@ def test_a_higher_frame_is_only_a_proposal(sessions):
     assert sessions.get(one)["cost"]["budget_usd"] == 0
     assert frame(sessions.list()["sessions"][0]) == (0, 5)
     assert frame(sessions.approve_budget(one, 5)) == (5, None)
-    assert sessions.enter(one, "a") == 5
     assert frame(sessions.update(one, "a", {"budget_usd": 8})) == (5, 8)
     assert frame(sessions.update(one, "a", {"next_step": "x"})) == (5, 8)  # rör inte förslaget
 
@@ -397,7 +396,6 @@ def test_a_takeover_keeps_the_approved_frame(sessions):
     sessions.update(one, "a", {"budget_usd": 5})
     sessions.approve_budget(one, 5)
     assert frame(start(sessions, owner="b", take_over=True)) == (5, None)
-    assert sessions.enter(one, "b") == 5
 
 
 def framed(sessions: Sessions, usd: float) -> int:
@@ -435,7 +433,9 @@ def test_a_running_job_keeps_the_approved_frame_when_the_session_is_closed(setti
         assert budget.left() == pytest.approx(5)
 
 
-@pytest.mark.parametrize("broken", ["DROP TABLE campaign_sessions", "DELETE FROM campaign_sessions"])
+@pytest.mark.parametrize(
+    "broken", ["DROP TABLE campaign_sessions", "DELETE FROM campaign_sessions"]
+)
 def test_a_frame_that_cannot_be_read_stops_the_paid_call(settings, sessions, broken):
     one, budget = framed(sessions, 5), budget_from_settings(settings)
     with sqlite3.connect(settings.data_dir / "klipp.db") as db:

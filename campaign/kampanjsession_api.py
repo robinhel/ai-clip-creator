@@ -153,15 +153,17 @@ class SessionGuard:
             return await _refuse(str(error))(scope, receive, send)
         if session is None:  # en vanlig Claude-session använder också MCP-servern
             return await self.app(scope, receive, send)
-        with session_scope(*session):
+        with session_scope(session):
             await self.app(scope, receive, send)
 
 
-def _enter(settings: Settings, marked: str | None, owner: str) -> tuple[int, float] | None:
-    """Sessionen som anropet räknas på och dess ram. None när ägaren aldrig har öppnat någon."""
+def _enter(settings: Settings, marked: str | None, owner: str) -> int | None:
+    """Sessionen som anropet räknas på. None när ägaren aldrig har öppnat någon."""
     sessions = Sessions(settings)
     session_id = sessions.open_id(owner) if marked is None else int(marked)
-    return None if session_id is None else (session_id, sessions.enter(session_id, owner))
+    if session_id is not None:
+        sessions.enter(session_id, owner)
+    return session_id
 
 
 def _writes(scope: Scope) -> bool:

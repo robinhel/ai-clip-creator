@@ -92,7 +92,9 @@ class Sessions:
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, at TEXT NOT NULL,
                 kind TEXT NOT NULL, text TEXT NOT NULL)""")
             # Alla som har öppnat en session. Ett övertagande byter ägare på raden, så den räcker inte.
-            db.execute("CREATE TABLE IF NOT EXISTS campaign_session_owners (owner TEXT PRIMARY KEY)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS campaign_session_owners (owner TEXT PRIMARY KEY)"
+            )
             for column in LOCKED:
                 db.execute(
                     f"CREATE UNIQUE INDEX IF NOT EXISTS campaign_sessions_{column} "
@@ -263,7 +265,9 @@ class Sessions:
             rows = db.execute(
                 "SELECT id FROM campaign_sessions WHERE owner = ? AND closed_at IS NULL", (owner,)
             ).fetchall()
-            known = db.execute("SELECT 1 FROM campaign_session_owners WHERE owner = ?", (owner,)).fetchone()
+            known = db.execute(
+                "SELECT 1 FROM campaign_session_owners WHERE owner = ?", (owner,)
+            ).fetchone()
         if len(rows) > 1:
             raise SessionTaken(
                 "You have several open campaign sessions. Open the one you work with first "
@@ -276,13 +280,11 @@ class Sessions:
             )
         return rows[0]["id"] if rows else None
 
-    def enter(self, session_id: int, owner: str) -> float:
-        """Ett skrivande anrop från sessionen: kontrollera ägaren, håll sessionen vid liv och ge kostnadsramen."""
+    def enter(self, session_id: int, owner: str) -> None:
+        """Ett skrivande anrop från sessionen: kontrollera ägaren och håll sessionen vid liv."""
         with self._db(write=True) as db:
-            row = self._row(db, session_id)
-            self._check_owner(row, owner)
+            self._check_owner(self._row(db, session_id), owner)
             self._save(db, session_id, {"seen_at": self._stamp()})
-        return row["budget_usd"]
 
     @staticmethod
     def _save(db: sqlite3.Connection, session_id: int, fields: dict) -> None:
