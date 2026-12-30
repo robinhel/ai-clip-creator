@@ -23,6 +23,7 @@ from campaign.profile import load_profile
 
 from clipsmith.config.models import ReframeConfig
 
+from . import test_delad_skarm
 from .conftest import needs_ffmpeg, needs_subtitles, set_profile
 from .test_delad_skarm import _fast, _run, campaign, library  # noqa: F401  (fixturer)
 from .test_effektansikte import _bare, _big_word, _covered, _layout, _union, face  # noqa: F401
@@ -180,13 +181,17 @@ def _rgb(path: Path, n: int = 0) -> np.ndarray:
 @needs_subtitles
 def test_the_run_has_the_background_the_sounds_and_the_zoom_of_the_editor(
     settings,
-    campaign,
-    library,
+    campaign,  # noqa: F811
+    library,  # noqa: F811
     tmp_path,
-    monkeypatch,  # noqa: F811
+    monkeypatch,
 ) -> None:
-    set_profile(settings, effects="auto")
+    set_profile(settings, effects="auto", music="off")
     profile = load_profile(P, settings.profiles_dir)
+    lavfi = test_delad_skarm._lavfi  # ett mönster i stället för en färg, så att zoomen syns
+    monkeypatch.setattr(
+        test_delad_skarm, "_lavfi", lambda path, _, *a: lavfi(path, "testsrc2=s=1920x1080:r=30", *a)
+    )
     made: list[dict] = []
     real = recipe_render.render
     monkeypatch.setattr(recipe_render, "render", lambda r, *a: made.append(r) or real(r, *a))
@@ -200,22 +205,23 @@ def test_the_run_has_the_background_the_sounds_and_the_zoom_of_the_editor(
     assert keys and any(t["type"] == "sfx" for t in run["tracks"])
     assert run["tracks"] == [t for t in opened["tracks"] if t["type"] != "music"]
 
-    # filen är Exact frame, och effekterna rör bara klippets halva
-    video, bare = Path(clip["file"]), effekter.remove(opened)
+    # filen är Exact frame, och zoomen rör bara klippets halva
+    video, still = Path(clip["file"]), copy.deepcopy(opened)
+    del still["layout"]["keyframes"]
     peak = max(keys, key=lambda k: k["zoom"])
     out = effekttakt._out(opened, peak["t"])
     n = round(out * 30) + 1
     frames = {}
-    for name, r in (("med", opened), ("utan", bare)):
+    for name, r in (("med", opened), ("utan", still)):
         png = tmp_path / f"{name}.png"
         recipe_render.frame(r, clip, profile, settings, n / 30 + 0.001, png)
         frames[name] = _rgb(png)
     seen = _rgb(video, n)
     assert np.abs(seen - frames["med"]).mean() < 2.0
-    assert np.abs(frames["med"][1070:] - frames["utan"][1070:]).mean() < 0.5  # bakgrunden
-    assert (
-        np.abs(frames["med"][866:1054, 173:907] - frames["utan"][866:1054, 173:907]).mean() < 0.5
-    )  # rutan
+    moved = np.abs(frames["med"] - frames["utan"])
+    assert moved[:600].mean() > 5.0  # klippets bild
+    assert moved[1010:].mean() < 0.5  # bakgrunden, och rutan med en rad: 912-1008
+    assert moved[915:1005, 500:580].mean() < 0.5  # rutan på skarven
 
 
 def test_a_campaign_without_subtitles_gets_no_effects_in_the_run_either(
