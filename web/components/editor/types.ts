@@ -7,7 +7,7 @@ export type Selection = { kind: "words"; indices: number[] } | { kind: "track"; 
 /** Ett nytt recept i historiken. merge: samma nyckel i följd blir ett steg (en dragning). */
 export type Apply = (recipe: Recipe, merge?: string) => void;
 
-export type Tab = "transcript" | "captions" | "text" | "templates" | "layout" | "music" | "media";
+export type Tab = "transcript" | "captions" | "text" | "templates" | "layout" | "music" | "effects" | "media";
 
 /** Biblioteket med bakgrundsvideor. files null: inte hämtat än. add: en ny uppladdad fil. */
 export interface Backgrounds {

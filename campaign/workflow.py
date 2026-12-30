@@ -18,6 +18,7 @@ from .caption import PLACEHOLDER, build_caption, headline_text
 from .cliplog import ClipLog
 from .config import Settings
 from .editor import edit_meta, source_path
+from .effektfinish import finish as finish_with_effects
 from .finish import finish_clip, hook_clean, hook_fits
 from .media import probe
 from .profile import Profile
@@ -234,15 +235,17 @@ def finish_vod(
 
         ass: Path | None = None
         try:
-            plan = None
+            plan, in_s = None, 0.0
             if words:
                 ass = src.with_name(f".{src.stem}.ass")
                 meta = edit_meta(src)
                 _pick_background(src, words, settings)
                 in_s, out_s = (meta["in_s"], meta["out_s"]) if meta else (0.0, probe(src)["duration"])
                 plan = prepare(src, words, in_s, out_s, profile, ass)  # tystnad och ehm bort; samma som redigeraren
-            manifest = finish_clip(src, out, profile, settings.root, settings.encoder, title=hook, subtitles=ass,
-                                   plan=plan, frame=mode, background=shape.get("background"))
+            clip = {**common, "id": 0, "file": str(src)}  # klippet får sitt id först i _save
+            manifest = finish_with_effects(finish_clip, src, out, profile, settings, clip, title=hook,
+                                           subtitles=ass, plan=plan, frame=mode,
+                                           background=shape.get("background"))
         finally:
             if ass:
                 ass.unlink(missing_ok=True)
@@ -266,7 +269,8 @@ def finish_vod(
         problems, warnings = check_clip(
             probe(out), manifest, profile, caption, pick.get("format"), review_result
         )
-        problems, warnings = problems + _black_half(words, profile, settings), warnings + notes
+        problems += _black_half(words, profile, settings)
+        warnings += notes + manifest.get("notes", [])
         clip_id = _save(
             log, redo, common, file=str(out), caption=caption, status="underkand" if problems else "renderad",
             problems=problems, warnings=warnings, review=review_result,

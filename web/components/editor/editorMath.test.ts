@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { BackgroundFile, Box, CaptionTrack, Layout, Preset, Recipe, TextTrack } from "@/lib/recipe";
+import { historyReducer, newHistory, type BackgroundFile, type Box, type CaptionTrack, type Layout, type Preset, type Recipe, type TextTrack } from "@/lib/recipe";
 import {
+  dragIn,
   isCut,
   locate,
   moveIn,
@@ -26,6 +27,7 @@ import {
   splitTrack,
   toPixels,
 } from "./editorMath";
+import { effectsMoved, hasEffects } from "./effects";
 import { captionHome, templateLayout, withLayout as changeLayout, withMode as changeMode } from "./layoutChange";
 
 const words = [
@@ -53,6 +55,16 @@ describe("restoreSpan", () => {
       { start: 1.0, end: 2, why: "ord" },
       { start: 3, end: 4, why: "paus" },
     ]);
+  });
+
+  it("ett återlagt ord mitt i en klippning: övergången ligger kvar vid klippningens slut", () => {
+    const flash = { start: 0, end: 2, why: "ord" as const, transition: "flash" as const, fx: true as const };
+    expect(restoreSpan([flash], { start: 0.6, end: 1 })).toEqual([{ start: 0, end: 0.6, why: "ord" }, { ...flash, start: 1 }]);
+    const none = { start: 0, end: 2, why: "hand" as const, transition: "none" as const };
+    expect(restoreSpan([none], { start: 0.6, end: 1 })).toEqual([{ start: 0, end: 0.6, why: "hand" }, { ...none, start: 1 }]);
+    // Bara en halva blir kvar: den behåller övergången.
+    expect(restoreSpan([flash], { start: 1.6, end: 2 })).toEqual([{ ...flash, end: 1.6 }]);
+    expect(restoreSpan([flash], { start: 0, end: 0.4 })).toEqual([{ ...flash, start: 0.4 }]);
   });
 });
 
@@ -134,6 +146,46 @@ describe("moveIn med montage", () => {
       [3, 4],
       [5, 13],
     ]);
+  });
+});
+
+describe("moveIn med effekter", () => {
+  const key = (t: number, zoom: number) => ({ t, zoom, x: 0.500001, y: 0.5, ease: "in-out" });
+  const zoom = (at: number) => [key(at - 0.25, 1), key(at, 1.125), key(at + 1, 1.125), key(at + 1.5, 1)];
+  const sfx = (id: string, start: number, group?: string) => ({ id, type: "sfx", src: "_effekter/small-1.wav", start, volume: 0.5, ...(group && { group }) });
+  const make = (tracks: unknown[], layout: object = { mode: "fit" }) =>
+    ({ source: { in: 10, out: 40 }, cuts: [], cold_open: null, layout, tracks }) as unknown as Recipe;
+  const own = { t: 1, zoom: 1.5, x: 0.5, y: 0.5, ease: "in-out" };
+  const inherited = { t: 2, zoom: 1.5, x: 0.500001, y: 0.5, ease: "linear" };
+
+  it.each([12, 8])("ljuden och zoomen ligger kvar i källan när starten blir %d", (nextIn) => {
+    const d = nextIn - 10;
+    const next = moveIn(make([sfx("fx1", 4, "effects"), sfx("fx2", 6, "effects")], { mode: "fit", keyframes: zoom(6) }), nextIn);
+    expect(next.tracks).toEqual([sfx("fx1", 4 - d, "effects"), sfx("fx2", 6 - d, "effects")]);
+    expect(next.layout).toEqual({ mode: "fit", keyframes: zoom(6 - d) });
+  });
+
+  it("tar bort ljud före början och hela zoomen när dess första nyckelbild hamnar före början", () => {
+    const tracks = [sfx("fx1", 4, "effects"), sfx("fx2", 6, "effects"), sfx("fx3", 20, "effects")];
+    // Smällen vid 6 ligger precis på den nya starten, men zoomen börjar 0,25 s tidigare.
+    const next = moveIn(make(tracks, { mode: "fit", keyframes: [...zoom(6), ...zoom(20)] }), 16);
+    expect(next.tracks).toEqual([sfx("fx2", 0, "effects"), sfx("fx3", 14, "effects")]);
+    expect(next.layout.keyframes).toEqual(zoom(14));
+  });
+
+  it("lämnar egna nyckelbilder och egna ljudeffekter, även när zoomen bredvid flyttas eller tas bort", () => {
+    const recipe = make([sfx("s1", 1), sfx("s2", 2, "mina")], { mode: "fit", keyframes: [own, inherited, ...zoom(6)] });
+    const next = moveIn(recipe, 12);
+    expect(next.tracks).toEqual(recipe.tracks);
+    expect(next.layout.keyframes).toEqual([own, inherited, ...zoom(4)]);
+    expect(moveIn(recipe, 17).layout.keyframes).toEqual([own, inherited]);
+  });
+
+  it("ändrar varken layouten eller spåren utan effekter", () => {
+    for (const layout of [{ mode: "fit" }, { mode: "fit", keyframes: [own] }]) {
+      const recipe = make([sfx("s1", 1)], layout);
+      expect(moveIn(recipe, 12)).toEqual({ ...recipe, source: { in: 12, out: 40 } });
+    }
   });
 });
 
@@ -382,7 +434,7 @@ describe("delad skärm", () => {
     mine.layout.background = "b.mp4";
     expect([use(mine).game, use(mine).background]).toEqual([[0.3, 0.3, 0.2, 0.3], "b.mp4"]);
     const stacked: Layout = { ...old, mode: "stacked" };
-    expect(templateLayout(mine, stacked)).toBe(stacked);
+    expect(templateLayout(mine, stacked)).toEqual(stacked);
   });
 
   it("byte från split ger lägets förval bara när undertexten står i splits förval", () => {
@@ -493,6 +545,57 @@ describe("delad skärm", () => {
       const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.05 }];
       expect(at(withMode(keyed("fit", key), "split"))).toEqual([[0.5, 0]]);
       expect(withMode(keyed("fit", key), "square").layout.keyframes).toBe(key);
+    });
+  });
+
+  describe("effekterna vid byte av läge", () => {
+    // Zoomens fasta punkt per läge, som _spot i campaign/effekter.py.
+    const ANCHORS = { split: 0.5, stacked: 0.4, square: 420 / 1920, zoom: 416 / 1920, center: 0.5 };
+    const keyY = (anchor: number, zoom: number) => Math.round((anchor + (0.5 - anchor) / zoom) * 1e6) / 1e6;
+    const fx = (t: number, zoom: number, x = 0.5) => ({ t, zoom, x, y: keyY(ANCHORS.square, zoom), ease: "out" as const, fx: true as const });
+    const old = (t: number, zoom: number) => ({ t, zoom, x: 0.500001, y: keyY(ANCHORS.square, zoom), ease: "in-out" as const });
+    const mine = [{ t: 20, zoom: 1, x: 0.5, y: 0.5 }, { t: 21, zoom: 1.5, x: 0.4, y: 0.45 }, { t: 22, zoom: 1, x: 0.5, y: 0.5 }];
+    const keys = [fx(1, 1), fx(2, 1.15, 0.56), fx(3, 1), old(5, 1), old(6, 1.14), old(7, 1), ...mine];
+    const start = () => {
+      const r = clip("square", 0.5);
+      return { ...r, layout: { ...r.layout, keyframes: keys } } as Recipe;
+    };
+    const effects = (r: Recipe) => r.layout.keyframes!.slice(0, 6);
+
+    it("in i och ut ur split behåller x, som är märket, och den fasta punkten står still", () => {
+      const split = withMode(start(), "split");
+      for (const [mode, anchor] of Object.entries(ANCHORS)) {
+        const next = withMode(split, mode as Layout["mode"]);
+        expect(effects(next)).toEqual(keys.slice(0, 6).map((k) => ({ ...k, y: keyY(anchor, k.zoom) })));
+        expect(hasEffects(next)).toBe(true);
+      }
+    });
+
+    it("fram och tillbaka ger samma effekter, och Robins egna nyckelbilder pekar på samma plats", () => {
+      const back = withMode(withMode(start(), "split"), "square").layout.keyframes!;
+      expect(back.slice(0, 6)).toEqual(keys.slice(0, 6));
+      expect(back.slice(6).map((k) => [k.t, k.zoom])).toEqual(mine.map((k) => [k.t, k.zoom]));
+      expect(back[7].x).toBeCloseTo(0.4, 6);
+      expect(back[7].y).toBeCloseTo(0.45, 6);
+    });
+
+    it("Undo efter bytet till split ger tillbaka samma läge, undertext och nyckelbilder", () => {
+      const before = start();
+      const after = historyReducer(newHistory(before), { type: "apply", recipe: withMode(before, "split") });
+      expect(after.present.layout.mode).toBe("split");
+      expect(historyReducer(after, { type: "undo" }).present).toEqual(before);
+    });
+
+    it("säger till när ett ord hamnar på rubriken, på undertexten eller utanför klippets bild i det nya läget", () => {
+      const word = (y: number) => ({ id: "fx1", type: "text", text: "$80K", start: 1, end: 2, group: "effects", transform: { x: 0.3, y, scale: 1, rotate: 0 }, style: { font: "Montserrat", size: 0.065 } });
+      const on = (mode: Layout["mode"], y: number, captionY = 0.75) => {
+        const r = clip(mode, captionY);
+        const headline = { id: "rubrik", type: "text", role: "headline", text: "x" };
+        return effectsMoved({ ...r, source: { ...r.source, in: 0, out: 30, fps: 30 }, cuts: [], tracks: [cap(r), headline, word(y)] } as unknown as Recipe);
+      };
+      expect([on("split", 0.48), on("split", 0.63), on("split", 0.3)]).toEqual([true, true, false]);
+      expect([on("split", 0.4), on("split", 0.4, 0.395), on("split", 0.3, 0.395)]).toEqual([false, true, false]);
+      expect([on("center", 0.2), on("center", 0.63), on("stacked", 0.3), on("stacked", 0.48)]).toEqual([true, false, true, false]);
     });
   });
 

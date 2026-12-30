@@ -1271,16 +1271,20 @@ export interface CampaignSettingsBody {
   frames?: number;
   music?: MusicMode;
   music_mood?: string;
+  effects?: EffectsMode;
 }
 
 /** Editorns musik per kampanj (fas 5): av, automatiskt spår eller förbjuden. */
 export type MusicMode = "off" | "auto" | "forbidden";
+/** Effekter på nya klipp: av, bara de starkaste ögonblicken eller hela klippet (auto). Saknas: off. */
+export type EffectsMode = "off" | "moments" | "auto";
 
 // Läggs ihop med CampaignProfileDetail ovan. Fas 5: bildrutor i urvalet och musiken i editorn.
 export interface CampaignProfileDetail {
   frames?: number;
   music?: MusicMode;
   music_mood?: string;
+  effects?: EffectsMode;
 }
 
 // Läggs ihop med CampaignProfileCreate ovan.

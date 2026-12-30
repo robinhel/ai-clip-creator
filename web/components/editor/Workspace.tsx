@@ -23,11 +23,13 @@ import type { CampaignClip } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CaptionsPanel, withPreset } from "./CaptionsPanel";
 import { fmtTime, splitTrack } from "./editorMath";
+import { EffectsNotice, EffectsPanel, useEffects } from "./EffectsPanel";
 import { SelectField } from "./fields";
 import { AdvicePanel, Inspector, RulesPanel } from "./Inspector";
 import { LayoutPanel } from "./LayoutPanel";
 import { MediaPanel } from "./MediaPanel";
 import { MusicPanel } from "./MusicPanel";
+import { TRACKS_MAX } from "./panelMath";
 import { Stage } from "./Stage";
 import { TemplatesPanel } from "./TemplatesPanel";
 import { TextPanel } from "./TextPanel";
@@ -46,6 +48,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "templates", label: "Templates" },
   { id: "layout", label: "Layout" },
   { id: "music", label: "Music" },
+  { id: "effects", label: "Effects" },
   { id: "media", label: "Media" },
 ];
 
@@ -149,6 +152,12 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     chain.current = next.then(() => undefined);
     return next;
   }, [saveNow]);
+  const relNow = useRef(player.rel);
+  useEffect(() => {
+    relNow.current = player.rel;
+  }, [player.rel]);
+  const playhead = useCallback(() => relNow.current, []);
+  const effects = useEffects({ recipe, apply, clipId: id, flush, current: () => present.current });
   const dirty = json !== savedJson;
   const frame = shot?.json === json ? shot.url : null;
 
@@ -187,7 +196,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     const sel = selection?.kind === "track" ? texts.find((tr) => tr.id === selection.id) : undefined;
     const at = (tr: TextTrack) => (tr.start ?? 0) < player.rel && player.rel < (tr.end ?? duration);
     const track = sel && at(sel) ? sel : texts.find(at);
-    if (!track) return;
+    if (!track || recipe.tracks.length >= TRACKS_MAX) return;
     const n = Math.max(0, ...recipe.tracks.map((tr) => Number(/^t(\d+)$/.exec(tr.id)?.[1] ?? 0))) + 1;
     const parts = splitTrack(track, player.rel, duration, `t${n}`);
     if (!parts) return;
@@ -354,6 +363,9 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
         )}
       </div>
 
+      {/* I fliken Effects visar panelen texten. */}
+      <EffectsNotice recipe={recipe} {...effects} said={tab === "effects" ? null : effects.said} />
+
       {finished && (
         <div role="alert" className="space-y-2 border-b border-line bg-[#2a2212] px-3 py-2 text-sm">
           <p className="font-medium">The clip is rendered and in To review.</p>
@@ -390,10 +402,11 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
           <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto p-3">
             {tab === "transcript" && <TranscriptPanel recipe={recipe} rel={player.rel} selection={selection} onSelect={setSelection} apply={apply} seekRel={player.seekRel} />}
             {tab === "captions" && <CaptionsPanel id={id} recipe={recipe} presets={presets} selection={selection} apply={apply} onPreview={setPreview} />}
-            {tab === "text" && <TextPanel id={id} recipe={recipe} rel={player.rel} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
+            {tab === "text" && <TextPanel id={id} recipe={recipe} rel={playhead} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
             {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} context={layoutContext} />}
             {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} backgrounds={backgrounds} context={layoutContext} />}
-            {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} onLicense={recheck} />}
+            {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={playhead} onLicense={recheck} />}
+            {tab === "effects" && <EffectsPanel recipe={recipe} {...effects} seekRel={player.seekRel} />}
             {tab === "media" && <MediaPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
           </div>
         </aside>

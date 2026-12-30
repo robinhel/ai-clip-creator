@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useRef, useState, type RefObject } from "react";
 import { Loader2, Plus, Save, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, listEditing } from "@/lib/api";
@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { useCanvasLoop } from "./drawLayout";
 import { clamp, defaultGame, fitBox, fmtTime, gameAspect, panelAspect, toPixels, zoomView } from "./editorMath";
+import { ownZoom } from "./effects";
 import { RangeField, SelectField } from "./fields";
 import { withMode, type LayoutContext } from "./layoutChange";
 import type { Apply, Backgrounds } from "./types";
@@ -216,7 +217,7 @@ export function LayoutPanel({ recipe, apply, video, rel, backgrounds, context }:
 function ZoomKeyframes({ recipe, apply, rel }: { recipe: Recipe; apply: Apply; rel: number }) {
   const list = recipe.layout.keyframes ?? [];
   const now = zoomView(valueAt(list, NO_ZOOM, rel));
-  const set = (keyframes: LayoutKeyframe[], merge?: string) => apply({ ...recipe, layout: { ...recipe.layout, keyframes } }, merge);
+  const set = (keyframes: LayoutKeyframe[], merge?: string) => apply({ ...recipe, layout: { ...recipe.layout, keyframes: ownZoom(list, keyframes) } }, merge);
   const old = list.find((k) => Math.abs(k.t - rel) < 1e-3);
   const change = (patch: Partial<LayoutKeyframe>, merge: string) =>
     set(setKeyframe(list, { ...(old ?? { t: round3(rel), ease: "linear", ...now }), ...patch }), `${merge}-${round3(rel)}`);
@@ -234,21 +235,30 @@ function ZoomKeyframes({ recipe, apply, rel }: { recipe: Recipe; apply: Apply; r
         <RangeField label="Center Y" value={now.y} min={0} max={1} step={0.01} onChange={(y) => change({ y }, "zoom-y")} />
       </div>
       {list.length === 0 && <p className="text-xs text-muted-foreground">Change the zoom to add a keyframe at the playhead.</p>}
-      <ul className="space-y-1">
-        {list.map((k) => (
-          <li key={k.t} className="flex items-end gap-2">
-            <span className="w-24 pb-2 text-xs tabular-nums">
-              {fmtTime(k.t)} · {(k.zoom ?? 1).toFixed(2)}x
-            </span>
-            <div className="flex-1">
-              <SelectField label="Curve" value={k.ease ?? "linear"} options={EASES} onChange={(e) => set(list.map((x) => (x === k ? { ...x, ease: e } : x)))} />
-            </div>
-            <Button size="icon-sm" variant="ghost" aria-label={`Remove the zoom keyframe at ${fmtTime(k.t)}`} onClick={() => set(removeKeyframe(list, k.t))}>
-              <Trash2 aria-hidden />
-            </Button>
-          </li>
-        ))}
-      </ul>
+      <ZoomList recipe={recipe} apply={apply} />
     </div>
   );
 }
+
+/** Nyckelbilderna i en lista. memo: med effekter är de upp till 200, och panelen ritas om för varje bildruta. */
+const ZoomList = memo(function ZoomList({ recipe, apply }: { recipe: Recipe; apply: Apply }) {
+  const list = recipe.layout.keyframes ?? [];
+  const set = (keyframes: LayoutKeyframe[]) => apply({ ...recipe, layout: { ...recipe.layout, keyframes: ownZoom(list, keyframes) } });
+  return (
+    <ul className="space-y-1">
+      {list.map((k) => (
+        <li key={k.t} className="flex items-end gap-2">
+          <span className="w-24 pb-2 text-xs tabular-nums">
+            {fmtTime(k.t)} · {(k.zoom ?? 1).toFixed(2)}x
+          </span>
+          <div className="flex-1">
+            <SelectField label="Curve" value={k.ease ?? "linear"} options={EASES} onChange={(e) => set(list.map((x) => (x === k ? { ...x, ease: e } : x)))} />
+          </div>
+          <Button size="icon-sm" variant="ghost" aria-label={`Remove the zoom keyframe at ${fmtTime(k.t)}`} onClick={() => set(removeKeyframe(list, k.t))}>
+            <Trash2 aria-hidden />
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+});

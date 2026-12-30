@@ -29,6 +29,7 @@ import type {
   CampaignSettingsBody,
   ClipLayoutMode,
   ConnectedAccounts,
+  EffectsMode,
   Genre,
   GenreStatus,
   HookStyle,
@@ -62,6 +63,7 @@ function initial(p: CampaignProfileDetail) {
     frames: numberText(p.frames ?? 0),
     music: p.music ?? ("off" as MusicMode),
     musicMood: p.music_mood ?? "hype",
+    effects: p.effects ?? ("off" as EffectsMode),
     streamer: p.streamer,
     campaign: p.campaign,
     language: p.language,
@@ -196,6 +198,7 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
       frames: n.frames!,
       music: v.music,
       music_mood: v.musicMood,
+      effects: v.effects,
       streamer: v.streamer.trim(),
       campaign: v.campaign.trim(),
       language: v.language.trim(),
@@ -410,6 +413,13 @@ export function CampaignSettingsForm({ profile, accounts, accountsError, onSaved
               {[...new Set([...MOODS, v.musicMood])].map((m) => (
                 <option key={m} value={m}>{m}</option>
               ))}
+            </select>
+          </Field>
+          <Field label="Riser, hit and zoom" hint="New clips get them by themselves. Whole clip adds something new every few seconds. Only the strongest moments adds at most two. Older clips get them the first time you open them in the editor, or when you save them again with Edit.">
+            <select value={v.effects} onChange={(e) => set("effects", e.target.value as EffectsMode)} className={field}>
+              <option value="off">Off</option>
+              <option value="moments">Only the strongest moments</option>
+              <option value="auto">Whole clip</option>
             </select>
           </Field>
         </div>

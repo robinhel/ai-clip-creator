@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import math
 import os
 import re
@@ -31,6 +32,8 @@ from .rules import material_warning
 from .subtitles import WORD_CHARS, load_words, mask_words, pick_words
 from .timemap import _frame, first_sound, is_filler, plan, silences
 
+logger = logging.getLogger(__name__)
+
 MIN_CUT_S = 0.02  # kortare intervall tas bort
 TOUCH_S = 0.001  # intervall närmare än så slås ihop
 SAME_WORD_S = 0.05  # ett ord med samma tid i källan behåller sin ändrade text och stil
@@ -44,8 +47,8 @@ TEXT_IN = ("none", "fade", "pop", "slide-up", "typewriter")
 TEXT_OUT = ("none", "fade", "pop", "slide-down")
 MEDIA_KINDS = ("image", "video")
 SCHEMA = 2  # sparas av version 2; saknas fältet är receptet version 1
-KEYFRAMES_MAX = 50
-TRACK_LIMITS = {"music": 3, "sfx": 20, "media": 20}
+KEYFRAMES_MAX = 200
+TRACK_LIMITS = {"music": 3, "sfx": 60, "media": 20}
 SONG_ID = re.compile(r"^[A-Za-z0-9_-]{1,60}/(?!\.)[^/\\\x00]{1,200}$")  # "<kampanj>/<fil>" i musik/
 MEDIA_SRC = re.compile(r"^editor_media/\d+/[A-Za-z0-9_-]+\.[A-Za-z0-9]+$")
 # Nyckelbildernas värden och gränser per spår. t och ease kontrolleras för alla.
@@ -65,7 +68,7 @@ CAPTION_KEYS: dict[str, tuple[float, float]] = {
 LAYOUT_KEYS: dict[str, tuple[float, float]] = {"zoom": (1, 4), "x": (0, 1), "y": (0, 1)}
 ANIMATIONS = ("word-highlight", "word-by-word", "karaoke")
 ROLES = ("headline", "campaign_text", "campaign_overlay")
-WORDS_MAX, TRACKS_MAX, CUTS_MAX, TEXT_MAX = 1000, 50, 2000, 200
+WORDS_MAX, TRACKS_MAX, CUTS_MAX, TEXT_MAX = 1000, 120, 2000, 200
 COLOR = re.compile(r"^#[0-9A-Fa-f]{6}$")
 CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # Säker zon per plattform (andelar). Regeln använder snittet av dem.
@@ -187,7 +190,7 @@ def _duration(recipe: dict) -> float:
 
 def normalize_cuts(cuts: list[dict], duration: float | None = None) -> list[dict]:
     """Sortera, klipp till 0..duration, ta bort korta intervall och slå ihop de som överlappar eller rör vid
-    varandra. Ett hopslaget intervall behåller det förstas why och transition."""
+    varandra. Ett hopslaget intervall behåller det förstas why, transition och fx."""
     end_at = math.inf if duration is None else duration
     # transition sorteras inte med: None och text går inte att jämföra
     spans = sorted(
@@ -195,19 +198,22 @@ def normalize_cuts(cuts: list[dict], duration: float | None = None) -> list[dict
             (
                 (max(0.0, float(c["start"])), min(end_at, float(c["end"])), c.get("why", "hand")),
                 c.get("transition"),
+                c.get("fx"),
             )
             for c in cuts
         ),
         key=lambda span: span[0],
     )
     out: list[dict] = []
-    for (start, end, why), transition in spans:
+    for (start, end, why), transition, fx in spans:
         if out and start - out[-1]["end"] <= TOUCH_S:
             out[-1]["end"] = max(out[-1]["end"], end)
         elif end > start:
             out.append({"start": start, "end": end, "why": why})
             if transition is not None:
                 out[-1]["transition"] = transition
+            if fx:
+                out[-1]["fx"] = True
     return [c for c in out if c["end"] - c["start"] >= MIN_CUT_S]
 
 
@@ -252,7 +258,7 @@ def value_at(keyframes: list[dict], base: dict, t: float) -> dict:
     Före första nyckelbilden gäller den första, efter sista den sista. Mellan två: den förstas kurva."""
     keys = _sorted_keys(keyframes)
     out = dict(base)
-    names = {n for k in keys for n in k if n not in ("t", "ease")}
+    names = {n for k in keys for n in k if n not in ("t", "ease", "fx")}
     if not keys:
         return out
     after = next((i for i, k in enumerate(keys) if k["t"] > t), len(keys))
@@ -403,8 +409,11 @@ def _caption_track(t: dict, duration: float) -> None:
                 _num(ws["scale"], "A word's scale", 0.5, 2)
 
 
-def _keyframes(owner: dict, name: str, limits: dict[str, tuple[float, float]]) -> None:
-    """Nyckelbilderna på ett spår eller layouten: kontrollerade, sorterade, den sista med samma t vinner."""
+def _keyframes(
+    owner: dict, name: str, limits: dict[str, tuple[float, float]], marks: tuple[str, ...] = ()
+) -> None:
+    """Nyckelbilderna på ett spår eller layouten: kontrollerade, sorterade, den sista med samma t vinner.
+    marks: fält som får finnas men inte är värden (effekternas fx)."""
     keys = owner.get("keyframes")
     if keys is None:
         return
@@ -414,7 +423,7 @@ def _keyframes(owner: dict, name: str, limits: dict[str, tuple[float, float]]) -
         _num(_dict(k, f"A keyframe in {name}").get("t"), f"A keyframe's time in {name}", 0)
         if k.get("ease", "linear") not in EASES:
             raise ValueError(f"A keyframe's ease must be one of {', '.join(EASES)}.")
-        if unknown := sorted(set(k) - {"t", "ease", *limits}):
+        if unknown := sorted(set(k) - {"t", "ease", *limits, *marks}):
             raise ValueError(
                 f"A keyframe in {name} cannot have {', '.join(map(str, unknown))}. "
                 f"Use t, ease, {', '.join(limits)}."
@@ -422,6 +431,8 @@ def _keyframes(owner: dict, name: str, limits: dict[str, tuple[float, float]]) -
         for key, (lo, hi) in limits.items():
             if key in k:
                 _num(k[key], f"A keyframe's {key} in {name}", lo, hi)
+        if not isinstance(k.get("fx", True), bool):
+            raise ValueError(f"A keyframe's fx in {name} must be true or false.")
     owner["keyframes"] = _sorted_keys(keys)
 
 
@@ -559,7 +570,7 @@ def validate(recipe: dict) -> dict:
     background = layout.get("background")
     if background is not None and not (isinstance(background, str) and FILE_NAME.fullmatch(background)):
         raise ValueError("layout.background must be a file name without a folder, or null.")
-    _keyframes(layout, "The layout", LAYOUT_KEYS)
+    _keyframes(layout, "The layout", LAYOUT_KEYS, ("fx",))
     duration = _duration(recipe)
     cuts = recipe.get("cuts")
     if not isinstance(cuts, list) or len(cuts) > CUTS_MAX:
@@ -817,11 +828,18 @@ def _plan_cuts(
         if profile.cut_silence and not keep
         else 0.0,
     )
+    return plan_cuts(result, info["duration"], timed)
+
+
+def plan_cuts(
+    result: dict | None, duration: float, timed: list[dict]
+) -> tuple[list[dict], list[float] | None]:
+    """Tidskartans plan (timemap.plan) som receptets cuts och cold_open. timed: orden, för varför något togs bort."""
     if result is None:
         return [], None
     pieces = result["pieces"][1:] if result["cold_open"] else result["pieces"]
     cuts, at = [], 0.0
-    for a, b in [*pieces, (info["duration"], info["duration"])]:
+    for a, b in [*pieces, (duration, duration)]:
         if a > at:
             cuts.append({"start": at, "end": a, "why": _cut_why(at, a, timed)})
         at = max(at, b)
@@ -915,39 +933,71 @@ def _first_layout(
     return layout
 
 
-def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
-    """Receptet ur ett befintligt klipp: samma bitar, ord och texter som dagens finish (beslut B4 för källan)."""
-    raw = editor.raw_path(clip, settings)
-    if raw is None or not raw.is_file():
-        raise ValueError("The raw clip is missing, so the clip cannot be opened in the editor.")
-    data = load_words(raw, editor.source_path(raw))
-    meta = editor.edit_meta(raw) or {}
-    in_s = float(meta.get("in_s", 0.0))
-    start = meta.get("start_s", clip["start_s"])
-    info = probe(raw)
-    vod = settings.work_dir / clip["vod_id"] / f"{clip['vod_id']}.mp4"
-    if vod.is_file() and start is not None:
-        src, begin, kind, offset = vod, float(start) + in_s, "vod", 0.0
-    else:
-        src, begin, kind, offset = editor.source_path(raw), in_s, "raw", start
-    src_info = info if src == raw else probe(src)
-
+def raw_words(data: dict | None, in_s: float, duration: float, profile: Profile) -> list[dict]:
+    """Ordfilens ord som receptets, med tider från råklippets början (in_s i originalet). Ett trimmat klipps ordfil
+    har ord utanför klippet: de släpps, och ett ord över kanten kortas till klippet."""
     words = [
-        {"text": w["word"], "start": round(w["start"] - in_s, 3), "end": round(w["end"] - in_s, 3)}
+        {
+            "text": w["word"],
+            "start": round(max(0.0, w["start"] - in_s), 3),
+            "end": round(min(duration, w["end"] - in_s), 3),
+        }
         for w in (data or {}).get("words", [])
+        if w["end"] > in_s and w["start"] - in_s < duration
     ]
     if profile.mask_swears:  # som timemap.prepare: undertexten maskeras
         words = [
             {**w, "text": m["word"]}
             for w, m in zip(words, mask_words([{"word": w["text"]} for w in words]))
         ]
+    return words
+
+
+def _extras(r: dict, profile: Profile, settings: Settings) -> dict:
+    """Kampanjens effekter och musik. Musiken sist: klippet från körningen har ingen, och smällen skulle annars
+    flyttas till ett taktslag här men inte där. Går effekterna fel öppnas klippet utan dem, och utan ordfil
+    läggs inga in, som i effektfinish."""
+    if profile.effects_level and (_captions(r) or {}).get("enabled"):
+        from . import effekter  # här: effekter importerar recipe
+
+        try:
+            r, _ = effekter.add(
+                r, settings, sounds=profile.music != "forbidden", level=profile.effects_level
+            )
+        except Exception as error:  # som i effektfinish: klippet ska alltid gå att öppna
+            logger.warning("Clip %s opens without effects: %s", r["clip_id"], error, exc_info=True)
+    r["tracks"] += _auto_music(profile, settings)
+    return r
+
+
+def default_recipe(
+    clip: dict, profile: Profile, settings: Settings, cut: editor.Cut | None = None
+) -> dict:
+    """Receptet ur ett befintligt klipp: samma bitar, ord och texter som dagens finish (beslut B4 för källan).
+    cut: råklippet i en redigering som inte är sparad än. Utan cut gäller det som ligger på disken."""
+    if cut is None:
+        raw = editor.raw_path(clip, settings)
+        if raw is None or not raw.is_file():
+            raise ValueError("The raw clip is missing, so the clip cannot be opened in the editor.")
+        cut = editor.saved_cut(raw, clip["start_s"])
+    raw, original, data, in_s, start = cut
+    info = probe(raw)
+    vod = settings.work_dir / clip["vod_id"] / f"{clip['vod_id']}.mp4"
+    if vod.is_file() and start is not None:
+        src, begin, kind, offset = vod, float(start) + in_s, "vod", 0.0
+    else:
+        src, begin, kind, offset = original, in_s, "raw", start
+    src_info = info if src == raw else probe(src)
+
+    words = raw_words(data, in_s, info["duration"], profile)
     cuts, cold_open = _plan_cuts(raw, words, data, in_s, profile)
 
     caption = (data or {}).get("caption") or {}
     layout = _first_layout(data, _reframe(profile, settings), src_info, kind == "vod", settings)
+    shown = data is not None and (caption.get("enabled", True) or bool(words))  # ord i filen bränns alltid in
     captions = caption_track(
         layout["mode"], words, layout["split"], caption.get("style", "box")
-    ) | {"enabled": data is not None and caption.get("enabled", True)}
+    ) | {"enabled": shown}
 
     tracks: list[dict] = [
         captions,
@@ -966,8 +1016,7 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
                 "src": profile.overlay_file,
             }
         )
-    tracks += _auto_music(profile, settings)
-    recipe = {
+    made = {
         "version": 1,
         "rendered_version": None,
         "clip_id": clip["id"],
@@ -989,8 +1038,8 @@ def default_recipe(clip: dict, profile: Profile, settings: Settings) -> dict:
         "cold_open": cold_open,
         "tracks": tracks,
     }
-    delad.settle_box(recipe, settings)
-    return recipe
+    delad.settle_box(made, settings)  # före effekterna: de läggs runt ansiktet i rutan
+    return _extras(made, profile, settings)
 
 
 # ---------- PUT ----------
@@ -1150,9 +1199,12 @@ def save(recipe: dict, settings: Settings) -> None:
 
 
 def source_path(recipe: dict, settings: Settings) -> Path | None:
-    """Receptets källfil, bara om den finns och ligger under KLIPP_ROOT."""
+    """Receptets källfil, bara om den finns och ligger under KLIPP_ROOT, work/ eller out/ (de kan vara länkar till
+    en annan disk)."""
     file = (settings.root / recipe["source"]["file"]).resolve()
-    return file if file.is_relative_to(settings.root.resolve()) and file.is_file() else None
+    roots = (settings.root, settings.work_dir, settings.out_dir)
+    inside = any(file.is_relative_to(folder.resolve()) for folder in roots)
+    return file if inside and file.is_file() else None
 
 
 def remove(clip_id: int, settings: Settings) -> None:

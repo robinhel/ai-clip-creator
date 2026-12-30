@@ -142,6 +142,7 @@ app.include_router(analytics.router)
 from campaign.api import router as campaign_router
 from campaign.cleanup_api import router as cleanup_router
 from campaign.editor_api import router as editor_router
+from campaign.effekter_api import router as effekter_router
 from campaign.instagram_api import router as instagram_router
 from campaign.kampanjsession_api import SessionGuard
 from campaign.kampanjsession_api import router as kampanjsession_router
@@ -163,6 +164,7 @@ app.include_router(instagram_router)
 app.include_router(scout_router)
 app.include_router(profiles_router)
 app.include_router(editor_router)
+app.include_router(effekter_router)
 app.include_router(keys_router)
 app.include_router(schedule_router)
 app.include_router(live_router)

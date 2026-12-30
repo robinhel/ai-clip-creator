@@ -156,10 +156,10 @@ def test_media_refuses_wrong_types_and_big_files(settings, monkeypatch) -> None:
 
 def test_music_routes(setup, settings, tmp_path) -> None:
     client, _, clip_id = setup
-    assert client.get("/campaign/music", params={"profile": P}).json() == {
-        "tracks": [],
-        "moods": ["hype", "chaos", "calm", "sfx"],
-    }
+    listed = client.get("/campaign/music", params={"profile": P}).json()
+    assert listed["moods"] == ["hype", "chaos", "calm", "sfx"]
+    built_in = listed["tracks"]  # appens egna ljudeffekter (effektljud), i alla kampanjer
+    assert {s["id"].split("/")[0] for s in built_in} == {"_effekter"}
     assert client.get("/campaign/music", params={"profile": "../x"}).status_code == 400
     assert client.get("/campaign/music").status_code == 400
     file = tone(tmp_path / "ton.wav")
@@ -181,8 +181,14 @@ def test_music_routes(setup, settings, tmp_path) -> None:
     assert answer.status_code == 200, answer.text
     song = answer.json()
     assert song["id"] == f"{P}/ton.wav" and song["url"] == f"/campaign/music/{P}/ton.wav/file"
-    assert client.get("/campaign/music", params={"profile": P}).json()["tracks"] == [song]
-    assert client.get("/campaign/music", params={"clip_id": clip_id}).json()["tracks"] == [song]
+    assert client.get("/campaign/music", params={"profile": P}).json()["tracks"] == [
+        song,
+        *built_in,
+    ]
+    assert client.get("/campaign/music", params={"clip_id": clip_id}).json()["tracks"] == [
+        song,
+        *built_in,
+    ]
     assert (
         client.get(song["url"]).content
         == music_library.path(settings.root, song["id"]).read_bytes()

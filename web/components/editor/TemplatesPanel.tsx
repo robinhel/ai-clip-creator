@@ -7,6 +7,7 @@ import { deleteTemplate, listTemplates, saveTemplate } from "@/lib/api";
 import { captionTrack, type EditTemplate, type Recipe } from "@/lib/recipe";
 import { CheckField, TextField } from "./fields";
 import { withCaptions } from "./CaptionsPanel";
+import { layoutToSave } from "./effects";
 import { templateLayout, withLayout, type LayoutContext } from "./layoutChange";
 import type { Apply } from "./types";
 
@@ -49,7 +50,7 @@ export function TemplatesPanel({ recipe, apply, context }: { recipe: Recipe; app
       const { preset, words_per_page, max_lines, animation, position, style } = cap;
       part.captions = { preset, words_per_page, max_lines, animation, position, style };
     }
-    if (parts.layout) part.layout = recipe.layout;
+    if (parts.layout) part.layout = layoutToSave(recipe.layout);
     void run(async () => {
       const saved = await saveTemplate(name.trim(), part);
       setList((prev) => [...(prev ?? []).filter((t) => t.id !== saved.id), saved]);

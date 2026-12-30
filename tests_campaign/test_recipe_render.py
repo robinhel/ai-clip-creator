@@ -3,18 +3,21 @@ ffmpeg lavfi i tmp_path."""
 
 from __future__ import annotations
 
+import array
 import json
 import subprocess
 import time
+from fractions import Fraction
 from pathlib import Path
 
 import pytest
 
-from campaign import finish, recipe_render
+from campaign import finish, recipe, recipe_render
 from campaign.media import probe
 from campaign.profile import Profile
 
 from .conftest import make_overlay, needs_ffmpeg, needs_subtitles
+from .test_delad_skarm import _luma, library  # noqa: F401  (library: fixturen med bakgrunden i split)
 
 pytestmark = needs_ffmpeg
 FPS = 30
@@ -326,6 +329,178 @@ def test_frame_is_the_same_picture_as_the_full_render_at_that_time(
     assert diff < 6, diff
 
 
+def _source_video(path: Path, picture: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", picture]
+        + ["-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "4", "-c:v", "libx264"]
+        + ["-threads", "2", "-preset", "ultrafast", "-crf", "4", "-c:a", "aac", str(path)],
+        check=True,
+    )
+
+
+def _frame_and_file(r: dict, profile, settings, tmp_path, numbers=()) -> tuple[dict, dict]:
+    """Ljusheten i Exact frame och i samma bildruta i den färdiga filen (efter slutet: filens sista). Utan
+    numbers: klippets början, strax efter den, mitt i, på skarven (1 s) och mitt i biten efter den."""
+    fps, full, png = r["source"]["fps"], tmp_path / "full.mp4", tmp_path / "f.png"
+    recipe_render.render(r, {"id": 1}, profile, settings, full)
+    want = _luma(full, "1080:64:0:200")
+    shown = {}
+    for n in numbers or (0, 2, fps // 2 + 2, fps, 2 * fps - 3):
+        png.unlink(missing_ok=True)  # ffmpeg kan lyckas utan att skriva någon bild
+        recipe_render.frame(r, {"id": 1}, profile, settings, n / fps, png)
+        shown[n] = _luma(png, "1080:64:0:200")[0]
+    return shown, {n: want[min(n, len(want) - 1)] for n in shown}
+
+
+def _numbered(path: Path, fps: int) -> None:
+    """Bildruta n har ljusheten 20 + 6 * (n mod 30)."""
+    number = f"color=black:s=108x192:r={fps},format=yuv420p,geq=lum='20+6*mod(N,30)':cb=128:cr=128"
+    _source_video(path, f"{number},scale=1080:1920")
+
+
+def _cut_recipe(file: str, kind: str, in_s: float, fps: int) -> dict:
+    size = (1080, 1920) if kind == "raw" else (1920, 1080)
+    r = _recipe(file, kind=kind, in_s=in_s, out_s=in_s + 3.0, size=size)
+    r["source"]["fps"] = r["format"]["fps"] = fps
+    r["tracks"] = []
+    r["cuts"] = [{"start": 1.0, "end": 1.6, "why": "hand"}]
+    return r
+
+
+@pytest.mark.parametrize(
+    ("mode", "kind", "in_s", "fps"),
+    [
+        ("center", "raw", 0.0, 30),
+        ("split", "vod", 0.0, 30),
+        ("center", "raw", 0.51, 30),  # 0,51 ligger mellan två bildrutor i källan
+        ("split", "vod", 0.51, 25),  # halva fönstret är 2,5 bildrutor
+    ],
+)
+def test_frame_has_the_zoom_of_the_finished_file(
+    settings,
+    profile,
+    library,  # noqa: F811
+    tmp_path,
+    mode,
+    kind,
+    in_s,
+    fps,
+) -> None:
+    file, size = ("raw.mp4", "1080x1920") if kind == "raw" else ("work/1/1.mp4", "1920x1080")
+    # en stilla bild som blir ljusare åt höger: ljusheten visar vart panoreringen har kommit
+    ramp = f"color=black:s={size}:r={fps},format=yuv420p,trim=end_frame=1,geq=lum='16+219*X/W':cb=128:cr=128"
+    _source_video(settings.root / file, f"{ramp},loop=-1:1,setpts=N/{fps}/TB")
+    r = _cut_recipe(file, kind, in_s, fps)
+    r["layout"] |= {
+        "mode": mode,
+        # fram och tillbaka på 0,4 s, som en skakning
+        "keyframes": [{"t": n / 5, "zoom": 2, "x": 0.3 + 0.4 * (n % 2)} for n in range(16)],
+    }
+    shown, want = _frame_and_file(r, profile, settings, tmp_path)
+    # en halv bildruta fel är 4,6 i split och 7 i helskärm; PNG:n skiljer upp till 1,5 av sig själv
+    assert shown == pytest.approx(want, abs=3.0)
+
+
+@pytest.mark.parametrize(("in_s", "fps"), [(0.51, 30), (0.0, 25)])
+def test_frame_has_the_source_picture_of_the_finished_file(
+    settings, profile, tmp_path, in_s, fps
+) -> None:
+    _numbered(settings.root / "raw.mp4", fps)
+    r = _cut_recipe("raw.mp4", "raw", in_s, fps)
+    shown, want = _frame_and_file(r, profile, settings, tmp_path)
+    assert shown == pytest.approx(want, abs=2.5)
+
+
+@pytest.mark.parametrize(("fps", "last"), [(30, 104), (60, 208)])
+def test_the_last_frame_is_the_last_picture_of_the_file(
+    settings, profile, tmp_path, fps, last
+) -> None:
+    """Från 0,51 till 4,0 s räknar receptet 105 bildrutor vid 30 fps, men källan har bara 104. Vid 60 fps är
+    receptets längd avrundad nedåt."""
+    _numbered(settings.root / "raw.mp4", fps)
+    r = _recipe("raw.mp4", in_s=0.51, out_s=4.0)
+    r["source"]["fps"] = r["format"]["fps"] = fps
+    r["tracks"] = []
+    shown, want = _frame_and_file(r, profile, settings, tmp_path, (last - 1, last))
+    assert shown == pytest.approx(want, abs=2.5)
+
+
+@pytest.mark.parametrize("zoom", [True, False])
+@pytest.mark.parametrize(
+    ("in_s", "start", "end"), [(0.0, 1.0, 1.5), (0.0, 1.0333, 1.5333), (0.51, 1.0, 1.5)]
+)
+def test_frame_has_the_media_of_the_finished_file(
+    settings, profile, tmp_path, in_s, start, end, zoom
+) -> None:
+    _source_video(settings.root / "raw.mp4", "color=black:s=1080x1920:r=30")
+    image = settings.data_dir / "editor_media" / "1" / "vit.png"
+    image.parent.mkdir(parents=True)
+    white = ["-f", "lavfi", "-i", "color=white:s=1080x1920", "-frames:v", "1"]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *white, str(image)], check=True)
+    r = _recipe("raw.mp4", in_s=in_s, out_s=in_s + 2.0)
+    src = "editor_media/1/vit.png"
+    r["tracks"] = [
+        {"id": "m", "type": "media", "kind": "image", "src": src, "start": start, "end": end}
+    ]
+    if zoom:
+        r["layout"]["keyframes"] = [{"t": 0.0, "zoom": 1.0}, {"t": 2.0, "zoom": 1.1}]
+    # Runt mediets start och slut. Inte 45 och 46: en bild som börjar mellan två tiondelar slutar en ruta för
+    # tidigt i den färdiga filen.
+    shown, want = _frame_and_file(r, profile, settings, tmp_path, (29, 30, 31, 44, 47))
+    assert shown == pytest.approx(want, abs=3)
+
+
+@pytest.mark.parametrize(
+    ("fps", "media_fps", "start", "cuts"),
+    [
+        (30, 30, 0.0, []),
+        (30, 30, 0.5, []),
+        (25, 25, 0.0, []),
+        (25, 25, 0.5, []),
+        (30, 25, 0.0, []),
+        # början är borttagen, så videon börjar före filens första bildruta; en skarv till på 1 s i filen
+        (30, 25, 0.0, [(0.0, 0.35), (1.35, 1.7)]),
+    ],
+)
+def test_frame_has_the_picture_of_the_video_on_top(
+    settings, profile, tmp_path, fps, media_fps, start, cuts
+) -> None:
+    _source_video(settings.root / "raw.mp4", f"color=black:s=1080x1920:r={fps}")
+    _numbered(settings.data_dir / "editor_media" / "1" / "v.mp4", media_fps)
+    r = _recipe("raw.mp4", out_s=3.0)
+    r["source"]["fps"] = r["format"]["fps"] = fps
+    r["cuts"] = [{"start": a, "end": b, "why": "hand"} for a, b in cuts]
+    src = "editor_media/1/v.mp4"
+    r["tracks"] = [
+        {"id": "m", "type": "media", "kind": "video", "src": src, "start": start, "end": 2.5}
+    ]
+    # början, mediets första rutor, mitt i, runt skarven och efter mediets slut
+    numbers = (0, 1, 5, 8, 15, 16, fps - 1, fps, fps + 1, 40, 2 * fps + 20)
+    shown, want = _frame_and_file(r, profile, settings, tmp_path, numbers)
+    assert shown == pytest.approx(want, abs=2.5)
+
+
+def test_frame_has_the_transition_and_the_moving_media_of_the_file(
+    settings, profile, tmp_path
+) -> None:
+    _source_video(settings.root / "raw.mp4", "color=gray:s=1080x1920:r=30")
+    image = settings.data_dir / "editor_media" / "1" / "vit.png"
+    image.parent.mkdir(parents=True)
+    white = ["-f", "lavfi", "-i", "color=white:s=1080x200", "-frames:v", "1"]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *white, str(image)], check=True)
+    r = _cut_recipe("raw.mp4", "raw", 0.0, 30)
+    r["cuts"][0]["transition"] = "fade"
+    moves = [{"t": n / 5, "x": 0.5, "y": 0.05 + 0.1 * (n % 2)} for n in range(16)]
+    src = "editor_media/1/vit.png"
+    track = {"id": "m", "type": "media", "kind": "image", "src": src, "start": 0.0, "end": None}
+    r["tracks"] = [track | {"keyframes": moves}]
+    # mediet på väg över mätrutan, och tonen före och efter skarven (ruta 30)
+    shown, want = _frame_and_file(r, profile, settings, tmp_path, (3, 9, 27, 28, 29, 30, 31, 32))
+    assert len({round(y) for y in want.values()}) > 4  # provar provet: rutorna är olika
+    assert shown == pytest.approx(want, abs=3)
+
+
 def test_peaks_are_between_0_and_1_and_as_many_as_buckets(settings) -> None:
     video = _video(settings.root / "raw.mp4", "320x240", 3)
     peaks = recipe_render.peaks(video, 0.5, 2.5, 50)
@@ -503,3 +678,86 @@ def test_the_zoom_keeps_every_frame_at_its_time(settings, tmp_path, start, rate,
         assert after[near] == pytest.approx(light, abs=1)
     assert min(after) == pytest.approx(min(before), abs=0.001)
     assert max(after) == pytest.approx(max(before), abs=0.001)
+
+
+@pytest.mark.parametrize(
+    ("times", "most"),
+    [
+        ("N*3000+if(eq(N,40),777,0)", 60),  # 30 fps med en sned bildruta: ffprobe gissar 120
+        ("(N+0.6*random(0))*750", 125),  # ojämna 120 fps: ffprobe gissar tusentals
+        ("if(lt(N,20),N*1500,30000+(N-20)*20000)", 60),  # 60 fps som sedan nästan står still
+    ],
+)
+def test_an_uneven_rate_does_not_fill_the_zoom_with_frames(settings, tmp_path, times, most):
+    source, base = tmp_path / "in.mp4", tmp_path / "base.mp4"
+    picture = f"testsrc2=s=270x480:r=30,settb=1/90000,setpts='{times}'"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", picture, "-frames:v", "90"]
+        + ["-fps_mode", "passthrough", "-enc_time_base", "1/90000", "-video_track_timescale"]
+        + ["90000", "-c:v", "libx264", "-threads", "4", "-preset", "ultrafast", str(source)],
+        check=True,
+    )
+    recipe_render._trim(source, base, 0.0, 2.0, "libx264")
+    assert Fraction(recipe_render._clock(base)[0]) <= most  # före zoomen, som annars tar minuter
+    before = _frames(base)
+    layout = {"keyframes": [{"t": 0.0, "zoom": 1.14}]}
+    recipe_render._effects({"tracks": [], "layout": layout}, settings, base, 0.0)
+    after = _frames(base)
+    assert len(after) <= most * 2.25  # 2 s, och den sista bildrutan får stå kvar 0,22 s
+    assert all(min(abs(a - t) for a in after) <= 0.5 / 60 + 0.001 for t in before)
+
+
+def _many_keys(n: int = 200) -> list[dict]:
+    eases = ("linear", "in", "out", "in-out")
+    return [
+        {"t": i * 0.02, "zoom": 1 + i % 7 / 20, "x": 0.45 + i % 5 / 50, "ease": eases[i % 4]}
+        for i in range(n)
+    ]
+
+
+def test_ffmpeg_reads_200_keyframes_as_value_at() -> None:
+    """Samma tolk som i zoompan, men svaret går att läsa: uttrycket som ljud."""
+    keys, rate, shift = _many_keys(), 1000, 0.05
+    for name, default in (("zoom", 1), ("x", 0.5)):
+        expr = recipe_render._expr(keys, name, default, "t", shift)
+        raw = subprocess.check_output(
+            ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"aevalsrc='{expr}':s={rate}:d=4.2"]
+            + ["-f", "f64le", "-c:a", "pcm_f64le", "-"]
+        )
+        got = array.array("d", raw)
+        assert len(got) == 4200
+        for i, value in enumerate(got):
+            want = recipe.value_at(keys, {name: default}, i / rate + shift)[name]
+            assert value == pytest.approx(want, abs=1e-4), i
+
+
+def test_the_zoom_renders_with_200_keyframes(settings, tmp_path) -> None:
+    video = _video(tmp_path / "v.mp4", "180x320", 4.0)
+    before = len(_frames(video))
+    r = {"tracks": [], "layout": {"keyframes": _many_keys()}}
+    recipe_render._effects(r, settings, video, 0.0)
+    assert len(_frames(video)) == before
+
+
+def test_a_slow_zoom_does_not_tremble(settings, tmp_path) -> None:
+    """zoompan flyttar bilden i hela pixlar, två i taget. En kant ska ändå glida jämnt, på en pixel när."""
+    video, size, edge = tmp_path / "v.mp4", 480, 100
+    picture = f"color=black:s={size}x{size}:r=30,drawbox=x={edge}:w=280:h=ih:color=white:t=fill"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", picture, "-t", "2.5", "-threads", "4"]
+        + ["-c:v", "libx264", "-crf", "5", str(video)],
+        check=True,
+    )
+    keys = [{"t": 0.0, "zoom": 1.0}, {"t": 2.4, "zoom": 1.1}]
+    recipe_render._effects({"tracks": [], "layout": {"keyframes": keys}}, settings, video, 0.0)
+    raw = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(video), "-vf", f"format=gray,crop=200:1:0:{size // 2}"]
+        + ["-f", "rawvideo", "-pix_fmt", "gray", "-"]
+    )
+    off = []
+    for n in range(72):
+        row = raw[n * 200 : (n + 1) * 200]
+        black, white = min(row), max(row)
+        shown = sum(white - v for v in row) / (white - black)
+        off.append(shown - ((edge - size / 2) * (1 + 0.1 * n / 72) + size / 2))
+    assert max(abs(b - a) for a, b in zip(off, off[1:])) <= 1.2

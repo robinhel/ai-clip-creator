@@ -67,7 +67,7 @@ import type { LinkInfo } from "./types";
 // Kampanjsessionerna och deras kostnadsram.
 import type { CampaignSession } from "./types";
 // Editorn (fas 3).
-import type { BackgroundFile, EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
+import type { BackgroundFile, EditingItem, EditTemplate, EffectsLevel, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
 // Ögonblickslistan (fas 1).
 import type { Moment, RunMoments } from "./types";
 // Sökningen och genren (fas 2).
@@ -584,6 +584,13 @@ export const musicFileUrl = (id: string) => `${PROXY}/campaign/music/${musicPath
 /** Claude Haikus låtförslag för klippet (kostar lite budget). 400 när biblioteket är tomt. */
 export const suggestMusic = (clipId: number) =>
   apiFetch<{ track_id: string; why: string }>(`/campaign/clips/${clipId}/edit/music-suggest`, { method: "POST" });
+
+/** Effekterna i receptet på nivån level, eller bort med dem. Sparar inget: svaret läggs i historiken. note: text till Robin. */
+export const clipEffects = (clipId: number, recipe: Recipe, level: EffectsLevel, remove = false) =>
+  apiFetch<{ recipe: Recipe; moments: { t: number; text: string }[]; note: string | null }>(`/campaign/clips/${clipId}/edit/effects`, {
+    method: "POST",
+    body: JSON.stringify({ recipe, level, remove }),
+  });
 
 /** Klippets uppladdade bilder och videor. Servern svarar {"files": [...]}. */
 export const listMedia = async (clipId: number) =>

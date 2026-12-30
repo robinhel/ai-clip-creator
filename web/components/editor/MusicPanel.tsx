@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { Loader2, Music, Plus, Sparkles, Trash2, Upload, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { addMusic, listMusic, musicFileUrl, suggestMusic, updateMusic } from "@/lib/api";
 import { clipDuration, type MusicTrack, type MusicTrackInfo, type Recipe, type SfxTrack } from "@/lib/recipe";
 import { updateTrack } from "./editorMath";
-import { LIMITS, songProblem, withSound, type SongForm } from "./panelMath";
+import { isEffectSound } from "./effects";
+import { limitText, songProblem, withSound, type SongForm } from "./panelMath";
 import { CheckField, Field, NumberField, SelectField, TextField } from "./fields";
 import type { Apply } from "./types";
 
@@ -16,18 +17,21 @@ interface Props {
   recipe: Recipe;
   apply: Apply;
   clipId: number;
-  time: number;
+  /** Spelhuvudet i receptets tid. En funktion, så att panelen inte ritas om för varje bildruta. */
+  time: () => number;
   /** En licens är sparad: regelpanelen ska visa det nya läget. */
   onLicense?: () => void;
 }
 
-export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props) {
+export const MusicPanel = memo(function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props) {
   const [songs, setSongs] = useState<MusicTrackInfo[] | null>(null);
   const [moods, setMoods] = useState<string[]>(["hype", "chaos", "calm", "sfx"]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [idea, setIdea] = useState<{ track_id: string; why: string } | null>(null);
   const sounds = recipe.tracks.filter((tr): tr is MusicTrack | SfxTrack => tr.type === "music" || tr.type === "sfx");
+  // Effektljuden ligger i alla kampanjers bibliotek, men är inga låtar.
+  const music = songs?.filter((s) => !isEffectSound(s.id));
   const title = (id: string) => songs?.find((s) => s.id === id)?.title ?? id;
 
   async function load() {
@@ -42,9 +46,9 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
   useEffect(() => void load(), [clipId]);
 
   function add(song: MusicTrackInfo, type: "music" | "sfx") {
-    const next = withSound(recipe, song, t, type);
+    const next = withSound(recipe, song, t(), type);
     if (next) apply(next);
-    else setError(`A clip can have at most ${LIMITS[type]} ${type === "music" ? "music tracks" : "sound effects"}.`);
+    else setError(limitText(recipe, type));
   }
 
   async function suggest() {
@@ -100,7 +104,7 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
       <section className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-sm font-medium">Library</h3>
-          <Button variant="outline" size="sm" onClick={() => void suggest()} disabled={busy || !songs?.some((s) => s.license)}>
+          <Button variant="outline" size="sm" onClick={() => void suggest()} disabled={busy || !music?.some((s) => s.license)}>
             {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Sparkles aria-hidden />}
             Suggest a song (costs a little)
           </Button>
@@ -116,7 +120,7 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
           </p>
         )}
         {songs === null && !error && <p className="text-xs text-muted-foreground">Loading…</p>}
-        {songs?.length === 0 && (
+        {music?.length === 0 && (
           <p className="text-xs text-muted-foreground">The campaign has no music yet. Add free music with a license with Add song below.</p>
         )}
         {songs?.map((song) => (
@@ -124,16 +128,19 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
             <div className="flex items-baseline justify-between gap-2">
               <span className="truncate font-medium">{song.title}</span>
               <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                {song.mood ?? "mood ?"} · {song.bpm ? `${song.bpm} BPM` : "BPM ?"} · {time(song.duration_s)}
+                {song.mood ?? "mood ?"}
+                {song.bpm ? ` · ${song.bpm} BPM` : ""} · {time(song.duration_s)}
               </span>
             </div>
             <p className="truncate text-xs text-muted-foreground">License: {song.license ?? "none saved"}</p>
             <audio controls preload="none" src={musicFileUrl(song.id)} className="h-8 w-full" />
             {song.license ? (
               <div className="flex gap-2">
-                <Button variant="outline" size="sm" onClick={() => add(song, "music")}>
-                  <Music aria-hidden /> Add as music
-                </Button>
+                {!isEffectSound(song.id) && (
+                  <Button variant="outline" size="sm" onClick={() => add(song, "music")}>
+                    <Music aria-hidden /> Add as music
+                  </Button>
+                )}
                 <Button variant="outline" size="sm" onClick={() => add(song, "sfx")}>
                   <Zap aria-hidden /> Add as sound effect
                 </Button>
@@ -155,7 +162,7 @@ export function MusicPanel({ recipe, apply, clipId, time: t, onLicense }: Props)
       <AddSong clipId={clipId} moods={moods} onAdded={() => void load()} />
     </div>
   );
-}
+});
 
 /** En fil i mappen utan licens: editorn använder den först när licensen är sparad. */
 function AddLicense({ song, moods, onSaved }: { song: MusicTrackInfo; moods: string[]; onSaved: () => void }) {
