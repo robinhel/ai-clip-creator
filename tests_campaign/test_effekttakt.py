@@ -522,6 +522,14 @@ def test_the_colour_of_an_amount(settings, said, colour):
     assert chooser._word_colour(place) == colour  # också när ordet blir stort i undertexten
 
 
+def test_the_words_have_every_field_the_editor_needs(made):
+    """Transform i web/lib/recipe.ts: utan scale blir texten pytteliten i editorn."""
+    _, r = made
+    for t in _fx_text(r):
+        assert {"x", "y", "scale", "rotate"} <= set(t["transform"]), t
+        assert t["transform"]["scale"] == 1  # storleken ligger i style.size
+
+
 def test_the_amount_pops_up(settings):
     r, _ = effekter.add(_real("insats"), settings)
     texts = [t["text"] for t in _fx_text(r)]
