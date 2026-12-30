@@ -505,11 +505,12 @@ class Scout:
 
     def _extras(self, rows: list[sqlite3.Row]) -> dict[str, dict]:
         """extra till evaluate per kampanj: kreatören, erfarenheten av arrangören, återkommande arrangör, egen
-        arrangör och marknadens median för spentPerDayUsd. rows behöver ref, data och first_seen."""
+        arrangör, marknadens median för spentPerDayUsd och om Robins median är ett antagande. rows behöver ref, data
+        och first_seen."""
         people = self._people_now()
         datas = {row["ref"]: json.loads(row["data"]) for row in rows}
         seen = {row["ref"]: _time(row["first_seen"]) for row in rows}
-        spend = _spend_median(datas.values())
+        spend, assumed = _spend_median(datas.values()), self.median()[1] == "standard"
         by_brand: dict[str, list[str]] = {}
         for ref in datas:
             by_brand.setdefault(_brand(ref), []).append(ref)
@@ -522,7 +523,7 @@ class Scout:
                 for other in by_brand[brand])
             extras[ref] = {"creator": people["creators"].get(key) if key else None,
                            "organizer": people["organizers"].get(brand), "recurring": own or bool(earlier),
-                           "own_brand": own, "spend_median": spend}
+                           "own_brand": own, "spend_median": spend, "median_assumed": assumed}
         return extras
 
     def _assess_creators(self, now: datetime) -> bool:

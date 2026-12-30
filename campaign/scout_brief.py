@@ -136,6 +136,7 @@ def candidates(settings: Settings, limit: int) -> dict:
         else:
             found.append((view, data, row["updated"]))
     return {"scout_updated_at": overview["updated_at"], "scout_error": overview["error"],
+            "median_views": overview["median_views"], "median_is_default": overview["median_source"] == "standard",
             "available": len(found), "removed": removed,
             "candidates": [_short(_entry(*item, profiles)) for item in found[:limit]]}
 
