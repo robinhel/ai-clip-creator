@@ -18,6 +18,7 @@ from clipsmith.models.transcript import Segment, Transcript, Word
 
 from campaign import locate, taste, viral
 from campaign.brain import Brain
+from campaign.budget import BudgetExceeded
 from campaign.profile import Profile
 from tests_campaign.conftest import FakeClient, make_clip, needs_ffmpeg
 
@@ -927,3 +928,22 @@ def test_trasigt_transkript_ger_cold_open_none_och_analysen_fortsatter(root, set
 
     assert [c["taste"]["cold_open"] for c in viral.load("testkamp")] == [None, None]
     assert measured_reads == [1]  # mätningen läser VOD:ens transkript en gång, inte en gång per klipp
+
+
+@pytest.mark.usefixtures("root", "fake_measure", "fake_http")
+def test_a_clip_that_the_budget_kept_silent_is_used_now_and_measured_again(
+    settings, budget, monkeypatch
+):
+    def spent(clip):
+        raise BudgetExceeded("The campaign session has no approved cost frame.")
+
+    monkeypatch.setattr(locate, "_transcribe_clip", spent)
+    clip = {"id": "cdn", "source": "content_rewards", "outlier": 9.0, "video_url": CDN}
+    viral.save("testkamp", [clip])
+    brain = Brain(settings, budget, client=FakeClient(ANSWER))
+
+    assert taste.analyse("testkamp", brain=brain)["clip_ids"] == ["cdn"]  # analysen stoppas inte
+
+    (saved,) = viral.load("testkamp")
+    assert saved["taste"] and "cold_open" not in saved["taste"]
+    assert taste._needs_measure(saved) and saved["measure_failed_at"]  # om igen efter RETRY_DAYS

@@ -42,6 +42,7 @@ from clipsmith.models.transcript import Transcript, Word
 from clipsmith.twitch.client import TwitchClient
 
 from . import examples, locate
+from .budget import BudgetExceeded
 from .config import load_settings
 from .facit import compare
 from .media import probe
@@ -306,7 +307,11 @@ def add_link(
     ):  # videon raderas med mappen, även när mätningen misslyckas
         info, video = _download(url, tmp)
         taste = measure(video)
-        place = locate.try_locate({"id": url, "path": video, "duration": info.get("duration")})
+        try:
+            place = locate.try_locate({"id": url, "path": video, "duration": info.get("duration")})
+        except BudgetExceeded as error:  # platsen är en bonus: lägg till länken igen för att få den
+            log.warning("Did not look for %s in the stream: %s", url, error)
+            place = None
     count = views if views is not None else int(info.get("view_count") or 0)
     clip = _clip(
         url,

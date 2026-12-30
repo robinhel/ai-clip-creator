@@ -3,6 +3,7 @@ och gör sedan klippen kampanjklara. Allt med den valda kampanjens inställninga
 
 from __future__ import annotations
 
+import contextvars
 import logging
 import shutil
 import threading
@@ -32,7 +33,7 @@ from clipsmith.twitch.client import TwitchClient
 
 from . import bakgrunder, berattelse, explain, fraga, repliker
 from .brain import Brain
-from .budget import budget_from_settings, run_scope
+from .budget import budget_from_settings, current_run_id, run_scope
 from .cliplog import ClipLog
 from .config import OPPER_MISSING, Settings
 from .download import download_vod
@@ -523,7 +524,9 @@ def start_taste_refresh(profile: Profile, settings: Settings) -> threading.Threa
         except Exception as error:
             log.warning("Grunden för %s uppdaterades inte: %s: %s", profile.name, type(error).__name__, error)
 
-    thread = threading.Thread(target=work, name=f"smak-{profile.name}", daemon=True)
+    context = contextvars.copy_context()  # kostnaden räknas på kampanjsessionens ram
+    context.run(current_run_id.set, None)  # men inte på körningen: smaken hör till kampanjen
+    thread = threading.Thread(target=context.run, args=(work,), name=f"smak-{profile.name}", daemon=True)
     try:
         thread.start()
     except BaseException:

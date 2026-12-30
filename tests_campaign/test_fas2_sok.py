@@ -13,6 +13,7 @@ from campaign import api, chat, pipeline, search
 from campaign.budget import BudgetExceeded, current_run_id
 from campaign.cliplog import ClipLog
 from campaign.moments import Moments
+from clipsmith.db.session import init_db
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.models.transcript import Transcript
 
@@ -104,6 +105,7 @@ def _work(settings, *, chat_log: bool = True, lines: bool = True) -> None:
 def _done_run(settings, mode: str = "sok", query: str | None = "rage") -> int:
     shutil.copy(PAKET / "config.timmy.yaml", settings.root / "config.timmy.yaml")
     _work(settings)
+    init_db(settings.root / "clipsmith.db")  # samma fil som client, så att testet också går ensamt
     run_id = _run("done", VOD)
     ClipLog(settings.data_dir / "klipp.db").add_run(
         run_id,
@@ -430,6 +432,7 @@ def test_e2_moments_mode_saves_why(settings, monkeypatch) -> None:
     pick.candidate.reasons = ["Twitch clip 'x' (1200 views): 'big'"]
     monkeypatch.setattr(pipeline, "get_provider", lambda *a, **k: object())
     monkeypatch.setattr(pipeline, "select_clips", lambda *a, **k: [pick])
+    init_db(settings.root / "clipsmith.db")  # samma fil som client, så att testet också går ensamt
     run_id = _run("pending", VOD)
     log = ClipLog(settings.data_dir / "klipp.db")
     log.add_run(run_id, VOD, "skiimasktimmy", None, mode="ogonblick")

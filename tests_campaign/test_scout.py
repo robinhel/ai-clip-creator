@@ -2161,10 +2161,11 @@ def test_the_extras_per_campaign(settings, people) -> None:
     with s._db() as db:
         extras = s._extras(db.execute("SELECT ref, data, first_seen FROM scout_campaigns").fetchall())
     assert extras["brand/new"] == {"creator": people.creators["aaa"], "organizer": people.experiences["brand"],
-                                   "recurring": True, "own_brand": False, "spend_median": 20}
+                                   "recurring": True, "own_brand": False, "spend_median": 20,
+                                   "median_assumed": True}
     assert (extras["brand/old"]["recurring"], extras["brand/same-day"]["recurring"]) == (False, True)
     assert extras["mine/x"] == {"creator": None, "organizer": None, "recurring": True, "own_brand": True,
-                                "spend_median": 20}
+                                "spend_median": 20, "median_assumed": True}
 
 
 def test_the_spend_median_falls_back_to_34() -> None:

@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from clipsmith.api.deps import verify_api_key
 
 from . import konton_api
-from .api import _start_lock, get_settings
+from .api import PAID, _start_lock, get_settings
 from .brain import Brain
 from .budget import BudgetExceeded, budget_from_settings
 from .config import Settings
@@ -270,7 +270,7 @@ def _recreate(settings: Settings, log, profile: Profile, clip: dict, brain: Brai
 
 
 @router.post("/profiles/{profile_id}/taste/analyse", status_code=202,
-             summary="Ask Claude how the top outliers were made", dependencies=[Depends(verify_api_key)])
+             summary="Ask Claude how the top outliers were made", dependencies=PAID)
 def analyse_taste(profile_id: str, tasks: BackgroundTasks, settings: Settings = Depends(get_settings)) -> dict:
     from . import taste
 

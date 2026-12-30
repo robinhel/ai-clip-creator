@@ -10,7 +10,7 @@ from pydantic import BaseModel
 
 from clipsmith.api.deps import verify_api_key
 
-from .api import get_settings
+from .api import PAID, get_settings
 from .config import Settings
 from .schedule import Schedule, ScheduleError
 from .variant import VariantError, suggest
@@ -56,7 +56,7 @@ class VariantBody(BaseModel):
 
 
 @router.post("/clips/{clip_id}/variant", summary="Suggest a new text for the clip on another account (Claude)",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def clip_variant(clip_id: int, body: VariantBody, settings: SettingsDep) -> dict:
     try:
         clip = Schedule(settings).clips.get(clip_id)

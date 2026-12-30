@@ -327,8 +327,9 @@ def _minimum_unknown(f: dict, views: int | None) -> bool:
     return views is None and bool(pay_number(f["pay"], "minPayoutUsd")) and not f["rate"]
 
 
-def _minimum_part(f: dict, views: int | None, median: float) -> dict:
-    """Chans att nå minimum: Robins median mot visningarna som krävs för betalning."""
+def _minimum_part(f: dict, views: int | None, median: float, assumed: bool) -> dict:
+    """Chans att nå minimum: Robins median mot visningarna som krävs för betalning. assumed: medianen är appens
+    förval, eftersom Robin har för få inlägg med siffror."""
     label = "Chance to reach the minimum"
     if _minimum_unknown(f, views):
         return _unknown("minimum", label, 20)
@@ -336,8 +337,8 @@ def _minimum_part(f: dict, views: int | None, median: float) -> dict:
         return _part("minimum", label, 20, 20, "No minimum payout")
     ratio = views / max(median, 1)
     points = 20 if ratio <= 1 else 0 if ratio >= 5 else 20 * (1 - math.log(ratio) / math.log(5))
-    return _part("minimum", label, points, 20,
-                 f"{_number(views)} views for payment, your median is {_number(median)}")
+    yours = f"assumed to be {_number(median)}, too few posts to know" if assumed else _number(median)
+    return _part("minimum", label, points, 20, f"{_number(views)} views for payment, your median is {yours}")
 
 
 def _budget_days(f: dict, drain_days: float | None, spend: float) -> tuple[float | None, bool]:
@@ -491,7 +492,8 @@ def organizer_flag(experience: dict | None) -> str | None:
 def evaluate(data: dict, median: float, cpm_median: float, now: datetime, country: str = DEFAULT_COUNTRY,
              extra: dict | None = None) -> tuple[int, list[dict], str | None]:
     """Betyg 0–100, delarna med förklaring, och orsaken om kampanjen sorteras bort. country är Robins land.
-    extra: creator (ur creator.load), organizer (ur organizer.experience), recurring, own_brand och spend_median.
+    extra: creator (ur creator.load), organizer (ur organizer.experience), recurring, own_brand, spend_median och
+    median_assumed.
     Saknas något räknas det som okänt eller standard."""
     extra = extra or {}
     f = facts(data)
@@ -503,7 +505,7 @@ def evaluate(data: dict, median: float, cpm_median: float, now: datetime, countr
     # 1. Visningar och 2. Kreatören, 3. Färskhet
     parts = [_views_part(data), _creator_part(data, extra.get("creator"), now), _fresh_part(f, drain_days, now)]
 
-    parts.append(_minimum_part(f, views, median))  # 4. Chans att nå minimum
+    parts.append(_minimum_part(f, views, median, bool(extra.get("median_assumed"))))  # 4. Chans att nå minimum
 
     # 5. Källan.
     source = f"{f['title']} {texts}"

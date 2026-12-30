@@ -144,6 +144,8 @@ from campaign.cleanup_api import router as cleanup_router
 from campaign.editor_api import router as editor_router
 from campaign.effekter_api import router as effekter_router
 from campaign.instagram_api import router as instagram_router
+from campaign.kampanjsession_api import SessionGuard
+from campaign.kampanjsession_api import router as kampanjsession_router
 from campaign.keys import LOCAL_HOSTS, host_name
 from campaign.keys import router as keys_router
 from campaign.live_api import router as live_router
@@ -169,6 +171,9 @@ app.include_router(live_router)
 app.include_router(timeline_router)
 app.include_router(cleanup_router)
 app.include_router(plan_router)
+app.include_router(kampanjsession_router)
+
+app.add_middleware(SessionGuard)  # före _local_guard här, så att _local_guard körs först
 
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
