@@ -130,7 +130,8 @@ def approve_budget(session_id: int, body: BudgetBody, settings: SettingsDep) -> 
 class SessionGuard:
     """Ett skrivande anrop med huvudet X-Kampanj-Session kommer från en kampanjsession. Bara ägaren till en öppen
     session släpps igenom, och betalda anrop räknas på sessionens ram, också i BackgroundTasks. Saknas numret gäller
-    ägarens öppna session: MCP-servern glömmer numret när Claude Code startar om.
+    ägarens öppna session: MCP-servern glömmer numret när Claude Code startar om. En ägare som har haft en session
+    men inte har någon öppen nekas.
 
     Ren ASGI: BaseHTTPMiddleware kör vägen i en annan task, och då är det inte säkert att ramen följer med."""
 
@@ -157,7 +158,7 @@ class SessionGuard:
 
 
 def _enter(settings: Settings, marked: str | None, owner: str) -> tuple[int, float] | None:
-    """Sessionen som anropet räknas på och dess ram. None när ägaren inte har någon öppen session."""
+    """Sessionen som anropet räknas på och dess ram. None när ägaren aldrig har öppnat någon."""
     sessions = Sessions(settings)
     session_id = sessions.open_id(owner) if marked is None else int(marked)
     return None if session_id is None else (session_id, sessions.enter(session_id, owner))

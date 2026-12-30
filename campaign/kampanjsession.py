@@ -1,6 +1,6 @@
 """Kampanjsessioner: minnet och låset för en Claude Code-session som sköter en kampanj och ett konto.
 
-Tabellerna campaign_sessions och campaign_session_notes ligger i klipp.db. En öppen session äger sin kampanj
+Tabellerna campaign_sessions, campaign_session_notes och campaign_session_owners ligger i klipp.db. En öppen session äger sin kampanj
 (ref), sin profil och sina konton: databasen har unika index på dem så länge closed_at är tomt. Ägaren är
 Claude-sessionens id. En session som har varit tyst i SILENT_HOURS timmar får tas över av en annan.
 
@@ -91,6 +91,8 @@ class Sessions:
             db.execute("""CREATE TABLE IF NOT EXISTS campaign_session_notes (
                 id INTEGER PRIMARY KEY AUTOINCREMENT, session_id INTEGER NOT NULL, at TEXT NOT NULL,
                 kind TEXT NOT NULL, text TEXT NOT NULL)""")
+            # Alla som har öppnat en session. Ett övertagande byter ägare på raden, så den räcker inte.
+            db.execute("CREATE TABLE IF NOT EXISTS campaign_session_owners (owner TEXT PRIMARY KEY)")
             for column in LOCKED:
                 db.execute(
                     f"CREATE UNIQUE INDEX IF NOT EXISTS campaign_sessions_{column} "
@@ -207,6 +209,7 @@ class Sessions:
                 )
             else:
                 raise SessionTaken(f"The campaign is taken by {self._holder(row)}.")
+            db.execute("INSERT OR IGNORE INTO campaign_session_owners VALUES (?)", (new["owner"],))
         assert session_id is not None
         return self.get(session_id)
 
@@ -254,14 +257,21 @@ class Sessions:
         return self.get(session_id)
 
     def open_id(self, owner: str) -> int | None:
-        """Ägarens öppna session, för ett anrop utan nummer. None när ägaren inte har någon."""
+        """Ägarens öppna session, för ett anrop utan nummer. None när ägaren aldrig har öppnat någon. Är ägarens
+        session stängd eller övertagen nekas anropet: annars skulle det gå utan ram."""
         with self._db() as db:
             rows = db.execute(
                 "SELECT id FROM campaign_sessions WHERE owner = ? AND closed_at IS NULL", (owner,)
             ).fetchall()
+            known = db.execute("SELECT 1 FROM campaign_session_owners WHERE owner = ?", (owner,)).fetchone()
         if len(rows) > 1:
             raise SessionTaken(
                 "You have several open campaign sessions. Open the one you work with first "
+                "(open_campaign_session)."
+            )
+        if known and not rows:
+            raise SessionTaken(
+                "Your campaign session is closed or taken over. Open your campaign again first "
                 "(open_campaign_session)."
             )
         return rows[0]["id"] if rows else None
