@@ -32,19 +32,24 @@ def _db(settings: Settings) -> Iterator[sqlite3.Connection]:
             yield db
 
 
-def _profile_brands(settings: Settings) -> dict[str, str]:
-    """Profilens namn till arrangören, för profiler med scout_ref."""
-    brands = {}
-    for path in settings.profiles_dir.glob("*.yaml"):
-        if path.stem.startswith("_"):
-            continue
+def profile_refs(settings: Settings) -> dict[str, str]:
+    """Profilens namn till dess scout_ref, för profiler som har en."""
+    refs = {}
+    for path in sorted(settings.profiles_dir.glob("[!_]*.yaml")):
         try:
             ref = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("scout_ref")
         except (OSError, yaml.YAMLError, AttributeError):  # en trasig profil hoppas över
             continue
-        if isinstance(ref, str) and "/" in ref:
-            brands[path.stem] = ref.split("/", 1)[0]
-    return brands
+        if isinstance(ref, str):
+            refs[path.stem] = ref
+    return refs
+
+
+def _profile_brands(settings: Settings) -> dict[str, str]:
+    """Profilens namn till arrangören, för profiler med scout_ref."""
+    return {
+        name: ref.split("/", 1)[0] for name, ref in profile_refs(settings).items() if "/" in ref
+    }
 
 
 def own_brands(settings: Settings) -> set[str]:

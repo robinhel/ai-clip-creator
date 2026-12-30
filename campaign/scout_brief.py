@@ -9,9 +9,7 @@ import json
 import re
 import sqlite3
 
-import yaml
-
-from . import preferences
+from . import organizer, preferences
 from .config import Settings
 from .scout import Scout, _now, _view
 from .scout_score import country_rates, facts, pay_number
@@ -31,15 +29,10 @@ def _sessions(scout: Scout) -> list[sqlite3.Row]:
 
 
 def _profiles(settings: Settings) -> dict[str, str]:
-    """scout_ref till profilens id."""
+    """scout_ref till profilens id. Har flera profiler samma ref gäller den första."""
     found: dict[str, str] = {}
-    for path in sorted(settings.profiles_dir.glob("[!_]*.yaml")):
-        try:
-            ref = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("scout_ref")
-        except (OSError, yaml.YAMLError, AttributeError):  # en trasig profil hoppas över
-            continue
-        if isinstance(ref, str):
-            found.setdefault(ref, path.stem)
+    for name, ref in organizer.profile_refs(settings).items():
+        found.setdefault(ref, name)
     return found
 
 
