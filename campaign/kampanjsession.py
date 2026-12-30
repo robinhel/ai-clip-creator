@@ -190,6 +190,7 @@ class Sessions:
 
     def open(self, ref: str, title: str, name: str, owner: str, take_over: bool = False) -> dict:
         """En ny session, eller den öppna för samma kampanj när ägaren är samma, den är tyst eller take_over."""
+        ref = ref.strip().strip("/")  # "a/b/" är samma kampanj som "a/b"
         texts = {"ref": ref, "title": title, "name": name, "owner": owner}
         new = {key: _text(value, key, SHORT_MAX, required=True) for key, value in texts.items()}
         with self._db(write=True) as db:
