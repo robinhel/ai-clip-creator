@@ -16,7 +16,7 @@ from collections.abc import Iterator
 from statistics import median
 from typing import NamedTuple
 
-from clipsmith.rendering.clipper import SQUARE_TOP, ZOOM_TOP
+from clipsmith.rendering.clipper import SPLIT_SEAM, SQUARE_TOP, ZOOM_TOP
 
 from . import beats, effektljud, music_library, recipe, recipe_render
 from .config import Settings
@@ -336,7 +336,14 @@ def _spot(layout: dict) -> Spot:
         # bildens överkant, så att den inte växer upp i rubriken på det svarta
         "square": Spot(square, square, square + 1080 / 1920),
         "zoom": Spot(zoom, zoom, zoom + 1000 / 1920),
+        # zoomen räknas i klippets bild, som är den övre halvan. Orden över undertexten (delad.CAPTION_Y).
+        "split": Spot(0.5, 0.0, SPLIT_SEAM / 1920, 0.3),
     }.get(layout["mode"], Spot())
+
+
+def _fixed_y(anchor: float, zoom: float) -> float:
+    """Nyckelbildens y som låter punkten anchor stå still när bilden zoomar."""
+    return round(anchor + (0.5 - anchor) / zoom, 6)
 
 
 def _keyframes(r: dict, found: list[dict]) -> list[dict]:
@@ -358,7 +365,7 @@ def _keyframes(r: dict, found: list[dict]) -> list[dict]:
             "ease": "in-out",
             "zoom": zoom,
             "x": MARK_X,
-            "y": round(anchor + (0.5 - anchor) / zoom, 6),
+            "y": _fixed_y(anchor, zoom),
         }
         for t, zoom in sorted(points.items())
     ]

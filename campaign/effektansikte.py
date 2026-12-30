@@ -33,6 +33,7 @@ FACE_DRIFT = (
 
 Box = tuple[float, float, float, float]  # vänster, topp, höger, botten i andelar
 WHOLE: Box = (0.0, 0.0, 1.0, 1.0)
+UPPER: Box = (0.0, 0.0, 1.0, recipe.SEAM)  # split: klippets bild
 
 
 # ---------- ansiktet i källan ----------
@@ -101,7 +102,7 @@ def _faces(r: dict, settings: Settings, times: list[float]) -> list[tuple[float,
     if path is None:
         return []
     # kamerans ansikte är ofta för litet att hitta i hela bilden, så varje del söks för sig
-    alone = r["layout"]["mode"] in ("stacked", "webcam")
+    alone = r["layout"]["mode"] in ("stacked", "webcam", "split")
     parts = tuple(shown for shown, _ in _panels(r, WHOLE)) if alone else (WHOLE,)
     exact = tuple(round(begin + t, 3) for t in times)
     found = _read(str(path), path.stat().st_mtime, exact, parts)
@@ -129,7 +130,7 @@ def _panels(r: dict, face: Box) -> list[tuple[Box, Box]]:
         return x, y, x + w, y + h
 
     if src["kind"] != "vod" or "cut_file" in src:  # redan 9:16, beskärs inte
-        return [(WHOLE, WHOLE)]
+        return [(UPPER, UPPER) if mode == "split" else (WHOLE, WHOLE)]
     if mode == "stacked":
         seam = layout["split"]
         return [(rect("webcam"), (0, 0, 1, seam)), (rect("game"), (0, seam, 1, 1))]
@@ -141,6 +142,7 @@ def _panels(r: dict, face: Box) -> list[tuple[Box, Box]]:
     return [
         {
             "webcam": (rect("webcam"), WHOLE),
+            "split": (rect("game") if layout.get("game") else _middle(aspect, 9 / 8), UPPER),
             "fit": (WHOLE, (0.0, 0.5 - half, 1.0, 0.5 + half)),
             "zoom": (_middle(aspect, 1.08), (0.0, ZOOM_TOP / 1920, 1.0, (ZOOM_TOP + 1000) / 1920)),
             "square": (
@@ -162,13 +164,16 @@ def _moved(box: Box, shown: Box, onto: Box) -> Box | None:
     return (left, top, right, bottom) if left < right and top < bottom else None
 
 
-def _zoomed(box: Box, keys: list[dict], t: float) -> Box:
-    """box efter layoutens zoom och panorering vid t (recipe_render._zoom)."""
+def _zoomed(box: Box, keys: list[dict], t: float, height: float) -> Box:
+    """box efter layoutens zoom och panorering vid t (recipe_render._layout_zoom). height: den zoomade bildens höjd,
+    från överkanten."""
     v = recipe.value_at(keys, {"zoom": 1.0, "x": 0.5, "y": 0.5}, t)
     zoom = max(1.0, v["zoom"])
     x, y = (min(max(v[name], 0.5 / zoom), 1 - 0.5 / zoom) for name in ("x", "y"))
     left, top, right, bottom = box
-    return tuple((p - c) * zoom + 0.5 for p, c in ((left, x), (top, y), (right, x), (bottom, y)))  # type: ignore[return-value]
+    left, right = ((p - x) * zoom + 0.5 for p in (left, right))
+    top, bottom = (((p / height - y) * zoom + 0.5) * height for p in (top, bottom))
+    return left, top, right, bottom
 
 
 def boxes(r: dict, settings: Settings, at: float, span: float, keys: list[dict]) -> list[Box]:
@@ -178,6 +183,7 @@ def boxes(r: dict, settings: Settings, at: float, span: float, keys: list[dict])
     outs = [at + STEP_S * i for i in range(round(span / STEP_S) + 1) if at + STEP_S * i <= last]
     times = sorted({effekter._source_time(r, t) for t in outs})
     drift = FACE_DRIFT if r["layout"]["mode"] == "face" else 0.0
+    height = recipe.SEAM if r["layout"]["mode"] == "split" else 1.0
     found = []
     for t, faces in _faces(r, settings, times):
         panels = _panels(r, faces[0])
@@ -185,5 +191,5 @@ def boxes(r: dict, settings: Settings, at: float, span: float, keys: list[dict])
             side, down = SIDE * (right - left) + drift, DOWN * (bottom - top)
             wide = (left - side, top, right + side, bottom + down)
             parts = (_moved(wide, shown, onto) for shown, onto in panels)
-            found += [_zoomed(part, keys, t) for part in parts if part]
+            found += [_zoomed(part, keys, t, height) for part in parts if part]
     return found

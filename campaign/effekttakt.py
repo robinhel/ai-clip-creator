@@ -21,6 +21,8 @@ from PIL import ImageFont
 from . import effektansikte, effektegna, effekter, effektljud, recipe, recipe_ass
 from .broll import SCENE_THRESHOLD
 from .config import Settings
+from .edit_templates import TALLEST
+from .finish import seam_height
 from .media import need
 from .rubrik import SWEAR
 from .timemap import _frame
@@ -357,14 +359,22 @@ def _meet(a: Box, b: Box) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+def _headline_box(layout: dict) -> Box:
+    """Där rubriken får stå: toppen, i split den högsta rutan på skarven (Robin kan skriva en längre rubrik senare)."""
+    if layout["mode"] != "split":
+        return (0.0, 0.0, 1.0, 0.27)
+    half = seam_height(TALLEST) / 1920 / 2
+    return (0.0, recipe.SEAM - half, 1.0, recipe.SEAM + half)
+
+
 def _taken(r: dict) -> list[Box]:
     """Rutorna i receptet där inget får poppa upp. Robins korta texter är med i effektegna.times."""
     roles = {t.get("role") for t in r["tracks"]}
     # shortcut: receptet säger inte var rubriken, kampanjtexten och overlayen står. Därför hålls hela toppen fri, och
     # botten vid kampanjtext eller overlay. En overlay mitt i bilden syns inte här; läs profilen den dagen det behövs.
-    fixed = roles & {"headline", "campaign_text", "campaign_overlay"}
-    found = [(0.0, 0.0, 1.0, 0.27)] if fixed else []
-    found += [(0.0, 0.72, 1.0, 1.0)] if fixed - {"headline"} else []
+    found = [_headline_box(r["layout"])] if "headline" in roles else []
+    if roles & {"campaign_text", "campaign_overlay"}:
+        found += [(0.0, 0.0, 1.0, 0.27), (0.0, 0.72, 1.0, 1.0)]
     found += [_caption_box(t) for t in r["tracks"] if t.get("type") == "captions"]
     return found + [_box(t) for t in effektegna.headlines(r)]
 
@@ -432,7 +442,7 @@ def _keyframes(r: dict, path: list[Move]) -> Iterator[dict]:
                     "ease": kind if time < end else after,
                     "zoom": zoom,
                     "x": round(0.5 + x0 + (x1 - x0) * u, 5),
-                    "y": round(anchor + (0.5 - anchor) / zoom, 6),
+                    "y": effekter._fixed_y(anchor, zoom),
                     "fx": True,
                 }
 

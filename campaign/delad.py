@@ -107,12 +107,25 @@ def _picture(layout: dict, y: float, size: tuple[int, int]) -> Picture:
     return _cover(game if mode == "zoom" else None, size, (1 - height) / 2, height)
 
 
+def _anchor_effects(layout: dict) -> list[dict]:
+    """Effekternas nyckelbilder får lägets fasta punkt. x är kvar, för där sitter etapp 1:s märke. Ger Robins egna."""
+    from . import effekter  # här: effekter importerar recipe, som importerar den här modulen
+
+    anchor, own = effekter._spot(layout).anchor, []
+    for key in layout.get("keyframes") or []:
+        if effekter._own_mark(key):
+            key["y"] = effekter._fixed_y(anchor, key.get("zoom", 1))
+        else:
+            own.append(key)
+    return own
+
+
 def move_zoom(recipe: dict, old: dict) -> None:
     """Zoomens nyckelbilder från läget old till receptets läge, så att de pekar på samma plats i källan. En plats
     utanför den nya bilden hamnar på kanten."""
     layout, size = recipe["layout"], _size(recipe)
     to, top, height = _picture(layout, 1, size)  # y 1: spelrutan i stacked och webcam
-    for key in layout.get("keyframes") or []:
+    for key in _anchor_effects(layout):
         x, y = key.get("x", 0.5), key.get("y", 0.5)
         box, above, tall = _picture(old, y, size)
         across = (box[0] + x * box[2] - to[0]) / to[2]

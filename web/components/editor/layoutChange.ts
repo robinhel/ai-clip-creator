@@ -1,6 +1,7 @@
 // Byt läge i ett recept: undertexten, zoomen och spelrutan följer med in i och ut ur split. Samma regler som campaign/delad.py.
 import { captionTrack, type Box, type CaptionTrack, type Layout, type LayoutKeyframe, type Preset, type Recipe } from "../../lib/recipe";
 import { clamp, coverRect, defaultGame, gameAspect, round3, updateTrack } from "./editorMath";
+import { isEffectKey } from "./effects";
 import { SEAM_Y, seamSpan } from "./seam";
 
 const SPLIT_CAPTION_Y = 0.395;
@@ -28,9 +29,15 @@ function pictureAt({ mode, split, webcam, game }: Layout, y: number, { width: sr
   return cover(null, (1 - height) / 2, height);
 }
 
-/** Zoomens nyckelbilder räknade om från receptets läge till läget next, så att de pekar på samma plats i källan. Utanför bilden: kanten. */
+/** Punkten som står still när effekterna zoomar, som _spot i campaign/effekter.py. */
+const effectAnchor = ({ mode, split }: Layout) => (mode === "stacked" ? split : mode === "square" ? 420 / 1920 : mode === "zoom" ? 416 / 1920 : 0.5);
+
+/** Zoomens nyckelbilder räknade om från receptets läge till läget next, så att de pekar på samma plats i källan. Utanför bilden: kanten.
+ * Effekternas behåller x, där det äldre märket sitter, och får det nya lägets fasta punkt. */
 function moveZoom({ layout, source }: Recipe, next: Layout): LayoutKeyframe[] | undefined {
+  const anchor = effectAnchor(next);
   return next.keyframes?.map((k) => {
+    if (isEffectKey(k)) return { ...k, y: Math.round((anchor + (0.5 - anchor) / (k.zoom ?? 1)) * 1e6) / 1e6 };
     const [x, y] = [k.x ?? 0.5, k.y ?? 0.5];
     const from = pictureAt(layout, y, source);
     const to = pictureAt(next, 1, source); // y 1: spelrutan i stacked och webcam

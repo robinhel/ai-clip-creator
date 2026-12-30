@@ -33,7 +33,7 @@ export const effectKind = (id: string): EffectKind | null =>
 
 const MARK_X = 0.500001; // märket på nyckelbilder från före fältet fx, samma som i campaign/effekter.py
 
-const isEffectKey = (k: LayoutKeyframe) => !!k.fx || (k.x === MARK_X && k.ease === "in-out");
+export const isEffectKey = (k: LayoutKeyframe) => !!k.fx || (k.x === MARK_X && k.ease === "in-out");
 
 /** Effekternas egna nyckelbilder. */
 const zoomKeys = (recipe: Recipe) => (recipe.layout?.keyframes ?? []).filter(isEffectKey);
@@ -175,7 +175,16 @@ function zoomJumps(recipe: Recipe, main: Pieces): boolean {
   return main.slice(1).some(([start], i) => Math.abs(zoom(start) - zoom(main[i][1])) > JUMP);
 }
 
-/** Klippningar som Robin har gjort efteråt har flyttat effekterna. Ett nyss uppdaterat recept ger aldrig true.
+/** Ett ord som poppar upp står på rubriken eller utanför klippets bild, efter ett byte av läge. Som _taken i
+ * campaign/effekttakt.py. I split står den högsta rubrikrutan på 0,4458-0,5542. */
+function textMisplaced({ layout, tracks }: Recipe, { transform, style }: TextTrack): boolean {
+  const title = tracks.some((tr) => tr.type === "text" && tr.role === "headline");
+  const [y, half] = [transform?.y ?? 0.5, (style?.size ?? 0) * 0.4 - 0.001]; // 0,4 som i _box, och lite för avrundningen
+  if (layout.mode === "split") return y + half > (title ? 0.4458 : 0.5);
+  return y - half < Math.max(title ? 0.27 : 0, layout.mode === "stacked" ? layout.split : 0);
+}
+
+/** Klippningar som Robin har gjort efteråt, eller ett byte av läge, har flyttat effekterna. Ett nyss uppdaterat recept ger aldrig true.
  * En stor smäll eller riser räcker. Av de små krävs SMALL_LOST, för en struken eller två märks inte bland trettio.
  * Zoomen jämförs bara på nivån moments: på full rör sig bilden med flit över klippningarna.
  * shortcut: ett ord som läggs tillbaka mellan risern och smällen ser ut som ett ljud Robin har dragit, så det ger false;
@@ -189,6 +198,7 @@ export function effectsMoved(recipe: Recipe): boolean {
   const big = sounds.filter(isBig);
   if (big.some(lost) || big.some((tr) => lateRiser(recipe, tr))) return true;
   if (recipe.effects_level !== "full" && zoomJumps(recipe, main)) return true;
+  if (effectTexts(recipe).some((tr) => textMisplaced(recipe, tr))) return true;
   const small = [...sounds.filter((tr) => !isBig(tr)), ...effectTexts(recipe)].filter(lost);
   return apart(small.map((tr) => tr.start ?? 0)).length >= SMALL_LOST;
 }
