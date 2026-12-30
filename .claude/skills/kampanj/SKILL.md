@@ -131,7 +131,7 @@ Använd bara material som kampanjen tillåter. Lägg stora filer i `/Volumes/SSD
 taskpolicy -b nice -n 10 ffmpeg -v error -threads 4 -i "http://127.0.0.1:8000/campaign/clips/<klipp-id>/file" -vf "fps=1/3,scale=270:-2,tile=5x4" -frames:v 1 <scratchpad>/klipp-<klipp-id>.jpg
 ```
 
-6. Kontrollera: förstår man klippet utan streamen, är första meningen stark, är rubriken sann, syns #ad från början, är texten läsbar, och är `problems` tom?
+6. Kontrollera: förstår man klippet utan streamen, är första meningen stark, är rubriken sann, syns #ad från början, är texten läsbar, och är `problems` tom? Läs också `warnings`, till exempel att rubriken kanske inte öppnar en fråga. Rätta det som går, och berätta för Robin om det som är kvar. En varning stoppar inte klippet, det gör bara `problems`.
 7. Rätta med `edit_clip` (start, slut, rubrik) och `update_clip` (caption). Editorns `finish_editing` godkänner klippet, så använd den bara efter Robins ja.
 8. Neka dåliga klipp med `update_clip`, `status` nekad och en `note` med skälet. Godkänn aldrig utan Robins ja.
 9. Sikta på 6 till 10 bra klipp per omgång. Färre bra klipp är bättre än många svaga.
@@ -177,7 +177,7 @@ Villkoren säger inget om AI-agenter eller automatisk postning, så det är okä
 
 Appen hämtar visningar en gång per dygn. Du ser dem när sessionen startas igen.
 
-1. Läs `get_campaign_session` (`posts`, `clips`, `cost`) och `campaign_learning`.
+1. Läs `get_campaign_session` (`posts`, `clips`, `cost`) och `campaign_learning`. Fältet `score_check` räknar alla kampanjer ihop. Det är inte kampanjens egna siffror.
 2. Jämför klippen: ögonblick, första mening, rubrik, längd och tid.
 3. Spara en note av typen result med siffrorna. Spara också en note av typen lesson: vad du lärde dig, hur många klipp det bygger på och hur säkert det är. Andra sessioner läser den. För få inlägg är ingen slutsats. Skriv det i så fall.
 4. Ändra en sak i taget: focus, längd, ögonblick eller rubrikstil. Skriv vad du väntar dig ska bli bättre. Kontrollera det vid nästa omgång. Gå sedan till E.
