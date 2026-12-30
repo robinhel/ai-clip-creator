@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from campaign import api, scout, scout_api
 from campaign.cliplog import ClipLog
-from campaign.kampanjsession import Sessions
+from campaign.kampanjsession import SILENT_HOURS, Sessions
 from campaign.scout import Scout
 
 NOW = datetime.now(UTC)
@@ -121,6 +121,17 @@ def test_a_taken_campaign_is_no_candidate_until_its_session_is_closed(client, se
     assert [c["ref"] for c in answer["candidates"]] == ["b/free"] and answer["removed"]["taken"] == 1
     assert (_brief(client, "a/taken")["taken_by"], _brief(client, "a/taken")["earlier_sessions"]) == ("Anna", 0)
     assert (_brief(client, "b/free")["taken_by"], _brief(client, "b/free")["earlier_sessions"]) == (None, 1)
+
+
+def test_a_campaign_is_taken_also_when_its_session_has_been_silent_for_long(client, settings) -> None:
+    """K11: den fortsätts med /kampanj namn, och är ledig först när sessionen är stängd."""
+    _save(settings, "a/taken")
+    sessions = Sessions(settings, now=lambda: NOW - timedelta(hours=SILENT_HOURS + 1))
+    sessions.open("a/taken", "A", "Anna", "anna")
+    assert Sessions(settings).list()["sessions"][0]["free"] is True  # går att ta över
+    answer = _candidates(client)
+    assert answer["candidates"] == [] and answer["removed"]["taken"] == 1
+    assert _brief(client, "a/taken")["taken_by"] == "Anna"
 
 
 def test_hidden_campaigns_are_no_candidates_and_the_limit_holds(client, settings) -> None:

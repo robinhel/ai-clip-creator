@@ -218,6 +218,12 @@ def test_a_campaign_session_without_a_frame_points_to_robins_approve(app, client
     assert "Robin approves" in detail and "start page" in detail and ".env" not in detail
 
 
+def test_the_name_of_the_game_has_a_longest_length(client, settings, tmp_path) -> None:
+    video = _file(tmp_path / "filer")
+    assert _start(client, video, game="x" * 301).status_code == 422 and _nothing_copied(settings)
+    assert _start(client, video, game="x" * 300).status_code == 201
+
+
 def test_the_route_needs_the_api_key(client, settings, tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("CLIPSMITH_API_KEY", "nyckel")
     assert _start(client, _file(tmp_path / "filer")).status_code in (401, 403) and _nothing_copied(settings)

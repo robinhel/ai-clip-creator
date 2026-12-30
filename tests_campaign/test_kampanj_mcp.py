@@ -148,8 +148,8 @@ def _headers(app) -> list[tuple[str | None, str | None]]:  # noqa: F811
     return [(r.headers.get("x-kampanj-owner"), r.headers.get("x-kampanj-session")) for r in app.requests]
 
 
-def _answer(session_id: int = 4, owner: str = "agare-1", closed_at: str | None = None) -> httpx.Response:
-    return httpx.Response(200, json={"id": session_id, "owner": owner, "closed_at": closed_at})
+def _answer(session_id: int = 4, mine: bool = True, closed_at: str | None = None) -> httpx.Response:
+    return httpx.Response(200, json={"id": session_id, "mine": mine, "closed_at": closed_at})
 
 
 def _open(ref: str = "a/b"):
@@ -165,7 +165,7 @@ def _sent(app) -> str | None:  # noqa: F811
 def test_the_session_follows_every_call_after_open_also_when_closed(app):  # noqa: F811
     assert _sent(app) is None
     app.answer = _answer()
-    assert "agare-1" not in _open().content[0].text
+    _open()
     assert _sent(app) == "4"
     app.answer = _answer(closed_at="2026-12-28T20:00:00+00:00")
     _call("update_campaign_session", {"session_id": 4, "closed": True})
@@ -178,7 +178,7 @@ def test_the_session_follows_every_call_after_open_also_when_closed(app):  # noq
 
 @pytest.mark.parametrize("tool", ["get_campaign_session", "update_campaign_session"])
 def test_after_a_restart_the_own_session_is_found_again(app, tool):  # noqa: F811
-    app.answer = _answer(owner="nagon-annan")
+    app.answer = _answer(mine=False)
     _call("get_campaign_session", {"session_id": 4})
     assert _sent(app) is None
     app.answer = _answer()
@@ -192,15 +192,9 @@ def test_a_refused_or_lost_session_never_makes_paid_calls_free(app):  # noqa: F8
     app.answer = httpx.Response(409, json={"detail": "The campaign is taken by B."})
     assert _open("c/d").is_error
     assert _call("update_campaign_session", {"session_id": 4, "closed": True}).is_error
-    app.answer = _answer(owner="den-som-tog-over")
-    assert "den-som-tog-over" not in _call("get_campaign_session", {"session_id": 4}).content[0].text
+    app.answer = _answer(mine=False)
+    _call("get_campaign_session", {"session_id": 4})
     assert _sent(app) == "4"  # appen svarar 409, så inget betalt anrop går utan ram
-
-
-def test_the_owners_are_not_shown_in_the_list(app):  # noqa: F811
-    app.answer = httpx.Response(200, json={"sessions": [{"id": 1, "owner": "hemlig", "free": True}], "lessons": []})
-    text = _call("list_campaign_sessions", {}).content[0].text
-    assert "hemlig" not in text and json.loads(text)["sessions"] == [{"id": 1, "free": True}]
 
 
 def test_against_the_real_routes(settings, monkeypatch):
@@ -224,6 +218,8 @@ def test_against_the_real_routes(settings, monkeypatch):
         "tiktok": "@klipp", "note_kind": "choice", "note": "Bäst betalt"})  # fmt: skip
     assert not saved.is_error, saved.content
     session = json.loads(_call("get_campaign_session", {"session_id": first}).content[0].text)
+    for tool, arguments in (("get_campaign_session", {"session_id": first}), ("list_campaign_sessions", {})):
+        assert "agare-1" not in _call(tool, arguments).content[0].text  # ägarens id visas aldrig
     assert (session["step"], session["tiktok"]) == ("join", "klipp")
     assert [n["text"] for n in session["notes"]] == ["Bäst betalt"]
     assert json.loads(_call("update_campaign_session", {"session_id": first, "waiting": ""}).content[0].text)[

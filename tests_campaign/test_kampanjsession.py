@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import threading
 from datetime import UTC, datetime, timedelta
@@ -91,6 +92,17 @@ def test_another_owner_cannot_open_a_taken_campaign(sessions):
         start(sessions, owner="b")
     with pytest.raises(SessionTaken):
         start(sessions, " KAZLIC/clipping ", owner="b")
+
+
+@pytest.mark.parametrize("ref", [f"{REF}/", f"/{REF}", f" /{REF}// "])
+def test_slashes_around_the_ref_do_not_give_a_second_session(sessions, ref):
+    one = sessions.open(ref, "K", "Session a", "a")
+    assert one["ref"] == REF
+    with pytest.raises(SessionTaken):
+        start(sessions, REF, owner="b")
+    assert start(sessions, f"{REF}/")["id"] == one["id"]
+    with pytest.raises(ValueError, match="ref is missing"):
+        sessions.open(" / ", "K", "K", "a")
 
 
 def test_simultaneous_opens_give_one_winner(settings, sessions):
@@ -376,19 +388,18 @@ def test_only_the_proposed_sum_of_an_open_session_can_be_approved(sessions):
         sessions.approve_budget(99, 10)
 
 
-def test_a_proposal_that_changes_during_the_approval_is_never_approved(settings, sessions):
+def test_the_proposal_cannot_change_during_the_approval(settings, sessions):
+    """Mellan att approve_budget läser förslaget och sparar det kan ingen annan skriva."""
     one = start(sessions)["id"]
-    for n in range(10):
-        low, high = 2 * n + 1, 2 * n + 2
-        sessions.update(one, "a", {"budget_usd": low})
-        race(
-            [
-                lambda usd=low: Sessions(settings).approve_budget(one, usd),
-                lambda usd=high: Sessions(settings).update(one, "a", {"budget_usd": usd}),
-            ]
-        )
-        approved_usd, wanted = frame(sessions.get(one))
-        assert wanted == high and approved_usd <= low
+    sessions.update(one, "a", {"budget_usd": 1})
+
+    class Approving(Sessions):
+        def _check_open(self, row) -> None:  # förslaget är läst men inte sparat
+            with contextlib.closing(sqlite3.connect(self.db_path, timeout=0)) as other:
+                with pytest.raises(sqlite3.OperationalError, match="locked"):
+                    other.execute("UPDATE campaign_sessions SET budget_wanted_usd = 2")
+
+    assert frame(Approving(settings).approve_budget(one, 1)) == (1, None)
 
 
 def test_a_takeover_keeps_the_approved_frame(sessions):
@@ -519,11 +530,34 @@ def test_the_routes(client):
         headers=headers(),
     )
     assert changed.status_code == 200 and changed.json()["notes"][0]["text"] == "Good pay"
-    assert client.get(path).json() == changed.json()
+    assert client.get(path, headers=headers()).json() == changed.json()
     listed = client.get("/campaign/sessions").json()
     assert listed["lessons"] == [] and [s["id"] for s in listed["sessions"]] == [one]
     assert client.get("/campaign/sessions/99").status_code == 404
     assert client.patch("/campaign/sessions/99", json={}, headers=headers()).status_code == 404
+
+
+def test_the_owners_id_is_never_shown_only_whether_the_session_is_yours(client):
+    """Med ägarens id kan vem som helst skriva som den sessionen."""
+    secret = "hemligt-agar-id"
+    one = opened(client, secret, name="Anna")
+    path, body = f"/campaign/sessions/{one}", {"ref": REF, "title": "K", "name": "N"}
+    for marked, mine in ((headers(secret), True), (headers("b"), False), ({}, False)):
+        for answer in (
+            client.get(path, headers=marked),
+            client.get("/campaign/sessions", headers=marked),
+        ):
+            assert answer.status_code == 200 and secret not in answer.text
+            session = answer.json().get("sessions", [answer.json()])[0]
+            assert session["mine"] is mine and "owner" not in session
+    for answer in (
+        client.post("/campaign/sessions", json=body, headers=headers(secret)),
+        client.patch(path, json={"budget_usd": 1}, headers=headers(secret)),
+        client.post(f"{path}/budget", json={"usd": 1}),
+        client.patch(path, json={}, headers=headers("b")),  # 409
+        client.post("/campaign/sessions", json=body, headers=headers("b")),  # 409
+    ):
+        assert secret not in answer.text and "owner" not in answer.json()
 
 
 def test_writes_need_the_api_key(client, monkeypatch):
