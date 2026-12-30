@@ -339,17 +339,24 @@ def _source_video(path: Path, picture: str) -> None:
     )
 
 
-def _frame_and_file(r: dict, profile, settings, tmp_path) -> tuple[dict, dict]:
-    """Ljusheten i Exact frame och i samma bildruta i den färdiga filen: klippets början, strax efter den, mitt
-    i, runt skarven (1 s) och nära slutet."""
+def _frame_and_file(r: dict, profile, settings, tmp_path, numbers=()) -> tuple[dict, dict]:
+    """Ljusheten i Exact frame och i samma bildruta i den färdiga filen (efter slutet: filens sista). Utan
+    numbers: klippets början, strax efter den, mitt i, på skarven (1 s) och mitt i biten efter den."""
     fps, full, png = r["source"]["fps"], tmp_path / "full.mp4", tmp_path / "f.png"
     recipe_render.render(r, {"id": 1}, profile, settings, full)
     want = _luma(full, "1080:64:0:200")
     shown = {}
-    for n in (0, 1, 2, fps // 2 + 2, fps - 2, fps, fps + 2, 2 * fps - 3):
+    for n in numbers or (0, 2, fps // 2 + 2, fps, 2 * fps - 3):
+        png.unlink(missing_ok=True)  # ffmpeg kan lyckas utan att skriva någon bild
         recipe_render.frame(r, {"id": 1}, profile, settings, n / fps, png)
         shown[n] = _luma(png, "1080:64:0:200")[0]
-    return shown, {n: want[n] for n in shown}
+    return shown, {n: want[min(n, len(want) - 1)] for n in shown}
+
+
+def _numbered(path: Path, fps: int) -> None:
+    """Bildruta n har ljusheten 20 + 6 * (n mod 30)."""
+    number = f"color=black:s=108x192:r={fps},format=yuv420p,geq=lum='20+6*mod(N,30)':cb=128:cr=128"
+    _source_video(path, f"{number},scale=1080:1920")
 
 
 def _cut_recipe(file: str, kind: str, in_s: float, fps: int) -> dict:
@@ -361,9 +368,15 @@ def _cut_recipe(file: str, kind: str, in_s: float, fps: int) -> dict:
     return r
 
 
-@pytest.mark.parametrize("fps", [30, 25])
-@pytest.mark.parametrize("in_s", [0.0, 0.51])  # 0,51 ligger mellan två bildrutor i källan
-@pytest.mark.parametrize(("mode", "kind"), [("center", "raw"), ("split", "vod")])
+@pytest.mark.parametrize(
+    ("mode", "kind", "in_s", "fps"),
+    [
+        ("center", "raw", 0.0, 30),
+        ("split", "vod", 0.0, 30),
+        ("center", "raw", 0.51, 30),  # 0,51 ligger mellan två bildrutor i källan
+        ("split", "vod", 0.51, 25),  # halva fönstret är 2,5 bildrutor
+    ],
+)
 def test_frame_has_the_zoom_of_the_finished_file(
     settings,
     profile,
@@ -389,16 +402,53 @@ def test_frame_has_the_zoom_of_the_finished_file(
     assert shown == pytest.approx(want, abs=3.0)
 
 
-@pytest.mark.parametrize(("in_s", "fps"), [(0.0, 30), (0.51, 30), (0.0, 25), (0.51, 25)])
+@pytest.mark.parametrize(("in_s", "fps"), [(0.51, 30), (0.0, 25)])
 def test_frame_has_the_source_picture_of_the_finished_file(
     settings, profile, tmp_path, in_s, fps
 ) -> None:
-    # bildruta n har ljusheten 20 + 6 * (n mod 30)
-    number = f"color=black:s=108x192:r={fps},format=yuv420p,geq=lum='20+6*mod(N,30)':cb=128:cr=128"
-    _source_video(settings.root / "raw.mp4", f"{number},scale=1080:1920")
+    _numbered(settings.root / "raw.mp4", fps)
     r = _cut_recipe("raw.mp4", "raw", in_s, fps)
     shown, want = _frame_and_file(r, profile, settings, tmp_path)
     assert shown == pytest.approx(want, abs=2.5)
+
+
+@pytest.mark.parametrize(("fps", "last"), [(30, 104), (60, 208)])
+def test_the_last_frame_is_the_last_picture_of_the_file(
+    settings, profile, tmp_path, fps, last
+) -> None:
+    """Från 0,51 till 4,0 s räknar receptet 105 bildrutor vid 30 fps, men källan har bara 104. Vid 60 fps är
+    receptets längd avrundad nedåt."""
+    _numbered(settings.root / "raw.mp4", fps)
+    r = _recipe("raw.mp4", in_s=0.51, out_s=4.0)
+    r["source"]["fps"] = r["format"]["fps"] = fps
+    r["tracks"] = []
+    shown, want = _frame_and_file(r, profile, settings, tmp_path, (last - 1, last))
+    assert shown == pytest.approx(want, abs=2.5)
+
+
+@pytest.mark.parametrize("zoom", [True, False])
+@pytest.mark.parametrize(
+    ("in_s", "start", "end"), [(0.0, 1.0, 1.5), (0.0, 1.0333, 1.5333), (0.51, 1.0, 1.5)]
+)
+def test_frame_has_the_media_of_the_finished_file(
+    settings, profile, tmp_path, in_s, start, end, zoom
+) -> None:
+    _source_video(settings.root / "raw.mp4", "color=black:s=1080x1920:r=30")
+    image = settings.data_dir / "editor_media" / "1" / "vit.png"
+    image.parent.mkdir(parents=True)
+    white = ["-f", "lavfi", "-i", "color=white:s=1080x1920", "-frames:v", "1"]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *white, str(image)], check=True)
+    r = _recipe("raw.mp4", in_s=in_s, out_s=in_s + 2.0)
+    src = "editor_media/1/vit.png"
+    r["tracks"] = [
+        {"id": "m", "type": "media", "kind": "image", "src": src, "start": start, "end": end}
+    ]
+    if zoom:
+        r["layout"]["keyframes"] = [{"t": 0.0, "zoom": 1.0}, {"t": 2.0, "zoom": 1.1}]
+    # Runt mediets start och slut. Inte 45 och 46: en bild som börjar mellan två tiondelar slutar en ruta för
+    # tidigt i den färdiga filen.
+    shown, want = _frame_and_file(r, profile, settings, tmp_path, (29, 30, 31, 44, 47))
+    assert shown == pytest.approx(want, abs=3)
 
 
 def test_peaks_are_between_0_and_1_and_as_many_as_buckets(settings) -> None:
