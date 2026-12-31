@@ -3,7 +3,12 @@ Egna videor. Varje fil behåller sin körning. Inga riktiga anrop till Claude el
 
 from __future__ import annotations
 
+import functools
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
 
 from campaign.cliplog import ClipLog
 
@@ -239,6 +244,43 @@ def test_a_new_cliplog_needs_no_copy(tmp_path) -> None:
     ClipLog(tmp_path / "klipp.db")
     assert _rows(tmp_path / "klipp.db")["version"] == 3
     assert list(tmp_path.glob("klipp.db.fore-projekt-*")) == []
+
+
+@pytest.mark.parametrize("busy", [
+    "BEGIN IMMEDIATE",  # en annan skriver: BEGIN IMMEDIATE i ClipLog föll
+    "SELECT name FROM sqlite_master",  # en annan är mitt i en läsning: COMMIT i ClipLog föll, också utan ändringar
+])
+def test_opening_a_migrated_cliplog_takes_no_write_lock(tmp_path, busy) -> None:
+    path = tmp_path / "klipp.db"
+    ClipLog(path)
+    other = sqlite3.connect(path, isolation_level=None)
+    try:
+        held = other.execute(busy)  # läsningen är öppen så länge raderna inte är hämtade
+        ClipLog(path)
+        held.close()
+    finally:
+        other.close()
+
+
+def test_two_that_start_at_the_same_time_migrate_once(tmp_path, monkeypatch) -> None:
+    path = tmp_path / "klipp.db"
+    _old_cliplog(path)
+    ClipLog(path)
+    with sqlite3.connect(path) as db:
+        db.execute("PRAGMA user_version = 1")
+    both = threading.Barrier(2, timeout=10)
+
+    class Waiting(sqlite3.Connection):
+        def execute(self, sql, *args):
+            if sql == "BEGIN IMMEDIATE":
+                both.wait()  # båda har läst den gamla versionen innan någon får låset
+            return super().execute(sql, *args)
+
+    monkeypatch.setattr(sqlite3, "connect", functools.partial(sqlite3.connect, factory=Waiting))
+    with ThreadPoolExecutor(2) as pool:
+        list(pool.map(ClipLog, [path, path]))
+    assert _rows(path)["version"] == 3
+    assert len(list(tmp_path.glob("klipp.db.fore-projekt-*"))) == 2  # en från första öppningen, en till och inte två
 
 
 def test_undo_takes_the_files_out_of_the_project(client, settings) -> None:  # noqa: F811
