@@ -525,6 +525,32 @@ def test_the_sound_follows_the_picture(settings, profile, tmp_path, in_s) -> Non
     assert sound == pytest.approx(picture, abs=0.005)
 
 
+def test_a_muted_word_is_silent_when_the_clip_starts_between_two_frames(
+    settings, profile, tmp_path, monkeypatch
+) -> None:
+    """Källan hörs bara mellan 2,0 och 2,2 s. Klippet börjar på 0,51 s och tystar den delen, och en ljudram
+    (21 ms) före, eftersom ffmpeg tystar hela ljudramar."""
+    tone = ["-f", "lavfi", "-i", "aevalsrc='0.8*sin(2*PI*1000*t)*between(t,2,2.2)':s=48000"]
+    black = ["-f", "lavfi", "-i", "color=black:s=1080x1920:r=30"]
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", *black, *tone, "-t", "4", "-c:v", "libx264", "-threads"]
+        + ["4", "-preset", "ultrafast", "-c:a", "aac", str(settings.root / "raw.mp4")],
+        check=True,
+    )
+    silence, heard = recipe_render._silence, []
+
+    def listen(recipe: dict, base: Path, shift: float) -> None:
+        silence(recipe, base, shift)
+        heard.append(max(recipe_render.peaks(base, 0.0, 3.0, 300)))
+
+    monkeypatch.setattr(recipe_render, "_silence", listen)
+    r = _recipe("raw.mp4", in_s=0.51, out_s=3.51)
+    r["tracks"] = []
+    for mute in ([], [[1.468, 1.695]]):
+        recipe_render.render(r | {"mute": mute}, {"id": 1}, profile, settings, tmp_path / "f.mp4")
+    assert heard[0] > 0.5 and heard[1] < 0.1, heard
+
+
 @pytest.mark.parametrize(("fps", "last"), [(30, 104), (60, 208)])
 def test_the_last_frame_is_the_last_picture_of_the_file(
     settings, profile, tmp_path, fps, last
