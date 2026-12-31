@@ -554,7 +554,7 @@ def check_rect(rect: object, aspect: float, label: str) -> list[int]:
         raise ValueError(f"{label} goes outside the image ({SOURCE_W}x{SOURCE_H}).")
     if abs(w / h - aspect) / aspect > SHAPE_TOLERANCE:
         raise ValueError(f"{label} has the wrong shape: {w}x{h} is {w / h:.3f} (width/height), the panel is {aspect:.3f}. "
-                         "The difference can be at most 3 %, otherwise the image gets stretched.")
+                         "The difference can be at most 3 %, otherwise the edges get cut off.")
     return rect
 
 

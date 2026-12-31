@@ -155,7 +155,9 @@ def test_stacked_filter_without_rects_covers_the_panels_with_the_whole_source() 
 def test_stacked_filter_covers_the_panel_with_the_rect() -> None:
     cfg = _stacked_cfg(webcam_rect=[0, 0, 400, 300], gameplay_rect=[10, 20, 243, 432])
     top, bottom, _ = _stacked_filter_complex(cfg, None).split(";")
-    assert top.startswith("[0:v]crop=400:300:0:0,scale=1080:768:force_original_aspect_ratio=increase")
+    assert top.startswith(
+        "[0:v]crop=400:300:0:0,scale=1080:768:force_original_aspect_ratio=increase"
+    )
     assert bottom.startswith(
         "[0:v]crop=243:432:10:20,scale=1080:1152:force_original_aspect_ratio=increase"
     )

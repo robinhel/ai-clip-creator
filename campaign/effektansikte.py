@@ -129,15 +129,22 @@ def _panels(r: dict, face: Box) -> list[tuple[Box, Box]]:
         x, y, w, h = layout.get(name) or (tall[0], tall[1], tall[2] - tall[0], tall[3] - tall[1])
         return x, y, x + w, y + h
 
+    def cover(name: str, height: float) -> Box:
+        """Det av rutan (utan ruta: källan) som syns i ett fält med hela bredden och höjden height."""
+        size = src["width"], src["height"]
+        (x, y, w, h), _, _ = delad._cover(layout.get(name), size, 0, height)
+        return x / size[0], y / size[1], (x + w) / size[0], (y + h) / size[1]
+
     if src["kind"] != "vod" or "cut_file" in src:  # redan 9:16, beskärs inte
         return [(UPPER, UPPER) if mode == "split" else (WHOLE, WHOLE)]
     if mode == "stacked":
         seam = layout["split"]
-        return [(rect("webcam"), (0, 0, 1, seam)), (rect("game"), (0, seam, 1, 1))]
+        return [
+            (cover("webcam", seam), (0, 0, 1, seam)),
+            (cover("game", 1 - seam), (0, seam, 1, 1)),
+        ]
     if mode == "webcam":
-        size = src["width"], src["height"]
-        (x, y, w, h), _, _ = delad._cover(layout.get("webcam"), size, 0, 1)
-        return [((x / size[0], y / size[1], (x + w) / size[0], (y + h) / size[1]), WHOLE)]
+        return [(cover("webcam", 1), WHOLE)]
     if mode == "face":
         wide = tall[2] - tall[0]
         left = min(max((face[0] + face[2] - wide) / 2, 0.0), 1 - wide)
