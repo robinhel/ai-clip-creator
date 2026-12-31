@@ -204,6 +204,17 @@ def test_the_split_screen_shows_the_face_where_the_camera_is(settings, face, mon
     assert _union(r, settings, 1.0, 1.0, []) == pytest.approx(wanted)
 
 
+def test_the_split_screen_counts_only_what_the_panel_shows(settings, face, monkeypatch):
+    """Panelen täcks av rutan: utan ruta av hela källan (1518,75 av bredden), och av 243x432 syns 172,8 av höjden."""
+    _bare(monkeypatch)
+    face((0.45, 0.45, 0.55, 0.55))
+    whole = _union(_layout("stacked", game=[0.0, 0.0, 0.1, 0.1], split=0.4), settings, 1.0, 1.0, [])
+    assert whole == pytest.approx((0.437, 0.18, 0.563, 0.22), abs=0.002)
+    box = [0.5 - 243 / 3840, 0.3, 243 / 1920, 0.4]
+    tall = _layout("stacked", webcam=box, game=[0.0, 0.0, 0.1, 0.1], split=0.4)
+    assert _union(tall, settings, 1.0, 1.0, []) == pytest.approx((0.105, 0.075, 0.895, 0.325), abs=0.002)
+
+
 def test_the_box_has_room_for_the_chin(settings, face):
     face((0.4, 0.3, 0.6, 0.5))
     r = _layout("center", kind="raw")

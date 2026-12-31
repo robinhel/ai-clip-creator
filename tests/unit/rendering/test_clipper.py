@@ -144,18 +144,21 @@ def test_stacked_filter_both_rects() -> None:
     assert "[out]" in fc
 
 
-def test_stacked_filter_no_webcam_rect_falls_back_to_center_top() -> None:
-    cfg = _stacked_cfg(webcam_rect=None, gameplay_rect=[0, 0, 1920, 1080])
-    fc = _stacked_filter_complex(cfg, None)
-    chains = fc.split(";")
-    assert "crop=ih*9/16:ih" in chains[0]
+def test_stacked_filter_without_rects_covers_the_panels_with_the_whole_source() -> None:
+    top, bottom, _ = _stacked_filter_complex(_stacked_cfg(split_ratio=0.41), None).split(";")
+    # increase and a centred crop: nothing is stretched. exact: 787 is odd, and crop would make it 786.
+    cover = "[0:v]scale=1080:{0}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{0}:exact=1"
+    assert top == cover.format(787) + "[top]"
+    assert bottom == cover.format(1133) + "[bot]"
 
 
-def test_stacked_filter_no_gameplay_rect_falls_back_to_center_bot() -> None:
-    cfg = _stacked_cfg(webcam_rect=[0, 0, 400, 300], gameplay_rect=None)
-    fc = _stacked_filter_complex(cfg, None)
-    chains = fc.split(";")
-    assert "crop=ih*9/16:ih" in chains[1]
+def test_stacked_filter_covers_the_panel_with_the_rect() -> None:
+    cfg = _stacked_cfg(webcam_rect=[0, 0, 400, 300], gameplay_rect=[10, 20, 243, 432])
+    top, bottom, _ = _stacked_filter_complex(cfg, None).split(";")
+    assert top.startswith("[0:v]crop=400:300:0:0,scale=1080:768:force_original_aspect_ratio=increase")
+    assert bottom.startswith(
+        "[0:v]crop=243:432:10:20,scale=1080:1152:force_original_aspect_ratio=increase"
+    )
 
 
 def test_stacked_filter_split_ratio_pixel_heights() -> None:
