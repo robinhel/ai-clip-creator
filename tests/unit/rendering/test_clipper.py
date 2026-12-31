@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -146,10 +147,18 @@ def test_stacked_filter_both_rects() -> None:
 
 def test_stacked_filter_without_rects_covers_the_panels_with_the_whole_source() -> None:
     top, bottom, _ = _stacked_filter_complex(_stacked_cfg(split_ratio=0.41), None).split(";")
-    # increase and a centred crop: nothing is stretched. exact: 787 is odd, and crop would make it 786.
-    cover = "[0:v]scale=1080:{0}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{0}:exact=1"
-    assert top == cover.format(787) + "[top]"
-    assert bottom == cover.format(1133) + "[bot]"
+    # increase and a centred crop: nothing is stretched
+    cover = "[0:v]scale=1080:{0}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{0}"
+    assert top == cover.format(786) + "[top]"
+    assert bottom == cover.format(1134) + "[bot]"
+
+
+@pytest.mark.parametrize("percent", range(25, 61))
+def test_stacked_panels_have_even_heights_that_fill_the_picture(percent: int) -> None:
+    # Two odd heights in yuv420p have 961 chroma rows together, and vstack writes outside the 960 it has.
+    fc = _stacked_filter_complex(_stacked_cfg(split_ratio=percent / 100), None)
+    heights = [int(h) for h in re.findall(r"scale=1080:(\d+)", fc)]
+    assert sum(heights) == 1920 and [h % 2 for h in heights] == [0, 0]
 
 
 def test_stacked_filter_covers_the_panel_with_the_rect() -> None:

@@ -439,7 +439,7 @@ def test_webcam_fills_the_picture_without_stretching_the_camera(
     ("split", "box", "sides"),
     [
         (0.4, None, (85, 128)),  # hela källan täcker panelerna: 768 / 1080 och 1152 / 1080 gånger
-        (0.41, None, (87, 126)),  # skarven på en udda höjd (787)
+        (0.41, None, (87, 126)),  # 787 är udda, så skarven hamnar på 786
         (0.4, [838 / 1920, 324 / 1080, 244 / 1920, 434 / 1080], (531, 531)),  # en 9:16-ruta
     ],
 )
@@ -452,7 +452,7 @@ def test_stacked_covers_both_panels_without_stretching(
     r = _recipe("work/1/1.mp4", kind="vod", out_s=2.0, size=(1920, 1080))
     r["tracks"] = []
     r["layout"] |= {"mode": "stacked", "webcam": box, "game": box, "split": split}
-    full, png, seam = tmp_path / "full.mp4", tmp_path / "f.png", int(1920 * split)
+    full, png, seam = tmp_path / "full.mp4", tmp_path / "f.png", int(1920 * split) // 2 * 2
     recipe_render.render(r, {"id": 1}, profile, settings, full)
     recipe_render.frame(r, {"id": 1}, profile, settings, 1.0, png)
     for path, t in ((full, 1.0), (png, 0.0)):
