@@ -164,6 +164,15 @@ def _backup(path: Path) -> Path:
     return target
 
 
+def _begin_migration(db: sqlite3.Connection, version: int) -> bool:
+    """True med skrivlåset när loggen är äldre än version. En redan flyttad logg tar inget lås: ClipLog öppnas
+    vid varje läsning, och ett skrivlås då krockar med den som skriver (database is locked)."""
+    if db.execute("PRAGMA user_version").fetchone()[0] >= version:
+        return False
+    db.execute("BEGIN IMMEDIATE")  # en process i taget; den andra ser den nya versionen här, och db.close() släpper låset
+    return db.execute("PRAGMA user_version").fetchone()[0] < version
+
+
 def _add_project_columns(db: sqlite3.Connection) -> None:
     have = {row[1] for row in db.execute("PRAGMA table_info(runs)")}
     for name, kind in PROJECT_COLUMNS.items():
@@ -321,10 +330,10 @@ class ClipLog:
         """user_version 2 -> 3, i en transaktion: se _move_own_files. Ångra: UPDATE runs SET project_id = NULL"""
         db = sqlite3.connect(self.db_path, isolation_level=None)
         try:
-            db.execute("BEGIN IMMEDIATE")  # en process i taget; den andra ser user_version 3 och gör inget
-            if db.execute("PRAGMA user_version").fetchone()[0] < 3:
-                _move_own_files(db, self.db_path)
-                db.execute("PRAGMA user_version = 3")
+            if not _begin_migration(db, 3):
+                return
+            _move_own_files(db, self.db_path)
+            db.execute("PRAGMA user_version = 3")
             db.execute("COMMIT")
         except BaseException:
             if db.in_transaction:
@@ -352,9 +361,7 @@ class ClipLog:
         uppladdningen när adressen pekar på just den videon, annars NULL."""
         db = sqlite3.connect(self.db_path, isolation_level=None)
         try:
-            db.execute("BEGIN IMMEDIATE")  # en process i taget; den andra ser user_version 2 och gör inget
-            if db.execute("PRAGMA user_version").fetchone()[0] >= 2:
-                db.execute("COMMIT")
+            if not _begin_migration(db, 2):
                 return
             if "account" not in {row[1] for row in db.execute("PRAGMA table_info(posts)")}:
                 tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
