@@ -64,7 +64,9 @@ def test_video_filter_webcam(tmp_path: object) -> None:
     reframe = ReframeConfig(mode="webcam", webcam_rect=[100, 200, 400, 711])
     vf = _video_filter(reframe, ass)
     assert "crop=400:711:100:200" in vf
-    assert "scale=1080:1920" in vf
+    # covers 9:16 and cuts the same on both sides, so the picture is never stretched
+    assert "scale=1080:1920:force_original_aspect_ratio=increase" in vf
+    assert ",crop=1080:1920," in vf
 
 
 def test_video_filter_webcam_no_rect_falls_back_to_center(tmp_path: object) -> None:

@@ -1057,6 +1057,8 @@ def test_a_template_moves_the_subtitles_like_the_editor(settings, profile, turns
     ({"mode": "fit"}, [{"zoom": 2}], [(0.5, 0.5)]),
     ({"mode": "stacked", "game": [0.2, 0.0, 0.6, 1.0], "webcam": [0.4, 0.5, 0.2, 0.2]},
      [{"zoom": 2, "y": 0.7}, {"zoom": 2, "y": 0.2}], [(0.5, 0.5), (0.5, 0.6)]),
+    ({"mode": "webcam", "game": [0.2, 0.0, 0.6, 1.0], "webcam": [0.4, 0.5, 0.2, 0.2]},
+     [{"zoom": 2, "y": 0.7}, {"zoom": 2, "x": 1.0, "y": 0.2}], [(0.5, 0.64), (0.55, 0.54)]),
 ])
 def test_a_template_keeps_the_zoom_on_the_same_place(settings, profile, turns, old, keys, spots) -> None:
     keys = [{"t": float(i), **key} for i, key in enumerate(keys)]

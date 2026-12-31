@@ -184,7 +184,9 @@ def test_the_zoom_moves_the_box(settings, face, monkeypatch):
         ("fit", {}, (0.45, 0.421, 0.55, 0.5)),
         ("square", {}, (0.411, 0.359, 0.589, 0.5)),
         ("zoom", {}, (0.418, 0.347, 0.582, 0.477)),
-        ("webcam", {"webcam": [0.4, 0.2, 0.2, 0.4]}, (0.25, 0.125, 0.75, 0.75)),
+        # rutan är 384x432 och täcker 9:16: bara 243 av bredden syns
+        ("webcam", {"webcam": [0.4, 0.2, 0.2, 0.4]}, (0.105, 0.125, 0.895, 0.75)),
+        ("webcam", {}, (0.342, 0.25, 0.658, 0.5)),  # utan ruta: mitten, som center
     ],
 )
 def test_the_crop_of_the_layout(settings, face, monkeypatch, mode, more, wanted):

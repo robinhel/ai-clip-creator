@@ -402,6 +402,35 @@ def test_frame_has_the_zoom_of_the_finished_file(
     assert shown == pytest.approx(want, abs=3.0)
 
 
+def _white(path: Path, t: float = 0.0) -> tuple[int, int, int, int]:
+    """Den vita ytan i bildrutan: vänster, topp, bredd och höjd i pixlar."""
+    raw, w, h = _rgb(path, t)
+    rows = [y for y in range(h) if max(raw[y * w * 3 : (y + 1) * w * 3 : 3]) > 200]
+    columns = [x for x in range(w) if max(raw[x * 3 :: w * 3]) > 200]
+    return columns[0], rows[0], len(columns), len(rows)
+
+
+def test_webcam_fills_the_picture_without_stretching_the_camera(
+    settings, profile, tmp_path
+) -> None:
+    """En kvadrat mitt i kamerarutan (600x400) är en kvadrat i Exact frame och i filen, och bara kameran syns."""
+    picture = (
+        f"color=black:s=1920x1080:r={FPS},drawbox=100:100:600:400:gray:fill,"
+        "drawbox=350:250:100:100:white:fill"
+    )
+    _source_video(settings.root / "work/1/1.mp4", picture)
+    r = _recipe("work/1/1.mp4", kind="vod", out_s=2.0, size=(1920, 1080))
+    r["tracks"] = []
+    r["layout"] |= {"mode": "webcam", "webcam": [100 / 1920, 100 / 1080, 600 / 1920, 400 / 1080]}
+    full, png = tmp_path / "full.mp4", tmp_path / "f.png"
+    recipe_render.render(r, {"id": 1}, profile, settings, full)
+    recipe_render.frame(r, {"id": 1}, profile, settings, 1.0, png)
+    for shown in (_white(full, 1.0), _white(png)):
+        assert shown == pytest.approx((300, 720, 480, 480), abs=8)  # 1920 / 400 = 4,8 gånger
+    for path in (full, png):
+        assert min(_luma(path, "1080:8:0:0")[0], _luma(path, "1080:8:0:1912")[0]) > 60
+
+
 @pytest.mark.parametrize(("in_s", "fps"), [(0.51, 30), (0.0, 25)])
 def test_frame_has_the_source_picture_of_the_finished_file(
     settings, profile, tmp_path, in_s, fps

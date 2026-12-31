@@ -20,6 +20,7 @@ import {
   loopTime,
   fitBox,
   panelAspect,
+  tallBox,
   outputAt,
   place,
   restoreSpan,
@@ -481,6 +482,18 @@ describe("delad skärm", () => {
     }
   });
 
+  it("ut ur webcam får en dragen kameraruta (9:16) kamerapanelens form igen, och en orörd ruta är exakt kvar", () => {
+    const start = clip("webcam", 0.75);
+    const camera: Box = [0.5, 0.5, (0.3 * 1080 * panelAspect("webcam", 0.4)) / 1920, 0.3];
+    start.layout.webcam = camera;
+    expect(withMode(start, "stacked").layout.webcam).toBe(camera);
+    start.layout.webcam = tallBox(camera, 1920, 1080);
+    expect(shape(start.layout.webcam)).toBeCloseTo(9 / 16, 6);
+    withMode(start, "stacked").layout.webcam!.forEach((v, i) => expect(v).toBeCloseTo(camera[i], 6));
+    start.layout.webcam = null;
+    expect(withMode(start, "stacked").layout.webcam).toBeNull();
+  });
+
   it("en vald bakgrund följer med när läget byts fram och tillbaka", () => {
     const start = clip("split", 0.395);
     start.layout.background = "b.mp4";
@@ -526,7 +539,14 @@ describe("delad skärm", () => {
       expect(at(withMode(keyed("square", [{ t: 0, zoom: 2, x: 0.25, y: 0.5 }]), "split"))).toEqual([[0.2778, 0.5]]);
     });
 
-    it("stacked och webcam: under kameran räknas spelrutan, ovanför kamerarutan", () => {
+    it("webcam: bara kamerarutan räknas, i hela höjden, också under delningen", () => {
+      const start = keyed("webcam", [{ t: 0, zoom: 2, x: 0.5, y: 0.7 }, { t: 1, zoom: 2, x: 1, y: 0.2 }], [0.2, 0, 0.6, 1]);
+      start.layout.webcam = [0.4, 0.5, 0.2, 0.2];
+      // Rutan är 384x216 och 121,5 av bredden syns. Samma tal som test_delad_skarm.py.
+      expect(at(withMode(start, "split"))).toEqual([[0.5, 0.64], [0.55, 0.54]]);
+    });
+
+    it("stacked: under kameran räknas spelrutan, ovanför kamerarutan", () => {
       const key = [{ t: 0, zoom: 2, x: 0.5, y: 0.7 }, { t: 1, zoom: 2, x: 0.5, y: 0.2 }];
       const start = keyed("stacked", key, [0.2, 0, 0.6, 1]);
       start.layout.webcam = [0.4, 0.5, 0.2, 0.2];
