@@ -168,6 +168,14 @@ def _clock(base: Path) -> tuple[str, float]:
     return rate, float(first) - float(zero)  # ffmpeg räknar från filens början
 
 
+def _first_picture(path: Path, t: float) -> float:
+    """Tiden för källans första bildruta från t (1 ms före räknas som på t). Skärs källan mellan två bildrutor
+    kan mellanfilens första bild hamna på 1/fps i stället för 0, och då tappar den första biten sin sista ruta."""
+    rate, first = _clock(path)
+    fps = float(Fraction(rate))
+    return first + max(0, math.ceil((t - first - 0.001) * fps)) / fps
+
+
 def _zoom(layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: float) -> str:
     """Zoom och panorering ur layoutens nyckelbilder: zoom 1 är hela bilden, x och y mitten av det som visas.
     zoompan numrerar om bildrutorna från 0. Därför fyller fps luckorna före, och setpts lägger tillbaka starten."""
@@ -395,7 +403,9 @@ def _render(
         prefix=".recipe-", dir=out.parent
     ) as tmp:  # punkt först, som editor._tmp
         base, ass, done = Path(tmp) / "base.mp4", Path(tmp) / "text.ass", Path(tmp) / "done.mp4"
-        a, b = src["in"] + first, src["in"] + last
+        # Bild och ljud skärs på samma bildruta. 1 ms före: -ss med tre decimaler kan annars hoppa över den.
+        a = max(0.0, _first_picture(path, src["in"]) + first - 0.001)
+        b = a + last - first
         if src["kind"] == "vod":
             points = None
             if recipe["layout"]["mode"] == "face":
@@ -407,7 +417,7 @@ def _render(
             _trim(path, base, a, b, settings.encoder)
         _effects(recipe, settings, base, first if effects_at is None else effects_at)
         if sound:  # frame() har inget ljud
-            _silence(recipe, base, first)
+            _silence(recipe, base, a - src["in"])  # ljudets egen tid, så att inget av ordet hörs
         write_ass(
             recipe,
             output_words(recipe),
