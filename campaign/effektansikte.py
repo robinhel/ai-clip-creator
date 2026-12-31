@@ -12,7 +12,7 @@ import logging
 from clipsmith.rendering import detect
 from clipsmith.rendering.clipper import SQUARE_TOP, ZOOM_TOP
 
-from . import effekter, recipe
+from . import delad, effekter, recipe
 from .config import Settings
 
 logger = logging.getLogger(__name__)
@@ -134,6 +134,10 @@ def _panels(r: dict, face: Box) -> list[tuple[Box, Box]]:
     if mode == "stacked":
         seam = layout["split"]
         return [(rect("webcam"), (0, 0, 1, seam)), (rect("game"), (0, seam, 1, 1))]
+    if mode == "webcam":
+        size = src["width"], src["height"]
+        (x, y, w, h), _, _ = delad._cover(layout.get("webcam"), size, 0, 1)
+        return [((x / size[0], y / size[1], (x + w) / size[0], (y + h) / size[1]), WHOLE)]
     if mode == "face":
         wide = tall[2] - tall[0]
         left = min(max((face[0] + face[2] - wide) / 2, 0.0), 1 - wide)
@@ -141,7 +145,6 @@ def _panels(r: dict, face: Box) -> list[tuple[Box, Box]]:
     half = min(1.0, 9 / 16 / aspect) / 2
     return [
         {
-            "webcam": (rect("webcam"), WHOLE),
             "split": (rect("game") if layout.get("game") else _middle(aspect, 9 / 8), UPPER),
             "fit": (WHOLE, (0.0, 0.5 - half, 1.0, 0.5 + half)),
             "zoom": (_middle(aspect, 1.08), (0.0, ZOOM_TOP / 1920, 1.0, (ZOOM_TOP + 1000) / 1920)),

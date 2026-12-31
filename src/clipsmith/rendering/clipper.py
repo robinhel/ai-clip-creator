@@ -246,8 +246,12 @@ def _video_filter(
             "pad=1080:1920:0:0:black"
         )
     elif reframe.mode == "webcam" and reframe.webcam_rect:
+        # Only the camera, covering 9:16: the same is cut on both sides, and nothing is stretched.
         x, y, w, h = reframe.webcam_rect
-        parts.append(f"crop={w}:{h}:{x}:{y},scale=1080:1920:flags=lanczos")
+        parts.append(
+            f"crop={w}:{h}:{x}:{y},"
+            "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"
+        )
     elif reframe.mode == "face" and face_crop:
         parts.append(face_crop)
     elif reframe.mode != "none":
