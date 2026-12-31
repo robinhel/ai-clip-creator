@@ -7,7 +7,9 @@ import { suggestKeywords } from "@/lib/api";
 import { captionTrack, type Animation, type CaptionStyle, type CaptionTrack, type Preset, type PresetList, type Recipe, type RecipeWord } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
 import { updateTrack } from "./editorMath";
+import { withKeyword, withWordStyle } from "./effects";
 import { CheckField, ColorField, NumberField, RangeField, SelectField, TextField } from "./fields";
+import { presetLook } from "./layoutChange";
 import type { Apply, Selection } from "./types";
 
 const ANIMATIONS: { value: Animation; label: string }[] = [
@@ -22,7 +24,7 @@ export const withCaptions = (recipe: Recipe, fn: (t: CaptionTrack) => CaptionTra
 
 /** Mallen på undertexten. Platsen ligger kvar. */
 export const withPreset = (recipe: Recipe, p: Preset) =>
-  withCaptions(recipe, (t) => ({ ...t, preset: p.id, animation: p.animation, words_per_page: p.words_per_page, max_lines: p.max_lines, style: p.style }));
+  withCaptions(recipe, (t) => ({ ...t, ...presetLook(p) }));
 
 interface Props {
   id: number;
@@ -51,7 +53,7 @@ export function CaptionsPanel({ id, recipe, presets, selection, apply, onPreview
       apply(
         withCaptions(recipe, (t) => ({
           ...t,
-          words: t.words.map((w, i) => (indices.includes(i) ? { ...w, style: { ...w.style, color: t.style.active } } : w)),
+          words: t.words.map((w, i) => (indices.includes(i) ? withKeyword(w, t.style.active) : w)),
         }))
       );
     } catch (err) {
@@ -162,14 +164,14 @@ export function WordFields({ recipe, index, apply }: { recipe: Recipe; index: nu
       <h3 className="text-sm font-medium">Word</h3>
       <TextField label="Text" value={w.text} maxLength={40} onChange={(text) => setWord((x) => ({ ...x, text }), `word-text-${index}`)} />
       <div className="grid grid-cols-2 gap-3">
-        <ColorField label="Own color" value={w.style?.color ?? cap.style.spoken} onChange={(color) => setWord((x) => ({ ...x, style: { ...x.style, color } }), `word-color-${index}`)} />
+        <ColorField label="Own color" value={w.style?.color ?? cap.style.spoken} onChange={(color) => setWord((x) => withWordStyle(x, { color }), `word-color-${index}`)} />
         <RangeField
           label="Size"
           value={w.style?.scale ?? 1}
           min={0.5}
           max={2}
           step={0.05}
-          onChange={(scale) => setWord((x) => ({ ...x, style: { ...x.style, scale } }), `word-scale-${index}`)}
+          onChange={(scale) => setWord((x) => withWordStyle(x, { scale }), `word-scale-${index}`)}
         />
       </div>
       {w.style && (

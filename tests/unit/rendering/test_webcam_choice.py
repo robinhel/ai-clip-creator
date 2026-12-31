@@ -7,6 +7,7 @@ from __future__ import annotations
 import logging
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ LEFT = [10, 120, 60, 40]
 RIGHT = [250, 120, 60, 40]
 
 
-def _fake_count(crop) -> int:  # crop: a numpy array
+def _fake_count(crop, cascade) -> int:  # crop: a numpy array
     return int(crop.mean() > 128)
 
 
@@ -95,3 +96,27 @@ def test_one_rect_works_exactly_as_before(tmp_path, monkeypatch) -> None:
         assert picks[0].webcam_rect is None
         assert "webcam_rect" not in picks[0].to_dict()["pick"]
     assert used == [RIGHT, RIGHT]
+
+
+def test_every_search_gets_its_own_cascade():
+    """OpenCV's detector keeps state while it searches, so two threads must never share one."""
+    pytest.importorskip("cv2")
+    assert detect._cascade() is not detect._cascade()
+
+
+def test_searches_at_the_same_time_find_what_they_find_alone():
+    cv2, np = pytest.importorskip("cv2"), pytest.importorskip("numpy")
+    rng = np.random.default_rng(1)
+    # blurred noise of different sizes: enough weak hits to compare, without a picture of a real face
+    images = [
+        cv2.resize(rng.integers(0, 256, (18, 32), np.uint8), (320 + 40 * i, 180 + 30 * i), interpolation=cv2.INTER_CUBIC)
+        for i in range(8)
+    ]
+
+    def search(image) -> list:
+        return sorted(tuple(map(int, hit)) for hit in detect._cascade().detectMultiScale(image, 1.1, 0))
+
+    alone = [search(image) for image in images]
+    assert any(alone)
+    with ThreadPoolExecutor(8) as pool:
+        assert list(pool.map(search, images * 5)) == alone * 5

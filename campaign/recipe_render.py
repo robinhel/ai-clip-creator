@@ -17,10 +17,11 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
+from fractions import Fraction
 from pathlib import Path
 
 from clipsmith.rendering import face
-from clipsmith.rendering.clipper import _build_ffmpeg_cmd
+from clipsmith.rendering.clipper import SPLIT_SEAM, _build_ffmpeg_cmd
 from clipsmith.settings import ReframeConfig
 
 from . import editor_media
@@ -123,12 +124,22 @@ def _expr(keyframes: list[dict], name: str, default: float, var: str, shift: flo
     values = [
         (float(k["t"]) - shift, float(k.get(name, default)), k.get("ease", "linear")) for k in keys
     ]
-    expr = f"{values[-1][1]:g}"
-    for (t0, v0, kind), (t1, v1, _) in reversed(list(zip(values, values[1:]))):
+    # (delens slut, värdet i delen): före den första nyckelbilden, mellan varje par och efter den sista
+    parts = [(values[0][0], f"{values[0][1]:g}")]
+    for (t0, v0, kind), (t1, v1, _) in zip(values, values[1:]):
         u = f"(({var}-{t0:.4f})/{t1 - t0:.4f})"
         curve = EASE_EXPR.get(kind, "{u}").format(u=u)
-        expr = f"if(lt({var},{t1:.4f}),{v0:g}+({v1 - v0:g})*({curve}),{expr})"
-    return f"if(lt({var},{values[0][0]:.4f}),{values[0][1]:g},{expr})"
+        parts.append((t1, f"{v0:g}+({v1 - v0:g})*({curve})"))
+    parts.append((math.inf, f"{values[-1][1]:g}"))
+
+    def tree(part: list[tuple[float, str]]) -> str:
+        """Halvera, i stället för en nivå per nyckelbild: ffmpeg läser högst cirka 100 nivåer."""
+        if len(part) == 1:
+            return part[0][1]
+        half = len(part) // 2
+        return f"if(lt({var},{part[half - 1][0]:.4f}),{tree(part[:half])},{tree(part[half:])})"
+
+    return tree(parts)
 
 
 def _media_file(settings: Settings, src: str) -> Path:
@@ -143,13 +154,42 @@ def _media_file(settings: Settings, src: str) -> Path:
     return found
 
 
-def _zoom(layout: dict, size: tuple[int, int], fps: float, shift: float) -> str:
-    """Zoom och panorering ur layoutens nyckelbilder: zoom 1 är hela bilden, x och y mitten av det som visas."""
+def _clock(base: Path) -> tuple[str, float]:
+    """Bildens takt som bråk, och tiden för den första bildrutan. En lucka sänker probe()s fps, men inte takten.
+    Med ojämna bildtider gissar ffprobe upp till 90000. Över 60 gäller därför medeltakten, dock minst 60."""
+    ask = ["-show_entries", "stream=r_frame_rate,avg_frame_rate,start_time:format=start_time"]
+    form = ["-select_streams", "v:0", "-of", "default=noprint_wrappers=1:nokey=1"]
+    found = subprocess.check_output(
+        [need("ffprobe"), "-v", "error", *ask, *form, str(base)], text=True
+    )
+    rate, mean, first, zero = found.split()
+    if Fraction(rate) > 60:
+        rate = str(max(Fraction(60), Fraction(mean)))
+    return rate, float(first) - float(zero)  # ffmpeg räknar från filens början
+
+
+def _zoom(layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: float) -> str:
+    """Zoom och panorering ur layoutens nyckelbilder: zoom 1 är hela bilden, x och y mitten av det som visas.
+    zoompan numrerar om bildrutorna från 0. Därför fyller fps luckorna före, och setpts lägger tillbaka starten."""
+    rate, first = clock
     keys = layout["keyframes"]
     z = f"max(1,{_expr(keys, 'zoom', 1, 'it', shift)})"
     x = f"max(0,min(iw-iw/zoom,({_expr(keys, 'x', 0.5, 'it', shift)})*iw-iw/zoom/2))"
     y = f"max(0,min(ih-ih/zoom,({_expr(keys, 'y', 0.5, 'it', shift)})*ih-ih/zoom/2))"
-    return f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={size[0]}x{size[1]}:fps={fps:g}"
+    pan = f"zoompan=z='{z}':x='{x}':y='{y}':d=1:s={size[0]}x{size[1]}:fps={rate}"
+    # zoompan flyttar bilden två hela pixlar i taget. I dubbel storlek blir det en, och en långsam zoom darrar inte.
+    return f"fps={rate},scale=iw*2:ih*2:flags=bicubic,{pan},setpts=PTS+round({first:.6f}/TB)"
+
+
+def _layout_zoom(
+    layout: dict, size: tuple[int, int], clock: tuple[str, float], shift: float
+) -> str:
+    """Zoomen över hela bilden. I split bara över klippets bild, så att bakgrunden är orörd."""
+    if layout.get("mode") != "split":
+        return _zoom(layout, size, clock, shift)
+    width, height = size[0], SPLIT_SEAM
+    inside = _zoom(layout, (width, height), clock, shift)
+    return f"crop={width}:{height}:0:0,{inside},pad={width}:{size[1]}:0:0:black"
 
 
 def _media_input(track: dict, path: Path, skip: float, span: float, fps: float) -> list[str]:
@@ -183,22 +223,29 @@ def _media_look(track: dict, path: Path, width: int, value: Callable[..., str]) 
 
 
 def _media_part(
-    track: dict, n: int, path: Path, base: dict, shift: float
+    track: dict, n: int, path: Path, base: dict, shift: float, begin: float
 ) -> tuple[list[str], str, str, tuple[float, float]] | None:
     """Ingången och kedjan för ett mediaspår från ingång n till [m{n}], platsen till overlay och tiden det
-    syns, eller None om det inte syns i filen. shift: filens början i källans tid (från source.in)."""
+    syns, eller None om det inte syns i filen. shift: filens början i källans tid (från source.in).
+    begin: klippets början i filens tid, 0 i render() och före 0 i frame(). En video läses därifrån, så att den
+    visar samma bildruta som i render(): en sökning mitt i skulle börja på en annan."""
+    if track.get("kind") != "video":
+        begin = 0.0
     start, end = float(track["start"]) - shift, track.get("end")
     end = base["duration"] if end is None else float(end) - shift
-    lo, hi = max(0.0, start), min(end, base["duration"])
-    if hi <= lo:
+    lo, hi = max(begin, start), min(end, base["duration"])
+    if hi <= max(0.0, lo):
         return None
     tr, keys = track.get("transform") or {}, track.get("keyframes") or []
 
     def value(name: str, default: float, var: str = "t") -> str:
         return _expr(keys, name, float(tr.get(name, default)), var, shift)
 
+    # shortcut: videon avkodas från början, men bara den sista sekunden före filen skalas. En video med längre
+    # mellan bildrutorna än så saknas i frame(); byt om Exact frame blir för långsam med långa videor.
+    ahead = f"{begin:.6f}/TB,select='gte(t,-1)'" if begin < 0 else ""
     chain = (
-        f"[{n}:v]setpts=PTS-STARTPTS+{lo:.4f}/TB,format=rgba,"
+        f"[{n}:v]setpts=PTS-STARTPTS+{lo - begin:.4f}/TB{ahead},format=rgba,"
         f"scale=w='max(2,{base['width']}*({value('scale', 1)}))':h=-2:eval=frame"
         + _media_look(track, path, base["width"], value)
     )
@@ -216,11 +263,13 @@ def _effects(recipe: dict, settings: Settings, base: Path, shift: float) -> None
         return
     info = probe(base)
     size = (info["width"], info["height"])
-    parts = [f"[0:v]{_zoom(recipe['layout'], size, info['fps'], shift) if zoom else 'null'}[v0]"]
+    look = _layout_zoom(recipe["layout"], size, _clock(base), shift) if zoom else "null"
+    parts = [f"[0:v]{look}[v0]"]
     inputs: list[str] = []
+    begin = min(a for a, _ in kept_pieces(recipe)) - shift if media else 0.0
     last, n = "v0", 0
     for track in media:
-        found = _media_part(track, n + 1, _media_file(settings, track["src"]), info, shift)
+        found = _media_part(track, n + 1, _media_file(settings, track["src"]), info, shift, begin)
         if found is None:
             continue
         n += 1
@@ -332,10 +381,12 @@ def _render(
     shift: float = 0.0,
     fades: list[list[tuple[str, str, float]]] | None = None,
     sound: bool = True,
+    effects_at: float | None = None,
 ) -> dict:
-    """Rendera bitarna (tider från source.in) till out. shift: bitarnas början på det färdiga klippets
-    tidslinje, så att undertexten följer med när bara en del renderas. fades: övergångarna per bit
-    (_transitions). sound: blanda in receptets musik (inte i frame)."""
+    """Rendera bitarna (tider från source.in) till out. shift: första bildrutans tid på det färdiga klippet,
+    så att undertexten och bakgrundsvideon (split) följer med när bara en del renderas. fades: övergångarna per bit
+    (_transitions). sound: blanda in receptets musik (inte i frame). effects_at: källans tid för zoomens och
+    mediernas nolla, annars bitarnas början."""
     src = recipe["source"]
     path = _source(recipe, settings)
     first, last = min(a for a, _ in pieces), max(b for _, b in pieces)
@@ -354,7 +405,7 @@ def _render(
             run(_build_ffmpeg_cmd(path, a, b, None, reframe, base, face_points=points))
         else:
             _trim(path, base, a, b, settings.encoder)
-        _effects(recipe, settings, base, first)
+        _effects(recipe, settings, base, first if effects_at is None else effects_at)
         if sound:  # frame() har inget ljud
             _silence(recipe, base, first)
         write_ass(
@@ -362,7 +413,6 @@ def _render(
             output_words(recipe),
             ass,
             (recipe["format"]["width"], recipe["format"]["height"]),
-            shift,
         )
         moved = [(round(x - first, 6), round(y - first, 6)) for x, y in pieces]
         cuts = recipe["cuts"]
@@ -392,6 +442,9 @@ def _render(
             subtitles=ass,
             plan=plan,
             frame=recipe["layout"]["mode"],
+            background=recipe["layout"].get("background"),
+            background_at=shift,
+            subtitles_at=shift,
         )
         tracks = _sound(recipe) if sound else []
         if tracks:
@@ -426,7 +479,7 @@ def frame(
     pieces, fps = kept_pieces(recipe), recipe["source"]["fps"]
     total = sum(b - a for a, b in pieces)
     t = (
-        math.floor(min(max(0.0, t), total - 1 / fps) * fps + 1e-6) / fps
+        math.floor(min(max(0.0, t), total - 1 / fps) * fps + 1e-3) / fps
     )  # på en hel bildruta, före slutet
     at = 0.0
     for k, (a, b) in enumerate(pieces):
@@ -435,27 +488,33 @@ def frame(
         at += b - a
     start = a + t - at
     # Biten börjar en stund före t: vid källans sista bildruta ger en bit som börjar på t ingen bild alls.
-    before = min(start - a, FRAME_WINDOW_S / 2)
+    # Hela bildrutor (vid 25 fps är halva fönstret 2,5): annars väljs fel bildruta nedan.
+    before = min(start - a, round(FRAME_WINDOW_S / 2 * fps) / fps)
     width, height = size or (recipe["format"]["width"], recipe["format"]["height"])
     out_png.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="recipe-frame-") as tmp:
         clip_part = Path(tmp) / "part.mp4"
-        # En halv bildruta extra före: -ss med tre decimaler kan annars hoppa över bitens första bildruta.
-        lo = max(start - before - 0.5 / fps, -recipe["source"]["in"])
+        # 1 ms före: -ss med tre decimaler kan annars hoppa över bitens första bildruta. Inte mer: kodaren rundar
+        # bildernas tider till hela bildrutor, och de ska rundas åt samma håll som i render().
+        lo = max(start - before - 0.001, -recipe["source"]["in"])
         hi = min(b, start + FRAME_WINDOW_S)
-        _render(
-            recipe,
-            clip,
-            profile,
-            settings,
-            clip_part,
-            [(lo, hi)],
-            False,
-            shift=t - before,
-            # Filen börjar med första bildrutan efter lo, så övergångarnas tider räknas därifrån.
-            fades=[_transitions(recipe, k, math.ceil(lo * fps - 1e-6) / fps, hi - lo)],
-            sound=False,
-        )
+        try:
+            _render(
+                recipe,
+                clip,
+                profile,
+                settings,
+                clip_part,
+                [(lo, hi)],
+                False,
+                shift=t - round(before * fps) / fps,  # den första bildrutan, som är hel
+                # Filen börjar med första bildrutan efter lo, så övergångarnas tider räknas därifrån.
+                fades=[_transitions(recipe, k, math.ceil(lo * fps - 1e-6) / fps, hi - lo)],
+                sound=False,
+                effects_at=start - before,  # utan den extra ms, som inte finns i de rundade tiderna
+            )
+        except ValueError as error:  # en fil saknas: vägen för Exact frame visar bara RuntimeError
+            raise RuntimeError(str(error)) from error
         run(
             [
                 need("ffmpeg"),
@@ -467,7 +526,8 @@ def frame(
                 "-frames:v",
                 "1",
                 "-vf",
-                f"select=eq(n\\,{round(before * fps)}),scale={width}:{height}:flags=lanczos",
+                # reverse: den sista av dem, också när källan tar slut en bildruta före receptet
+                f"select=lte(n\\,{round(before * fps)}),reverse,scale={width}:{height}:flags=lanczos",
                 str(out_png),
             ]
         )

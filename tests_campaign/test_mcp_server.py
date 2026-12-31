@@ -214,8 +214,8 @@ def test_the_real_scout_route_decodes_the_slash(settings, monkeypatch):
 def test_tools_that_cost_money_say_so_first():
     tools = _tools()
     paid = [name for name, tool in tools.items()
-            if tool.annotations.open_world_hint and not tool.annotations.destructive_hint and name != "refresh_scout"]
-    assert {"start_run", "retry_run", "finish_run"} <= set(paid)
+            if tool.annotations.open_world_hint and not tool.annotations.destructive_hint]
+    assert {"start_run", "retry_run", "finish_run", "refresh_scout"} <= set(paid)
     for name in paid:
         assert tools[name].description.startswith("Costs money"), name
     assert tools["finish_run"].description.startswith("Costs money (image review with Claude). Ask Robin first.")

@@ -81,7 +81,8 @@ def _cut_one(
         ass_path = out_path.with_suffix(".ass")
         _write_ass(transcript, start, end, config.caption, ass_path, config.reframe)
 
-    cmd = _build_ffmpeg_cmd(mp4_path, start, end, ass_path, config.reframe, out_path)
+    reframe = split_reframe(config.reframe, mp4_path, start, end)
+    cmd = _build_ffmpeg_cmd(mp4_path, start, end, ass_path, reframe, out_path)
     log.info("clip %d  [%.1f-%.1fs]  ->  %s", index, start, end, out_path.name)
     log.debug("ffmpeg: %s", " ".join(cmd))
 
@@ -161,6 +162,47 @@ def _face_crop(
 ZOOM_TOP = 416
 # square: the 1080x1080 picture's top edge, centred in 1920 (420 + 1080 + 420).
 SQUARE_TOP = 420
+# split: the picture is 1080x960 from the top edge and ends here. The background video stands below.
+SPLIT_SEAM = 960
+# split's default box: the detected face (forehead to chin) is this share of the box's height, measured
+# on a clip where the box should be 74 % of the source. Its middle stands FACE_Y down in the box.
+FACE_SHARE, FACE_Y = 0.278, 0.36
+SPLIT_MIN = 0.6  # a smaller share of the source's height gives a blurry picture
+
+
+def split_rect(rect: list[int] | None) -> list[int] | None:
+    """split: the box, only when it is 9:8 (2 % and two rounded pixels off at most). A box drawn for
+    another layout would cut away the face, so None gives the default box."""
+    _, _, w, h = rect or (0, 0, 0, 0)
+    nine_to_eight = abs(w - h * 9 / 8) <= 0.02 * w + 2
+    return rect if h > 0 and nine_to_eight else None
+
+
+def split_box(width: int, height: int, found: face.Face | None) -> list[int]:
+    """split: the default 9:8 box in the source, in proportion to the face. No face: as big as possible
+    in the middle."""
+    w, h = min(width, height * 9 // 8) // 2 * 2, min(height, width * 8 // 9) // 2 * 2
+    if found is None:
+        return [(width - w) // 4 * 2, (height - h) // 2, w, h]
+    x, y, tall = found
+    h = min(h, round(height * max(tall / FACE_SHARE, SPLIT_MIN))) // 2 * 2
+    w = min(w, h * 9 // 8) // 2 * 2
+    left, top = round(x * width - w / 2), round(y * height - FACE_Y * h)
+    return [
+        min(max(left, 0), width - w) // 2 * 2,
+        min(max(top, 0), height - h) // 2 * 2,
+        w,
+        h,
+    ]
+
+
+def split_reframe(reframe: ReframeConfig, video: Path, start: float, end: float) -> ReframeConfig:
+    """split without a 9:8 box: the default box around the face between start and end. Else unchanged."""
+    if reframe.mode != "split" or split_rect(reframe.gameplay_rect):
+        return reframe
+    dims = face.size(video)
+    box = split_box(*dims, face.typical(video, start, end)) if dims else None
+    return reframe.model_copy(update={"gameplay_rect": box})
 
 
 def _video_filter(
@@ -190,6 +232,18 @@ def _video_filter(
         parts.append(
             "crop=min(iw\\,ih):min(iw\\,ih),scale=1080:1080:flags=lanczos,"
             f"pad=1080:1920:0:{SQUARE_TOP}:black"
+        )
+    elif reframe.mode == "split":
+        # A 9:8 picture. The lower half stays black: campaign.finish puts the background there.
+        # Without a box (split_reframe finds the face): as big as possible in the middle.
+        crop = "min(iw\\,ih*9/8):min(ih\\,iw*8/9)"
+        if rect := split_rect(reframe.gameplay_rect):
+            x, y, w, h = rect
+            crop = f"{w}:{h}:{x}:{y}"
+        size = f"1080:{SPLIT_SEAM}"
+        parts.append(
+            f"crop={crop},scale={size}:force_original_aspect_ratio=increase:flags=lanczos,crop={size},"
+            "pad=1080:1920:0:0:black"
         )
     elif reframe.mode == "webcam" and reframe.webcam_rect:
         x, y, w, h = reframe.webcam_rect

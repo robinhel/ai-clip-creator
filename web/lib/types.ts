@@ -1,3 +1,5 @@
+import type { Suggestion } from "./suggestionsApi";
+
 export type RunStatus = "pending" | "running" | "done" | "failed";
 
 export interface Run {
@@ -963,6 +965,23 @@ export interface CampaignLearning {
   own_winners?: FastWinner[];
   /** Ny fas 4: vad vinnarna har gemensamt. Saknas hos äldre servrar. */
   winner_traits?: WinnerTraits;
+  /** Förslag för inställningar du har satt själv. Saknas hos äldre servrar. */
+  suggestions?: Suggestion[];
+  /** Om viralpoängen stämmer med visningarna, för alla kampanjer ihop. rho, p och bands (lägst poäng först) finns
+   * bara när n har nått needed. p är risken för slump, 0 till 1. Saknas hos äldre servrar. */
+  score_check?: {
+    state: "too_few" | "no_link" | "works" | "backwards";
+    n: number;
+    needed: number;
+    /** Klipp med poäng vars inlägg är för nytt eller saknar visningar. */
+    waiting: number;
+    /** Klipp med moget inlägg men utan poäng. */
+    unscored: number;
+    rho: number | null;
+    p: number | null;
+    bands: { score_min: number; score_max: number; count: number; median_views: number; reached: number }[];
+    clips: { clip_id: number; title: string; score: number; views: number }[];
+  };
 }
 
 /** GET /campaign/profiles/{id}/winners: andra kampanjers toppklipp, flest visningar först. */
@@ -1027,6 +1046,9 @@ export interface FormatChoice {
 
 /** [x, y, bredd, höjd] i källbildens pixlar (1920x1080). */
 export type Rect = [number, number, number, number];
+
+/** Lägena som går att välja för en kampanj (PUT clip-layout). */
+export type ClipLayoutMode = "stacked" | "zoom" | "square" | "fit" | "center" | "split";
 
 export interface ReframeInfo {
   mode: string;
@@ -1249,16 +1271,20 @@ export interface CampaignSettingsBody {
   frames?: number;
   music?: MusicMode;
   music_mood?: string;
+  effects?: EffectsMode;
 }
 
 /** Editorns musik per kampanj (fas 5): av, automatiskt spår eller förbjuden. */
 export type MusicMode = "off" | "auto" | "forbidden";
+/** Effekter på nya klipp: av, bara de starkaste ögonblicken eller hela klippet (auto). Saknas: off. */
+export type EffectsMode = "off" | "moments" | "auto";
 
 // Läggs ihop med CampaignProfileDetail ovan. Fas 5: bildrutor i urvalet och musiken i editorn.
 export interface CampaignProfileDetail {
   frames?: number;
   music?: MusicMode;
   music_mood?: string;
+  effects?: EffectsMode;
 }
 
 // Läggs ihop med CampaignProfileCreate ovan.
@@ -1618,6 +1644,20 @@ export interface BookRecipe {
   clips: BookClip[];
   concept: BookConcept | null;
   cost_usd: number;
+}
+
+/** En Claude Code-session som sköter en kampanj, ur GET /campaign/sessions. Bara fälten som webben använder. */
+export interface CampaignSession {
+  id: number;
+  /** Kampanjens namn. */
+  title: string;
+  /** Claude-sessionens namn. */
+  name: string;
+  /** Den godkända ramen för betalda API-anrop. */
+  budget_usd: number;
+  /** Ramen som sessionen föreslår och som väntar på Approve. */
+  budget_wanted_usd: number | null;
+  closed_at: string | null;
 }
 
 /** GET /campaign/receptbok. */

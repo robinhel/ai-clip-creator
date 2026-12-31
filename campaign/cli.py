@@ -13,6 +13,7 @@ from pathlib import Path
 from clipsmith.config.models import TranscribeConfig
 from clipsmith.models.transcript import Transcript
 
+from .bakgrunder import NoBackground
 from .brain import Brain
 from .budget import Budget, budget_from_settings
 from .cliplog import METRIC_KEYS, POST_STATUSES, STATUSES, ClipLog, UploadRunning
@@ -187,25 +188,21 @@ def cmd_local(args, settings: Settings) -> int:
     from clipsmith.api.worker import _emit, _harvest_clips
     from clipsmith.db.models import Run, RunStatus
     from clipsmith.db.session import get_session, init_db
-    from clipsmith.models.chat import ChatLog
 
+    from .api import copy_own_file, own_file_facts, own_file_id
     from .pipeline import clipsmith_config, run_campaign_vod
 
     src = Path(args.file)
     if not src.is_file() or src.suffix.lower() != ".mp4":
         raise SystemExit(f"No .mp4 file found: {src}")
     profile = _profile(settings, args.profile)
-    vod_id = src.stem
+    vod_id = own_file_id(src, settings)
     mp4 = settings.work_dir / vod_id / f"{vod_id}.mp4"
     if args.only_register and not mp4.exists():
         raise SystemExit(f"{src.name} has not been run: {mp4} is missing. Run without --only-register.")
     if not mp4.exists():
         print(f"Copying {src.name} to {mp4.parent}")
-        mp4.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, mp4)
-    chat = mp4.parent / "chat.json"
-    if not chat.exists():  # en egen fil har ingen chatt; annars frågar clipsmith Twitch efter den
-        chat.write_text(ChatLog(video_id=vod_id, messages=[]).to_json(), encoding="utf-8")
+    copy_own_file(src, vod_id, settings)
 
     init_db(settings.work_dir / "clipsmith.db")  # samma databas som servern
     db = get_session()
@@ -216,9 +213,7 @@ def cmd_local(args, settings: Settings) -> int:
         run_id = run.id
     finally:
         db.close()
-    _log(settings).add_run(run_id, vod_id, profile.name, args.game, title=vod_id.replace("_", " ").strip(),
-                           channel_name=profile.streamer, thumbnail_url=None,
-                           duration_s=round(probe(mp4)["duration"]))
+    _log(settings).add_run(run_id, vod_id, profile.name, args.game, **own_file_facts(src, profile))
     if args.only_register:
         db = get_session()
         try:
@@ -705,6 +700,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("run_id", type=int, help="The project's id, as on its page /runs/<id>")
     p.set_defaults(func=cmd_short_clips)
 
+    p = sub.add_parser("backgrounds", help="Make the background videos for split screen that are missing")
+    p.set_defaults(func=cmd_backgrounds)
+
     _add_viral(sub)
 
     p = sub.add_parser("efterlikna", help="Gör egna versioner av de virala momenten ur streamerns VOD")
@@ -749,6 +747,18 @@ def cmd_short_clips(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_backgrounds(args: argparse.Namespace, settings: Settings) -> int:
+    from . import bakgrunder, bakgrundsfilm  # här: cv2 behövs bara för det här kommandot
+
+    try:
+        made = bakgrundsfilm.make_missing(settings.root)
+    except (ValueError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(f"{len(made)} new background videos in {bakgrunder.folder(settings.root)}")
+    return 0
+
+
 def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
     return next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction)).choices
 
@@ -768,4 +778,8 @@ def _old_viral(argv: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(_old_viral(sys.argv[1:] if argv is None else argv))
-    return args.func(args, load_settings())
+    try:
+        return args.func(args, load_settings())
+    except NoBackground as error:
+        print(error, file=sys.stderr)
+        return 1

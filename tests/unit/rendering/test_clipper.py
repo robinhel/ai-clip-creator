@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from clipsmith.rendering import face
 from clipsmith.rendering.clipper import (
     SQUARE_TOP,
     ZOOM_TOP,
@@ -11,6 +14,9 @@ from clipsmith.rendering.clipper import (
     _stacked_filter_complex,
     _title_slug,
     _video_filter,
+    split_box,
+    split_rect,
+    split_reframe,
 )
 from clipsmith.settings import ReframeConfig
 
@@ -227,6 +233,61 @@ def test_video_filter_square_crops_a_centred_square_onto_black() -> None:
     assert vf.startswith("crop=min(iw\\,ih):min(iw\\,ih),scale=1080:1080:flags=lanczos,")
     assert f"pad=1080:1920:0:{SQUARE_TOP}:black" in vf
     assert SQUARE_TOP == 420 and SQUARE_TOP + 1080 == 1500
+
+
+def test_video_filter_split_fills_the_upper_half_from_edge_to_edge() -> None:
+    # split: 1080x960 from y 0 to 960. The lower half stays black, the background video comes later.
+    end = (
+        "scale=1080:960:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:960,"
+        "pad=1080:1920:0:0:black"
+    )
+    default = _video_filter(ReframeConfig(mode="split"), None)
+    assert default == f"crop=min(iw\\,ih*9/8):min(ih\\,iw*8/9),{end}"
+    own = _video_filter(ReframeConfig(mode="split", gameplay_rect=[10, 20, 900, 800]), None)
+    assert own == f"crop=900:800:10:20,{end}"
+    for other in ([0, 0, 1080, 1152], [0, 0, 1920, 1080], [0, 0, 800, 400], [0, 0, 0, 0]):
+        vf = _video_filter(ReframeConfig(mode="split", gameplay_rect=other), None)
+        assert vf == default  # drawn for another layout
+
+
+def test_split_rect_takes_a_9_to_8_box_with_a_small_tolerance() -> None:
+    for good in ([0, 0, 1214, 1080], [5, 5, 1215, 1080], [0, 0, 901, 800]):
+        assert split_rect(good) == good
+    for bad in (None, [0, 0, 1440, 720], [0, 0, 720, 720], [0, 0, 0, 0]):
+        assert split_rect(bad) is None
+
+
+def test_split_box_without_a_face_is_as_big_as_possible_in_the_middle() -> None:
+    assert split_box(1920, 1080, None) == [352, 0, 1214, 1080]
+    assert split_box(1080, 1920, None) == [0, 480, 1080, 960]  # narrower than 9:8: the whole width
+
+
+@pytest.mark.parametrize(
+    ("found", "box"),
+    [
+        ((0.494, 0.2875, 0.2056), [500, 22, 896, 798]),  # the clip the share is measured on: 74 %
+        ((0.5, 0.5, 0.05), [596, 306, 728, 648]),  # a small face: never below 60 %
+        ((0.5, 0.5, 0.5), [352, 0, 1214, 1080]),  # a big face: the whole height
+        ((0.02, 0.02, 0.2056), [0, 0, 896, 798]),  # near the edges: inside the source
+        ((0.98, 0.98, 0.2056), [1024, 282, 896, 798]),
+    ],
+)
+def test_split_box_follows_the_size_and_the_place_of_the_face(found, box) -> None:
+    assert split_box(1920, 1080, found) == box
+    assert split_rect(box) == box
+
+
+def test_only_split_looks_for_a_face(monkeypatch, tmp_path: Path) -> None:
+    asked = []
+    monkeypatch.setattr(face, "size", lambda video: (1920, 1080))
+    monkeypatch.setattr(face, "typical", lambda *a: asked.append(a) or (0.55, 0.5, 0.5))
+    for mode in ("center", "stacked", "zoom", "square", "fit", "face", "none"):
+        old = ReframeConfig(mode=mode)
+        assert split_reframe(old, tmp_path / "v.mp4", 1.0, 5.0) is old
+    own = ReframeConfig(mode="split", gameplay_rect=[10, 20, 900, 800])
+    assert split_reframe(own, tmp_path / "v.mp4", 1.0, 5.0) is own and asked == []
+    new = split_reframe(ReframeConfig(mode="split"), tmp_path / "v.mp4", 1.0, 5.0)
+    assert new.gameplay_rect == [448, 0, 1214, 1080] and asked == [(tmp_path / "v.mp4", 1.0, 5.0)]
 
 
 def test_ffmpeg_cmd_libx264_uses_at_most_4_threads(tmp_path: Path) -> None:

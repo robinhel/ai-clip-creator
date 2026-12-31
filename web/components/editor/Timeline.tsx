@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState, type CSSProperties } from "react";
 import { getChat, getWaveform, listMusic } from "@/lib/api";
 import {
   captionTrack,
@@ -19,7 +19,8 @@ import {
   type Track,
 } from "@/lib/recipe";
 import { cn } from "@/lib/utils";
-import { clamp, fmtTime, isCut, keyframesOf, moveIn, moveSpan, updateTrack, withKeyframes } from "./editorMath";
+import { clamp, dragIn, fmtTime, isCut, keyframesOf, moveIn, moveSpan, updateTrack, withKeyframes } from "./editorMath";
+import { effectKind, effectTexts, ownZoom, type EffectKind } from "./effects";
 import type { Apply, Selection } from "./types";
 
 const MIN_LEN = 1;
@@ -28,6 +29,19 @@ const STEP = 0.1;
 const SFX_S = 1;
 /** Nyckelbilderna för zoom och panorering ligger i layouten, inte i ett spår. */
 const LAYOUT = "layout";
+/** Effektljudens färger, så att sorterna går att skilja åt när namnet inte får plats. */
+const KIND_COLORS: Record<EffectKind, string> = {
+  Riser: "bg-[#c2410c]",
+  Hit: "bg-[#b91c1c]",
+  Whoosh: "bg-[#0369a1]",
+  Pop: "bg-[#a21caf]",
+  Tick: "bg-[#4d7c0f]",
+  Ding: "bg-[#0f766e]",
+  Thud: "bg-[#57534e]",
+};
+
+/** Effekterna är många och smala: namnet får sticka ut ur sin ruta. */
+const TIGHT = "px-0.5 whitespace-nowrap text-clip";
 
 type SpanOp = "move" | "start" | "end";
 type Drag =
@@ -70,8 +84,17 @@ function viewOf(recipe: Recipe): [number, number] {
   return [Math.max(min, a - pad), Math.min(max, b + pad)];
 }
 
+/** Spelhuvudet flyttas för varje bildruta med en CSS-variabel, så att lagren bara ritas om när något ändras. */
+export function Timeline({ rel, ...rest }: Props) {
+  return (
+    <div style={{ "--rel": rel } as CSSProperties}>
+      <Lanes {...rest} />
+    </div>
+  );
+}
+
 /** Tidslinjen i källans tid: videospåret med ljudvåg och chatt, ett spår per lager, in och ut, spelhuvudet. */
-export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect }: Props) {
+const Lanes = memo(function Lanes({ id, recipe, apply, seekRel, selection, onSelect }: Omit<Props, "rel">) {
   const { source } = recipe;
   // Sikten följer bara klippet när ingen drar, så att handtagen inte springer iväg under musen.
   const [frozen, setFrozen] = useState<[number, number] | null>(null);
@@ -83,6 +106,8 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
   const track = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag>(null);
   const drags = useRef(0);
+  // Receptet där draget av starten började.
+  const dragFrom = useRef(recipe);
   const [a, b] = view;
   const span = Math.max(b - a, 0.001);
   const pct = (abs: number) => `${((abs - a) / span) * 100}%`;
@@ -120,6 +145,9 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
   function setIn(abs: number, merge?: string) {
     apply(moveIn(recipe, clamp(abs, source.min, source.out - MIN_LEN)), merge);
   }
+  function dragStart(abs: number) {
+    apply(dragIn(dragFrom.current, recipe, clamp(abs, source.min, source.out - MIN_LEN)), `trim-in-${drags.current}`);
+  }
   function setOut(abs: number, merge?: string) {
     apply({ ...recipe, source: { ...source, out: clamp(abs, source.in + MIN_LEN, source.max) } }, merge);
   }
@@ -130,6 +158,7 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
     (e.currentTarget as HTMLElement).focus();
     drag.current = what;
+    dragFrom.current = recipe;
     drags.current += 1;
     if (what !== "seek") setFrozen(view);
     if (what === "seek") seekRel(timeAt(e.clientX) - source.in);
@@ -137,7 +166,8 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
   function grab(e: React.PointerEvent, next: Exclude<Drag, string | null>) {
     e.preventDefault();
     e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    // Tidslinjen fångar musen: en effekttext byter rad när den blir Robins egen, och då försvinner elementet han drar i.
+    track.current!.setPointerCapture(e.pointerId);
     drags.current += 1;
     drag.current = { ...next, key: `${next.key}-${drags.current}` };
     setFrozen(view);
@@ -157,7 +187,8 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
       const old = list?.find((k) => Math.abs(k.t - d.t) < 1e-3);
       return old ? setKeyframe(removeKeyframe(list, d.t), { ...old, t }) : (list ?? []);
     };
-    if (d.id === LAYOUT) apply({ ...recipe, layout: { ...recipe.layout, keyframes: move(recipe.layout.keyframes) } }, d.key);
+    const zooms = recipe.layout.keyframes ?? [];
+    if (d.id === LAYOUT) apply({ ...recipe, layout: { ...recipe.layout, keyframes: ownZoom(zooms, move(zooms)) } }, d.key);
     else apply(withKeyframes(recipe, d.id, move(keyframesOf(recipe.tracks.find((tr) => tr.id === d.id)))), d.key);
     d.t = t;
   }
@@ -171,7 +202,7 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
       return apply(updateTrack<Track>(recipe, d.id, (tr) => withSpan(tr, span, duration)), d.key);
     }
     if (drag.current === "seek") seekRel(clamp(abs, source.in, source.out) - source.in);
-    else if (drag.current === "in") setIn(abs, `trim-in-${drags.current}`);
+    else if (drag.current === "in") dragStart(abs);
     else if (drag.current === "out") setOut(abs, `trim-out-${drags.current}`);
   }
   function up() {
@@ -190,7 +221,8 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
   const duration = clipDuration(recipe);
   const cuts = normalizeCuts(recipe.cuts, duration);
   const words = captionTrack(recipe)?.words ?? [];
-  const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text");
+  const popups = effectTexts(recipe);
+  const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text" && !popups.includes(tr));
   const layers = (type: "music" | "sfx") => recipe.tracks.filter((tr): tr is MediaTrack | MusicTrack | SfxTrack => tr.type === type);
   const selCut = selection?.kind === "cut" ? recipe.cuts[selection.index] : undefined;
   const diamonds = (id: string, list: { t: number }[] | undefined) =>
@@ -205,7 +237,7 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
         style={{ left: pct(source.in + k.t) }}
       />
     ));
-  const bar = (tr: Track, text: string, color: string) => {
+  const bar = (tr: Track, text: string, color: string, name = text) => {
     const span = spanOf(tr, duration);
     if (!span) return null;
     const edges = tr.type !== "sfx";
@@ -214,7 +246,7 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
         className={cn("absolute inset-y-1 cursor-grab truncate rounded-sm px-1.5 text-[10px] leading-4", color)}
         style={{ left: pct(source.in + span.start), width: width(span.start, span.end) }}
         onPointerDown={(e) => downLayer(e, tr, "move")}
-        title={`${text}. Drag to move${edges ? ", drag an edge to change start or end" : ""}.`}
+        title={`${name}. Drag to move${edges ? ", drag an edge to change start or end" : ""}.`}
       >
         {edges && <span aria-hidden onPointerDown={(e) => downLayer(e, tr, "start")} className="absolute inset-y-0 left-0 w-1.5 cursor-ew-resize bg-white/30" />}
         {text}
@@ -224,7 +256,6 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
   };
   const maxChat = Math.max(1, ...chat);
   const sel = selection?.kind === "track" ? selection.id : null;
-  const at = source.in + rel;
 
   const row = "relative h-6 rounded bg-[#1d1d23]";
   const clipBox = { left: pct(source.in), width: width(source.in, source.out) };
@@ -311,6 +342,16 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
             {diamonds(tr.id, tr.keyframes)}
           </Lane>
         ))}
+        {/* Effekternas ord på en rad: de är många och korta. */}
+        {popups.length > 0 && (
+          <Lane label="Effect words" active={popups.some((tr) => tr.id === sel)} onClick={() => {}}>
+            {popups.map((tr) => (
+              <span key={tr.id} className="contents">
+                {bar(tr, tr.text, cn(TIGHT, "bg-brand/50", sel === tr.id && "ring-1 ring-white"), `Effect word: ${tr.text}`)}
+              </span>
+            ))}
+          </Lane>
+        )}
         {mediaLanes(recipe.tracks).map(({ montage, tracks }) =>
           montage ? (
             <Lane key="montage" label="Montage" active={tracks.some((tr) => tr.id === sel)} onClick={() => {}}>
@@ -336,16 +377,20 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
         ))}
         {layers("sfx").length > 0 && (
           <Lane label="Sound effects" active={layers("sfx").some((tr) => tr.id === sel)} onClick={() => {}}>
-            {layers("sfx").map((tr) => (
-              <span key={tr.id} className="contents">
-                {bar(tr, `SFX: ${song(tr.src)}`, cn("bg-[#b45309]/70", sel === tr.id && "ring-1 ring-white"))}
-              </span>
-            ))}
+            {layers("sfx").map((tr) => {
+              const kind = effectKind(tr.src);
+              const name = song(tr.src);
+              return (
+                <span key={tr.id} className="contents">
+                  {bar(tr, kind ?? name, cn(kind ? [TIGHT, KIND_COLORS[kind]] : "bg-[#b45309]/70", sel === tr.id && "ring-1 ring-white"), `${name}, ${fmtTime(tr.start)}`)}
+                </span>
+              );
+            })}
           </Lane>
         )}
 
         {/* Spelhuvudet och handtagen för in och ut. */}
-        <span className="pointer-events-none absolute -inset-y-1 w-0.5 rounded bg-white" style={{ left: pct(at) }} aria-hidden />
+        <span className="pointer-events-none absolute -inset-y-1 w-0.5 rounded bg-white" style={{ left: `calc(${pct(source.in)} + var(--rel) * ${100 / span}%)` }} aria-hidden />
         {(["in", "out"] as const).map((which) => {
           const t = which === "in" ? source.in : source.out;
           return (
@@ -373,7 +418,7 @@ export function Timeline({ id, recipe, rel, apply, seekRel, selection, onSelect 
       </div>
     </div>
   );
-}
+});
 
 function label(tr: TextTrack): string {
   if (tr.role === "headline") return "Headline";

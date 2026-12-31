@@ -309,5 +309,45 @@ def test_a_good_recipe_passes(settings) -> None:
 def test_save_and_load(settings) -> None:
     assert recipe.load(1, settings) is None
     recipe.save(_recipe(), settings)
-    assert recipe.load(1, settings) == {**_recipe(), "schema": 2}  # fas 5: schema sätts vid sparning
+    assert recipe.load(1, settings) == {
+        **_recipe(),
+        "schema": 2,
+    }  # fas 5: schema sätts vid sparning
     assert (settings.data_dir / "recept" / "1.json").is_file()
+
+
+# ---------- effekternas märken och gränser ----------
+
+
+def test_many_effects_fit() -> None:
+    r = _recipe()
+    r["layout"]["keyframes"] = [{"t": i / 20, "zoom": 1.1, "fx": True} for i in range(200)]
+    sound = {"type": "sfx", "src": "_effekter/tick.wav", "start": 1.0}
+    r["tracks"] += [{"id": f"s{i}", **sound} for i in range(60)]
+    r["tracks"] += [{"id": f"t{i}", "type": "text", "text": "x"} for i in range(56)]
+    assert recipe.validate(r)["layout"]["keyframes"] == r["layout"]["keyframes"]
+    for more in ({"id": "s60", **sound}, {"id": "t60", "type": "text", "text": "x"}):
+        with pytest.raises(ValueError):
+            recipe.validate({**r, "tracks": [*r["tracks"], more]})
+    r["layout"]["keyframes"].append({"t": 11.0, "zoom": 1.0})
+    with pytest.raises(ValueError):
+        recipe.validate(r)
+
+
+def test_the_mark_is_no_value_and_only_for_the_layout() -> None:
+    keys = [{"t": 0, "zoom": 1.0, "fx": True}, {"t": 2, "zoom": 1.2, "fx": True}]
+    assert recipe.value_at(keys, {"zoom": 1}, 1) == {"zoom": pytest.approx(1.1)}
+    r = _recipe()
+    r["layout"]["keyframes"] = [{"t": 0, "zoom": 1.0, "fx": 1}]
+    with pytest.raises(ValueError):
+        recipe.validate(r)
+    r = _recipe()
+    _track(r, "captions")["keyframes"] = [{"t": 0, "x": 0.5, "fx": True}]
+    with pytest.raises(ValueError):
+        recipe.validate(r)
+
+
+def test_a_cut_keeps_the_mark_of_its_flash() -> None:
+    cut = {"start": 1.0, "end": 2.0, "why": "hand", "transition": "flash", "fx": True}
+    assert recipe.normalize_cuts([cut], 10) == [cut]
+    assert "fx" not in recipe.normalize_cuts([{**cut, "fx": False}], 10)[0]

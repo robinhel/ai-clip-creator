@@ -210,3 +210,43 @@ def test_face_crop_follows_the_face_and_ffmpeg_runs_it(tmp_path, monkeypatch) ->
     cols = np.where(frame[960] > 128)[0]
     assert len(cols) > 0
     assert abs((cols[0] + cols[-1]) / 2 - 540) < 30  # rutan står i mitten
+
+
+# ── typical ───────────────────────────────────────────────────────────────────
+
+
+@needs_ffmpeg
+def test_typical_opens_the_video_once_and_sees_the_same_frames(tmp_path, monkeypatch) -> None:
+    import cv2
+    from statistics import median
+
+    video = tmp_path / "v.mp4"
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=6", "-g", "60",
+         "-pix_fmt", "yuv420p", str(video)],
+        check=True,
+    )  # fmt: skip
+    times = [1 + 4 * (i + 0.5) / face.SAMPLES for i in range(face.SAMPLES)]
+    expected = []
+    for t in times:  # en egen öppning per stickprov
+        cap = cv2.VideoCapture(str(video))
+        cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
+        while cap.grab() and cap.get(cv2.CAP_PROP_POS_MSEC) / 1000 + 1e-3 < t:
+            pass
+        expected.append(float(cap.retrieve()[1].mean()))
+        cap.release()
+    opened, real = [], cv2.VideoCapture
+    monkeypatch.setattr(cv2, "VideoCapture", lambda name: opened.append(name) or real(name))
+    monkeypatch.setattr(face.detect, "_cascade", lambda: None)
+    seen = []
+    monkeypatch.setattr(
+        face, "_face", lambda frame, _: seen.append(float(frame.mean())) or (seen[-1],) * 3
+    )
+    assert face.typical(video, 1.0, 5.0) == (median(expected),) * 3
+    assert seen == expected and len(set(seen)) > 1
+    assert len(opened) == 1
+
+
+def test_every_search_has_its_own_detector() -> None:
+    """Två sökningar samtidigt med samma CascadeClassifier ger fel ansikten."""
+    assert face.detect._cascade() is not face.detect._cascade()

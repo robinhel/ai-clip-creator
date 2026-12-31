@@ -18,16 +18,17 @@ from pathlib import Path
 import yaml
 
 from clipsmith.llm.base import ClipPick
-from clipsmith.llm.prompts import HEADLINE_RULES
+from clipsmith.llm.prompts import headline_rules
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.models.transcript import Transcript
 from clipsmith.pipeline import save_picks
 from clipsmith.selection.selector import PickResult
 
-from . import viralpoang
+from . import bakgrunder, fraga, viralpoang
 from .budget import BudgetExceeded
 from .cliplog import ClipLog
 from .config import Settings
+from .finish import hook_fits
 from .media import probe
 from .profile import Profile
 from .repliker import MODEL
@@ -47,16 +48,16 @@ SUBDIR = "efterlikna"  # råklippen hamnar i out/<VOD>/efterlikna/<tid>/
 SYSTEM = """You write the on-screen headline and the title for a short vertical clip cut from a livestream. \
 Another clipper already posted a clip of the same moment; write your own words, never their title. \
 Base it only on what is said in the transcript. No invented facts. Write in the language given.
-Rules for the headline:
-""" + HEADLINE_RULES
+Give three different headlines, the best first. Rules for the headlines:
+"""
 
 SCHEMA = {
     "type": "object",
     "properties": {
-        "headline": {"type": "string", "description": "short line shown at the top of the clip"},
+        "headlines": fraga.OPTIONS,
         "title": {"type": "string", "description": "the clip's title, a few words"},
     },
-    "required": ["headline", "title"],
+    "required": ["headlines", "title"],
 }
 
 Cut = Callable[[list[PickResult], Path], None]
@@ -158,10 +159,13 @@ def _vod_seconds(vod_dir: Path, transcript: Path) -> float:
     return max((w.end for s in segments for w in s.words), default=max((s.end for s in segments), default=0.0))
 
 
-def _said(transcript: Path, start: float, end: float) -> str:
+def _words(transcript: Path) -> list[dict]:
     segments = json.loads(transcript.read_text(encoding="utf-8")).get("segments", [])
-    return " ".join(w["word"].strip() for s in segments for w in s.get("words") or []
-                    if start <= w["start"] < end and w["word"].strip())
+    return [w for s in segments for w in s.get("words") or [] if w["word"].strip()]
+
+
+def _said(transcript: Path, start: float, end: float) -> str:
+    return " ".join(w["word"].strip() for w in _words(transcript) if start <= w["start"] < end)
 
 
 def _same(text: str, title: str) -> bool:
@@ -170,45 +174,69 @@ def _same(text: str, title: str) -> bool:
     return bool(norm) and norm in re.sub(r"[^\w]", "", text.lower())
 
 
+def _mode(profile: Profile, settings: Settings) -> str:
+    """Bildläget som klippet skärs i. Tomt när kampanjens config saknas."""
+    from .pipeline import clipsmith_config
+
+    try:
+        return clipsmith_config(profile, settings).reframe.mode
+    except ValueError:
+        return ""
+
+
+def _written(brain, profile: Profile, settings: Settings, clip: fraga.Clip, moment: dict) -> tuple[str, str, str] | str:
+    """(headline, title, varning) från Haiku, eller skälet när inget av svaret går att använda."""
+    taste = load_taste(profile.style, settings.root)
+    system = SYSTEM + headline_rules(clip.mode) + fraga.own_rules(clip.rules) + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
+    content = f"Language: {profile.language}\nTranscript of the clip:\n{clip.said}"
+    answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content, schema=SCHEMA, max_tokens=600)
+    title = str(answer.get("title") or "").strip()
+    if _same(title, moment["title"]):
+        return "Haiku gav förebildens titel"
+    # en kampanj som inte visar rubriken får varken ett nytt försök eller en varning
+    found, warning = fraga.headlines(answer.get("headlines"), clip, brain if profile.hook_text else None, MODEL)
+    if found:
+        return found[0], title or found[0], warning if profile.hook_text else ""
+    if title and not headline_problems(title, clip.said, (), clip.mode):  # titeln blir texten i bilden
+        print(f"  {moment['time']}: ingen rubrik, inget förslag klarade rubrikkontrollen.")
+        return "", title, warning if profile.hook_text else ""
+    return "inget förslag och ingen titel klarade rubrikkontrollen"
+
+
 def headline(brain, profile: Profile, settings: Settings, transcript: Path, moment: dict,
-             start: float, end: float) -> tuple[str, str]:
-    """(headline, title) från Haiku. Utan Claude, vid slut budget, fel eller förebildens titel: en replik ur
-    transkriptet som titel och ingen headline (då blir titeln texten i bilden). En headline med fel enligt
-    headline_problems (t.ex. ett citat som inte sägs i klippet) blir ingen headline, och Haikus titel behålls om
-    den klarar samma kontroll. Annars blir repliken ur transkriptet titeln."""
+             start: float, end: float, mode: str) -> tuple[str, str, str]:
+    """(headline, title, varning) från Haiku. Rubriken öppnar en fråga som klippet svarar på (fraga.headlines).
+    Klarar inget förslag kontrollen blir det ingen headline, och Haikus titel behålls om den klarar den. Utan
+    Claude, vid slut budget, fel eller förebildens titel: en replik ur transkriptet som titel och ingen headline
+    (då blir titeln texten i bilden)."""
+    spans = moment.get("keep") or [(start, end)]  # bara bitarna, inte den kapade mitten
     reason = "ingen Claude-nyckel"
     if brain is not None and brain.available:
-        taste = load_taste(profile.style, settings.root)
-        system = SYSTEM + (f"\n\nWhat makes clips in this style spread:\n{taste}" if taste else "")
-        said = " ".join(_said(transcript, a, b) for a, b in moment.get("keep") or [(start, end)])  # bara bitarna
-        content = f"Language: {profile.language}\nTranscript of the clip:\n{said}"
+        clip = fraga.Clip(words=fraga.clip_words(_words(transcript), spans), length=sum(b - a for a, b in spans),
+                          mode=mode, language=profile.language, rules=fraga.campaign_rules(profile, settings),
+                          fits=lambda text: not _same(text, moment["title"])
+                          and hook_fits(profile, settings.root, text, frame=mode))
         try:
-            answer = brain.ask(purpose="efterlikna", model=MODEL, system=system, content=content,
-                               schema=SCHEMA, max_tokens=300)
-            head, title = str(answer.get("headline") or "").strip(), str(answer.get("title") or "").strip()
-            reason = "Haiku gav förebildens titel eller ingen rubrik"
-            if head and not _same(head, moment["title"]) and not _same(title, moment["title"]):
-                problems = headline_problems(head, said, ())
-                if not problems:
-                    return head, title or head
-                if title and not headline_problems(title, said, ()):  # titeln blir texten i bilden
-                    print(f"  {moment['time']}: ingen rubrik, {'; '.join(problems)}.")
-                    return "", title
-                reason = f"rubriken har fel ({'; '.join(problems)}) och Haikus titel saknas eller har fel"
+            written = _written(brain, profile, settings, clip, moment)
+            if not isinstance(written, str):
+                return written
+            reason = written
         except BudgetExceeded as error:
             reason = f"budgeten är slut ({error})"
         except Exception as error:  # nätverk, nyckel: klippet görs ändå
             reason = f"Haiku svarade inte ({type(error).__name__})"
     # första biten med tal, inte den kapade mitten
-    line = next((x for a, b in moment.get("keep") or [(start, end)] if (x := spoken_title(transcript, a, b))), "")
+    line = next((x for a, b in spans if (x := spoken_title(transcript, a, b))), "")
     if not line or _same(line, moment["title"]):
         line = f"Moment {clock(start)}"
     logger.warning("efterlikna: replik ur transkriptet som rubrik för %s: %s", moment["time"], reason)
     print(f"  {moment['time']}: repliken ur transkriptet blir rubrik, {reason}.")
-    return "", line
+    return "", line, fraga.WARNING if profile.hook_text else ""
 
 
 def _default_cut(vod_id: str, profile: Profile, settings: Settings) -> Cut:
+    bakgrunder.require(profile, settings.root)
+
     def cut(picks: list[PickResult], clip_dir: Path) -> None:
         from .pipeline import clipsmith_config, cut_picks
 
@@ -291,21 +319,23 @@ def _make(vod_id: str, profile: Profile, settings: Settings, log: ClipLog, brain
           finish: Finish | None) -> list[dict]:
     """Klipp momenten i todo, kör finish och skriv förebilden i anteckningen. Svarar med finish resultat för
     klippen som gjordes, med momentet under "moment"."""
+    mode = "" if cut else _mode(profile, settings)  # ett format (cut) har sitt eget bildläge och en kort rubrik
+    cut = cut or _default_cut(vod_id, profile, settings)  # före Claude: utan bakgrunder i split stoppar det här
     picks = []
     for m, start, end in todo:
-        head, title = headline(brain, profile, settings, transcript, m, start, end)
+        head, title, warning = headline(brain, profile, settings, transcript, m, start, end, mode)
         print(f"   {m['time']}: {head or title}")
         picks.append(PickResult(
             candidate=CandidateMoment(t_center=(start + end) / 2, score=float(m["views"]), sources=["viral"],
                                       reasons=[_model(m)]),
             pick=ClipPick(include=True, start_offset_s=start, end_offset_s=end, title=title, headline=head,
-                          reason=f"Egen version av ett viralt klipp. {_model(m)}"),
+                          headline_warning=warning, reason=f"Egen version av ett viralt klipp. {_model(m)}"),
         ))
     subdir = f"{SUBDIR}/{datetime.now():%Y%m%d-%H%M%S}"  # en mapp per körning, så att gamla råklipp inte blandas in
     clip_dir = settings.out_dir / vod_id / subdir
     clip_dir.mkdir(parents=True, exist_ok=True)
     save_picks(picks, clip_dir / "picks.json")  # före klippningen: ett klipp som hann klippas före ett fel har sina val
-    (cut or _default_cut(vod_id, profile, settings))(picks, clip_dir)
+    cut(picks, clip_dir)
     _save_keep(clip_dir, [m["keep"] for m, _, _ in todo])
     results = (finish or _default_finish(vod_id, profile, settings, log, brain, game))(subdir)
     made = []

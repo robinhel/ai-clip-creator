@@ -10,6 +10,7 @@ import pytest
 from campaign import editor, finish, formatjobb, pipeline
 from campaign.cliplog import ClipLog
 from campaign.finish import MELLANFIL_ARGS, mellanfil_args
+from campaign.profile import load_profile
 
 from .test_bildlage import blizzard  # noqa: F401  (fixture)
 from .test_natt_korning import FakePicker, _make, _no, _yes, vod  # noqa: F401  (fixture)
@@ -119,9 +120,10 @@ def test_the_chat_cuts_the_intermediate_with_the_chosen_encoder(settings, monkey
     seen = _cut_cfg_spy(monkeypatch)
     monkeypatch.setattr(chat, "_transcript", lambda settings, vod_id: None)
     monkeypatch.setattr(chat, "_emit", lambda *a, **k: None)
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
     hits = [{"start_s": 2.0, "end_s": 14.0, "title": "T", "reason": "r", "grade": 8}]
     with pytest.raises(_Stop):
-        chat._clip_vod(None, 1, "vid", hits, None, None, settings, None)
+        chat._clip_vod(None, 1, "vid", hits, None, profile, settings, None)
     assert seen["cfg"].reframe.video_args == MELLANFIL_ARGS["h264_videotoolbox"]
 
 
@@ -134,8 +136,9 @@ def test_efterlikna_cuts_the_intermediate_with_the_chosen_encoder(settings, monk
     (settings.work_dir / "vid" / "transcript.json").write_text("{}", encoding="utf-8")
     seen = _cut_cfg_spy(monkeypatch)
     monkeypatch.setattr(efterlikna.Transcript, "from_json", staticmethod(lambda text: None))
+    profile = load_profile("skiimasktimmy", settings.profiles_dir)
     with pytest.raises(_Stop):
-        efterlikna._default_cut("vid", None, settings)([], settings.out_dir)
+        efterlikna._default_cut("vid", profile, settings)([], settings.out_dir)
     assert seen["cfg"].reframe.video_args == MELLANFIL_ARGS["h264_videotoolbox"]
 
 

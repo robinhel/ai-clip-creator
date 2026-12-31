@@ -9,6 +9,7 @@ import sqlite3
 import pytest
 
 from campaign import chat, locate, viral
+from campaign.budget import BudgetExceeded
 from campaign.scout import Scout
 
 from .conftest import set_profile
@@ -115,6 +116,17 @@ def test_a_model_without_words_gives_400_and_caches_nothing(  # noqa: F811
     response = client.post("/campaign/profiles/skiimasktimmy/chats", json={"model_url": TIKTOK})
     assert response.status_code == 400 and chatapp.script.calls == []
     assert not list((settings.data_dir / "viral").glob("models/*.json"))
+
+
+def test_a_model_that_the_budget_stops_gives_402_and_caches_nothing(  # noqa: F811
+        client, chatapp, fetched, settings, monkeypatch) -> None:  # noqa: F811
+    def spent(clip):
+        raise BudgetExceeded("The daily cap is reached.")
+
+    monkeypatch.setattr(locate, "try_words", spent)
+    response = client.post("/campaign/profiles/skiimasktimmy/chats", json={"model_url": TIKTOK})
+    assert response.status_code == 402 and "daily cap" in response.json()["detail"]
+    assert chatapp.script.calls == [] and not list((settings.data_dir / "viral").glob("models/*.json"))
 
 
 def test_an_old_chat_hits_table_gets_the_model_url_column(settings) -> None:

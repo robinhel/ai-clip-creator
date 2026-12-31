@@ -10,6 +10,8 @@ export interface Cut {
   end: number;
   why: CutWhy;
   transition?: Transition;
+  /** Övergången lades in av effekterna. */
+  fx?: true;
 }
 
 /** Kurvan mellan en nyckelbild och nästa: in = u², out = 1-(1-u)², in-out = 3u²-2u³. */
@@ -31,6 +33,8 @@ export interface LayoutKeyframe {
   x?: number;
   y?: number;
   ease?: Ease;
+  /** Lades in av effekterna. */
+  fx?: true;
 }
 export interface Transform {
   x: number;
@@ -44,6 +48,8 @@ export interface Transform {
 export interface WordStyle {
   color?: string;
   scale?: number;
+  /** Lades in av effekterna. */
+  fx?: true;
 }
 export interface RecipeWord {
   text: string;
@@ -55,10 +61,12 @@ export interface RecipeWord {
 /** [x, y, w, h] som andelar av källbilden. */
 export type Box = [number, number, number, number];
 export interface Layout {
-  mode: "stacked" | "center" | "webcam" | "fit" | "zoom" | "face" | "square";
+  mode: "stacked" | "center" | "webcam" | "fit" | "zoom" | "face" | "square" | "split";
   webcam: Box | null;
   game: Box | null;
   split: number;
+  /** split: filen i biblioteket som går i undre halvan. null eller saknas: den första. */
+  background?: string | null;
   keyframes?: LayoutKeyframe[];
 }
 
@@ -108,6 +116,8 @@ export interface TextTrack {
   style?: { font: string; size: number; color: string; stroke: string };
   keyframes?: Keyframe[];
   animation?: TextAnimation;
+  /** "effects": lades in av effekterna. */
+  group?: string;
 }
 export interface ImageTrack {
   id: string;
@@ -135,6 +145,8 @@ export interface SfxTrack {
   src: string;
   start: number;
   volume: number;
+  /** "effects": lades in av fliken Effects eller kampanjens val. */
+  group?: string;
 }
 /** B-roll eller bild ovanpå videon mellan start och slut. scale 1 är hela bildens bredd. Video är tyst. end null: till klippets slut. */
 export interface MediaTrack {
@@ -178,6 +190,17 @@ export interface MediaFile {
   url: string;
 }
 
+/** full: effekter genom hela klippet. moments: högst två ögonblick. */
+export type EffectsLevel = "full" | "moments";
+
+/** En bakgrundsvideo i biblioteket (GET /campaign/backgrounds), för läget split. */
+export interface BackgroundFile {
+  file: string;
+  title: string;
+  duration_s: number;
+  url: string;
+}
+
 export interface Recipe {
   /** 2 när version 2 sparade receptet. Saknas: version 1. */
   schema?: number;
@@ -203,12 +226,14 @@ export interface Recipe {
   tracks: Track[];
   /** Där är källans ljud tyst, [start, end] från source.in. Saknas: inget tyst. */
   mute?: [number, number][];
+  /** Nivån på effekterna som ligger i receptet. Saknas: inga, eller inlagda före nivåerna. */
+  effects_level?: EffectsLevel;
 }
 
-/** En regel i regelpanelen. target: spårets id, "cuts" eller null. */
+/** En regel i regelpanelen. target: spårets id, "cuts" eller null. yellow är en varning och stoppar inte Done. */
 export interface Rule {
   id: string;
-  level: "red" | "green";
+  level: "red" | "yellow" | "green";
   text: string;
   target: string | null;
 }
@@ -288,7 +313,12 @@ const LINE_CHARS = 14;
 // 0,7 - 0,2 är 0,4999… i flyttal; samma marginal som timemap.EPS.
 
 const round6 = (t: number) => Math.round(t * 1e6) / 1e6;
-const frame = (t: number, fps: number) => round6(Math.round(t * fps) / fps);
+/** Närmaste bildruta. En halv bildruta går till jämnt tal, som Pythons round i timemap._frame. */
+const frame = (t: number, fps: number) => {
+  const at = t * fps;
+  const up = Math.round(at);
+  return round6((up - at === 0.5 && up % 2 ? up - 1 : up) / fps);
+};
 const overlap = (a: { start: number; end: number }, s: number, e: number) => Math.max(0, Math.min(a.end, e) - Math.max(a.start, s));
 
 export const clipDuration = (recipe: Recipe) => recipe.source.out - recipe.source.in;
@@ -333,7 +363,7 @@ export function recipeLength(recipe: Recipe): number {
 }
 
 /** Ett ord är borttaget när mer än halva ordet ligger i cuts. */
-function isCut(word: RecipeWord, cuts: Cut[]): boolean {
+export function isCut(word: RecipeWord, cuts: Cut[]): boolean {
   return cuts.reduce((sum, c) => sum + overlap(word, c.start, c.end), 0) > (word.end - word.start) / 2;
 }
 
@@ -441,7 +471,7 @@ export function wordColor(track: CaptionTrack, word: RecipeWord, t: number): str
 
 // --- Nyckelbilder (samma formler som campaign/recipe.py value_at och ease) ---
 
-export const MAX_KEYFRAMES = 50;
+export const MAX_KEYFRAMES = 200;
 const SAME_T = 1e-3;
 
 export function ease(kind: Ease | undefined, u: number): number {
@@ -482,7 +512,7 @@ export function valueAt<B extends object, K extends { t: number; ease?: Ease }>(
   return out as B;
 }
 
-/** Lägg till eller byt nyckelbilden vid kf.t (inom 1 ms). Högst 50: en ny utöver det läggs inte till. */
+/** Lägg till eller byt nyckelbilden vid kf.t (inom 1 ms). Högst MAX_KEYFRAMES: en ny utöver det läggs inte till. */
 export function setKeyframe<K extends { t: number }>(list: readonly K[] | undefined, kf: K): K[] {
   const rest = (list ?? []).filter((k) => Math.abs(k.t - kf.t) >= SAME_T);
   if (rest.length >= MAX_KEYFRAMES) return [...(list ?? [])];

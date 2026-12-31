@@ -9,13 +9,15 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from urllib.parse import quote
 
-from . import editor
+from clipsmith.rendering.clipper import SPLIT_SEAM
+
+from . import bakgrunder, editor
 from .caption import headline_text
 from .cliplog import POST_STATUSES, ClipLog
 from .config import Settings
@@ -82,15 +84,17 @@ def sticker_path(root: Path, file: object) -> Path:
     return target
 
 
-def sticker_box(position: str, width: int, height: int, profile: Profile, text_end: int = 0) -> tuple[int, int]:
+def sticker_box(position: str, width: int, height: int, profile: Profile, text_end: int = 0,
+                middle: int = HEIGHT // 2) -> tuple[int, int]:
     """Var klistermärket hamnar: precis utanför kampanjens säkra zoner, MARGIN från sidan. Uppe hamnar det under
-    texten uppe (text_end, från finish.top_text_end), så att rubriken syns. Ryms det inte blir det 400."""
+    texten uppe (text_end, från finish.top_text_end), så att rubriken syns. Ryms det inte blir det 400.
+    middle: mitten för center, i split klippets bild och inte rubrikrutan på skarven."""
     if position not in POSITIONS:
         raise VersionError(f"The position {position!r} does not exist. Choose {', '.join(POSITIONS)}.")
     top, bottom = math.ceil(HEIGHT * profile.safe_top), math.floor(HEIGHT * (1 - profile.safe_bottom))
     first = max(top, text_end + TEXT_GAP) if text_end else top
     x = {"left": MARGIN, "right": WIDTH - width - MARGIN}.get(position.split("_")[-1], (WIDTH - width) // 2)
-    y = {"top": first, "bottom": bottom - height}.get(position.split("_")[0], (HEIGHT - height) // 2)
+    y = {"top": first, "bottom": bottom - height}.get(position.split("_")[0], (2 * middle - height) // 2)
     if y < top or y + height > bottom:
         raise VersionError("The sticker goes into the campaign's safe zone, where the platform's buttons and text are. "
                            "Choose a smaller sticker or another position.")
@@ -295,7 +299,8 @@ def _sticker(settings: Settings, profile: Profile, sticker: dict | None, length:
         raise VersionError(f"The sticker {path.name} cannot be read.") from error
     height = round(STICKER_W * info["height"] / info["width"])
     text_end = top_text_end(profile, settings.root, title, overlay, frame, font_file)
-    x, y = sticker_box(str(sticker.get("position")), STICKER_W, height, profile, text_end)
+    x, y = sticker_box(str(sticker.get("position")), STICKER_W, height, profile, text_end,
+                       SPLIT_SEAM // 2 if frame == "split" else HEIGHT // 2)
     return {"path": path, "w": STICKER_W, "h": height, "x": x, "y": y, "start_s": start, "end_s": start + duration}
 
 
@@ -391,15 +396,16 @@ def variant(settings: Settings, log: ClipLog, clip_id: int) -> int:
     original = (ready["in_s"], ready["out_s"])
     # shortcut: syskon utan VOD-tider (egna videor utan start_s) räknas inte, spara snittet i loggen om det behövs
     siblings = [_source_span(ready, log.get(other)) for other in log.family(root["id"]) if other != root["id"]]
-    fits = partial(hook_fits, profile, settings.root, frame=ready["data"]["reframe"]["mode"])
+    frame = ready["data"]["reframe"]["mode"]
+    fits = partial(hook_fits, profile, settings.root, frame=frame)
     about = f"Clip title: {root['title']}\nWhy the clip was picked: {root['reason'] or '-'}\n"
     cut = suggest_cut(settings, profile, ready["data"]["words"], original, [s for s in siblings if s],
                       ready["duration_s"], about=about, hooks=hooks_used(log, root), fits=fits,
-                      keep=ready["data"].get("keep"))
+                      keep=ready["data"].get("keep"), frame=frame)
     start, end = cut["start"], cut["end"]
     keep = pieces(start, end, cut["cuts"], ready["data"].get("keep"))
     return _render(settings, log, ready, start, end, trim=True, new_start=True, hook=cut["hook"],
-                   title=cut["title"], keep=keep)
+                   title=cut["title"], keep=keep, warnings=list(filter(None, [cut.get("hook_warning")])))
 
 
 def _source_span(ready: dict, clip: dict) -> tuple[float, float] | None:
@@ -435,12 +441,18 @@ def pieces(start: float, end: float, cuts: list[list[float]],
 def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: float, *, trim: bool, new_start: bool,
             hook: str | None = None, title: str | None = None, font: str | None = None, overlay: str | None = None,
             sticker: dict | None = None, filters: str = "", speed: float = 1.0,
-            keep: list[list[float]] | None = None) -> int:
+            keep: list[list[float]] | None = None, warnings: Iterable[str] = ()) -> int:
     """Kärnan i make och variant: rendera start-end ur originalets källa och spara klippet med version_of.
     trim: klipp ur källan (en annan start eller ett annat slut). new_start: ingen cold open. title None: hooken,
-    eller originalets rubrik och caption utan hook. keep: bitarna som blir kvar (timemap), i källans tid."""
+    eller originalets rubrik och caption utan hook. keep: bitarna som blir kvar (timemap), i källans tid.
+    warnings: fler varningar till klippet."""
     root, profile, raw, data = ready["root"], ready["profile"], ready["raw"], ready["data"]
     own = _overlay(settings, profile, overlay)
+    if data["reframe"]["mode"] == "split":
+        try:
+            bakgrunder.resolve(settings.root, None)
+        except ValueError as error:
+            raise VersionError(str(error)) from error
     font_file = fonts().get(font or "")
     hook = _hook(hook, partial(hook_fits, profile, settings.root, overlay=own, frame=data["reframe"]["mode"],
                                font_file=font_file))
@@ -450,7 +462,8 @@ def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: fl
     caption = editor._caption(root, own_title, profile, editor._game(log, root)) if own_title else root["caption"]
     style = {**data["caption"], **({"font": font} if font else {})}  # bara versionens undertext
     # Ny startpunkt: ordfilen utan hook, så att ingen cold open görs. Versionen ska börja där Robin valde.
-    words = {**data, "caption": style, **({"hook": None} if new_start else {}), **({"keep": keep} if keep else {})}
+    words = {**data, "caption": style, "own_font": font, **({"hook": None} if new_start else {}),
+             **({"keep": keep} if keep else {})}
 
     out = _next_file(raw)
     tmp_src, tmp_out = editor._tmp(raw, "version"), editor._tmp(out, "render")
@@ -464,13 +477,14 @@ def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: fl
         manifest = finish_clip(src, tmp_out, profile, settings.root, settings.encoder,
                                title=shown, subtitles=ass, plan=plan,
                                overlay=own, font_file=font_file, sticker=placed, look=filters,
-                               speed=speed, frame=data["reframe"]["mode"])
+                               speed=speed, frame=data["reframe"]["mode"],
+                               background=data["reframe"].get("background"))
         os.replace(tmp_out, out)
     finally:
         for path in (tmp_src, tmp_out, ass):
             path.unlink(missing_ok=True)
     out.with_suffix(".txt").write_text(caption + "\n", encoding="utf-8")
-    problems, warnings = check_clip(probe(out), manifest, profile, caption, root["format"], root["review"])
+    problems, found = check_clip(probe(out), manifest, profile, caption, root["format"], root["review"])
     clip_id = log.add(
         vod_id=root["vod_id"], profile=root["profile"], file=str(out),
         title=own_title or root["title"] or "", caption=caption, headline=shown,
@@ -479,7 +493,7 @@ def _render(settings: Settings, log: ClipLog, ready: dict, start: float, end: fl
         end_s=root["end_s"] if root["end_s"] is None or end == ready["out_s"]
         else round(root["end_s"] + end - ready["out_s"], 3),
         clip_format=root["format"], signals=root["signals"], problems=problems,
-        warnings=[*warnings, *_own_warnings(log, ready, shown, new_start)],
+        warnings=[*found, *warnings, *_own_warnings(log, ready, shown, new_start)],
         review=root["review"], score=root["score"], reason=root["reason"] or "", subscores=root["subscores"],
         version_of=root["id"], viral_format=root["viral_format"], tags=root["tags"], recipe_id=root["recipe_id"])
     log.update(clip_id, cold_open=int((manifest.get("cold_open_s") or 0) > 0))  # för vinnare.hook_type

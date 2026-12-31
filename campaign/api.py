@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import filecmp
+import itertools
 import json
 import logging
 import os
+import re
 import shutil
 import threading
 import uuid
@@ -21,12 +24,13 @@ from sqlalchemy.orm import Session
 
 from clipsmith.api.deps import get_db, verify_api_key
 from clipsmith.db.models import Run, RunStatus
+from clipsmith.models.chat import ChatLog
 
-from . import cleanup, editor, estimate, link, montage, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
-from .budget import BudgetExceeded, budget_from_settings
+from . import bakgrunder, cleanup, editor, estimate, link, montage, overview, pipeline, preferences, runinfo, streams, viralpoang, vodfiles
+from .budget import BudgetExceeded, SessionFrameExceeded, budget_from_settings, current_session
 from .caption import PROBLEM_STARTS, check_caption
-from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, ClipLog,
-                      UploadRunning, card_runs, check_reject_reason)
+from .cliplog import (OLD_OWN_FILES_TITLE, OWN_FILES_TITLE, POST_STATUSES, STAT_KEYS, STATUSES, UPLOADS, ClipLog,
+                      UploadRunning, card_runs, check_reject_reason, own_file)
 from .config import OPPER_MISSING, Settings, load_settings
 from .media import need, probe, run
 from .metrics import clip_length, format_stats, reached_min_7d
@@ -40,6 +44,7 @@ from .vodinfo import VodNotFound, vod_facts
 router = APIRouter(prefix="/campaign", tags=["campaign"])
 logger = logging.getLogger(__name__)
 _start_lock = threading.Lock()  # bara en körning i taget, också när två anrop kommer samtidigt
+_copy_lock = threading.Lock()  # en egen fil kopieras i taget; _start_lock hålls inte under en lång kopia
 
 
 # Vilka steg ett klipp får ta. Från underkand kommer man bara vidare genom att rätta problemen.
@@ -78,6 +83,22 @@ def _link_problem(link: str, platform: str | None) -> str | None:
 
 def get_settings() -> Settings:
     return load_settings()
+
+
+def needs_frame(settings: Settings = Depends(get_settings)) -> None:
+    """För vägar som MCP-verktygen märkta "Costs money" använder: en kampanjsession utan godkänd ram, eller med slut
+    ram, nekas direkt i stället för att jobbet dör i bakgrunden. Gäller också när Claude går på abonnemanget (K13).
+    Webben och vanliga Claude-sessioner har ingen ram."""
+    session = current_session.get()
+    if session is None:
+        return
+    try:
+        budget_from_settings(settings).check_frame(session)
+    except SessionFrameExceeded as error:
+        raise HTTPException(400, f"{error} {error.advice}") from error
+
+
+PAID = [Depends(verify_api_key), Depends(needs_frame)]
 
 
 def _log(settings: Settings) -> ClipLog:
@@ -135,6 +156,18 @@ def _whole(seconds: float) -> float | int:
     return int(seconds) if float(seconds).is_integer() else seconds
 
 
+def _layout_problems(mode: str, rects_set: bool, root: Path) -> list[str]:
+    """Det som saknas för kampanjens bildläge: rutorna i stacked, en bakgrundsvideo i split."""
+    if mode == "stacked" and not rects_set:
+        return ["Facecam and game boxes are not set up. Drag them under Facecam."]
+    if mode == "split":
+        try:
+            bakgrunder.resolve(root, None)
+        except ValueError as error:
+            return [str(error)]
+    return []
+
+
 def _describe_profile(name: str, settings: Settings, path: Path | None = None) -> dict:
     """Kampanjen som den visas i appen. `path` läser profilen från en annan fil, till exempel en tmp-fil
     som ska kontrolleras innan den ersätter profilen."""
@@ -159,8 +192,7 @@ def _describe_profile(name: str, settings: Settings, path: Path | None = None) -
             clip_min_s, clip_max_s = cfg.clip.min_seconds, cfg.clip.max_seconds
             mode = cfg.reframe.mode
             rects_set = bool(cfg.reframe.webcam_rect and cfg.reframe.gameplay_rect)
-            if mode == "stacked" and not rects_set:
-                blocking.append("Facecam and game boxes are not set up. Drag them under Facecam.")
+            blocking += _layout_problems(mode, rects_set, settings.root)
     keys = [text for field, text in KEY_PROBLEMS
             if not getattr(settings, field) and (field != "opper_api_key" or settings.engine == "opper")]
     return {
@@ -405,7 +437,7 @@ class CampaignRunCreate(BaseModel):
 
 
 @router.post("/runs", status_code=201, summary="Start a project for a campaign",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def create_run(
     body: CampaignRunCreate,
     request: Request,
@@ -438,14 +470,12 @@ def _own_file_missing(vod_id: str, settings: Settings, source_url: str | None = 
             "to free up space. Run again does not work. Run the file again with python -m campaign local.")
 
 
-def _create_run(body: CampaignRunCreate, request: Request, background_tasks: BackgroundTasks, db: Session,
-                settings: Settings, own_file: dict | None = None, source_url: str | None = None) -> dict:
-    """own_file: klipploggens rad för en körning från en egen fil. Den körs från filen i work/, utan Twitch.
-    source_url: en länk till en video var som helst. Utan own_file hämtas videon från länken."""
-    vod_id = body.vod_id or link.link_id(source_url or "")
+def _start_checks(body: CampaignRunCreate, settings: Settings,
+                  source_url: str | None = None) -> tuple[Profile, dict, int, int, dict]:
+    """Det som ska stämma innan något hämtas eller kopieras: kampanjen, klippens längd, SSD:n och budgeten.
+    Ger kampanjen, dess läge, kortaste och längsta längd, och disken."""
     profile = _profile(body.profile, settings)
-    general = is_general(profile.name)
-    if source_url and not (general or _takes_links(profile)):
+    if source_url and not (is_general(profile.name) or _takes_links(profile)):
         raise HTTPException(400, f"The campaign {profile.name} only takes videos from its own source, "
                                  "not from a link. Turn on source.links in the campaign to allow links. "
                                  + _fits(_link_campaigns(settings)))
@@ -464,8 +494,17 @@ def _create_run(body: CampaignRunCreate, request: Request, background_tasks: Bac
     try:
         budget_from_settings(settings).check()  # dags- och månadstaket, innan 15 GB hämtas
     except BudgetExceeded as error:
-        raise HTTPException(400, f"{error} The project does not start. Wait until the cap resets, "
-                                 "or raise it in .env.") from error
+        raise HTTPException(400, f"{error} The project does not start. {error.advice}") from error
+    return profile, ready, min_s, max_s, disk
+
+
+def _create_run(body: CampaignRunCreate, request: Request, background_tasks: BackgroundTasks, db: Session,
+                settings: Settings, own_file: dict | None = None, source_url: str | None = None) -> dict:
+    """own_file: titel, kanal, bild och längd för en körning från en egen fil. Den körs från filen i work/, utan Twitch.
+    source_url: en länk till en video var som helst. Utan own_file hämtas videon från länken."""
+    vod_id = body.vod_id or link.link_id(source_url or "")
+    profile, ready, min_s, max_s, disk = _start_checks(body, settings, source_url)
+    general = is_general(profile.name)
     if own_file is not None:
         problem = _own_file_missing(vod_id, settings)
         if problem:
@@ -534,8 +573,113 @@ def _check_space(facts: dict, settings: Settings, disk: dict, what: str = "VOD")
                                  f"and {space['estimate']['disk_free_gb']} GB is free.")
 
 
+# ---------- en egen fil på datorn ----------
+
+SIZE_FILE = "source-size"  # byte i filen som kopierades; ligger kvar när videon tas bort
+
+
+def _same_source(vod_id: str, src: Path, settings: Settings) -> bool:
+    """Id:t är ledigt, eller hör redan till samma fil. Annars skulle en annan fil med samma namn få den gamla
+    videon, transkriptet eller klippen."""
+    mp4 = _mp4(vod_id, settings)
+    if mp4.exists():
+        return filecmp.cmp(src, mp4)  # storlek och tid, och innehållet när bara tiden skiljer
+    if not mp4.parent.exists():
+        return not (settings.out_dir / vod_id).exists()
+    size = mp4.with_name(SIZE_FILE)
+    return size.exists() and size.read_text() == str(src.stat().st_size)
+
+
+def own_file_id(src: Path, settings: Settings) -> str:
+    """Projektets VOD-id och mapp i work/ för en egen fil: filens namn med säkra tecken, och _2, _3 och så vidare
+    när en annan fil redan har namnet."""
+    name = re.sub(r"[^A-Za-z0-9_-]+", "_", src.stem).strip("_-")[:80] or "file"
+    if name.lower() == UPLOADS or not own_file(name):  # Egna videor, en Twitch-VOD eller en del av en stream
+        name = f"file_{name}"
+    ids = itertools.chain([name], (f"{name}_{n}" for n in itertools.count(2)))
+    return next(vod_id for vod_id in ids if _same_source(vod_id, src, settings))
+
+
+def copy_own_file(src: Path, vod_id: str, settings: Settings) -> None:
+    """Lägg filen som work/<id>/<id>.mp4, om den inte redan finns där, och en tom chatt."""
+    mp4 = _mp4(vod_id, settings)
+    mp4.parent.mkdir(parents=True, exist_ok=True)
+    if not mp4.exists():
+        mp4.with_name(SIZE_FILE).write_text(str(src.stat().st_size))
+        half = mp4.with_name(f"{vod_id}.del.mp4")  # vodfiles tar bort den om servern dör mitt i kopian
+        try:
+            shutil.copy2(src, half)
+            half.replace(mp4)
+        finally:
+            half.unlink(missing_ok=True)
+    chat = mp4.with_name("chat.json")
+    if not chat.exists():  # en egen fil har ingen chatt; annars frågar clipsmith Twitch efter den
+        chat.write_text(ChatLog(video_id=vod_id, messages=[]).to_json(), encoding="utf-8")
+
+
+def own_file_facts(src: Path, profile: Profile) -> dict:
+    """Det klipploggen sparar i stället för fakta från Twitch."""
+    return {"title": src.stem.replace("_", " ").strip(), "channel_name": profile.streamer, "thumbnail_url": None,
+            "duration_s": round(probe(src)["duration"])}
+
+
+class LocalRunCreate(BaseModel):
+    profile: str
+    path: str = Field(max_length=2000)  # hela sökvägen till en mp4 på datorn där servern kör
+    game: str | None = Field(default=None, max_length=300)
+    focus: str = Field(default="", max_length=300)
+    min_s: int | None = None
+    max_s: int | None = None
+
+
+def _copy_with_room(src: Path, settings: Settings, free_gb: float) -> str:
+    """Kopiera filen till work/ och ge projektets VOD-id. En kopia i taget."""
+    if not _copy_lock.acquire(blocking=False):
+        raise HTTPException(429, "Another file is being copied right now. Wait until it is done.")
+    try:
+        vod_id = own_file_id(src, settings)
+        need_gb = src.stat().st_size / estimate.GB * 1.1 + 1  # samma marginal som _check_space
+        if not _mp4(vod_id, settings).exists() and need_gb > free_gb:
+            raise HTTPException(400, f"Not enough disk. The file needs about {need_gb:.1f} GB with margin, "
+                                     f"and {free_gb} GB is free.")
+        copy_own_file(src, vod_id, settings)
+        return vod_id
+    except OSError as error:
+        raise HTTPException(500, f"The file could not be copied to work/: {error.strerror or error}") from error
+    finally:
+        _copy_lock.release()
+
+
+@router.post("/runs/local", status_code=201, summary="Start a project from an mp4 file on this computer",
+             dependencies=PAID)
+def create_local_run(
+    body: LocalRunCreate,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Samma sak som python -m campaign local. Alla kampanjer får ta egna filer, som i terminalen."""
+    if body.profile not in _profile_names(settings) and not is_general(body.profile):
+        raise HTTPException(404, f"The campaign {body.profile} does not exist.")
+    src = Path(os.path.expanduser(body.path))
+    if not src.is_absolute() or src.suffix.lower() != ".mp4" or not src.is_file():
+        raise HTTPException(400, f"No .mp4 file found: {body.path}. Give the full path to an .mp4 file.")
+    values = body.model_dump(exclude={"path"})
+    profile, *_, disk = _start_checks(CampaignRunCreate.model_construct(**values), settings)
+    if request.app.state.active_run_id is not None:  # _create_run kollar igen under _start_lock
+        raise HTTPException(429, "A project is already getting clips. Wait until it is done.")
+    try:
+        facts = own_file_facts(src, profile)
+    except RuntimeError as error:
+        raise HTTPException(400, "The file cannot be read as a video.") from error
+    vod_id = _copy_with_room(src, settings, disk["free_gb"])
+    return _create_run(CampaignRunCreate.model_construct(**values, vod_id=vod_id), request, background_tasks, db,
+                       settings, own_file=facts)
+
+
 @router.post("/runs/{run_id}/retry", status_code=201, summary="Run a failed project again",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def retry_run(
     run_id: int,
     request: Request,
@@ -692,7 +836,7 @@ def delete_run_vod(run_id: int, request: Request, db: Session = Depends(get_db),
 
 
 @router.post("/runs/{run_id}/finish", status_code=202, summary="Make the clips campaign-ready again",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def refinish_run(
     run_id: int,
     request: Request,
@@ -720,7 +864,7 @@ def refinish_run(
 
 
 @router.post("/runs/{run_id}/short-clips", status_code=202, summary="Make short point clips with a montage",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def make_short_clips(
     run_id: int,
     request: Request,

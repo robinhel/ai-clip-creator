@@ -121,3 +121,52 @@ describe("isSameOrigin", () => {
     expect(isSameOrigin("http://localhost:3106", null)).toBe(false);
   });
 });
+
+// Next har redan avkodat varje del av sökvägen en gång när proxyn får den.
+describe("the API proxy and the path", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  async function send(path: string[], search = "") {
+    const fetch = vi.fn(async (_url: string) => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    const req = new NextRequest(`http://localhost:3000/api/x${search}`, { headers: { host: "localhost:3000" } });
+    const { status } = await GET(req, { params: Promise.resolve({ path }) });
+    return { status, url: fetch.mock.calls[0]?.[0].replace(/^https?:\/\/[^/]+/, "") };
+  }
+
+  it("keeps an ordinary path and its query unchanged", async () => {
+    expect(await send(["campaign", "clips", "12", "edit", "frame"], "?t=1.5&w=540")).toEqual({
+      status: 200,
+      url: "/campaign/clips/12/edit/frame?t=1.5&w=540",
+    });
+  });
+
+  it.each([
+    ["a#b?c.mp4", "a%23b%3Fc.mp4"],
+    ["min film å.mp4", "min%20film%20%C3%A5.mp4"],
+    ["100%.mp4", "100%25.mp4"],
+    ["%23.mp4", "%2523.mp4"],
+    ["%2e%2e", "%252e%252e"],
+    ["a/b", "a%2Fb"],
+    ["..film.mp4", "..film.mp4"],
+  ])("encodes %s once", async (name, sent) => {
+    expect((await send(["campaign", "backgrounds", name, "file"])).url).toBe(`/campaign/backgrounds/${sent}/file`);
+  });
+
+  it.each([[".."], ["."], ["../runs"], ["a/../../runs"], ["..\\runs"]])("refuses %s and never calls the API", async (part) => {
+    expect(await send(["campaign", "backgrounds", part, "file"])).toEqual({ status: 400, url: undefined });
+  });
+
+  it.each([[["", "evil.example", "x"]], [["@evil.example"]], [["\\evil.example"]], [["https://evil.example"]]])(
+    "stays on the API's own host for %j",
+    async (path) => {
+      const fetch = vi.fn(async (_url: string) => new Response("{}", { status: 200 }));
+      vi.stubGlobal("fetch", fetch);
+      const headers = { host: "localhost:3000" };
+      await GET(new NextRequest("http://localhost:3000/api/runs", { headers }), { params: Promise.resolve({ path: ["runs"] }) });
+      await GET(new NextRequest("http://localhost:3000/api/x", { headers }), { params: Promise.resolve({ path }) });
+      const [own, sent] = fetch.mock.calls.map(([url]) => new URL(url).host);
+      expect(sent).toBe(own);
+    }
+  );
+});

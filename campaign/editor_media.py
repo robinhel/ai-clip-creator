@@ -7,8 +7,9 @@ Fel ger ValueError med engelsk text.
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import BinaryIO
+from typing import BinaryIO, NamedTuple
 
 from . import audio
 from .config import Settings
@@ -47,14 +48,21 @@ def _info(file: Path) -> dict:
     }
 
 
-def save(settings: Settings, clip_id: int, file: BinaryIO, filename: str) -> dict:
-    """Spara en uppladdning under ett säkert, ledigt namn. Svar som i listing."""
+class Accept(NamedTuple):
+    """Vad en uppladdning får vara: filtyper, högst antal byte och om filen går att läsa."""
+
+    types: Iterable[str]
+    max_bytes: int
+    readable: Callable[[Path], bool]
+
+
+def receive(base: Path, file: BinaryIO, filename: str, accept: Accept) -> Path:
+    """Spara en uppladdning i mappen base under ett säkert, ledigt namn. Också för bakgrunder."""
     suffix = Path(filename).suffix.lower()
-    if suffix not in TYPES:
+    if suffix not in accept.types:
         raise ValueError(
-            f"The file type {suffix or '(none)'} is not supported. Choose {', '.join(TYPES)}."
+            f"The file type {suffix or '(none)'} is not supported. Choose {', '.join(accept.types)}."
         )
-    base = folder(settings, clip_id)
     base.mkdir(parents=True, exist_ok=True)
     tmp = base / f".uppladdning-{uuid.uuid4().hex}{suffix}"  # punkt först: listas inte
     try:
@@ -62,31 +70,46 @@ def save(settings: Settings, clip_id: int, file: BinaryIO, filename: str) -> dic
         with tmp.open("wb") as out:
             while chunk := file.read(CHUNK):
                 size += len(chunk)
-                if size > MAX_BYTES:
-                    raise ValueError(f"The file is larger than {MAX_BYTES // (1024 * 1024)} MB.")
+                if size > accept.max_bytes:
+                    raise ValueError(f"The file is larger than {accept.max_bytes // (1024 * 1024)} MB.")
                 out.write(chunk)
-        try:
-            probe(tmp)
-        except (RuntimeError, ValueError, KeyError) as error:
+        if not accept.readable(tmp):
             raise ValueError(
                 f"The file {Path(filename).name} is not a picture or video that can be read."
-            ) from error
-        target = audio._link_free(tmp, base, Path(filename).name)
+            )
+        return audio._link_free(tmp, base, Path(filename).name)
     finally:
         tmp.unlink(missing_ok=True)
-    return _info(target)
 
 
-def path(settings: Settings, clip_id: int, name: str) -> Path | None:
-    """Filen i klippets mapp, bara om den finns och inte leder ut ur mappen."""
-    base = folder(settings, clip_id).resolve()
+def inside(base: Path, name: str, types: Iterable[str]) -> Path | None:
+    """Filen i mappen base, bara om den finns och inte leder ut ur mappen. Också för bakgrunder."""
+    base = base.resolve()
     if "\x00" in name:
         return None
     target = (base / name).resolve()
     ok = (
-        target.parent == base and target.suffix.lower() in TYPES and not target.name.startswith(".")
+        target.parent == base and target.suffix.lower() in types and not target.name.startswith(".")
     )
     return target if ok and target.is_file() else None
+
+
+def _readable(file: Path) -> bool:
+    try:
+        return bool(probe(file))
+    except (RuntimeError, ValueError, KeyError):
+        return False
+
+
+def save(settings: Settings, clip_id: int, file: BinaryIO, filename: str) -> dict:
+    """Spara en uppladdning till klippet. Svar som i listing."""
+    base = folder(settings, clip_id)
+    return _info(receive(base, file, filename, Accept(TYPES, MAX_BYTES, _readable)))
+
+
+def path(settings: Settings, clip_id: int, name: str) -> Path | None:
+    """Filen i klippets mapp, bara om den finns och inte leder ut ur mappen."""
+    return inside(folder(settings, clip_id), name, TYPES)
 
 
 def listing(settings: Settings, clip_id: int) -> list[dict]:

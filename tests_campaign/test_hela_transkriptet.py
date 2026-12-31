@@ -106,7 +106,7 @@ def test_the_prompt_replacements_took() -> None:
     assert "Reject (include: false)" in _STREAM_INTRO and "Reject (include: false)" not in full._INTRO
     for old in ("Respond ONLY with a valid JSON object matching this schema",
                 "The transcript lines show offsets relative to the candidate center.",
-                "- If include is false, still fill the times and title with a best estimate."):
+                "- If include is false, still fill the times and title with a best estimate. Leave headlines empty."):
         assert old in _SCORED_HEAD and old not in full._ANSWER
     assert '{"clips": [<clip>, ...]}' in full._ANSWER and "Each transcript line starts with its VOD second." in full._ANSWER
 

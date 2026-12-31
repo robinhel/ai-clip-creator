@@ -5,7 +5,7 @@ import { ImagePlus, Loader2, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { listMedia, mediaUrl, uploadMedia } from "@/lib/api";
 import type { MediaFile, Recipe } from "@/lib/recipe";
-import { LIMITS, withMedia } from "./panelMath";
+import { limitText, withMedia } from "./panelMath";
 import type { Apply } from "./types";
 
 interface Props {
@@ -46,7 +46,7 @@ export function MediaPanel({ recipe, apply, clipId, time }: Props) {
   function add(file: MediaFile) {
     const next = withMedia(recipe, file, time);
     if (next) apply(next);
-    else setError(`A clip can have at most ${LIMITS.media} images and videos.`);
+    else setError(limitText(recipe, "media"));
   }
 
   return (

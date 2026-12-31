@@ -173,6 +173,7 @@ def _detail(profile_id: str, settings: Settings) -> dict:
         frames=profile.frames,
         music=profile.music,
         music_mood=profile.music_mood,
+        effects=profile.effects,
         # Samma kontroll som chatten gör före anropet till Claude.
         chat_problem=chat.blocker(chat.brain(settings).available, chat.material(profile_id, settings, _log(settings)),
                                   out["source"] == "twitch"),
@@ -642,6 +643,7 @@ class CampaignSettings(NoControl):
     frames: int | None = Field(default=None, ge=0, le=8)  # bildrutor per ögonblick till Claude
     music: Literal["off", "auto", "forbidden"] | None = None
     music_mood: str | None = Field(default=None, min_length=1, max_length=40)
+    effects: Literal["off", "moments", "auto"] | None = None  # effekter på nya klipp: auto är hela klippet
     genre: Literal["fps", "gta", "prat", "irl"] | None = None  # viral-grunden; null tar bort genren
 
     @field_validator("music_mood")
@@ -658,7 +660,8 @@ _PLAIN_FIELDS = (("caption_template", "caption.template"), ("hashtags", "caption
                  ("must_include", "caption.must_include"), ("on_screen_text", "on_screen_text.text"),
                  ("text_position", "on_screen_text.position"), ("hook_style", "on_screen_text.hook_style"),
                  ("allowed_min_s", "clip.min_seconds"), ("allowed_max_s", "clip.max_seconds"),
-                 ("frames", "frames"), ("music", "music"), ("music_mood", "music_mood"))
+                 ("frames", "frames"), ("music", "music"), ("music_mood", "music_mood"),
+                 ("effects", "effects"))
 _PAYMENT_FIELDS = ("cpm_usd", "min_views", "max_payout_per_clip_usd")
 
 
@@ -1006,6 +1009,23 @@ def put_reframe(profile_id: str, body: ReframeBody, settings: Settings = Depends
             edit.write_atomic(path, text.encode("utf-8"), check=_check_config(
                 {"mode": "stacked", "webcam_rect": webcams[0], "webcam_rects": webcams, "gameplay_rect": gameplay,
                  "split_ratio": body.split_ratio}))
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return _reframe(path, _local_mp4(profile_id, settings, None))
+
+
+class ClipLayoutBody(BaseModel):
+    mode: Literal["stacked", "zoom", "square", "fit", "center", "split"]
+
+
+@router.put("/profiles/{profile_id}/clip-layout", summary="Choose the layout of new clips; the boxes are kept",
+            dependencies=[Depends(verify_api_key)])
+def put_clip_layout(profile_id: str, body: ClipLayoutBody, settings: Settings = Depends(get_settings)) -> dict:
+    path = _config_path(_load(profile_id, settings), settings)
+    try:
+        with _write_lock:
+            text = edit.set_keys(path.read_bytes().decode("utf-8"), "reframe", {"mode": body.mode})
+            edit.write_atomic(path, text.encode("utf-8"), check=_check_config({"mode": body.mode}))
     except ValueError as error:
         raise HTTPException(400, str(error)) from error
     return _reframe(path, _local_mp4(profile_id, settings, None))

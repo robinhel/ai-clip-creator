@@ -688,18 +688,19 @@ def _per_day(views: int | None, created: str | None, seen: str | None) -> float 
 
 def _general_rows(con: sqlite3.Connection) -> list[dict]:
     rows = con.execute(
-        """SELECT p.url, p.platform, p.created, p.length_s, p.hashtags,
+        """SELECT p.url, p.platform, p.account, p.created, p.length_s, p.hashtags,
                   (SELECT views FROM measurements m WHERE m.url = p.url ORDER BY m.at DESC LIMIT 1),
                   (SELECT MAX(at) FROM measurements m WHERE m.url = p.url)
            FROM posts p WHERE p.source = ? ORDER BY p.url""",
         (GENERAL,),
     ).fetchall()
     posts = []
-    for url, platform, created, length_s, tags, views, seen in rows:
+    for url, platform, account, created, length_s, tags, views, seen in rows:
         posts.append(
             {
                 "url": url,
                 "platform": platform,
+                "account": account,
                 "views": views,
                 "views_per_day": _per_day(views, created, seen),
                 "length_s": length_s,
@@ -711,8 +712,8 @@ def _general_rows(con: sqlite3.Connection) -> list[dict]:
 
 
 def general_posts(settings) -> list[dict]:
-    """Alla Apify-klipp som lärandet har hämtat: url, platform (tiktok eller youtube), views, views_per_day, length_s, hashtags
-    (små bokstäver utan #, None när de inte är kända) och created (ISO). Tom lista när samlingen inte finns."""
+    """Alla Apify-klipp som lärandet har hämtat: url, platform (tiktok eller youtube), account, views, views_per_day,
+    length_s, hashtags (små bokstäver utan #, None när de inte är kända) och created (ISO). Tom lista när samlingen inte finns."""
     path = settings.data_dir / "samling.db"
     return _general_rows(connect(path)) if path.exists() else []
 

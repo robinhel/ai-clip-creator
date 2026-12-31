@@ -13,11 +13,11 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from clipsmith.api.deps import get_db, verify_api_key
+from clipsmith.api.deps import get_db
 from clipsmith.db.models import Run, RunStatus
 
 from . import ai_engine, aterskapa, chat, editor
-from .api import _log, _profile, _start_lock, get_settings, router
+from .api import PAID, _log, _profile, _start_lock, get_settings, router
 from .budget import BudgetExceeded
 from .cliplog import ClipLog
 from .config import Settings
@@ -126,7 +126,7 @@ def list_chats(profile_id: str, settings: Settings = Depends(get_settings)) -> l
 
 
 @router.post("/profiles/{profile_id}/chats", status_code=201, summary="New chat with a first message",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def new_chat(profile_id: str, body: NewChat, request: Request, settings: Settings = Depends(get_settings)) -> dict:
     _campaign(profile_id, settings)
     message = body.message
@@ -145,7 +145,7 @@ def get_chat(chat_id: int, settings: Settings = Depends(get_settings)) -> dict:
 
 
 @router.post("/chats/{chat_id}/messages", summary="Write in the chat, or say yes to an expensive search",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def chat_message(chat_id: int, body: ChatMessage, request: Request,
                  settings: Settings = Depends(get_settings)) -> dict:
     found = _chat(chat_id, settings)
@@ -170,7 +170,7 @@ def _channel_name(profile: Profile, vod_id: str, log: ClipLog) -> str:
 
 
 @router.post("/chats/{chat_id}/clips", status_code=202, summary="Make clips of selected hits",
-             dependencies=[Depends(verify_api_key)])
+             dependencies=PAID)
 def chat_clips(chat_id: int, body: HitIds, request: Request, background_tasks: BackgroundTasks,
                db: Session = Depends(get_db), settings: Settings = Depends(get_settings)) -> dict:
     """En körning per video. Svaret har den första körningens id, och alla i run_ids."""

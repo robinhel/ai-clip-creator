@@ -4,7 +4,9 @@ web/.env.local
 google_oauth_client.json
 ~/.clipsmith_drive_token.json
 .pytest-tmp/
-.claude/
+# Bara skills i repot följer med, inte worktrees och lokala inställningar
+.claude/*
+!.claude/skills/
 .venv/
 venv/
 __pycache__/
@@ -24,6 +26,7 @@ out/
 work/
 state.json
 *.mp4
+!campaign/backgrounds/*.mp4
 *.m4a
 *.ass
 *.srt
@@ -42,3 +45,5 @@ profiles/.*.yaml.bak
 # Musik till egna videor: bara instruktionen checkas in
 musik/*
 !musik/LAS-MIG.md
+# Bakgrundsvideor för delad skärm, när work/ inte är en länk till SSD:n
+bakgrunder/

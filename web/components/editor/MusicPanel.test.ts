@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { MusicTrackInfo, Recipe } from "@/lib/recipe";
-import { LIMITS, nextId, songProblem, withSound } from "./panelMath";
+import { limitText, LIMITS, nextId, songProblem, withSound } from "./panelMath";
 
 const recipe = (tracks: unknown[] = []) =>
   ({ source: { in: 100, out: 120 }, tracks }) as unknown as Recipe;
@@ -24,6 +24,15 @@ describe("withSound", () => {
   it("ger null när gränsen för spår är nådd", () => {
     const full = Array.from({ length: LIMITS.music }, (_, i) => ({ id: `m${i + 1}`, type: "music", src: "x", start: 0 }));
     expect(withSound(recipe(full), song, 0, "music")).toBeNull();
+  });
+
+  it("har plats för effekternas 60 ljud, men högst 120 spår i allt", () => {
+    const many = (n: number, type: string) => recipe(Array.from({ length: n }, (_, i) => ({ id: `s${i + 1}`, type, src: "x", start: 0 })));
+    expect(withSound(many(59, "sfx"), song, 0, "sfx")).not.toBeNull();
+    expect(withSound(many(60, "sfx"), song, 0, "sfx")).toBeNull();
+    expect(withSound(many(120, "text"), song, 0, "sfx")).toBeNull();
+    expect(limitText(many(60, "sfx"), "sfx")).toBe("A clip can have at most 60 sound effects.");
+    expect(limitText(many(120, "text"), "sfx")).toBe("A clip can have at most 120 layers.");
   });
 
   it("håller spelhuvudet inom klippet", () => {

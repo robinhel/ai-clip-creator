@@ -30,6 +30,7 @@ from clipsmith.models.transcript import Transcript, Word
 
 from . import locate
 from .brain import Brain
+from .budget import BudgetExceeded
 from .config import load_settings
 from .media import need, run
 
@@ -252,9 +253,14 @@ def _measure_one(clip: dict, brain: Brain | None, vods: dict[str, list | None]) 
         video = Path(tmp) / "video.mp4"
         _download(str(_cdn_url(clip)), video)
         taste = {**measure(video), **_hook_style(video, brain)}
-        words = locate.try_words({**clip, "path": str(video)})
-        place = locate.try_locate({**clip, "path": str(video)}, words=words)
-    clip["taste"] = {**taste, "cold_open": _cold_open(place, words, vods)}
+        place = None
+        try:
+            words = locate.try_words({**clip, "path": str(video)})
+            place = locate.try_locate({**clip, "path": str(video)}, words=words)
+            taste["cold_open"] = _cold_open(place, words, vods)
+        except BudgetExceeded as error:  # utan cold_open mäts klippet om en annan gång (_needs_measure)
+            log.warning("Did not listen to %s: %s", clip["id"], error)
+    clip["taste"] = taste
     clip["measured"] = True
     if place:
         clip["location"] = place

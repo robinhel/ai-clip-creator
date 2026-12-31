@@ -33,6 +33,7 @@ import type {
   Platform,
   Preferences,
   TranscriptionSetting,
+  ClipLayoutMode,
   Rect,
   ReframeInfo,
   Run,
@@ -63,8 +64,10 @@ import type { FreedSpace } from "./types";
 import type { InstagramLimit, InstagramSendBody, InstagramStatus, InstagramUpload } from "./types";
 // Videolänk var som helst (valfri-lank).
 import type { LinkInfo } from "./types";
+// Kampanjsessionerna och deras kostnadsram.
+import type { CampaignSession } from "./types";
 // Editorn (fas 3).
-import type { EditingItem, EditTemplate, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
+import type { BackgroundFile, EditingItem, EditTemplate, EffectsLevel, MediaFile, MusicLibrary, MusicTrackInfo, PresetList, Recipe, RecipeResponse } from "./recipe";
 // Ögonblickslistan (fas 1).
 import type { Moment, RunMoments } from "./types";
 // Sökningen och genren (fas 2).
@@ -137,6 +140,10 @@ export const api = {
     get: (id: number) => apiFetch<Run>(`/runs/${id}`),
   },
   campaign: {
+    sessions: () => apiFetch<{ sessions: CampaignSession[] }>("/campaign/sessions"),
+    /** Godkänn den föreslagna kostnadsramen. 409 när sessionen har ändrat förslaget eller är stängd. */
+    approveBudget: (sessionId: number, usd: number) =>
+      apiFetch<CampaignSession>(`/campaign/sessions/${sessionId}/budget`, { method: "POST", body: JSON.stringify({ usd }) }),
     /** Ny fas 4: egna inlägg som gick minst dubbelt så fort som kampanjens median, nyast först. Utan profile: alla. */
     fastWinners: (profile?: string) =>
       apiFetch<FastWinner[]>(`/campaign/fast-winners${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`),
@@ -200,6 +207,9 @@ export const api = {
       reframe: (id: string) => apiFetch<ReframeInfo>(`/campaign/profiles/${id}/reframe`),
       saveReframe: (id: string, body: { webcam_rects: Rect[]; gameplay_rect: Rect; split_ratio: number }) =>
         apiFetch<ReframeInfo>(`/campaign/profiles/${id}/reframe`, { method: "PUT", body: JSON.stringify(body) }),
+      /** Bildläget för nya klipp. Rutorna står kvar i filen. */
+      saveClipLayout: (id: string, mode: ClipLayoutMode) =>
+        apiFetch<ReframeInfo>(`/campaign/profiles/${id}/clip-layout`, { method: "PUT", body: JSON.stringify({ mode }) }),
       frameUrl: (id: string, vodId?: string) =>
         DEMO ? picture(0, "Sample frame") : `${PROXY}/campaign/profiles/${id}/frame${vodId ? `?vod_id=${vodId}` : ""}`,
     },
@@ -304,9 +314,9 @@ export const api = {
       /** 201 med den nya versionen som ett eget klipp. Servern renderar först, så det kan ta en minut. */
       createVersion: (id: number, body: VersionCreate) =>
         apiFetch<CampaignClip>(`/campaign/clips/${id}/versions`, { method: "POST", body: JSON.stringify(body) }),
-      /** Claude föreslår en ny hook för versionen (kostar lite budget). Fel 400/502 med svensk text. */
+      /** Claude föreslår en ny hook för versionen (kostar lite budget). warning: hooken kanske inte öppnar en fråga. Fel 400/502 med svensk text. */
       suggestVersionHook: (id: number) =>
-        apiFetch<{ hook: string }>(`/campaign/clips/${id}/versions/hook`, { method: "POST" }),
+        apiFetch<{ hook: string; warning?: string }>(`/campaign/clips/${id}/versions/hook`, { method: "POST" }),
       /** 202: 1-3 varianter görs i bakgrunden och hamnar i To review. */
       variants: (id: number, n: number) =>
         apiFetch<{ started: boolean; n: number }>(`/campaign/clips/${id}/variants`, { method: "POST", body: JSON.stringify({ n }) }),
@@ -514,9 +524,9 @@ export const getChat = (id: number, start: number, end: number, buckets = 200) =
     `/campaign/clips/${id}/edit/chat?start=${start}&end=${end}&buckets=${buckets}`
   );
 
-/** Tre rubriker från Claude (kostar lite budget). */
+/** Tre rubriker från Claude (kostar lite budget). warning: de kanske inte öppnar en fråga. Den spärrar inget. */
 export const suggestHeadlines = (id: number) =>
-  apiFetch<{ suggestions: string[] }>(`/campaign/clips/${id}/edit/headlines`, { method: "POST" });
+  apiFetch<{ suggestions: string[]; warning?: string }>(`/campaign/clips/${id}/edit/headlines`, { method: "POST" });
 
 /** Index för nyckelorden i undertexten, från Claude Haiku (kostar lite budget). */
 export const suggestKeywords = (id: number) =>
@@ -575,6 +585,13 @@ export const musicFileUrl = (id: string) => `${PROXY}/campaign/music/${musicPath
 export const suggestMusic = (clipId: number) =>
   apiFetch<{ track_id: string; why: string }>(`/campaign/clips/${clipId}/edit/music-suggest`, { method: "POST" });
 
+/** Effekterna i receptet på nivån level, eller bort med dem. Sparar inget: svaret läggs i historiken. note: text till Robin. */
+export const clipEffects = (clipId: number, recipe: Recipe, level: EffectsLevel, remove = false) =>
+  apiFetch<{ recipe: Recipe; moments: { t: number; text: string }[]; note: string | null }>(`/campaign/clips/${clipId}/edit/effects`, {
+    method: "POST",
+    body: JSON.stringify({ recipe, level, remove }),
+  });
+
 /** Klippets uppladdade bilder och videor. Servern svarar {"files": [...]}. */
 export const listMedia = async (clipId: number) =>
   (await apiFetch<{ files: MediaFile[] }>(`/campaign/clips/${clipId}/edit/media`)).files;
@@ -588,6 +605,16 @@ export const uploadMedia = (clipId: number, file: File) => {
 
 /** Mediafilen i receptet (editor_media/<clip_id>/<fil>) som en adress via proxyn. */
 export const mediaUrl = (src: string) => `${PROXY}/campaign/edit/media/${src.replace(/^\/*editor_media\//, "")}`;
+
+/** Biblioteket med bakgrundsvideor för läget split, gemensamt för alla klipp. */
+export const listBackgrounds = () => apiFetch<BackgroundFile[]>("/campaign/backgrounds");
+
+/** Ladda upp en bakgrundsvideo (mp4, mov, webm, högst 500 MB). */
+export const uploadBackground = (file: File) => {
+  const form = new FormData();
+  form.append("file", file);
+  return apiFetch<BackgroundFile>("/campaign/backgrounds", { method: "POST", body: form });
+};
 
 /** Ansiktets mitt över källans tid start-end: t i källans tid, x andel av källans bredd. Tom lista utan ansikte. */
 export const getFaceTrack = async (clipId: number, start: number, end: number) =>

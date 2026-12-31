@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 
 import campaign
 from campaign import api, cli, profiles_api, taste_api
+from campaign import efterlikna as _efterlikna  # noqa: F401  (laddas före fake: den tar clock ur den riktiga viral)
 from campaign import viral as real_viral
 from campaign.budget import BudgetExceeded
 

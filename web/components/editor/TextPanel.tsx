@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Loader2, Plus, RotateCcw, Sparkles, Trash2 } from "lucide-react";
+import { Problems } from "@/components/LiveWatch";
 import { Button } from "@/components/ui/button";
 import { suggestHeadlines } from "@/lib/api";
 import { HEADLINE_MAX } from "@/lib/headline";
@@ -9,12 +10,15 @@ import { clipDuration, type Recipe, type TextAnimation, type TextTrack, type Tra
 import { cn } from "@/lib/utils";
 import { clamp, TEXT_STYLE, TEXT_TRANSFORM, updateTrack } from "./editorMath";
 import { NumberField, TextField } from "./fields";
+import { TRACKS_MAX } from "./panelMath";
+import { headlineCount, SEAM_HEADLINE } from "./seam";
 import type { Apply, Selection } from "./types";
 
 interface Props {
   id: number;
   recipe: Recipe;
-  rel: number;
+  /** Spelhuvudet i receptets tid. En funktion, så att panelen inte ritas om för varje bildruta. */
+  rel: () => number;
   /** Kampanjtexten och overlayen som de var när editorn öppnades, så att de går att lägga tillbaka. */
   originals: Track[];
   selection: Selection;
@@ -24,10 +28,11 @@ interface Props {
   headlineShown: boolean;
 }
 
-export function TextPanel({ id, recipe, rel, originals, selection, onSelect, apply, headlineShown }: Props) {
+export const TextPanel = memo(function TextPanel({ id, recipe, rel, originals, selection, onSelect, apply, headlineShown }: Props) {
   const [ideas, setIdeas] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [warning, setWarning] = useState<string | null>(null);
   const texts = recipe.tracks.filter((tr): tr is TextTrack => tr.type === "text");
   const headline = texts.find((tr) => tr.role === "headline");
   const free = texts.filter((tr) => !tr.role);
@@ -39,8 +44,11 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
   async function suggest() {
     setBusy(true);
     setError(null);
+    setWarning(null);
     try {
-      setIdeas((await suggestHeadlines(id)).suggestions);
+      const answer = await suggestHeadlines(id);
+      setIdeas(answer.suggestions);
+      setWarning(answer.warning ?? null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not suggest headlines");
     } finally {
@@ -50,7 +58,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
 
   function add() {
     const n = Math.max(0, ...recipe.tracks.map((tr) => Number(/^t(\d+)$/.exec(tr.id)?.[1] ?? 0))) + 1;
-    const start = clamp(rel, 0, Math.max(0, duration - 0.5));
+    const start = clamp(rel(), 0, Math.max(0, duration - 0.5));
     const track: TextTrack = {
       id: `t${n}`,
       type: "text",
@@ -70,12 +78,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
         <h3 className="text-sm font-medium">Headline</h3>
         {!headlineShown && <p className="text-xs text-muted-foreground">This campaign does not show the headline in the frame.</p>}
         {headline ? (
-          <TextField
-            label="Text at the top of the frame"
-            value={headline.text}
-            maxLength={HEADLINE_MAX}
-            onChange={(text) => setText(headline.id, text, "headline-text")}
-          />
+          <HeadlineField text={headline.text} split={recipe.layout.mode === "split"} onChange={(text) => setText(headline.id, text, "headline-text")} />
         ) : (
           <p className="text-xs text-muted-foreground">The clip has no headline.</p>
         )}
@@ -88,6 +91,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
             {error}
           </p>
         )}
+        <Problems warning={warning} error={null} />
         {headline &&
           ideas.map((idea) => (
             <button
@@ -104,7 +108,7 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
       <section className="space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-medium">Text layers</h3>
-          <Button variant="outline" size="sm" onClick={add}>
+          <Button variant="outline" size="sm" onClick={add} disabled={recipe.tracks.length >= TRACKS_MAX}>
             <Plus aria-hidden /> Add text
           </Button>
         </div>
@@ -175,6 +179,26 @@ export function TextPanel({ id, recipe, rel, originals, selection, onSelect, app
         <p className="text-xs text-muted-foreground">The campaign text and overlay stay in their place. Removing one turns the rule red if the campaign requires it.</p>
       </section>
     </div>
+  );
+});
+
+/** Rubrikens text. I split står den i rutan på skarven, med en räknare mot gränserna där. */
+function HeadlineField({ text, split, onChange }: { text: string; split: boolean; onChange: (text: string) => void }) {
+  return (
+    <>
+      <TextField label={split ? "Text in the white box between the videos" : "Text at the top of the frame"} value={text} maxLength={HEADLINE_MAX} onChange={onChange} />
+      {split && text && <HeadlineCount text={text} />}
+    </>
+  );
+}
+
+/** split: ord och tecken mot gränserna, och vad som är fel. */
+function HeadlineCount({ text }: { text: string }) {
+  const { words, chars, problem } = headlineCount(text);
+  return (
+    <p role="status" className={cn("text-xs tabular-nums", problem ? "text-[#fca5a5]" : "text-muted-foreground")}>
+      {words} / {SEAM_HEADLINE.maxWords} words, {chars} / {SEAM_HEADLINE.maxChars} characters.{problem && ` ${problem}`}
+    </p>
   );
 }
 

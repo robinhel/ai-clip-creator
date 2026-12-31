@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Camera, CheckCircle2, Loader2, Pause, Play, Redo2, Undo2, X, XCircle } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Camera, CheckCircle2, Loader2, Pause, Play, Redo2, Undo2, X, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { api, editFrameUrl, editSourceUrl, finishRecipe, getEdit, saveRecipe } from "@/lib/api";
 import {
@@ -23,17 +23,20 @@ import type { CampaignClip } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CaptionsPanel, withPreset } from "./CaptionsPanel";
 import { fmtTime, splitTrack } from "./editorMath";
+import { EffectsNotice, EffectsPanel, useEffects } from "./EffectsPanel";
 import { SelectField } from "./fields";
 import { AdvicePanel, Inspector, RulesPanel } from "./Inspector";
 import { LayoutPanel } from "./LayoutPanel";
 import { MediaPanel } from "./MediaPanel";
 import { MusicPanel } from "./MusicPanel";
+import { TRACKS_MAX } from "./panelMath";
 import { Stage } from "./Stage";
 import { TemplatesPanel } from "./TemplatesPanel";
 import { TextPanel } from "./TextPanel";
 import { Timeline } from "./Timeline";
 import { TranscriptPanel } from "./TranscriptPanel";
 import type { Selection, Tab, Zone } from "./types";
+import { useBackgrounds } from "./useBackgrounds";
 import { usePlayer } from "./usePlayer";
 
 const SAVE_DELAY_MS = 600;
@@ -45,6 +48,7 @@ const TABS: { id: Tab; label: string }[] = [
   { id: "templates", label: "Templates" },
   { id: "layout", label: "Layout" },
   { id: "music", label: "Music" },
+  { id: "effects", label: "Effects" },
   { id: "media", label: "Media" },
 ];
 
@@ -85,6 +89,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
   // Kampanjtexten och overlayen när editorn öppnades, så att en borttagen går att lägga tillbaka.
   const [originals] = useState(() => initial.recipe.tracks.filter((tr) => (tr.type === "text" || tr.type === "image") && (tr.role === "campaign_text" || tr.role === "campaign_overlay")));
   const player = usePlayer(recipe);
+  const backgrounds = useBackgrounds(recipe.layout.mode === "split");
 
   const apply = useCallback((next: Recipe, merge?: string) => dispatch({ type: "apply", recipe: next, merge }), []);
 
@@ -147,6 +152,12 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     chain.current = next.then(() => undefined);
     return next;
   }, [saveNow]);
+  const relNow = useRef(player.rel);
+  useEffect(() => {
+    relNow.current = player.rel;
+  }, [player.rel]);
+  const playhead = useCallback(() => relNow.current, []);
+  const effects = useEffects({ recipe, apply, clipId: id, flush, current: () => present.current });
   const dirty = json !== savedJson;
   const frame = shot?.json === json ? shot.url : null;
 
@@ -185,7 +196,7 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     const sel = selection?.kind === "track" ? texts.find((tr) => tr.id === selection.id) : undefined;
     const at = (tr: TextTrack) => (tr.start ?? 0) < player.rel && player.rel < (tr.end ?? duration);
     const track = sel && at(sel) ? sel : texts.find(at);
-    if (!track) return;
+    if (!track || recipe.tracks.length >= TRACKS_MAX) return;
     const n = Math.max(0, ...recipe.tracks.map((tr) => Number(/^t(\d+)$/.exec(tr.id)?.[1] ?? 0))) + 1;
     const parts = splitTrack(track, player.rel, duration, `t${n}`);
     if (!parts) return;
@@ -276,8 +287,14 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
     return () => window.removeEventListener("keydown", handler);
   }, []);
 
+  // Rubriken som servern ritar: klippets titel när texten är tom, ingen när kampanjen har den avstängd (hook_text).
+  const headline = recipe.tracks.find((tr): tr is TextTrack => tr.type === "text" && tr.role === "headline");
+  const hook = headlineShown ? headline?.text || title : "";
+  const layoutContext = { presets: presets.presets, hook };
   const shown = preview ? withPreset(recipe, preview) : recipe;
   const reds = check.rules.filter((r) => r.level === "red").length;
+  const warnings = check.rules.filter((r) => r.level === "yellow").length;
+  const RulesIcon = !check.ok ? XCircle : warnings ? AlertTriangle : CheckCircle2;
   const status = rendering
     ? "Rendering the clip. This can take a minute..."
     : saving
@@ -325,9 +342,9 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
         <Button variant="ghost" size="icon" aria-label="Redo" title="Redo (Cmd+Shift+Z)" disabled={!history.future.length} onClick={() => dispatch({ type: "redo" })}>
           <Redo2 aria-hidden />
         </Button>
-        <span className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-sm", check.ok ? "text-good" : "text-bad")} role="status">
-          {check.ok ? <CheckCircle2 className="size-4" aria-hidden /> : <XCircle className="size-4" aria-hidden />}
-          {check.ok ? "All rules green" : `${reds} rule${reds === 1 ? "" : "s"} red`}
+        <span className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-sm", !check.ok ? "text-bad" : warnings ? "text-warn" : "text-good")} role="status">
+          <RulesIcon className="size-4" aria-hidden />
+          {!check.ok ? `${reds} rule${reds === 1 ? "" : "s"} red` : warnings ? `${warnings} warning${warnings === 1 ? "" : "s"}` : "All rules green"}
         </span>
         <Button onClick={() => void done()} disabled={!check.ok || rendering || !!finished} title={check.ok ? undefined : "Fix the red rules first"}>
           {rendering && <Loader2 className="animate-spin" aria-hidden />}
@@ -345,6 +362,9 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
           </span>
         )}
       </div>
+
+      {/* I fliken Effects visar panelen texten. */}
+      <EffectsNotice recipe={recipe} {...effects} said={tab === "effects" ? null : effects.said} />
 
       {finished && (
         <div role="alert" className="space-y-2 border-b border-line bg-[#2a2212] px-3 py-2 text-sm">
@@ -382,17 +402,18 @@ export function Workspace({ id, title, initial, presets, headlineShown }: Props)
           <div role="tabpanel" className="min-h-0 flex-1 overflow-y-auto p-3">
             {tab === "transcript" && <TranscriptPanel recipe={recipe} rel={player.rel} selection={selection} onSelect={setSelection} apply={apply} seekRel={player.seekRel} />}
             {tab === "captions" && <CaptionsPanel id={id} recipe={recipe} presets={presets} selection={selection} apply={apply} onPreview={setPreview} />}
-            {tab === "text" && <TextPanel id={id} recipe={recipe} rel={player.rel} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
-            {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} />}
-            {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} />}
-            {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} onLicense={recheck} />}
+            {tab === "text" && <TextPanel id={id} recipe={recipe} rel={playhead} originals={originals} selection={selection} onSelect={setSelection} apply={apply} headlineShown={headlineShown} />}
+            {tab === "templates" && <TemplatesPanel recipe={recipe} apply={apply} context={layoutContext} />}
+            {tab === "layout" && <LayoutPanel recipe={recipe} apply={apply} video={player.video} rel={player.rel} backgrounds={backgrounds} context={layoutContext} />}
+            {tab === "music" && <MusicPanel recipe={recipe} apply={apply} clipId={id} time={playhead} onLicense={recheck} />}
+            {tab === "effects" && <EffectsPanel recipe={recipe} {...effects} seekRel={player.seekRel} />}
             {tab === "media" && <MediaPanel recipe={recipe} apply={apply} clipId={id} time={player.rel} />}
           </div>
         </aside>
 
         <section className="flex min-h-0 flex-col items-center gap-2" aria-label="Preview">
           <div className="flex min-h-0 w-full flex-1 justify-center gap-3">
-            <Stage id={id} recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} headlineShown={headlineShown} title={title} />
+            <Stage id={id} recipe={shown} t={player.t} rel={player.rel} video={player.video} selection={selection} onSelect={setSelection} apply={apply} zone={zone} hook={hook} backgrounds={backgrounds.files ?? []} />
             {frame && (
               <div className="relative aspect-[9/16] h-full max-h-full">
                 {/* eslint-disable-next-line @next/next/no-img-element -- serverns exakta bildruta, en PNG som ändras med tiden. */}

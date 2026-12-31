@@ -6,21 +6,29 @@ Spärren här är ett extra skydd. Sätt också en utgiftsgräns i Claude Consol
 
 from __future__ import annotations
 
+import logging
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
 
+log = logging.getLogger(__name__)
+
 LONG_PROMPT_TOKENS = 100_000  # Haiku 5.5 kostar mer över den här gränsen
 FALLBACK_PRICE = {"input": 8.0, "output": 40.0}  # okänd modell räknas dyrt, inte billigt
-NEW_COLUMNS = {"run_id": "INTEGER", "engine": "TEXT NOT NULL DEFAULT 'api'"}
+NEW_COLUMNS = {
+    "run_id": "INTEGER",
+    "engine": "TEXT NOT NULL DEFAULT 'api'",
+    "session_id": "INTEGER",  # kampanjsessionen som gjorde anropet, annars NULL
+}
 INSERT = (
     "INSERT INTO usage (ts, model, purpose, input_tokens, output_tokens,"
-    " cache_read, cache_write, usd, run_id, engine) VALUES (?,?,?,?,?,?,?,?,?,?)"
+    " cache_read, cache_write, usd, run_id, engine, session_id)"
+    " VALUES (?,?,?,?,?,?,?,?,?,?,?)"
 )
 
 # Körningen som pågår i den här tråden eller uppgiften. Budget byggs nytt per anrop,
@@ -38,8 +46,38 @@ def run_scope(run_id: int | None) -> Iterator[None]:
         current_run_id.reset(token)
 
 
+# Kampanjsessionen som gjorde anropet (campaign.kampanjsession_api.SessionGuard). Ramen läses vid varje kontroll, så
+# att ett jobb som redan kör följer en ändrad ram. None för webben och allt annat: då gäller bara månadens och
+# dygnets tak.
+current_session: ContextVar[int | None] = ContextVar("current_session", default=None)
+
+
+@contextmanager
+def session_scope(session_id: int) -> Iterator[None]:
+    """Alla anrop inne i blocket räknas på sessionen och stoppas när dess ram är slut."""
+    token = current_session.set(session_id)
+    try:
+        yield
+    finally:
+        current_session.reset(token)
+
+
 class BudgetExceeded(RuntimeError):
-    """Månads- eller dagstaket är nått. Inga fler AI-anrop görs."""
+    """Månads- eller dagstaket, eller kampanjsessionens ram, är nått. Inga fler AI-anrop görs."""
+
+    advice = "Wait until the cap resets, or raise it in .env."
+
+
+class SessionFrameExceeded(BudgetExceeded):
+    """Kampanjsessionens ram är slut eller inte godkänd. Ramen höjs i appen, inte i .env."""
+
+    advice = "The session proposes a cost frame, and Robin approves it on the card on the app's start page."
+
+
+class SessionFrameUnreadable(SessionFrameExceeded):
+    """Ramen går inte att läsa just nu, till exempel för att databasen är låst. Anropet stoppas ändå."""
+
+    advice = "The call was stopped. Try again in a minute."
 
 
 class Budget:
@@ -141,8 +179,9 @@ class Budget:
         engine: str = "api",
     ) -> None:
         row = (self._now().isoformat(), model, purpose, input_tokens, output_tokens)
+        row += (cache_read, cache_write, usd, current_run_id.get(), engine, current_session.get())
         with self._db() as db:
-            db.execute(INSERT, (*row, cache_read, cache_write, usd, current_run_id.get(), engine))
+            db.execute(INSERT, row)
 
     def audio_price(self, model: str) -> float | None:
         """Oppers pris per minut ljud för modellen, från transcription i priser.yaml. None om det inte står där."""
@@ -162,8 +201,12 @@ class Budget:
         return usd
 
     def left(self) -> float:
-        """Det som är kvar innan månadens eller dygnets tak nås, det minsta av de två."""
-        return min(self.month_cap - self.spent_month(), self.day_cap - self.spent_today())
+        """Det som är kvar innan månadens eller dygnets tak eller kampanjsessionens ram nås, det minsta."""
+        left = min(self.month_cap - self.spent_month(), self.day_cap - self.spent_today())
+        session = current_session.get()
+        if session is None:
+            return left
+        return min(left, self._frame(session) - self.session_cost(session))
 
     def _spent(self, prefix: str) -> float:
         with self._db() as db:
@@ -180,7 +223,7 @@ class Budget:
         return self._spent(self._now().strftime("%Y-%m-%d"))
 
     def check(self) -> None:
-        """Kasta BudgetExceeded om något tak är nått."""
+        """Kasta BudgetExceeded om något tak är nått, eller kampanjsessionens ram."""
         month, day = self.spent_month(), self.spent_today()
         if month >= self.month_cap:
             raise BudgetExceeded(
@@ -190,6 +233,42 @@ class Budget:
             raise BudgetExceeded(
                 f"The daily cap is reached: {day:.2f} of {self.day_cap:.2f} dollars."
             )
+        if (session := current_session.get()) is not None:
+            self.check_frame(session)
+
+    def _frame(self, session_id: int) -> float:
+        """Ramen som Robin har godkänt, som den är nu. En stängd session har sin kvar, för jobb som redan kör.
+        klipp.db ligger bredvid budget.db; kampanjsession.py äger tabellen, men importerar den här modulen."""
+        try:
+            with closing(sqlite3.connect(self.db_path.with_name("klipp.db"), timeout=30)) as db:
+                row = db.execute(
+                    "SELECT budget_usd FROM campaign_sessions WHERE id = ?", (session_id,)
+                ).fetchone()
+        except sqlite3.Error as error:
+            log.warning("Ramen för kampanjsession %s går inte att läsa: %s", session_id, error)
+            row = None
+        if row is None:
+            raise SessionFrameUnreadable("The campaign session's cost frame cannot be read.")
+        return float(row[0])
+
+    def check_frame(self, session_id: int) -> None:
+        """Kasta SessionFrameExceeded om kampanjsessionens ram inte är godkänd eller är slut."""
+        cap = self._frame(session_id)
+        if cap <= 0:
+            raise SessionFrameExceeded("The campaign session has no approved cost frame.")
+        spent = self.session_cost(session_id)
+        if spent >= cap:
+            raise SessionFrameExceeded(
+                f"The campaign session's cost frame is spent: {spent:.2f} of {cap:.2f} dollars."
+            )
+
+    def session_cost(self, session_id: int) -> float:
+        """Kampanjsessionens kostnad i dollar, alla månader."""
+        with self._db() as db:
+            row = db.execute(
+                "SELECT COALESCE(SUM(usd), 0) FROM usage WHERE session_id = ?", (session_id,)
+            ).fetchone()
+        return float(row[0])
 
     def run_cost(self, run_id: int) -> dict:
         """Kostnaden för en körning: summan i dollar (allt) och antal Claude-anrop per motor.

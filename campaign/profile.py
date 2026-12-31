@@ -11,6 +11,7 @@ from .smak import check_style
 
 PLATFORMS = ("tiktok", "youtube_shorts", "instagram_reels")
 MUSIC_MODES = ("off", "auto", "forbidden")
+EFFECTS_LEVELS = {"off": None, "moments": "moments", "auto": "full"}  # kampanjens val: nivån i effekter.add
 FRAMES_MAX = 8
 HOOK_STYLES = ("sans", "serif")
 GENRES = ("fps", "gta", "prat", "irl")  # viral-grundens genrer (campaign/grund.py)
@@ -76,12 +77,18 @@ class Profile:
     frames: int = 0  # bildrutor per kandidat i urvalet (0-8); 0 = av
     music: str = "off"  # off | auto (editorn lägger en låt ur biblioteket) | forbidden
     music_mood: str = "hype"  # vilken stämning music auto väljer i biblioteket
+    effects: str = "off"  # off | moments: klippets starkaste ögonblick | auto: hela klippet (campaign/effekter.py)
     raw: dict = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if self.hook_text is None:
             self.hook_text = not self.text_required
         self.hook_style = self.hook_style or "sans"  # hook_style: null i YAML
+
+    @property
+    def effects_level(self) -> str | None:
+        """Nivån som effekter.add tar, eller None när kampanjen inte vill ha effekter."""
+        return EFFECTS_LEVELS[self.effects]
 
     @property
     def format_ids(self) -> list[str]:
@@ -259,6 +266,13 @@ def _music(data: dict) -> tuple[str, str]:
     return mode, mood.strip() or "hype"
 
 
+def _effects(data: dict) -> str:
+    mode = data.get("effects") or "off"  # YAML läser off som false
+    if mode not in list(EFFECTS_LEVELS):  # en lista i YAML går inte att slå upp i en dict
+        raise SystemExit(f"effects must be one of {', '.join(EFFECTS_LEVELS)}, not {mode!r}.")
+    return mode
+
+
 def _style(data: dict) -> str:
     try:
         return check_style(str(data.get("style") or "").strip().lower())
@@ -335,6 +349,7 @@ def load_profile(name_or_path: str | Path, profiles_dir: Path) -> Profile:
         frames=_frames(data),
         music=music,
         music_mood=music_mood,
+        effects=_effects(data),
         genre=None if data.get("genre") in (None, "") else str(data["genre"]),
         raw=data,
     )

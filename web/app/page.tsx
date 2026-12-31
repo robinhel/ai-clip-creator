@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { NO_CAMPAIGN } from "@/lib/campaignName";
 import { CampaignOverview } from "@/components/CampaignOverview";
+import { CostFrameCard } from "@/components/CostFrameCard";
 import { TodayPanel } from "@/components/TodayPanel";
 import { getSelectedCampaign } from "@/lib/selectedCampaign.server";
 
@@ -24,6 +25,7 @@ export default async function Page() {
   // key: ny kampanj ger nytt tillstånd, inte förra kampanjens siffror. "Idag" överst, översikten kvar under.
   return (
     <div>
+      <CostFrameCard />
       <section className="w-full max-w-[1180px] px-4 pt-6 sm:px-6 md:px-11 md:pt-9">
         <TodayPanel key={id} profile={id} />
       </section>

@@ -14,6 +14,7 @@ from campaign.cliplog import ClipLog
 from campaign.memory import selection_memory
 from campaign.moments import Moments
 from campaign.profile import load_profile
+from clipsmith.db.session import init_db
 from clipsmith.llm.base import ClipPick
 from clipsmith.models.candidates import CandidateMoment
 from clipsmith.models.transcript import Transcript
@@ -83,6 +84,7 @@ def _work(settings, video: bool = True) -> None:
 
 def _moment_run(settings, picks: list[PickResult] | None = None) -> int:
     """En klar körning i läget ogonblick med två ögonblick (det senare först i listan)."""
+    init_db(settings.root / "clipsmith.db")  # samma fil som client, så att testet också går ensamt
     run_id = _run("done", VOD)
     ClipLog(settings.data_dir / "klipp.db").add_run(
         run_id,
