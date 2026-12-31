@@ -265,7 +265,8 @@ def _video_filter(
 
 
 def _stacked_filter_complex(reframe: ReframeConfig, ass_path: Path | None) -> str:
-    top_h = int(1920 * reframe.split_ratio)
+    # Even: two odd heights have one chroma row too many in yuv420p, and vstack writes outside the picture.
+    top_h = int(1920 * reframe.split_ratio) // 2 * 2
     bot_h = 1920 - top_h
 
     if not reframe.webcam_rect:
@@ -274,9 +275,9 @@ def _stacked_filter_complex(reframe: ReframeConfig, ass_path: Path | None) -> st
     def panel(rect: list[int] | None, height: int) -> str:
         # Covers the panel: the same is cut on both sides, and nothing is stretched. No rect: the whole source.
         crop = "crop={2}:{3}:{0}:{1},".format(*rect) if rect else ""
-        size = f"1080:{height}"  # exact: crop makes an odd height even without it
+        size = f"1080:{height}"
         cover = "force_original_aspect_ratio=increase:flags=lanczos"
-        return f"[0:v]{crop}scale={size}:{cover},crop={size}:exact=1"
+        return f"[0:v]{crop}scale={size}:{cover},crop={size}"
 
     top = f"{panel(reframe.webcam_rect, top_h)}[top]"
     bot = f"{panel(reframe.gameplay_rect, bot_h)}[bot]"
