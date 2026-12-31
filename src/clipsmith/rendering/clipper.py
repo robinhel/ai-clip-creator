@@ -246,8 +246,12 @@ def _video_filter(
             "pad=1080:1920:0:0:black"
         )
     elif reframe.mode == "webcam" and reframe.webcam_rect:
+        # Only the camera, covering 9:16: the same is cut on both sides, and nothing is stretched.
         x, y, w, h = reframe.webcam_rect
-        parts.append(f"crop={w}:{h}:{x}:{y},scale=1080:1920:flags=lanczos")
+        parts.append(
+            f"crop={w}:{h}:{x}:{y},"
+            "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920"
+        )
     elif reframe.mode == "face" and face_crop:
         parts.append(face_crop)
     elif reframe.mode != "none":
@@ -261,21 +265,22 @@ def _video_filter(
 
 
 def _stacked_filter_complex(reframe: ReframeConfig, ass_path: Path | None) -> str:
-    top_h = int(1920 * reframe.split_ratio)
+    # Even: two odd heights have one chroma row too many in yuv420p, and vstack writes outside the picture.
+    top_h = int(1920 * reframe.split_ratio) // 2 * 2
     bot_h = 1920 - top_h
 
-    if reframe.webcam_rect:
-        x, y, w, h = reframe.webcam_rect
-        top = f"[0:v]crop={w}:{h}:{x}:{y},scale=1080:{top_h}:flags=lanczos[top]"
-    else:
-        log.warning("reframe.webcam_rect not set — using center-crop for top panel")
-        top = f"[0:v]crop=ih*9/16:ih,scale=1080:{top_h}:flags=lanczos[top]"
+    if not reframe.webcam_rect:
+        log.warning("reframe.webcam_rect not set — using the whole picture for the top panel")
 
-    if reframe.gameplay_rect:
-        x, y, w, h = reframe.gameplay_rect
-        bot = f"[0:v]crop={w}:{h}:{x}:{y},scale=1080:{bot_h}:flags=lanczos[bot]"
-    else:
-        bot = f"[0:v]crop=ih*9/16:ih,scale=1080:{bot_h}:flags=lanczos[bot]"
+    def panel(rect: list[int] | None, height: int) -> str:
+        # Covers the panel: the same is cut on both sides, and nothing is stretched. No rect: the whole source.
+        crop = "crop={2}:{3}:{0}:{1},".format(*rect) if rect else ""
+        size = f"1080:{height}"
+        cover = "force_original_aspect_ratio=increase:flags=lanczos"
+        return f"[0:v]{crop}scale={size}:{cover},crop={size}"
+
+    top = f"{panel(reframe.webcam_rect, top_h)}[top]"
+    bot = f"{panel(reframe.gameplay_rect, bot_h)}[bot]"
 
     if ass_path is not None:
         ass_str = str(ass_path).replace("\\", "/").replace(":", "\\:")

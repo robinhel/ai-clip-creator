@@ -184,7 +184,9 @@ def test_the_zoom_moves_the_box(settings, face, monkeypatch):
         ("fit", {}, (0.45, 0.421, 0.55, 0.5)),
         ("square", {}, (0.411, 0.359, 0.589, 0.5)),
         ("zoom", {}, (0.418, 0.347, 0.582, 0.477)),
-        ("webcam", {"webcam": [0.4, 0.2, 0.2, 0.4]}, (0.25, 0.125, 0.75, 0.75)),
+        # rutan är 384x432 och täcker 9:16: bara 243 av bredden syns
+        ("webcam", {"webcam": [0.4, 0.2, 0.2, 0.4]}, (0.105, 0.125, 0.895, 0.75)),
+        ("webcam", {}, (0.342, 0.25, 0.658, 0.5)),  # utan ruta: mitten, som center
     ],
 )
 def test_the_crop_of_the_layout(settings, face, monkeypatch, mode, more, wanted):
@@ -198,8 +200,22 @@ def test_the_split_screen_shows_the_face_where_the_camera_is(settings, face, mon
     _bare(monkeypatch)
     face((0.05, 0.1, 0.15, 0.3))
     r = _layout("stacked", webcam=[0.0, 0.0, 0.2, 0.4], game=[0.4, 0.0, 0.6, 1.0], split=0.4)
-    wanted = (0.25, 0.1, 0.75, 0.3)
-    assert _union(r, settings, 1.0, 1.0, []) == pytest.approx(wanted)
+    # rutan är 384x432 och panelen visar 273 av höjden, från 79,5
+    wanted = (0.25, 0.042, 0.75, 0.358)
+    assert _union(r, settings, 1.0, 1.0, []) == pytest.approx(wanted, abs=0.001)
+
+
+def test_the_split_screen_counts_only_what_the_panel_shows(settings, face, monkeypatch):
+    """Panelen täcks av rutan: utan ruta av hela källan (1518,75 av bredden), och av 243x432 syns 172,8 av höjden."""
+    _bare(monkeypatch)
+    face((0.45, 0.45, 0.55, 0.55))
+    whole = _union(_layout("stacked", game=[0.0, 0.0, 0.1, 0.1], split=0.4), settings, 1.0, 1.0, [])
+    assert whole == pytest.approx((0.437, 0.18, 0.563, 0.22), abs=0.002)
+    box = [0.5 - 243 / 3840, 0.3, 243 / 1920, 0.4]
+    tall = _layout("stacked", webcam=box, game=[0.0, 0.0, 0.1, 0.1], split=0.4)
+    assert _union(tall, settings, 1.0, 1.0, []) == pytest.approx(
+        (0.105, 0.075, 0.895, 0.325), abs=0.002
+    )
 
 
 def test_the_box_has_room_for_the_chin(settings, face):
@@ -314,7 +330,8 @@ def test_the_small_face_of_the_webcam_is_found(settings, video, monkeypatch):
     _bare(monkeypatch)
     video(lambda t: [(100, 100, 40)])
     r = _layout("stacked", webcam=[0.0, 0.0, 0.2, 0.4], game=[0.4, 0.0, 0.6, 1.0], split=0.4)
-    wanted = (100 / 384, 100 / 432 * 0.4, 140 / 384, 140 / 432 * 0.4)
+    # panelen visar 273 av rutans 432 pixlar, från 79,5
+    wanted = (100 / 384, 20.5 / 273 * 0.4, 140 / 384, 60.5 / 273 * 0.4)
     assert _union(r, settings, 1.0, 0.2, []) == pytest.approx(wanted, abs=0.01)
 
 

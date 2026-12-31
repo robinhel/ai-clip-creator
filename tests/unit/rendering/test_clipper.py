@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -64,7 +65,9 @@ def test_video_filter_webcam(tmp_path: object) -> None:
     reframe = ReframeConfig(mode="webcam", webcam_rect=[100, 200, 400, 711])
     vf = _video_filter(reframe, ass)
     assert "crop=400:711:100:200" in vf
-    assert "scale=1080:1920" in vf
+    # covers 9:16 and cuts the same on both sides, so the picture is never stretched
+    assert "scale=1080:1920:force_original_aspect_ratio=increase" in vf
+    assert ",crop=1080:1920," in vf
 
 
 def test_video_filter_webcam_no_rect_falls_back_to_center(tmp_path: object) -> None:
@@ -142,18 +145,31 @@ def test_stacked_filter_both_rects() -> None:
     assert "[out]" in fc
 
 
-def test_stacked_filter_no_webcam_rect_falls_back_to_center_top() -> None:
-    cfg = _stacked_cfg(webcam_rect=None, gameplay_rect=[0, 0, 1920, 1080])
-    fc = _stacked_filter_complex(cfg, None)
-    chains = fc.split(";")
-    assert "crop=ih*9/16:ih" in chains[0]
+def test_stacked_filter_without_rects_covers_the_panels_with_the_whole_source() -> None:
+    top, bottom, _ = _stacked_filter_complex(_stacked_cfg(split_ratio=0.41), None).split(";")
+    # increase and a centred crop: nothing is stretched
+    cover = "[0:v]scale=1080:{0}:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:{0}"
+    assert top == cover.format(786) + "[top]"
+    assert bottom == cover.format(1134) + "[bot]"
 
 
-def test_stacked_filter_no_gameplay_rect_falls_back_to_center_bot() -> None:
-    cfg = _stacked_cfg(webcam_rect=[0, 0, 400, 300], gameplay_rect=None)
-    fc = _stacked_filter_complex(cfg, None)
-    chains = fc.split(";")
-    assert "crop=ih*9/16:ih" in chains[1]
+@pytest.mark.parametrize("percent", range(25, 61))
+def test_stacked_panels_have_even_heights_that_fill_the_picture(percent: int) -> None:
+    # Two odd heights in yuv420p have 961 chroma rows together, and vstack writes outside the 960 it has.
+    fc = _stacked_filter_complex(_stacked_cfg(split_ratio=percent / 100), None)
+    heights = [int(h) for h in re.findall(r"scale=1080:(\d+)", fc)]
+    assert sum(heights) == 1920 and [h % 2 for h in heights] == [0, 0]
+
+
+def test_stacked_filter_covers_the_panel_with_the_rect() -> None:
+    cfg = _stacked_cfg(webcam_rect=[0, 0, 400, 300], gameplay_rect=[10, 20, 243, 432])
+    top, bottom, _ = _stacked_filter_complex(cfg, None).split(";")
+    assert top.startswith(
+        "[0:v]crop=400:300:0:0,scale=1080:768:force_original_aspect_ratio=increase"
+    )
+    assert bottom.startswith(
+        "[0:v]crop=243:432:10:20,scale=1080:1152:force_original_aspect_ratio=increase"
+    )
 
 
 def test_stacked_filter_split_ratio_pixel_heights() -> None:

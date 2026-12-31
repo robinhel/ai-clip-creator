@@ -1,6 +1,6 @@
 // Byt läge i ett recept: undertexten, zoomen och spelrutan följer med in i och ut ur split. Samma regler som campaign/delad.py.
 import { captionTrack, type Box, type CaptionTrack, type Layout, type LayoutKeyframe, type Preset, type Recipe } from "../../lib/recipe";
-import { clamp, coverRect, defaultGame, gameAspect, round3, updateTrack } from "./editorMath";
+import { cameraBox, clamp, coverRect, defaultGame, gameAspect, round3, updateTrack } from "./editorMath";
 import { isEffectKey } from "./effects";
 import { SEAM_Y, seamSpan } from "./seam";
 
@@ -24,7 +24,8 @@ function pictureAt({ mode, split, webcam, game }: Layout, y: number, { width: sr
   if (mode === "split") return cover(game, 0, 1, gameAspect(mode, split));
   if (mode === "square") return cover(null, 420 / 1920, 1080 / 1920);
   if (mode === "zoom") return cover(game, 0, 1);
-  if (mode === "stacked" || mode === "webcam") return y < split ? cover(webcam, 0, split) : cover(game, split, 1 - split);
+  if (mode === "webcam") return cover(webcam, 0, 1);
+  if (mode === "stacked") return y < split ? cover(webcam, 0, split) : cover(game, split, 1 - split);
   const height = mode === "fit" ? (1080 * srcH) / srcW / 1920 : 1;
   return cover(null, (1 - height) / 2, height);
 }
@@ -40,7 +41,7 @@ function moveZoom({ layout, source }: Recipe, next: Layout): LayoutKeyframe[] | 
     if (isEffectKey(k)) return { ...k, y: Math.round((anchor + (0.5 - anchor) / (k.zoom ?? 1)) * 1e6) / 1e6 };
     const [x, y] = [k.x ?? 0.5, k.y ?? 0.5];
     const from = pictureAt(layout, y, source);
-    const to = pictureAt(next, 1, source); // y 1: spelrutan i stacked och webcam
+    const to = pictureAt(next, 1, source); // y 1: spelrutan i stacked
     const px = from.rect[0] + x * from.rect[2];
     const py = from.rect[1] + ((y - from.top) / from.height) * from.rect[3];
     return { ...k, x: clamp((px - to.rect[0]) / to.rect[2], 0, 1), y: clamp(to.top + ((py - to.rect[1]) / to.rect[3]) * to.height, 0, 1) };
@@ -113,5 +114,6 @@ export function withMode(recipe: Recipe, mode: Layout["mode"], context: LayoutCo
   if (mode === layout.mode) return recipe;
   const leaves = layout.mode === "split" && mode !== "split";
   const game = mode === "split" ? null : leaves ? defaultGame(mode, layout.split, source.width, source.height) : layout.game;
-  return withLayout(recipe, { ...layout, mode, game }, context);
+  const webcam = layout.mode === "webcam" ? cameraBox(layout.webcam, layout.split, source.width, source.height) : layout.webcam;
+  return withLayout(recipe, { ...layout, mode, game, webcam }, context);
 }
