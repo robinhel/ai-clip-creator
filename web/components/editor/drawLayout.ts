@@ -28,14 +28,15 @@ export function squareRect(W: number, H: number): [number, number, number, numbe
   return [0, (H * 420) / 1920, W, W];
 }
 
-/** Bildrutan i 9:16 som layouten säger. stacked och webcam: kamerarutan överst och spelrutan under (split).
+/** Bildrutan i 9:16 som layouten säger. stacked: kamerarutan överst och spelrutan under (split).
+ * webcam: bara kamerarutan, över hela bilden.
  * center: mitten. zoom: spelrutan över hela bilden. fit: hela bilden med svart ovanför och under.
  * face: full höjd, beskuren runt ansiktets mitt faceX (andel av källans bredd); utan faceX som center.
  * square: en kvadrat ur källans mitt (squareRect), svart ovanför och under.
  * split: spelrutan (9:8) i hela övre halvan. Bakgrundsvideon ligger som ett eget lager i Stage.
  * zoom (ur zoomView) gäller bara split, där bara klippets bild zoomas. I de andra lägena zoomar Stage hela canvasen.
  * raw: råklippet är redan 9:16 och visas helt.
- * shortcut: webcam och zoom ritas enklast möjligt; Exact frame visar serverns bild. */
+ * shortcut: zoom ritas enklast möjligt; Exact frame visar serverns bild. */
 export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, layout: Layout, raw = false, faceX: number | null = null, zoom = NO_ZOOM) {
   const { width: W, height: H } = ctx.canvas;
   ctx.fillStyle = "#000";
@@ -45,10 +46,12 @@ export function drawLayout(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, l
     drawSplit(ctx, v, layout.game, raw, zoom);
   } else if (raw) {
     ctx.drawImage(v, 0, 0, W, H);
-  } else if (layout.mode === "stacked" || layout.mode === "webcam") {
+  } else if (layout.mode === "stacked") {
     const top = Math.round(H * layout.split);
     drawCover(ctx, v, layout.webcam ?? FULL, 0, 0, W, top);
     drawCover(ctx, v, layout.game ?? FULL, 0, top, W, H - top);
+  } else if (layout.mode === "webcam") {
+    drawCover(ctx, v, layout.webcam ?? FULL, 0, 0, W, H);
   } else if (layout.mode === "zoom") {
     drawCover(ctx, v, layout.game ?? FULL, 0, 0, W, H);
   } else if (layout.mode === "face" && faceX !== null) {

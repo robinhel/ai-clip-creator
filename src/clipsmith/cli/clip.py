@@ -135,7 +135,7 @@ def reframe_cmd(
 
     if not cfg.reframe.webcam_rect:
         console.print(
-            "[yellow]Warning:[/yellow] reframe.webcam_rect not set in config — top panel will use center-crop."
+            "[yellow]Warning:[/yellow] reframe.webcam_rect not set in config — top panel will show the whole picture."
         )
 
     work_dir = cfg.work_dir.expanduser()

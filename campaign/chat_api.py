@@ -280,4 +280,7 @@ def top_clips(settings: Settings, skip: Container[str | None] = ()) -> list[dict
         clips = []
     found = [{key: c.get(key) for key in ("url", "video_url", "title", "views", "campaign")}
              for c in clips if c.get("url") and c.get("campaign") not in skip]
-    return sorted(found, key=lambda c: -(c["views"] or 0))[:WINNERS]
+    unique: dict[str, dict] = {}  # samma klipp kan finnas i flera kampanjer: raden med flest visningar gäller
+    for clip in sorted(found, key=lambda c: -(c["views"] or 0)):
+        unique.setdefault(clip["url"], clip)
+    return list(unique.values())[:WINNERS]

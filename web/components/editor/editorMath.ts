@@ -117,6 +117,21 @@ export function coverRect(rect: Box, srcW: number, srcH: number, aspect: number)
   return [x, y + (h - nh) / 2, w, nh];
 }
 
+/** webcam: delen av kamerarutan som syns i 9:16. Utan ruta källans mitt, som servern. */
+export function tallBox(box: Box | null, srcW: number, srcH: number): Box {
+  const [x, y, w, h] = coverRect(box ?? [0, 0, 1, 1], srcW, srcH, 1080 / 1920);
+  return [x / srcW, y / srcH, w / srcW, h / srcH];
+}
+
+/** Kamerarutan på vägen ut ur webcam. En ruta som drogs där är 9:16 och skulle dras ut i stacked: den får kamerapanelens
+ * form med samma höjd och mitt. Andra rutor är orörda. */
+export function cameraBox(box: Box | null, split: number, srcW: number, srcH: number): Box | null {
+  if (!box || Math.abs((box[2] * srcW) / (box[3] * srcH) - 1080 / 1920) > 0.01) return box;
+  const aspect = panelAspect("webcam", split);
+  const w = (box[3] * srcH * aspect) / srcW;
+  return fitBox([box[0] + (box[2] - w) / 2, box[1], w, box[3]], aspect, srcW, srcH);
+}
+
 export const TEXT_TRANSFORM = { x: 0.5, y: 0.3, scale: 1, rotate: 0 };
 export const TEXT_STYLE = { font: "Montserrat", size: 0.05, color: "#FFFFFF", stroke: "#000000" };
 

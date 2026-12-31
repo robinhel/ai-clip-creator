@@ -96,7 +96,7 @@ def _picture(layout: dict, y: float, size: tuple[int, int]) -> Picture:
     mode, split, game = layout["mode"], layout["split"], layout.get("game")
     if mode == "split":
         return _cover(game, size, 0, SPLIT_SEAM / HEIGHT)[0], 0, 1
-    if mode in ("stacked", "webcam"):
+    if mode == "stacked":
         camera = y < split
         return (
             _cover(layout.get("webcam"), size, 0, split)
@@ -104,7 +104,8 @@ def _picture(layout: dict, y: float, size: tuple[int, int]) -> Picture:
             else _cover(game, size, split, 1 - split)
         )
     height = {"square": 1080 / HEIGHT, "fit": 1080 * size[1] / size[0] / HEIGHT}.get(mode, 1)
-    return _cover(game if mode == "zoom" else None, size, (1 - height) / 2, height)
+    box = {"zoom": game, "webcam": layout.get("webcam")}.get(mode)
+    return _cover(box, size, (1 - height) / 2, height)
 
 
 def _anchor_effects(layout: dict) -> list[dict]:
@@ -124,7 +125,7 @@ def move_zoom(recipe: dict, old: dict) -> None:
     """Zoomens nyckelbilder från läget old till receptets läge, så att de pekar på samma plats i källan. En plats
     utanför den nya bilden hamnar på kanten."""
     layout, size = recipe["layout"], _size(recipe)
-    to, top, height = _picture(layout, 1, size)  # y 1: spelrutan i stacked och webcam
+    to, top, height = _picture(layout, 1, size)  # y 1: spelrutan i stacked
     for key in _anchor_effects(layout):
         x, y = key.get("x", 0.5), key.get("y", 0.5)
         box, above, tall = _picture(old, y, size)

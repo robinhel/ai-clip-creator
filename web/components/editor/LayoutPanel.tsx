@@ -8,7 +8,7 @@ import { MAX_KEYFRAMES, removeKeyframe, setKeyframe, valueAt, type Box, type Eas
 import { cn } from "@/lib/utils";
 import { BackgroundPicker } from "./BackgroundPicker";
 import { useCanvasLoop } from "./drawLayout";
-import { clamp, defaultGame, fitBox, fmtTime, gameAspect, panelAspect, toPixels, zoomView } from "./editorMath";
+import { clamp, defaultGame, fitBox, fmtTime, gameAspect, panelAspect, tallBox, toPixels, zoomView } from "./editorMath";
 import { ownZoom } from "./effects";
 import { RangeField, SelectField } from "./fields";
 import { withMode, type LayoutContext } from "./layoutChange";
@@ -59,12 +59,15 @@ export function LayoutPanel({ recipe, apply, video, rel, backgrounds, context }:
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
   const split = layout.mode === "split";
-  const boxes = layout.mode === "stacked" || layout.mode === "webcam" ? (["webcam", "game"] as const) : layout.mode === "zoom" || split ? (["game"] as const) : [];
-  const aspect = (kind: Kind) => (kind === "game" ? gameAspect(layout.mode, layout.split) : panelAspect(kind, layout.split));
+  const alone = layout.mode === "webcam"; // bara kameran, i hela 9:16
+  const boxes = layout.mode === "stacked" ? (["webcam", "game"] as const) : alone ? (["webcam"] as const) : layout.mode === "zoom" || split ? (["game"] as const) : [];
+  const aspect = (kind: Kind) => (kind === "game" ? gameAspect(layout.mode, layout.split) : alone ? 1080 / 1920 : panelAspect(kind, layout.split));
   const boxOf = (kind: Kind): Box =>
     kind === "game"
       ? (layout.game ?? defaultGame(layout.mode, layout.split, source.width, source.height))
-      : (layout.webcam ?? fitBox(DEFAULT_WEBCAM, aspect(kind), source.width, source.height));
+      : alone
+        ? tallBox(layout.webcam, source.width, source.height)
+        : (layout.webcam ?? fitBox(DEFAULT_WEBCAM, aspect(kind), source.width, source.height));
   const withBox = (kind: Kind, box: Box): Recipe => ({ ...recipe, layout: { ...layout, [kind]: box } });
   const raw = source.kind === "raw";
 
@@ -153,7 +156,7 @@ export function LayoutPanel({ recipe, apply, video, rel, backgrounds, context }:
           </Button>
         ))}
       </div>
-      {(layout.mode === "stacked" || layout.mode === "webcam") && (
+      {layout.mode === "stacked" && (
         <RangeField label="Camera height" value={layout.split} min={0.25} max={0.6} step={0.01} onChange={setSplit} />
       )}
       <div
@@ -196,7 +199,7 @@ export function LayoutPanel({ recipe, apply, video, rel, backgrounds, context }:
         <p className="text-xs text-muted-foreground">The crop follows the face it finds. With no face it stays in the center.</p>
       )}
       <ZoomKeyframes recipe={recipe} apply={apply} rel={rel} />
-      {(layout.mode === "stacked" || layout.mode === "webcam") && (
+      {layout.mode === "stacked" && (
         <div className="space-y-2">
           <Button variant="outline" size="sm" onClick={() => void saveForStreamer()} disabled={busy}>
             {busy ? <Loader2 className="animate-spin" aria-hidden /> : <Save aria-hidden />}
