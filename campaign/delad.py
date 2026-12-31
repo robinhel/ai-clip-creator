@@ -96,8 +96,6 @@ def _picture(layout: dict, y: float, size: tuple[int, int]) -> Picture:
     mode, split, game = layout["mode"], layout["split"], layout.get("game")
     if mode == "split":
         return _cover(game, size, 0, SPLIT_SEAM / HEIGHT)[0], 0, 1
-    if mode == "webcam":
-        return _cover(layout.get("webcam"), size, 0, 1)
     if mode == "stacked":
         camera = y < split
         return (
@@ -106,7 +104,8 @@ def _picture(layout: dict, y: float, size: tuple[int, int]) -> Picture:
             else _cover(game, size, split, 1 - split)
         )
     height = {"square": 1080 / HEIGHT, "fit": 1080 * size[1] / size[0] / HEIGHT}.get(mode, 1)
-    return _cover(game if mode == "zoom" else None, size, (1 - height) / 2, height)
+    box = {"zoom": game, "webcam": layout.get("webcam")}.get(mode)
+    return _cover(box, size, (1 - height) / 2, height)
 
 
 def _anchor_effects(layout: dict) -> list[dict]:
