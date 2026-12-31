@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import array
 import json
+import math
 import subprocess
 import time
 from fractions import Fraction
@@ -470,6 +471,58 @@ def test_frame_has_the_source_picture_of_the_finished_file(
     r = _cut_recipe("raw.mp4", "raw", in_s, fps)
     shown, want = _frame_and_file(r, profile, settings, tmp_path)
     assert shown == pytest.approx(want, abs=2.5)
+
+
+@pytest.mark.parametrize("kind", ["raw", "vod"])
+@pytest.mark.parametrize("fps", [30, 25])
+@pytest.mark.parametrize(
+    ("in_s", "late"),
+    # late: källans första bildruta ligger så långt efter ljudets början, som i många VOD:er
+    [(0.0, 0.0), (0.51, 0.0), (0.52, 0.0), (0.55, 0.0), (0.51, 0.012)],
+)
+def test_the_file_has_every_frame_of_the_recipe(
+    settings, profile, tmp_path, kind, fps, in_s, late
+) -> None:
+    """Klippets första ruta är källans första från source.in, och ingen ruta försvinner före skarven."""
+    file = settings.root / ("raw.mp4" if kind == "raw" else "work/1/1.mp4")
+    _numbered(file, fps)
+    if late:
+        moved = file.with_name("sen.mp4")
+        streams = ["-i", str(file), "-itsoffset", str(late), "-i", str(file), "-map", "1:v"]
+        copy = ["-map", "0:a", "-c", "copy", str(moved)]
+        subprocess.run(["ffmpeg", "-y", "-v", "error", *streams, *copy], check=True)
+        moved.replace(file)
+    r = _cut_recipe(str(file.relative_to(settings.root)), kind, in_s, fps)
+    full, png = tmp_path / "full.mp4", tmp_path / "f.png"
+    recipe_render.render(r, {"id": 1}, profile, settings, full)
+    first = math.ceil((in_s - late) * fps - 0.001)
+    kept = [*range(fps), *range(round(1.6 * fps), 3 * fps)]
+    want = [20 + 6 * ((first + n) % 30) for n in kept]
+    assert _luma(full, "1080:64:0:200") == pytest.approx(want, abs=2.5)
+    recipe_render.frame(r, {"id": 1}, profile, settings, (fps - 1) / fps, png)  # före skarven
+    assert _luma(png, "1080:64:0:200")[0] == pytest.approx(want[fps - 1], abs=2.5)
+
+
+@pytest.mark.parametrize("in_s", [0.5, 0.51, 0.52])
+def test_the_sound_follows_the_picture(settings, profile, tmp_path, in_s) -> None:
+    """Källan blir vit och piper samtidigt vid 2,5 s, och det gör den färdiga filen också."""
+    white = "color=black:s=1080x1920:r=30,drawbox=c=white:t=fill:enable='gte(t,2.499)'"
+    beep = "aevalsrc='0.5*sin(2*PI*1000*t)*gte(t,2.5)':s=48000"
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", white, "-f", "lavfi", "-i", beep]
+        + ["-t", "4", "-c:v", "libx264", "-threads", "4", "-preset", "ultrafast", "-c:a", "aac"]
+        + [str(settings.root / "raw.mp4")],
+        check=True,
+    )
+    full = tmp_path / "full.mp4"
+    r = _cut_recipe("raw.mp4", "raw", in_s, 30)
+    recipe_render.render(r, {"id": 1}, profile, settings, full)
+    picture = next(n for n, y in enumerate(_luma(full, "1080:64:0:200")) if y > 128) / 30
+    pcm = subprocess.check_output(
+        ["ffmpeg", "-v", "error", "-i", str(full), "-ac", "1", "-ar", "48000", "-f", "s16le", "-"]
+    )
+    sound = next(n for n, v in enumerate(array.array("h", pcm)) if abs(v) > 3000) / 48000
+    assert sound == pytest.approx(picture, abs=0.005)
 
 
 @pytest.mark.parametrize(("fps", "last"), [(30, 104), (60, 208)])
