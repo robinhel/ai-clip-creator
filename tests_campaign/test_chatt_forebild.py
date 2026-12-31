@@ -181,6 +181,14 @@ def test_winners_gives_at_most_ten(client, settings) -> None:  # noqa: F811  F15
     assert len(client.get("/campaign/profiles/skiimasktimmy/winners").json()) == 10
 
 
+def test_winners_show_a_clip_in_two_campaigns_once_with_the_most_views(client, settings) -> None:  # noqa: F811
+    _general(settings, _clip("https://t/11", 5000, "annan/a"), _clip("https://t/11", 9000, "annan/b"),
+             *(_clip(f"https://t/{n}", 1000 + n, "annan/a") for n in range(11)))
+    winners = client.get("/campaign/profiles/skiimasktimmy/winners").json()
+    assert [w["url"] for w in winners] == [f"https://t/{n}" for n in range(11, 1, -1)]
+    assert (winners[0]["views"], winners[0]["campaign"]) == (9000, "annan/b")
+
+
 def test_the_model_url_goes_before_a_link_in_the_message(client, chatapp, fetched) -> None:  # noqa: F811  F11
     chatapp.script.answers += [WHY, {"hits": []}]
     response = client.post("/campaign/profiles/skiimasktimmy/chats",
